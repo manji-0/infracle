@@ -368,6 +368,7 @@ impl Resolver {
                     compromisable,
                     untyped,
                     runs_as: Vec::new(),
+                    shareable: self.flag(c, "shareable") == Some(true),
                 };
                 self.model.components.push(component);
                 let id = ComponentId(self.model.components.len() as u32 - 1);

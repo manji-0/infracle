@@ -197,6 +197,9 @@ pub struct Component {
     pub untyped: bool,
     /// The permission sets its code runs as (`runsAs`, docs/permissions.md).
     pub runs_as: Vec<PermissionSetId>,
+    /// It has a policy of its own, which `grant` on it rewrites (`shareable`,
+    /// docs/data-policies.md, Decision 5).
+    pub shareable: bool,
     /// Where it lives, for the scope of a pattern (`account`, docs/grant-scope.md).
     pub account: Option<AccountId>,
 }
@@ -378,11 +381,12 @@ impl Action {
         .find(|a| a.word() == word)
     }
 
-    /// Whether it is done to components (`read`, `write`, `delete`, `any`).
+    /// Whether it is done to components (`read`, `write`, `delete`, `any`, and `grant` on a
+    /// `shareable` one).
     pub fn on_components(self) -> bool {
         matches!(
             self,
-            Action::Read | Action::Write | Action::Delete | Action::Any
+            Action::Read | Action::Write | Action::Delete | Action::Grant | Action::Any
         )
     }
 

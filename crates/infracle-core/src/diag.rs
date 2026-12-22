@@ -133,6 +133,9 @@ pub enum Code {
     /// A `cannot(X, "hold", target)` whose target names a set the attacker holds from the start:
     /// it is unmet whatever the sets allow (P46).
     HeldFromStart,
+    /// A `grant` that names a component without `shareable`: it has no policy to rewrite, so the
+    /// statement gives nothing there (docs/data-policies.md, Decision 5).
+    NotShareable,
     /// A `Policy` with an `account` is attached to a set of another account
     /// (docs/grant-scope.md, Scope): AWS attaches a policy only within its account.
     PolicyAccount,
@@ -163,7 +166,8 @@ impl Code {
             | Code::OrderNotRead
             | Code::UnmatchedPattern
             | Code::VacuousSubject
-            | Code::HeldFromStart => Severity::Warning,
+            | Code::HeldFromStart
+            | Code::NotShareable => Severity::Warning,
             _ => Severity::Error,
         }
     }

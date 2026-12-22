@@ -3,7 +3,10 @@
 //!
 //! Each subject is one formula ([`formula`]) over monotone bits per round `k`: `h[k][s]` (the
 //! attacker holds `s`), `g[k][s][A]` (`s` is granted `any("*")` with scope `A`, an account or
-//! none), and `r[k][l]` (layer `l` is revoked: a set's own deny, a `Policy` or a `Guardrail`).
+//! none), `r[k][l]` (layer `l` is revoked: a set's own deny, a `Policy` or a `Guardrail`), and
+//! `o[k][c]` (the policy of the `shareable` component `c` is rewritten: docs/data-policies.md,
+//! Decision 5). From an `o` bit on, the sets of `c`'s account are allowed on it, and so is a
+//! principal of the attacker's own outside, the "outsider".
 //! A one-hot choice of the attacker's position is made for each request a condition covers, and
 //! the goals are asked under assumptions. Rounds keep a cycle of escalations from holding itself
 //! up; each round turns on a bit or the closure is fixed, so the number of bits bounds them.
@@ -267,6 +270,9 @@ type Picked<'m> = Vec<&'m Statement>;
 struct Request {
     own: Lit,
     granted: Vec<usize>,
+    /// The bit of `o` that allows it: the target's, when it is `shareable` and the holder is let
+    /// in by a policy the attacker writes there.
+    opened: Option<usize>,
     /// `(layer, covered)`: the set's own deny, a `Policy`'s deny, a guardrail's deny or ceiling.
     layers: Vec<(usize, Lit)>,
     context: Option<Vec<(Position, Lit)>>,
@@ -280,7 +286,7 @@ struct Build<'m> {
     start: Vec<bool>,
     /// The account of each `Policy` ([`policy_account`]).
     policy_accounts: Vec<Option<AccountId>>,
-    /// The guardrails that bound each set.
+    /// The guardrails that bound each set, then those that bound the outsider.
     bounding: Vec<Vec<usize>>,
     requests: FxMap<(usize, Action, Object), Request>,
     /// Per request, the literals its last [`Build::perm`] read (the grants of its scopes and its
@@ -294,6 +300,10 @@ struct Build<'m> {
     h: Vec<Vec<Lit>>,
     g: Vec<Vec<Vec<Lit>>>,
     r: Vec<Vec<Lit>>,
+    /// `o[k][i]`: the policy of `shareable[i]` is rewritten.
+    o: Vec<Vec<Lit>>,
+    /// The components with a policy to rewrite.
+    shareable: Vec<ComponentId>,
     sets: Vec<usize>,
     comps: Vec<usize>,
     /// Checked before each round; the solver checks it during each solve.
@@ -340,7 +350,7 @@ impl<'m> Build<'m> {
         let policy_accounts = (0..m.policies.len() as u32)
             .map(|p| policy_account(m, PolicyId(p)))
             .collect();
-        let bounding = (0..n)
+        let mut bounding: Vec<Vec<usize>> = (0..n)
             .map(|s| {
                 let set = &m.permission_sets[s];
                 (0..m.guardrails.len())
@@ -355,6 +365,17 @@ impl<'m> Build<'m> {
                     .collect()
             })
             .collect();
+        // The outsider is any principal at all: what binds every set or an `anyone` set binds it.
+        let outsider = (0..m.guardrails.len())
+            .filter(|g| {
+                let everyone = m.guardrails[*g]
+                    .bounds
+                    .iter()
+                    .any(|b| matches!(b, Grantee::Pattern(p, _) if p == "*"));
+                everyone || (0..n).any(|s| m.permission_sets[s].anyone && bounding[s].contains(g))
+            })
+            .collect();
+        bounding.push(outsider);
         let mut b = Build {
             m,
             f: Formula::new(Batsat::new(stop), smt),
@@ -368,6 +389,11 @@ impl<'m> Build<'m> {
             h: Vec::new(),
             g: Vec::new(),
             r: Vec::new(),
+            o: Vec::new(),
+            shareable: (0..m.components.len() as u32)
+                .map(ComponentId)
+                .filter(|&c| m.component(c).shareable)
+                .collect(),
             sets: names_order(m.permission_sets.iter().map(|s| s.name.as_str())),
             comps: names_order(m.components.iter().map(|c| c.name.as_str())),
             stop: stop.clone(),
@@ -376,6 +402,26 @@ impl<'m> Build<'m> {
         b.running = (0..n).map(|t| b.compute_running(t)).collect();
         b.rounds()?;
         Ok(b)
+    }
+
+    /// The holder index of the outsider, after every set.
+    fn outsider(&self) -> usize {
+        self.m.permission_sets.len()
+    }
+
+    fn holder_name(&self, s: usize) -> &str {
+        match self.m.permission_sets.get(s) {
+            Some(set) => &set.name,
+            None => "a principal outside",
+        }
+    }
+
+    /// The bit of `o` for `obj`, when it is a component with a policy to rewrite.
+    fn slot(&self, obj: Object) -> Option<usize> {
+        let Object::Component(c) = obj else {
+            return None;
+        };
+        self.shareable.iter().position(|&x| x == c)
     }
 
     fn top(&self) -> usize {
@@ -479,9 +525,13 @@ impl<'m> Build<'m> {
     }
 
     /// Whether a deed applies to the kind of `obj`: what `any` stands for there.
-    fn applies(a: Action, obj: Object) -> bool {
+    fn applies(&self, a: Action, obj: Object) -> bool {
         match obj {
-            Object::Component(_) => matches!(a, Action::Read | Action::Write | Action::Delete),
+            Object::Component(c) => match a {
+                Action::Read | Action::Write | Action::Delete => true,
+                Action::Grant => self.m.component(c).shareable,
+                _ => false,
+            },
             Object::Set(_) => matches!(
                 a,
                 Action::Assume | Action::Pass | Action::Grant | Action::Revoke
@@ -540,11 +590,8 @@ impl<'m> Build<'m> {
         holder: Option<usize>,
         scope: Option<AccountId>,
     ) -> bool {
-        let deed = match st.action {
-            Action::Any => Self::applies(a, obj),
-            x => x == a,
-        };
-        deed && self.covers_object(st, obj, holder, scope)
+        let deed = st.action == Action::Any || st.action == a;
+        deed && self.applies(a, obj) && self.covers_object(st, obj, holder, scope)
     }
 
     fn position_name(&self, p: Position) -> &str {
@@ -569,18 +616,24 @@ impl<'m> Build<'m> {
             return r.clone();
         }
         let m = self.m;
-        let set = &m.permission_sets[s];
-        let scope = set.account;
+        // The outsider holds no document: only an opened policy lets it in.
+        let set = m.permission_sets.get(s);
+        let scope = set.and_then(|x| x.account);
+        let slot = self.slot(obj).filter(|_| {
+            let xa = self.account_of(obj);
+            set.is_none() || scope.is_none() || xa.is_none() || scope == xa
+        });
+        let none: &'m [Statement] = &[];
         let pick = |b: &Self, list: &'m [Statement], holder: Option<usize>, scope| {
             list.iter()
                 .filter(|st| b.covers(st, a, obj, holder, scope))
                 .collect::<Vec<&'m Statement>>()
         };
-        let own_allow = pick(self, &set.allow, Some(s), scope);
-        let own_deny = pick(self, &set.deny, Some(s), scope);
+        let own_allow = pick(self, set.map_or(none, |x| &x.allow), Some(s), scope);
+        let own_deny = pick(self, set.map_or(none, |x| &x.deny), Some(s), scope);
         let policies: Vec<(usize, Picked, Picked)> = set
-            .policies
-            .iter()
+            .into_iter()
+            .flat_map(|x| &x.policies)
             .map(|p| {
                 let pa = self.policy_accounts[p.index()];
                 let doc = m.policy(*p);
@@ -604,7 +657,7 @@ impl<'m> Build<'m> {
                 )
             })
             .collect();
-        let granted: Vec<usize> = if Self::applies(a, obj) {
+        let granted: Vec<usize> = if set.is_some() && self.applies(a, obj) {
             let assume = self.admitted(Some(s), a == Action::Assume, obj);
             (0..=self.none_scope())
                 .filter(|&x| {
@@ -635,7 +688,7 @@ impl<'m> Build<'m> {
                 .map(|p| {
                     let note = format!(
                         "{} {} {} from {}",
-                        set.name,
+                        self.holder_name(s),
                         a.word(),
                         self.object_name(obj),
                         self.position_name(p)
@@ -653,7 +706,10 @@ impl<'m> Build<'m> {
             b.f.or(lits)
         };
         let mut own = vec![any(self, &own_allow)];
-        let mut layers = vec![(self.layer_of_set(s), any(self, &own_deny))];
+        let mut layers = Vec::new();
+        if set.is_some() {
+            layers.push((self.layer_of_set(s), any(self, &own_deny)));
+        }
         for (p, allows, denies) in &policies {
             let allowed = any(self, allows);
             let denied = any(self, denies);
@@ -677,6 +733,7 @@ impl<'m> Build<'m> {
         let r = Request {
             own: self.f.or(own),
             granted,
+            opened: slot,
             layers,
             context,
         };
@@ -730,6 +787,7 @@ impl<'m> Build<'m> {
             .granted
             .iter()
             .map(|&x| self.g[k][s][x])
+            .chain(r.opened.map(|i| self.o[k][i]))
             .chain(r.layers.iter().map(|&(l, _)| self.r[k][l]))
             .collect();
         if let Some((last, l)) = self.perms.get(&(s, a, obj)) {
@@ -739,6 +797,7 @@ impl<'m> Build<'m> {
         }
         let mut allowed = vec![r.own];
         allowed.extend(r.granted.iter().map(|&x| self.g[k][s][x]));
+        allowed.extend(r.opened.map(|i| self.o[k][i]));
         let allowed = self.f.or(allowed);
         let blocked = self.blocked(k, &r);
         let l = self.f.and(vec![allowed, -blocked]);
@@ -808,11 +867,13 @@ impl<'m> Build<'m> {
             .push(self.start.iter().map(|&b| if b { t } else { f }).collect());
         self.g.push(vec![vec![f; scopes]; n]);
         self.r.push(vec![f; layers]);
+        let slots = self.shareable.len();
+        self.o.push(vec![f; slots]);
         // Every bit is monotone, and a round that turns none on is the fixpoint.
-        let bound = n + n * scopes + layers;
+        let bound = n + n * scopes + layers + slots;
         // Host work only: the formula is the one the rounds below would build without it. A set
         // `s` is clean in round `k` when it is held by the same literal, granted the same
-        // literals, and every layer is lifted by the same literals as in round `k - 1`; then each
+        // literals, and every layer is lifted and every policy opened by the same literals as in round `k - 1`; then each
         // term `held ∧ ...` of `s` reads only literals of round `k - 1`'s term, and is that
         // literal. A disjunction of the same literals as in the round before is the gate it was.
         // Rebuilding either would only find gates that exist, so skipping it adds no variable, no
@@ -820,12 +881,14 @@ impl<'m> Build<'m> {
         let mut escalates = vec![vec![f; n]; n];
         let mut grants_set = vec![vec![f; n]; n];
         let mut revokes = vec![vec![f; n]; layers];
+        let mut opens = vec![vec![f; n]; slots];
         let mut held_by = vec![Last::default(); n];
         let mut granted_by = vec![Last::default(); n];
         let mut lifted_by = vec![Last::default(); layers];
+        let mut opened_by = vec![Last::default(); slots];
         for k in 0..bound {
             self.stop.check()?;
-            let same_layers = k > 0 && self.r[k] == self.r[k - 1];
+            let same_layers = k > 0 && self.r[k] == self.r[k - 1] && self.o[k] == self.o[k - 1];
             let clean: Vec<bool> = (0..n)
                 .map(|s| {
                     same_layers
@@ -846,6 +909,9 @@ impl<'m> Build<'m> {
                         escalates[tt][s] = self.f.and(vec![held, esc]);
                     }
                     ways.push(escalates[tt][s]);
+                }
+                for i in 0..self.running[tt].len() {
+                    ways.extend(self.outside(k, Action::Write, self.running[tt][i]));
                 }
                 h.push(held_by[tt].or(&mut self.f, ways));
             }
@@ -893,10 +959,29 @@ impl<'m> Build<'m> {
                 }
                 *slot = lifted_by[l].or(&mut self.f, lifts);
             }
-            let fixed = h == self.h[k] && g == self.g[k] && r == self.r[k];
+            // The outsider's own `grant` needs the policy opened already, so it opens none.
+            let mut o = self.o[k].clone();
+            for (i, slot) in o.iter_mut().enumerate() {
+                let obj = Object::Component(self.shareable[i]);
+                let mut ways = vec![*slot];
+                for s in 0..n {
+                    let held = self.h[k][s];
+                    if held == f {
+                        continue;
+                    }
+                    if !clean[s] {
+                        let p = self.perm(k, s, Action::Grant, obj);
+                        opens[i][s] = self.f.and(vec![held, p]);
+                    }
+                    ways.push(opens[i][s]);
+                }
+                *slot = opened_by[i].or(&mut self.f, ways);
+            }
+            let fixed = h == self.h[k] && g == self.g[k] && r == self.r[k] && o == self.o[k];
             self.h.push(h);
             self.g.push(g);
             self.r.push(r);
+            self.o.push(o);
             if fixed {
                 // Each round is a function of the one before: nothing changes from here on.
                 break;
@@ -923,6 +1008,7 @@ impl<'m> Build<'m> {
             pairs.extend(new.iter().copied().zip(old.iter().copied()));
         }
         pairs.extend(self.r[k + 1].iter().copied().zip(self.r[k].iter().copied()));
+        pairs.extend(self.o[k + 1].iter().copied().zip(self.o[k].iter().copied()));
         let mut on = Vec::new();
         for (new, old) in pairs {
             if new != old {
@@ -934,7 +1020,15 @@ impl<'m> Build<'m> {
         self.f.decide(any, &note)
     }
 
-    /// Some held set does `a` to `c` at the end.
+    /// The outsider does `a` to `c` after `k` rounds; none for a component without a policy to
+    /// rewrite.
+    fn outside(&mut self, k: usize, a: Action, c: ComponentId) -> Option<Lit> {
+        let obj = Object::Component(c);
+        self.slot(obj)?;
+        Some(self.perm(k, self.outsider(), a, obj))
+    }
+
+    /// Some held set, or the outsider, does `a` to `c` at the end.
     fn goal(&mut self, a: Action, c: ComponentId) -> Lit {
         let k = self.top();
         let n = self.m.permission_sets.len();
@@ -946,6 +1040,7 @@ impl<'m> Build<'m> {
             let p = self.perm(k, s, a, Object::Component(c));
             any.push(self.f.and(vec![self.h[k][s], p]));
         }
+        any.extend(self.outside(k, a, c));
         self.f.or(any)
     }
 
@@ -989,10 +1084,9 @@ impl<'m> Build<'m> {
             let mut found: Option<(usize, usize, Action, ComponentId)> = None;
             for &a in check.deed.actions() {
                 for &c in &targets {
-                    for &s in &self.sets {
+                    for s in self.sets.iter().copied().chain([self.outsider()]) {
                         let obj = Object::Component(c);
-                        let at =
-                            (0..=k).find(|&j| self.f.value(self.h[j][s]) && self.can(j, s, a, obj));
+                        let at = (0..=k).find(|&j| self.held(j, s) && self.can(j, s, a, obj));
                         if let Some(j) = at {
                             if found.is_none_or(|(best, ..)| j < best) {
                                 found = Some((j, s, a, c));
@@ -1005,7 +1099,7 @@ impl<'m> Build<'m> {
                 let obj = Object::Component(c);
                 let line = format!(
                     "{} {} {}{}",
-                    m.permission_sets[s].name,
+                    self.holder_name(s),
                     a.verb(),
                     m.component(c).name,
                     self.from(s, a, obj)
@@ -1131,14 +1225,20 @@ impl<'m> Build<'m> {
             .any(|&(l, covered)| self.f.value(covered) && !self.f.value(self.r[k][l]))
     }
 
+    /// Whether the attacker acts as `s` in round `k`, read from the model: always as the outsider.
+    fn held(&self, k: usize, s: usize) -> bool {
+        s == self.outsider() || self.f.value(self.h[k][s])
+    }
+
     /// Whether `s` may do the request in round `k`, read from the model: no gate is built after
     /// the solve, so every literal read here was part of it.
     fn can(&self, k: usize, s: usize, a: Action, obj: Object) -> bool {
         let Some(r) = self.requests.get(&(s, a, obj)) else {
             return false;
         };
-        let allowed =
-            self.f.value(r.own) || r.granted.iter().any(|&x| self.f.value(self.g[k][s][x]));
+        let allowed = self.f.value(r.own)
+            || r.granted.iter().any(|&x| self.f.value(self.g[k][s][x]))
+            || r.opened.is_some_and(|i| self.f.value(self.o[k][i]));
         allowed && !self.is_blocked(k, r)
     }
 
@@ -1168,15 +1268,19 @@ impl<'m> Build<'m> {
     }
 
     /// Why `s` may do the request in round `k`: it is held, granted when only a grant allows
-    /// it, and every layer that would block it is revoked.
+    /// it, let in by a rewritten policy when only that does, and every layer that would block it is revoked.
     fn explain_request(&mut self, k: usize, s: usize, a: Action, obj: Object, chain: &mut Chain) {
-        self.explain_held(s, chain);
+        if s != self.outsider() {
+            self.explain_held(s, chain);
+        }
         let Some(r) = self.requests.get(&(s, a, obj)).cloned() else {
             return;
         };
         if !self.f.value(r.own) {
             if let Some(&x) = r.granted.iter().find(|&&x| self.f.value(self.g[k][s][x])) {
                 self.explain_granted(s, x, chain);
+            } else if let Some(i) = r.opened {
+                self.explain_opened(i, chain);
             }
         }
         self.explain_lifts(k, &r, chain);
@@ -1206,12 +1310,13 @@ impl<'m> Build<'m> {
         let m = self.m;
         let tname = &m.permission_sets[t].name;
         let ts = Object::Set(PermissionSetId(t as u32));
-        for &s in &self.sets.clone() {
-            if !self.f.value(self.h[k][s]) {
+        let outsider = self.outsider();
+        for s in self.sets.clone().into_iter().chain([outsider]) {
+            if !self.held(k, s) {
                 continue;
             }
-            let sname = &m.permission_sets[s].name;
-            let (a, obj, lines) = if self.can_assume(k, s, t) {
+            let sname = self.holder_name(s).to_string();
+            let (a, obj, lines) = if s != outsider && self.can_assume(k, s, t) {
                 let lines = vec![format!(
                     "{sname} assumes {tname}{}",
                     self.from(s, Action::Assume, ts)
@@ -1302,6 +1407,34 @@ impl<'m> Build<'m> {
         }
     }
 
+    /// Why the policy of `shareable[i]` is rewritten: a held set grants the component.
+    fn explain_opened(&mut self, i: usize, chain: &mut Chain) {
+        if !chain.opened.insert(i) {
+            return;
+        }
+        let Some(k1) = self.first(&self.o.clone(), i) else {
+            return;
+        };
+        if k1 == 0 {
+            return;
+        }
+        let k = k1 - 1;
+        let obj = Object::Component(self.shareable[i]);
+        for &s in &self.sets.clone() {
+            if self.f.value(self.h[k][s]) && self.can(k, s, Action::Grant, obj) {
+                let line = format!(
+                    "{} grants {}{}",
+                    self.m.permission_sets[s].name,
+                    self.object_name(obj),
+                    self.from(s, Action::Grant, obj)
+                );
+                chain.steps.insert((k, vec![line]));
+                self.explain_request(k, s, Action::Grant, obj, chain);
+                return;
+            }
+        }
+    }
+
     /// Why layer `l` is revoked: a held set revokes it.
     fn explain_revoked(&mut self, l: usize, chain: &mut Chain) {
         if !chain.revoked.insert(l) {
@@ -1358,6 +1491,7 @@ struct Chain {
     held: HashSet<usize>,
     granted: HashSet<(usize, usize)>,
     revoked: HashSet<usize>,
+    opened: HashSet<usize>,
 }
 
 /// `UnmatchedPattern`: a pattern of a statement (of a set, a `Policy` or a `Guardrail`), of a
@@ -1366,6 +1500,13 @@ struct Chain {
 /// `managedFrom` are matched by no pattern (docs/grant-scope.md, Scope).
 pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
     let any_component = |p: &str| model.components.iter().any(|c| glob(p, &c.name, true));
+    let any_shareable = |p: &str| {
+        model
+            .components
+            .iter()
+            .any(|c| c.shareable && glob(p, &c.name, true))
+    };
+    let shareable = model.components.iter().any(|c| c.shareable);
     let any_set = |p: &str| {
         model
             .permission_sets
@@ -1393,13 +1534,21 @@ pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
                 continue;
             };
             let a = st.action;
-            let hit = (a.on_components() && any_component(p))
+            let on_components = match a {
+                Action::Grant => any_shareable(p),
+                _ => a.on_components() && any_component(p),
+            };
+            let hit = on_components
                 || (a.on_sets() && any_set(p))
                 || (a.on_layers() && any_layer(p))
                 || (a.on_accounts() && any_account(p));
             if !hit {
                 let mut kinds = Vec::new();
-                if a.on_components() {
+                if a == Action::Grant {
+                    if shareable {
+                        kinds.push("shareable component");
+                    }
+                } else if a.on_components() {
                     kinds.push("component");
                 }
                 if a.on_sets() {
@@ -1439,6 +1588,40 @@ pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
         };
         if !hit {
             warn(p, *span, kinds);
+        }
+    }
+    out
+}
+
+/// `NotShareable`: a `grant` that names a component with no `shareable`, or a role none of whose
+/// members has it. It gives nothing there (docs/data-policies.md, Decision 5).
+pub fn not_shareable(model: &Model) -> Vec<crate::diag::Diagnostic> {
+    let mut out = Vec::new();
+    for st in model.statements().filter(|st| st.action == Action::Grant) {
+        for t in &st.targets {
+            let message = match t {
+                Grantee::Component(c) if !model.component(*c).shareable => format!(
+                    "component `{}` is not `shareable`: it has no policy of its own to rewrite, so `grant` gives nothing on it",
+                    model.component(*c).name
+                ),
+                Grantee::Role(r)
+                    if !model
+                        .flat_members(*r)
+                        .iter()
+                        .any(|&c| model.component(c).shareable) =>
+                {
+                    format!(
+                        "no member of role `{}` is `shareable`, so `grant` gives nothing on it",
+                        model.role(*r).name
+                    )
+                }
+                _ => continue,
+            };
+            out.push(crate::diag::Diagnostic::new(
+                crate::diag::Code::NotShareable,
+                st.span,
+                message,
+            ));
         }
     }
     out

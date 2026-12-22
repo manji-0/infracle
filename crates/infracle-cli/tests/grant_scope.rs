@@ -342,7 +342,7 @@ const A3: Account = { label: "a3", partOf: Db }
     );
     for want in [
         "10:55: error[WrongKind]: `Db` is a component, expected a permission set or a policy or a guardrail",
-        "10:66: error[WrongKind]: `Db` is a component, expected a permission set or an account",
+        "10:60: warning[NotShareable]: component `Db` is not `shareable`",
         "10:81: error[WrongKind]: `Db` is a component, expected an account",
         "15:55: error[WrongKind]: `Db` is a component, expected a permission set or an account",
         "18:44: error[WrongKind]: `Db` is a component, expected an account",
@@ -371,4 +371,175 @@ const T: PermissionSet = { label: "t", policies: [Q] }
 const S: PermissionSet = { label: "s", policies: [P], account: Prod }"#;
     assert_eq!(verdict(scoped, r#"cannot(S, "delete", Box)"#), "met");
     assert_eq!(verdict(scoped, r#"cannot(S, "delete", Db)"#), "unmet");
+}
+
+// ---- `grant` on a component (docs/data-policies.md, Decision 5) ---------------------------------
+
+/// A component with a resource policy in `Prod`, and one of the same kind without.
+const STORE: &str = r#"const Shop: Component = { label: "shop", type: "s3", scope: "global", fulfils: [Data], account: Prod, shareable: true }
+const Plain: Component = { label: "plain", type: "s3", scope: "global", fulfils: [Data], account: Prod }
+"#;
+
+fn store(decls: &str, cannot: &str) -> (String, Vec<String>) {
+    check(&format!("{STORE}{decls}"), cannot)
+}
+
+fn store_verdict(decls: &str, cannot: &str) -> &'static str {
+    verdict(&format!("{STORE}{decls}"), cannot)
+}
+
+#[test]
+fn who_rewrites_a_policy_acts_through_a_principal_of_its_own() {
+    // Its own deny binds the caller, not the principal the new policy names.
+    let editor = r#"const Editor: PermissionSet = { label: "e", allow: [grant(Shop)], deny: [read(Shop)], account: Prod }"#;
+    let (head, chain) = store(editor, r#"cannot(Editor, "read", Shop)"#);
+    assert!(head.ends_with(": unmet"), "{head}");
+    assert_eq!(
+        chain,
+        lines(&["Editor grants Shop", "a principal outside reads Shop"])
+    );
+    // Without a deny the caller itself is let in by the new policy, and is named first.
+    let editor =
+        r#"const Editor: PermissionSet = { label: "e", allow: [grant(Shop)], account: Prod }"#;
+    let (_, chain) = store(editor, r#"cannot(Editor, "read", Shop)"#);
+    assert_eq!(chain, lines(&["Editor grants Shop", "Editor reads Shop"]));
+    // Of another account it is let in through the outsider only.
+    let far = r#"const Editor: PermissionSet = { label: "e", allow: [grant(Shop)], account: Dev }"#;
+    let (_, chain) = store(far, r#"cannot(Editor, "read", Shop)"#);
+    assert_eq!(
+        chain,
+        lines(&["Editor grants Shop", "a principal outside reads Shop"])
+    );
+    // No grant, no way in.
+    let none =
+        r#"const Editor: PermissionSet = { label: "e", allow: [write(Shop)], account: Prod }"#;
+    assert_eq!(
+        store_verdict(none, r#"cannot(Editor, "read", Shop)"#),
+        "met"
+    );
+}
+
+#[test]
+fn a_guardrail_on_everyone_binds_the_principal_outside() {
+    let with = |guard: &str| {
+        store_verdict(
+            &format!(
+                r#"const Editor: PermissionSet = {{ label: "e", allow: [grant(Shop)], deny: [read(Shop)], account: Prod }}
+const Fence: Guardrail = {{ label: "f", deny: [read(Shop)], {guard} }}"#
+            ),
+            r#"cannot(Editor, "read", Shop)"#,
+        )
+    };
+    assert_eq!(with(r#"bounds: ["*"]"#), "met");
+    assert_eq!(with(r#"bounds: ["*"], over: [Prod]"#), "met");
+    // It covers the targets of another account, or binds the sets of this one only.
+    assert_eq!(with(r#"bounds: ["*"], over: [Dev]"#), "unmet");
+    assert_eq!(with("bounds: [Prod]"), "unmet");
+    // A guardrail on the anonymous caller binds every principal outside.
+    let anyone = r#"const Editor: PermissionSet = { label: "e", allow: [grant(Shop)], deny: [read(Shop)], account: Prod }
+const Anon: PermissionSet = { label: "a", anyone: true, trusts: [] }
+const Block: Guardrail = { label: "b", deny: [read(Shop)], bounds: [Anon], account: Prod }"#;
+    assert_eq!(
+        store_verdict(anyone, r#"cannot(Editor, "read", Shop)"#),
+        "met"
+    );
+    // Whoever lifts it is past it. A set is named before the principal outside.
+    let lift = anyone.replace(
+        "allow: [grant(Shop)]",
+        "allow: [grant(Shop), revoke(Block)]",
+    );
+    let (_, chain) = store(&lift, r#"cannot(Editor, "read", Shop)"#);
+    assert_eq!(
+        chain,
+        lines(&[
+            "Editor grants Shop",
+            "Editor revokes Block",
+            "Anon reads Shop"
+        ])
+    );
+}
+
+#[test]
+fn a_guardrail_with_a_condition_binds_the_principal_outside_where_it_holds() {
+    let with = |from: &str| {
+        store_verdict(
+            &format!(
+                r#"const Lan: Network = {{ label: "lan" }}
+const Wan: Network = {{ label: "wan" }}
+const Editor: PermissionSet = {{ label: "e", allow: [grant(Shop)], deny: [read(Shop)], account: Prod }}
+const Fence: Guardrail = {{ label: "f", deny: [read(Shop).notFrom(Lan)], bounds: ["*"] }}"#
+            ),
+            &format!(r#"cannot(Editor, "read", Shop).from({from})"#),
+        )
+    };
+    assert_eq!(with("Lan"), "unmet");
+    assert_eq!(with("Wan"), "met");
+}
+
+#[test]
+fn any_covers_grant_only_where_there_is_a_policy_to_rewrite() {
+    let own_deny = |target: &str| {
+        store_verdict(
+            &format!(
+                r#"const Admin: PermissionSet = {{ label: "a", allow: [any({target})], deny: [read(Shop, Plain)], account: Prod }}"#
+            ),
+            &format!(r#"cannot(Admin, "read", {target})"#),
+        )
+    };
+    assert_eq!(own_deny("Shop"), "unmet");
+    assert_eq!(own_deny("Plain"), "met");
+    // By pattern, and through a role: in scope only.
+    for (target, account, want) in [
+        (r#""Sh*""#, "Prod", "unmet"),
+        (r#""Sh*""#, "Dev", "met"),
+        ("Data", "Prod", "unmet"),
+    ] {
+        let set = format!(
+            r#"const Admin: PermissionSet = {{ label: "a", allow: [grant({target})], deny: [read(Shop)], account: {account} }}"#
+        );
+        assert_eq!(
+            store_verdict(&set, r#"cannot(Admin, "read", Shop)"#),
+            want,
+            "{target} {account}"
+        );
+    }
+    // The `any("*")` a grant on a set gives covers it too.
+    let granted = r#"const Boss: PermissionSet = { label: "b", allow: [grant(Boss)], deny: [read(Shop)], account: Prod }"#;
+    assert_eq!(
+        store_verdict(granted, r#"cannot(Boss, "read", Shop)"#),
+        "unmet"
+    );
+}
+
+#[test]
+fn a_function_rewritten_from_outside_gives_its_role() {
+    let decls = r#"const Login: PermissionSet = { label: "l", allow: [read(Db)], trusts: [], account: Prod }
+const Fn: Component = { label: "fn", type: "function", scope: "global", fulfils: [Data], account: Prod, shareable: true, runsAs: [Login] }
+const Editor: PermissionSet = { label: "e", allow: [grant(Fn)], deny: [write(Fn)], account: Prod }"#;
+    let (head, chain) = check(decls, r#"cannot(Editor, "read", Db)"#);
+    assert!(head.ends_with(": unmet"), "{head}");
+    assert_eq!(
+        chain,
+        lines(&[
+            "Editor grants Fn",
+            "a principal outside writes Fn",
+            "Fn runs as Login",
+            "Login reads Db"
+        ])
+    );
+}
+
+#[test]
+fn a_grant_on_a_component_without_a_policy_is_warned_about() {
+    let out = diagnostics_of(&format!(
+        "{STORE}const Editor: PermissionSet = {{ label: \"e\", allow: [grant(Plain)] }}\n"
+    ));
+    assert!(
+        out.contains("warning[NotShareable]: component `Plain` is not `shareable`"),
+        "{out}"
+    );
+    let out = diagnostics_of(&format!(
+        "{STORE}const Editor: PermissionSet = {{ label: \"e\", allow: [grant(Shop, Data)] }}\n"
+    ));
+    assert!(!out.contains("NotShareable"), "{out}");
 }

@@ -269,6 +269,7 @@ const COMPONENT: &[FieldSpec] = &[
     field("sendersAll", Shape::Flag),
     field("compromisable", Shape::Flag),
     relation("runsAs", &[Root::PermissionSet], &[]),
+    field("shareable", Shape::Flag),
     relation("account", &[Root::Account], &[]),
     field("address", Shape::Text),
     field("terraform", Shape::Text),
