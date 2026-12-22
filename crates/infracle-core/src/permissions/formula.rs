@@ -6,6 +6,8 @@
 //! shares equal gates. It can also write what it built as SMT-LIB 2: every gate as a
 //! `define-fun` over the inputs, so another solver reads the formula itself, not the clauses.
 
+use crate::stop::{Stop, Stopped};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -17,13 +19,14 @@ pub trait Sat {
     /// A fresh variable.
     fn var(&mut self) -> Lit;
     fn clause(&mut self, lits: &[Lit]);
-    /// Whether the clauses and the assumptions together are satisfiable.
-    fn solve(&mut self, assumptions: &[Lit]) -> bool;
+    /// Whether the clauses and the assumptions together are satisfiable, or [`Stopped`] when the
+    /// solve was given up before it found out.
+    fn solve(&mut self, assumptions: &[Lit]) -> Result<bool, Stopped>;
     /// The value of a literal in the model of the last satisfiable [`Sat::solve`].
     fn value(&self, lit: Lit) -> bool;
 }
 
-/// [`Sat`] on `batsat`, a CDCL solver in pure Rust (MIT).
+/// [`Sat`] on `batsat`, a CDCL solver in pure Rust (MIT), with its default options.
 #[derive(Default)]
 pub struct Batsat {
     solver: batsat::BasicSolver,
@@ -31,6 +34,30 @@ pub struct Batsat {
 }
 
 impl Batsat {
+    /// A solver that gives up a solve once `stop` holds. batsat polls its `stop` callback before
+    /// each decision; the callback reads the flag and the clock on the first poll and every 64th
+    /// after it, so a solve stops within 64 decisions of the deadline. [`Stop::never`] installs no
+    /// callback, so the solver is batsat's own and finds the same models.
+    pub fn new(stop: &Stop) -> Self {
+        let mut b = Batsat::default();
+        if !stop.is_never() {
+            let stop = stop.clone();
+            let polls = Cell::new(0u32);
+            let stopped = Cell::new(false);
+            // Once it says stop it keeps saying so: batsat polls again after a search gives up,
+            // and a "go on" there would restart the search.
+            b.solver.cb_mut().set_stop(move || {
+                let n = polls.get();
+                polls.set(n.wrapping_add(1));
+                if !stopped.get() && n.is_multiple_of(64) && stop.check().is_err() {
+                    stopped.set(true);
+                }
+                stopped.get()
+            });
+        }
+        b
+    }
+
     fn lit(&self, l: Lit) -> batsat::Lit {
         let v = self.vars[l.unsigned_abs() as usize - 1];
         batsat::Lit::new(v, l > 0)
@@ -51,11 +78,18 @@ impl Sat for Batsat {
         self.solver.add_clause_reuse(&mut c);
     }
 
-    fn solve(&mut self, assumptions: &[Lit]) -> bool {
+    fn solve(&mut self, assumptions: &[Lit]) -> Result<bool, Stopped> {
         use batsat::SolverInterface;
         let a: Vec<batsat::Lit> = assumptions.iter().map(|&l| self.lit(l)).collect();
-        // No budget is set, so the answer is never "unknown".
-        self.solver.solve_limited(&a) == batsat::lbool::TRUE
+        // No budget is set, so the answer is "unknown" only when the stop callback gave up.
+        let answer = self.solver.solve_limited(&a);
+        if answer == batsat::lbool::TRUE {
+            Ok(true)
+        } else if answer == batsat::lbool::FALSE {
+            Ok(false)
+        } else {
+            Err(Stopped)
+        }
     }
 
     fn value(&self, l: Lit) -> bool {
@@ -239,16 +273,17 @@ impl<S: Sat> Formula<S> {
         }
     }
 
-    /// Whether `goal` can be true. `note` says what is asked, in the SMT-LIB text.
-    pub fn query(&mut self, goal: Lit, note: &str) -> bool {
+    /// Whether `goal` can be true. `note` says what is asked, in the SMT-LIB text. A stopped
+    /// solve writes nothing.
+    pub fn query(&mut self, goal: Lit, note: &str) -> Result<bool, Stopped> {
         // A goal that is true needs a solve too: the values of a counterexample come from a
         // model.
         let sat = if goal == self.truth {
-            self.sat.solve(&[])
+            self.sat.solve(&[])?
         } else if goal == -self.truth {
             false
         } else {
-            self.sat.solve(&[goal])
+            self.sat.solve(&[goal])?
         };
         if let Some(smt) = &mut self.smt {
             let answer = if sat { "sat" } else { "unsat" };
@@ -259,7 +294,7 @@ impl<S: Sat> Formula<S> {
             )
             .unwrap();
         }
-        sat
+        Ok(sat)
     }
 
     /// The value of `l` in the model of the last query that was satisfiable.
@@ -292,10 +327,10 @@ mod tests {
         assert_eq!(f.and(vec![a, -a]), n);
         let g = f.and(vec![a, b]);
         assert_eq!(f.and(vec![b, a, a]), g);
-        assert!(f.query(g, "a and b"));
+        assert_eq!(f.query(g, "a and b"), Ok(true));
         assert!(f.value(a) && f.value(b));
         let h = f.and(vec![g, -a]);
-        assert!(!f.query(h, "a and b and not a"));
+        assert_eq!(f.query(h, "a and b and not a"), Ok(false));
     }
 
     #[test]
@@ -304,11 +339,66 @@ mod tests {
         let xs: Vec<Lit> = (0..3).map(|i| f.input(&format!("x{i}"))).collect();
         f.exactly_one(&xs);
         let two = f.and(vec![xs[0], xs[1]]);
-        assert!(!f.query(two, "two"));
+        assert_eq!(f.query(two, "two"), Ok(false));
         let none = f.and(xs.iter().map(|&x| -x).collect());
-        assert!(!f.query(none, "none"));
-        assert!(f.query(xs[2], "the third"));
+        assert_eq!(f.query(none, "none"), Ok(false));
+        assert_eq!(f.query(xs[2], "the third"), Ok(true));
         let text = f.smt().unwrap();
         assert!(text.contains("(check-sat)") && text.contains("; the third: sat"));
+    }
+
+    /// `pigeons` pigeons in one hole fewer: unsatisfiable, and CDCL takes exponential time to
+    /// find out. The goal is the conjunction of the constraints.
+    fn pigeonhole(f: &mut Formula<Batsat>, pigeons: usize) -> Lit {
+        let holes = pigeons - 1;
+        let p: Vec<Vec<Lit>> = (0..pigeons)
+            .map(|i| (0..holes).map(|j| f.input(&format!("p{i}h{j}"))).collect())
+            .collect();
+        let mut all: Vec<Lit> = p.iter().map(|row| f.or(row.clone())).collect();
+        for j in 0..holes {
+            let hole: Vec<Lit> = p.iter().map(|row| row[j]).collect();
+            for a in 0..pigeons {
+                for b in a + 1..pigeons {
+                    let both = f.and(vec![hole[a], hole[b]]);
+                    all.push(-both);
+                }
+            }
+        }
+        f.and(all)
+    }
+
+    #[test]
+    fn a_solve_gives_up_at_the_deadline_and_says_so() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let stop = Stop::new(
+            Some(start + Duration::from_millis(100)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut f = Formula::new(Batsat::new(&stop), true);
+        let goal = pigeonhole(&mut f, 13);
+        assert_eq!(f.query(goal, "pigeons"), Err(Stopped));
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        // A stopped query writes no answer.
+        assert!(!f.smt().unwrap().contains("; pigeons:"));
+    }
+
+    #[test]
+    fn a_raised_flag_stops_even_an_easy_solve_and_never_stops_none() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Arc;
+        let raised = Stop::new(None, Arc::new(AtomicBool::new(true)));
+        let mut f = Formula::new(Batsat::new(&raised), false);
+        let a = f.input("a");
+        assert_eq!(f.query(a, "a"), Err(Stopped));
+        // A constant goal needs no solve; a true one does, for its model.
+        assert_eq!(f.query(f.falsity(), "false"), Ok(false));
+        assert_eq!(f.query(f.truth(), "true"), Err(Stopped));
+        let mut free = Formula::new(Batsat::new(&Stop::never()), false);
+        let a = free.input("a");
+        assert_eq!(free.query(a, "a"), Ok(true));
     }
 }

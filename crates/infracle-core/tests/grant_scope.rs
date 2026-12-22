@@ -2,7 +2,8 @@
 //! loads a model, asks its `cannot` checks, and then changes the one thing its rule reads to show
 //! the verdict moves with it (a mutation the rule must catch).
 
-use infracle_core::permissions::analyse;
+use infracle_core::permissions::{analyse, CannotVerdict};
+use infracle_core::stop::Stop;
 use infracle_core::{load, Severity};
 
 const BASE: &str = r#"const Tokyo: Region = { label: "tokyo" }
@@ -22,10 +23,14 @@ fn verdicts(body: &str, checks: &[&str]) -> Vec<bool> {
         .filter(|d| d.severity() == Severity::Error)
         .collect();
     assert!(errors.is_empty(), "{errors:?}\n{text}");
-    analyse(&model, false, false)
+    analyse(&model, false, false, &Stop::never())
         .checks
         .iter()
-        .map(|c| c.met)
+        .map(|c| match c.verdict {
+            CannotVerdict::Met => true,
+            CannotVerdict::Unmet { .. } => false,
+            CannotVerdict::Stopped => panic!("a run with no stop was stopped"),
+        })
         .collect()
 }
 

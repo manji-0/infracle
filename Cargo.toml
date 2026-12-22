@@ -26,7 +26,8 @@ crossbeam-channel = "0.5"
 lsp-server   = "0.7"
 lsp-types    = "0.97"
 # The SAT solver of the permission checks (docs/permissions.md, Decision 1): pure Rust, MIT.
-batsat       = "0.6"
+# Pinned: a chain is read from the model batsat finds (docs/sat-performance.md, Decision 5).
+batsat       = "=0.6.0"
 # The checksums of the generated tables, checked by unit tests only (docs/managed-templates.md,
 # Decision 15).
 sha2         = "0.10"

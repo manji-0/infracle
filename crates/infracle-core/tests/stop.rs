@@ -1,8 +1,9 @@
 //! A raised `Stop` gives every check `not decided` and nothing else (docs/lsp.md, stage 3):
 //! the availability, a property's search and a compromise check, each reached by its own
-//! `stopping`.
+//! `stopping`, and a `cannot` and a set block, through the `Stop` `permissions::analyse` takes.
 
 use infracle_core::compromise::{Attack, CompromiseVerdict, DEFAULT_MAX_SET, STOPPED};
+use infracle_core::permissions::{analyse, CannotVerdict};
 use infracle_core::stop::Stop;
 use infracle_core::temporal::{Config, PropertyVerdict, Temporal};
 use infracle_core::{load, Analysis, Basis, Bounds, Checked, Model, NotDecided};
@@ -39,6 +40,27 @@ fn a_raised_stop_leaves_the_availability_and_the_properties_not_decided() {
             PropertyVerdict::Stopped
         );
     }
+}
+
+#[test]
+fn a_raised_stop_leaves_every_cannot_not_decided_and_a_free_one_decides_them() {
+    let model = sample("samples/permissions/escalation.infra");
+    assert!(!model.cannot.is_empty());
+    let free = analyse(&model, false, false, &Stop::never());
+    assert_eq!(free.checks.len(), model.cannot.len());
+    assert!(free
+        .checks
+        .iter()
+        .all(|c| c.verdict != CannotVerdict::Stopped));
+    let stopped = analyse(&model, false, false, &raised());
+    assert_eq!(stopped.checks.len(), model.cannot.len());
+    for (i, c) in stopped.checks.iter().enumerate() {
+        assert_eq!((c.check, &c.verdict), (i, &CannotVerdict::Stopped));
+    }
+    // The set blocks too: a block that is not decided prints no line of its own.
+    let blocks = analyse(&model, true, false, &raised());
+    assert_eq!(blocks.blocks.len(), model.permission_sets.len());
+    assert!(blocks.blocks.iter().all(|b| b.reach.is_err()));
 }
 
 #[test]

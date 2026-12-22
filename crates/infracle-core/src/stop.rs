@@ -31,6 +31,11 @@ impl Stop {
         }
     }
 
+    /// Whether this is [`Stop::never`]: no deadline and no flag, so [`Stop::check`] always holds.
+    pub fn is_never(&self) -> bool {
+        self.deadline.is_none() && self.flag.is_none()
+    }
+
     pub fn check(&self) -> Result<(), Stopped> {
         let raised = self
             .flag
@@ -53,8 +58,10 @@ mod tests {
     #[test]
     fn a_stop_holds_until_its_flag_or_its_deadline() {
         assert_eq!(Stop::never().check(), Ok(()));
+        assert!(Stop::never().is_never());
         let flag = Arc::new(AtomicBool::new(false));
         let stop = Stop::new(None, Arc::clone(&flag));
+        assert!(!stop.is_never());
         assert_eq!(stop.check(), Ok(()));
         flag.store(true, Ordering::Relaxed);
         assert_eq!(stop.check(), Err(Stopped));

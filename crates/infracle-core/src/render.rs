@@ -1137,7 +1137,8 @@ pub const PERMISSIONS_BOUNDS: &str =
     "; permissions: every escalation, conditions on the source network only";
 
 /// The set blocks of `compromise` (when `gap`, each after a blank line) and every `cannot`
-/// verdict with its chain. The exit code: 1 when a `cannot` is unmet.
+/// verdict with its chain. The exit code: 1 when a `cannot` is unmet, else 2 when a block or a
+/// check is not decided (only a stopped run leaves one so).
 pub fn permissions(
     model: &Model,
     report: &crate::permissions::Report,
@@ -1154,9 +1155,28 @@ pub fn permissions(
                 .join(", ")
         }
     };
+    let mut code = 0;
     for b in &report.blocks {
         let set = model.permission_set(b.set);
-        let holds: Vec<&str> = b
+        let reach = match &b.reach {
+            Ok(reach) => reach,
+            Err(_) => {
+                // Only a stopped run leaves a block undecided; the CLI never stops.
+                if code == 0 {
+                    code = 2;
+                }
+                writeln!(
+                    out,
+                    "\npermission set {} \"{}\": not decided ({})",
+                    set.name,
+                    set.label,
+                    crate::compromise::STOPPED
+                )
+                .unwrap();
+                continue;
+            }
+        };
+        let holds: Vec<&str> = reach
             .holds
             .iter()
             .map(|&s| model.permission_set(s).name.as_str())
@@ -1167,39 +1187,51 @@ pub fn permissions(
             set.name,
             set.label,
             holds.join(", "),
-            names(&b.read),
-            names(&b.write),
-            names(&b.delete)
+            names(&reach.read),
+            names(&reach.write),
+            names(&reach.delete)
         )
         .unwrap();
     }
-    let mut code = 0;
     for r in &report.checks {
-        let check = &model.cannot[r.check];
-        let subject = match check.subject {
-            crate::model::Holder::Set(s) => &model.permission_set(s).name,
-            crate::model::Holder::Component(c) => &model.component(c).name,
-        };
-        let from = check.origin.map_or(String::new(), |n| {
-            format!(" from {}", model.network(n).name)
-        });
-        let word = if r.met {
-            "met"
-        } else {
-            code = 1;
-            "unmet"
-        };
         if gap {
             out.push('\n');
         }
-        writeln!(
-            out,
-            "cannot({subject}, \"{}\", {}){from}: {word}",
-            check.deed.word(),
-            check.target_text
-        )
-        .unwrap();
-        for line in &r.chain {
+        match cannot_lines(model, r, out) {
+            1 => code = 1,
+            2 if code == 0 => code = 2,
+            _ => {}
+        }
+    }
+    code
+}
+
+/// The line of one `cannot`, and the chain of an unmet one. The exit code: 1 when unmet, 2 when
+/// not decided.
+pub fn cannot_lines(model: &Model, r: &crate::permissions::CannotReport, out: &mut String) -> u8 {
+    use crate::permissions::CannotVerdict;
+    let check = &model.cannot[r.check];
+    let subject = match check.subject {
+        crate::model::Holder::Set(s) => &model.permission_set(s).name,
+        crate::model::Holder::Component(c) => &model.component(c).name,
+    };
+    let from = check.origin.map_or(String::new(), |n| {
+        format!(" from {}", model.network(n).name)
+    });
+    let (word, code) = match &r.verdict {
+        CannotVerdict::Met => ("met".to_string(), 0),
+        CannotVerdict::Unmet { .. } => ("unmet".to_string(), 1),
+        CannotVerdict::Stopped => (format!("not decided ({})", crate::compromise::STOPPED), 2),
+    };
+    writeln!(
+        out,
+        "cannot({subject}, \"{}\", {}){from}: {word}",
+        check.deed.word(),
+        check.target_text
+    )
+    .unwrap();
+    if let CannotVerdict::Unmet { chain } = &r.verdict {
+        for line in chain {
             writeln!(out, "  {line}").unwrap();
         }
     }

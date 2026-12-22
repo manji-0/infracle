@@ -12,6 +12,7 @@ pub mod formula;
 
 use crate::ids::*;
 use crate::model::*;
+use crate::stop::{Stop, Stopped};
 use crate::terraform::iam::glob;
 use formula::{Batsat, Formula, FxMap, Lit};
 use std::collections::{BTreeSet, HashSet};
@@ -33,10 +34,17 @@ enum Object {
     Guardrail(GuardrailId),
 }
 
-/// The block `compromise` prints for one permission set, read from anywhere.
+/// The block `compromise` prints for one permission set, read from anywhere: what it reaches, or
+/// [`Stopped`] when its formula was given up.
 #[derive(Clone, Debug)]
 pub struct SetBlock {
     pub set: PermissionSetId,
+    pub reach: Result<Reach, Stopped>,
+}
+
+/// What the attacker who holds a set comes to hold and do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reach {
     /// In name order, the set itself among them.
     pub holds: Vec<PermissionSetId>,
     /// The components it reads, writes and deletes, in name order.
@@ -45,12 +53,23 @@ pub struct SetBlock {
     pub delete: Vec<ComponentId>,
 }
 
-/// The verdict of one `cannot`, with the chain of an unmet one.
+/// How one `cannot` came out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CannotVerdict {
+    Met,
+    /// With the chain the solver's model gives ([`Build::cannot`]).
+    Unmet {
+        chain: Vec<String>,
+    },
+    /// The check was given up at the deadline or on a cancel: not decided.
+    Stopped,
+}
+
+/// The verdict of one `cannot`.
 #[derive(Clone, Debug)]
 pub struct CannotReport {
     pub check: usize,
-    pub met: bool,
-    pub chain: Vec<String>,
+    pub verdict: CannotVerdict,
 }
 
 /// Everything the permission checks print, and the SMT-LIB text of each subject when asked.
@@ -58,70 +77,87 @@ pub struct CannotReport {
 pub struct Report {
     pub blocks: Vec<SetBlock>,
     pub checks: Vec<CannotReport>,
-    /// `(file name, text)`: `<Set>.smt2` for a block, `cannot-<i>.smt2` for a check.
+    /// `(file name, text)`: `<Set>.smt2` for a block, `cannot-<i>.smt2` for a check; none for a
+    /// subject that was stopped.
     pub smt: Vec<(String, String)>,
 }
 
-/// The set blocks (when `blocks`) and every `cannot` verdict of `model`.
-pub fn analyse(model: &Model, blocks: bool, smt: bool) -> Report {
+/// The set blocks (when `blocks`) and every `cannot` verdict of `model`. `stop` is checked
+/// before each block and each check, before each round of its formula, and during each solve
+/// (docs/lsp.md, stage 3); what it stops is not decided. The CLI passes [`Stop::never`].
+pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
     let mut report = Report::default();
-    let sets = names_order(model.permission_sets.iter().map(|s| s.name.as_str()));
-    let comps = names_order(model.components.iter().map(|c| c.name.as_str()));
     if blocks {
         for i in 0..model.permission_sets.len() {
             let s = PermissionSetId(i as u32);
-            let mut b = Build::new(model, Holder::Set(s), None, smt);
-            let mut holds = Vec::new();
-            for &t in &sets {
-                let t = PermissionSetId(t as u32);
-                let goal = b.h[b.top()][t.index()];
-                let note = format!("hold {}", model.permission_set(t).name);
-                if b.f.query(goal, &note) {
-                    holds.push(t);
+            let reach = stop.check().and_then(|()| set_block(model, s, smt, stop));
+            let reach = reach.map(|(reach, text)| {
+                if let Some(text) = text {
+                    let name = format!("{}.smt2", model.permission_set(s).name);
+                    report.smt.push((name, text));
                 }
-            }
-            let mut damage: [Vec<ComponentId>; 3] = Default::default();
-            for (i, a) in Action::DATA.into_iter().enumerate() {
-                for &c in &comps {
-                    let c = ComponentId(c as u32);
-                    let goal = b.goal(a, c);
-                    let note = format!("{} {}", a.word(), model.component(c).name);
-                    if b.f.query(goal, &note) {
-                        damage[i].push(c);
-                    }
-                }
-            }
-            let [read, write, delete] = damage;
-            report.blocks.push(SetBlock {
-                set: s,
-                holds,
-                read,
-                write,
-                delete,
+                reach
             });
-            if let Some(text) = b.f.smt() {
-                report.smt.push((
-                    format!("{}.smt2", model.permission_set(s).name),
-                    text.to_string(),
-                ));
-            }
+            report.blocks.push(SetBlock { set: s, reach });
         }
     }
     for (i, check) in model.cannot.iter().enumerate() {
-        let mut b = Build::new(model, check.subject, check.origin, smt);
-        let (met, chain) = b.cannot(check);
-        report.checks.push(CannotReport {
-            check: i,
-            met,
-            chain,
+        let decided = stop.check().and_then(|()| {
+            let mut b = Build::new(model, check.subject, check.origin, smt, stop)?;
+            let verdict = b.cannot(check)?;
+            Ok((verdict, b.f.smt().map(str::to_string)))
         });
-        if let Some(text) = b.f.smt() {
-            report
-                .smt
-                .push((format!("cannot-{}.smt2", i + 1), text.to_string()));
-        }
+        let verdict = match decided {
+            Ok((verdict, text)) => {
+                if let Some(text) = text {
+                    report.smt.push((format!("cannot-{}.smt2", i + 1), text));
+                }
+                verdict
+            }
+            Err(Stopped) => CannotVerdict::Stopped,
+        };
+        report.checks.push(CannotReport { check: i, verdict });
     }
     report
+}
+
+/// The block of set `s`, and its SMT-LIB text when `smt`.
+fn set_block(
+    model: &Model,
+    s: PermissionSetId,
+    smt: bool,
+    stop: &Stop,
+) -> Result<(Reach, Option<String>), Stopped> {
+    let mut b = Build::new(model, Holder::Set(s), None, smt, stop)?;
+    let (sets, comps) = (b.sets.clone(), b.comps.clone());
+    let mut holds = Vec::new();
+    for &t in &sets {
+        let t = PermissionSetId(t as u32);
+        let goal = b.h[b.top()][t.index()];
+        let note = format!("hold {}", model.permission_set(t).name);
+        if b.f.query(goal, &note)? {
+            holds.push(t);
+        }
+    }
+    let mut damage: [Vec<ComponentId>; 3] = Default::default();
+    for (i, a) in Action::DATA.into_iter().enumerate() {
+        for &c in &comps {
+            let c = ComponentId(c as u32);
+            let goal = b.goal(a, c);
+            let note = format!("{} {}", a.word(), model.component(c).name);
+            if b.f.query(goal, &note)? {
+                damage[i].push(c);
+            }
+        }
+    }
+    let [read, write, delete] = damage;
+    let reach = Reach {
+        holds,
+        read,
+        write,
+        delete,
+    };
+    Ok((reach, b.f.smt().map(str::to_string)))
 }
 
 /// The indices of `names`, in name order.
@@ -197,10 +233,18 @@ struct Build<'m> {
     r: Vec<Vec<Lit>>,
     sets: Vec<usize>,
     comps: Vec<usize>,
+    /// Checked before each round; the solver checks it during each solve.
+    stop: Stop,
 }
 
 impl<'m> Build<'m> {
-    fn new(m: &'m Model, subject: Holder, origin: Option<NetworkId>, smt: bool) -> Self {
+    fn new(
+        m: &'m Model,
+        subject: Holder,
+        origin: Option<NetworkId>,
+        smt: bool,
+        stop: &Stop,
+    ) -> Result<Self, Stopped> {
         let n = m.permission_sets.len();
         let positions = match origin {
             Some(o) => (0..m.networks.len() as u32)
@@ -237,7 +281,7 @@ impl<'m> Build<'m> {
             .collect();
         let mut b = Build {
             m,
-            f: Formula::new(Batsat::default(), smt),
+            f: Formula::new(Batsat::new(stop), smt),
             positions,
             start,
             policy_accounts,
@@ -250,10 +294,11 @@ impl<'m> Build<'m> {
             r: Vec::new(),
             sets: names_order(m.permission_sets.iter().map(|s| s.name.as_str())),
             comps: names_order(m.components.iter().map(|c| c.name.as_str())),
+            stop: stop.clone(),
         };
         b.running = (0..n).map(|t| b.compute_running(t)).collect();
-        b.rounds();
-        b
+        b.rounds()?;
+        Ok(b)
     }
 
     fn top(&self) -> usize {
@@ -676,7 +721,8 @@ impl<'m> Build<'m> {
         self.f.or(ways)
     }
 
-    fn rounds(&mut self) {
+    /// The rounds from the start to the fixpoint, or [`Stopped`] before one of them.
+    fn rounds(&mut self) -> Result<(), Stopped> {
         let n = self.m.permission_sets.len();
         let scopes = self.none_scope() + 1;
         let layers = self.layers();
@@ -701,6 +747,7 @@ impl<'m> Build<'m> {
         let mut granted_by = vec![Last::default(); n];
         let mut lifted_by = vec![Last::default(); layers];
         for k in 0..bound {
+            self.stop.check()?;
             let same_layers = k > 0 && self.r[k] == self.r[k - 1];
             let clean: Vec<bool> = (0..n)
                 .map(|s| {
@@ -778,6 +825,7 @@ impl<'m> Build<'m> {
                 break;
             }
         }
+        Ok(())
     }
 
     /// Some held set does `a` to `c` at the end.
@@ -795,7 +843,8 @@ impl<'m> Build<'m> {
         self.f.or(any)
     }
 
-    fn cannot(&mut self, check: &CannotCheck) -> (bool, Vec<String>) {
+    /// The verdict of `check`, with the chain read from the model of its one query.
+    fn cannot(&mut self, check: &CannotCheck) -> Result<CannotVerdict, Stopped> {
         let k = self.top();
         let m = self.m;
         let goal = if check.deed == Deed::Hold {
@@ -813,8 +862,8 @@ impl<'m> Build<'m> {
             self.f.or(lits)
         };
         let note = format!("cannot {} {}", check.deed.word(), check.target_text);
-        if !self.f.query(goal, &note) {
-            return (true, Vec::new());
+        if !self.f.query(goal, &note)? {
+            return Ok(CannotVerdict::Met);
         }
         let mut chain = Chain::default();
         let mut last = None;
@@ -886,7 +935,7 @@ impl<'m> Build<'m> {
         }
         lines.extend(last);
         self.print_creates(&mut lines, &chain.held);
-        (false, lines)
+        Ok(CannotVerdict::Unmet { chain: lines })
     }
 
     /// Puts `S creates T` before the first step that names a created set `T`
@@ -1362,4 +1411,43 @@ fn inside(m: &Model, x: NetworkId, n: NetworkId) -> bool {
         at = m.network(a).part_of;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    /// Sets `S0` to `S{n-1}`, each assuming the next: one more set held each round.
+    fn chain(n: usize) -> Model {
+        let mut text = String::new();
+        for i in 0..n {
+            let next = (i + 1).min(n - 1);
+            text += &format!(
+                "const S{i}: PermissionSet = {{ label: \"s\", allow: [assume(S{next})] }}\n"
+            );
+        }
+        let (model, diags) = crate::load(vec![("chain.infra".to_string(), text)]);
+        assert!(!crate::diag::has_errors(&diags), "{diags:?}");
+        model
+    }
+
+    #[test]
+    fn a_formula_is_given_up_before_a_round_once_the_stop_holds() {
+        let model = chain(5);
+        let s0 = Holder::Set(PermissionSetId(0));
+        let free = Build::new(&model, s0, None, false, &Stop::never()).unwrap();
+        assert_eq!(
+            free.top(),
+            5,
+            "four rounds turn a bit on, the fifth is the fixpoint"
+        );
+        let raised = Stop::new(None, Arc::new(AtomicBool::new(true)));
+        // No solve is asked while the rounds are built: only the check before a round stops it.
+        assert!(matches!(
+            Build::new(&model, s0, None, false, &raised),
+            Err(Stopped)
+        ));
+    }
 }

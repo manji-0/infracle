@@ -336,7 +336,12 @@ fn run() -> ExitCode {
                 out.push_str(&render::diagnostics(&model, &warnings));
                 let reports = attack.reports(max_set);
                 let code = render::compromise(&model, &reports, true, &mut out);
-                let report = infracle_core::permissions::analyse(&model, true, smt2.is_some());
+                let report = infracle_core::permissions::analyse(
+                    &model,
+                    true,
+                    smt2.is_some(),
+                    &infracle_core::stop::Stop::never(),
+                );
                 if let Some(dir) = &smt2 {
                     if let Err(e) = write_smt(dir, &report.smt) {
                         eprintln!("error: {}: {e}", dir.display());
@@ -344,11 +349,11 @@ fn run() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 }
-                let perms = render::permissions(&model, &report, true, &mut out);
-                if perms == 1 {
-                    1
-                } else {
-                    code
+                // unmet over not decided over met; the CLI never stops, so only `cannot` decides
+                match render::permissions(&model, &report, true, &mut out) {
+                    1 => 1,
+                    2 if code == 0 => 2,
+                    _ => code,
                 }
             } else if mode == Mode::Paths {
                 out.push_str(&render::diagnostics(&model, &checked.warnings));
@@ -379,9 +384,15 @@ fn run() -> ExitCode {
                         2 if code == 0 => 2,
                         _ => code,
                     };
-                    let report = infracle_core::permissions::analyse(&model, false, false);
+                    let report = infracle_core::permissions::analyse(
+                        &model,
+                        false,
+                        false,
+                        &infracle_core::stop::Stop::never(),
+                    );
                     match render::permissions(&model, &report, false, &mut out) {
                         1 => 1,
+                        2 if code == 0 => 2,
                         _ => code,
                     }
                 } else {
