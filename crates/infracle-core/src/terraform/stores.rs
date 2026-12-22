@@ -145,7 +145,7 @@ fn named_keys<'a>(r: &'a Resource, ids: &Ids<'a>) -> Vec<&'a str> {
             .collect(),
         _ => Vec::new(),
     };
-    keys.retain(|k| customer(k));
+    keys.retain(customer);
     let mut seen = std::collections::BTreeSet::new();
     keys.retain(|k| seen.insert(*k));
     keys
