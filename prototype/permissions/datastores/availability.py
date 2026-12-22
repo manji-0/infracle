@@ -56,6 +56,9 @@ def one(path):
         return None
     for cmd in COMMANDS:
         (ca, a), (cb, b) = run(cmd, plain), run(cmd, extra)
+        if cmd == "compromise":  # the lists of what a set reaches name the stores
+            b, n = re.subn(r"(?<=: )Zz\w+, |, Zz\w+", "", b)
+            kinds["compromise: a store in the list of what a set reaches"] += n
         if cmd == "cost" and "not decided" not in a and "not decided" in b:
             undecided = 1
         elif ca != cb:

@@ -1,0 +1,55 @@
+# P50 AWS rows (docs/data-policies.md, Decision 3). Read by sources.py.
+# action	deed	kind	resource type	tag	page	quote
+s3:GetObject	read	s3	object	page	https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject	Retrieves an object from Amazon S3.
+s3:GetObjectVersion	read	s3	object	inference	https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject	Retrieves an object from Amazon S3.
+s3:PutObject	write	s3	object	page	https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject	Adds an object to a bucket.
+s3:DeleteObject	delete	s3	object	page	https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject	Removes an object from a bucket.
+s3:DeleteObjectVersion	delete	s3	object	inference	https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject	Removes an object from a bucket.
+s3:PutLifecycleConfiguration	delete	s3	bucket	inference	https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketLifecycleConfiguration	Creates a new lifecycle configuration for the bucket or replaces an existing lifecycle configuration.
+s3:UpdateObjectEncryption	delete	s3	object	inference	https://docs.aws.amazon.com/AmazonS3/latest/API/API_UpdateObjectEncryption	Updates the server-side encryption type of an existing encrypted object in a general purpose bucket.
+s3:PutBucketPolicy	grant	s3	bucket	page	https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketPolicy	Applies an Amazon S3 bucket policy to an Amazon S3 bucket.
+s3:DeleteBucketPolicy	revoke (its Denies)	s3	bucket	page	https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteBucketPolicy	Deletes the policy of a specified bucket.
+s3:PutBucketAcl	grant, unless ACLs are proven off	s3	bucket	inference	https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketAcl	Sets the permissions on an existing bucket using access control lists (ACL).
+s3:PutObjectAcl	grant, unless ACLs are proven off	s3	object	inference	https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObjectAcl	set the access control list (ACL) permissions for a new or existing object in an S3 bucket
+s3:PutObjectVersionAcl	grant, unless ACLs are proven off	s3	object	inference	https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObjectAcl	set the access control list (ACL) permissions for a new or existing object in an S3 bucket
+s3:PutBucketPublicAccessBlock	revoke (the block)	s3	bucket	page	https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutPublicAccessBlock	Creates or modifies the PublicAccessBlock configuration for an Amazon S3 bucket.
+s3:GetDataAccess	read, write (through the location's role)	s3	accessgrantsinstance	inference	https://docs.aws.amazon.com/AmazonS3/latest/API/API_control_GetDataAccess	Returns a temporary access credential from S3 Access Grants to the grantee or client application.
+s3:DeleteBucket	nothing	s3	bucket	page	https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteBucket	All objects (including all object versions and delete markers) in the bucket must be deleted before the bucket itself can be deleted.
+dynamodb:GetItem	read	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_GetItem	The GetItem operation returns a set of attributes for the item with the given primary key.
+dynamodb:BatchGetItem	read	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem	The BatchGetItem operation returns the attributes of one or more items from one or more tables.
+dynamodb:Query	read	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Query	Query returns all items with that partition key value.
+dynamodb:Scan	read	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_Scan	returns one or more items and item attributes by accessing every item in a table or a secondary index
+dynamodb:PartiQLSelect	read	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_ExecuteStatement	This operation allows you to perform reads and singleton writes on data stored in DynamoDB, using PartiQL.
+dynamodb:GetRecords	read	dynamodb	stream	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_streams_GetRecords	Retrieves the stream records from a given shard.
+dynamodb:ExportTableToPointInTime	read	dynamodb	table	inference	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_ExportTableToPointInTime	Exports table data to an S3 bucket.
+dynamodb:EnableKinesisStreamingDestination	read	dynamodb	table	inference	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_EnableKinesisStreamingDestination	Starts table data replication to the specified Kinesis data stream
+dynamodb:RestoreTableFromBackup	read	dynamodb	table	inference	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_RestoreTableFromBackup	Creates a new table from an existing backup.
+dynamodb:RestoreTableToPointInTime	read	dynamodb	table	inference	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_RestoreTableToPointInTime	Restores the specified table to the specified point in time
+dynamodb:PutItem	write	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutItem	Creates a new item, or replaces an old item with a new item.
+dynamodb:UpdateItem	write	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_UpdateItem	Edits an existing item's attributes, or adds a new item to the table if it does not already exist.
+dynamodb:BatchWriteItem	write, delete	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem	The BatchWriteItem operation puts or deletes multiple items in one or more tables.
+dynamodb:PartiQLInsert	write	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_ExecuteStatement	This operation allows you to perform reads and singleton writes on data stored in DynamoDB, using PartiQL.
+dynamodb:PartiQLUpdate	write	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_ExecuteStatement	This operation allows you to perform reads and singleton writes on data stored in DynamoDB, using PartiQL.
+dynamodb:PartiQLDelete	delete	dynamodb	table	inference	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_ExecuteStatement	This operation allows you to perform reads and singleton writes on data stored in DynamoDB, using PartiQL.
+dynamodb:DeleteItem	delete	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_DeleteItem	Deletes a single item in a table by primary key.
+dynamodb:DeleteTable	delete	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_DeleteTable	The DeleteTable operation deletes a table and all of its items.
+dynamodb:UpdateTimeToLive	delete	dynamodb	table	inference	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_UpdateTimeToLive	The UpdateTimeToLive method enables or disables Time to Live (TTL) for the specified table.
+dynamodb:PutResourcePolicy	grant	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutResourcePolicy	Attaches a resource-based policy document to the resource, which can be a table or stream.
+dynamodb:DeleteResourcePolicy	revoke (its Denies)	dynamodb	table	page	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_DeleteResourcePolicy	Deletes the resource-based policy attached to the resource, which can be a table or stream.
+secretsmanager:GetSecretValue	read	secret	Secret	page	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue	Retrieves the contents of the encrypted fields SecretString or SecretBinary from the specified version of a secret
+secretsmanager:PutSecretValue	write	secret	Secret	page	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_PutSecretValue	Creates a new version of your secret by creating a new encrypted value and attaching it to the secret.
+secretsmanager:UpdateSecret	write	secret	Secret	page	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_UpdateSecret	Modifies the details of a secret, including metadata and the secret value.
+secretsmanager:UpdateSecretVersionStage	write	secret	Secret	inference	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_UpdateSecretVersionStage	Modifies the staging labels attached to a version of a secret.
+secretsmanager:RotateSecret	write	secret	Secret	inference	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_RotateSecret	Configures and starts the asynchronous process of rotating the secret.
+secretsmanager:DeleteSecret	delete	secret	Secret	page	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DeleteSecret	Deletes a secret and all of its versions.
+secretsmanager:PutResourcePolicy	grant	secret	Secret	page	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_PutResourcePolicy	Attaches a resource-based permission policy to a secret.
+secretsmanager:DeleteResourcePolicy	revoke (its Denies)	secret	Secret	page	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DeleteResourcePolicy	Deletes the resource-based permission policy attached to the secret.
+kms:Decrypt	read	key	key	page	https://docs.aws.amazon.com/kms/latest/APIReference/API_Decrypt	Decrypts ciphertext that was encrypted by a KMS key
+kms:ReEncryptFrom	read	key	key	inference	https://docs.aws.amazon.com/kms/latest/APIReference/API_ReEncrypt	Decrypts ciphertext and then reencrypts it entirely within AWS KMS.
+kms:ScheduleKeyDeletion	delete	key	key	page	https://docs.aws.amazon.com/kms/latest/APIReference/API_ScheduleKeyDeletion	Schedules the deletion of a KMS key.
+kms:DeleteImportedKeyMaterial	delete	key	key	inference	https://docs.aws.amazon.com/kms/latest/APIReference/API_DeleteImportedKeyMaterial	Deletes key material that was previously imported
+kms:PutKeyPolicy	grant	key	key	page	https://docs.aws.amazon.com/kms/latest/APIReference/API_PutKeyPolicy	Attaches a key policy to the specified KMS key.
+kms:CreateGrant	grant	key	key	page	https://docs.aws.amazon.com/kms/latest/developerguide/grants	Permission to create grants has security implications, much like allowing the kms:PutKeyPolicy permission to set policies.
+kms:DisableKey	nothing	key	key	page	https://docs.aws.amazon.com/kms/latest/APIReference/API_DisableKey	This change temporarily prevents use of the KMS key for cryptographic operations
+lambda:AddPermission	grant	function	function	page	https://docs.aws.amazon.com/lambda/latest/api/API_AddPermission	permission to use a function
+lambda:PutResourcePolicy	grant	function	function	page	https://docs.aws.amazon.com/lambda/latest/api/API_PutResourcePolicy	This operation replaces any existing policy on the Lambda resource.

@@ -1,0 +1,355 @@
+# Data stores, keys and resource policies (P50)
+
+<!-- derived-from ./audit-permissions-2026-12.md#decisions-taken-2026-12-20 -->
+<!-- constrained-by ./iam-import.md#the-action-table -->
+<!-- constrained-by ./iam-import.md#decision-d-targets-arns-that-name-no-modeled-component -->
+<!-- constrained-by ./grant-scope.md#outsiders-and-anonymous-callers -->
+<!-- constrained-by ./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers -->
+<!-- constrained-by ./managed-templates.md#decision-11-new-aws-rows -->
+<!-- constrained-by ./sat-performance.md#targets -->
+
+Status: **design done, Decisions pending (2026-12-22).** Nothing under `crates/` has changed. "Today" is the release binary of `1901b67`.
+
+The permission model knows databases, queues, topics, functions and machines. It does not know where most data lies. A role with `s3:*`, `dynamodb:*`, `kms:*` and `secretsmanager:*` reaches nothing (the audit's `aws-94`), a bucket policy that admits everyone is not read (O8), and a set that reads the secret of a database is not said to read the database (X2). This memo decides what these resources are in the model, what each action on them gives, how their own policies join with identity policies, and what a secret or a key unlocks.
+
+## Overview
+
+| # | Question | Recommended | Changes an earlier Decision |
+|---|---|---|---|
+| 1 | What a store is | A plain `Component`; an intent that declares it by hand moves to `override const` | T5's "a store is a role" does not apply; P45 D-targets |
+| 2 | How fine | The whole bucket, table, secret or key; Allow on some part, Deny only on every part | no |
+| 3 | The AWS rows | 53 rows, 35 with a page and 18 inferences | adds rows to P45 |
+| 4 | Resource policies | Read with their Denies, public access block and access control lists; unknown is reachable | **P45 and P47: a resource policy's `Deny` was a note** |
+| 5 | Rewriting a resource policy | `grant` on a component | **P45's three deeds for the queue and topic rows** |
+| 6 | KMS key policies | `admits` on a component | no |
+| 7 | Data under a key | `encryptedWith: [K]` and `[caller(K)]` | no |
+| 8 | Lambda function policies | `aws_lambda_permission` is read; `lambda:AddPermission` is `grant` | **P47: "not modeled"** |
+| 9 | What a secret unlocks | `unlocks: [Login]` | no |
+| 10 | Restore, Data API | Restore makes a copy; the Data API needs a secret that may hold a login | **P48 Decision 11 (c), as it announced** |
+| 11 | Cloud Storage | Bucket grants, convenience values, prevention, lists, signing keys | **P48 Decision 9's note, for storage** |
+| 12 | Other stores | Google Secret Manager and Cloud KMS in this stage, the rest a note | no |
+| 13 | Guardrails, accounts, notes | A store without an account stays without one | P53 guardrails start to bind |
+| 14 | Cost | The P49 budgets hold for models without stores; new rows for models with them | no |
+| 15 | Order | Five sub-stages | the audit's single P50 |
+
+The language gains five things on a component: `grant` as a deed, `shareable`, `admits`, `encryptedWith` and `unlocks`, and `createdBy`, which sets have already. Each is monotone: a larger attacker never reaches less, so P49's fixpoint method applies unchanged.
+
+## What the providers document
+
+Pages read on 2026-12-22. Every quote is verbatim, and `sources.py` searches for each one ([Checks](#checks)).
+
+| Subject | Statement | Page |
+|---|---|---|
+| S3, one account | "If the parent AWS account owns the resource (bucket or object), it can grant resource permissions to its IAM principal by using either the user policy or the resource policy." | [Object operations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-auth-workflow-object-operation.html) |
+| S3, two accounts | "an IAM principal needs permission from both the parent AWS account to which it belongs and the AWS account that owns the resource" | [How S3 evaluates](https://docs.aws.amazon.com/AmazonS3/latest/userguide/how-s3-evaluates-access-control.html) |
+| S3, public access | "By default, new buckets, access points, and objects don't allow public access." | [Block Public Access](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html) |
+| | "Amazon S3 applies the most restrictive combination of the access point, bucket, and account settings" | same |
+| | "blocks public and cross-account access derived from any public access point or bucket policy, including non-public delegation to specific accounts" | same |
+| S3, lists | "By default, Object Ownership is set to the Bucket owner enforced setting and all ACLs are disabled." | [Object Ownership](https://docs.aws.amazon.com/AmazonS3/latest/userguide/about-object-ownership.html) |
+| S3, access points | "Permissions granted in an access point policy are effective only if the underlying bucket also allows the same access." | [Access point policies](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-points-policies.html) |
+| S3, keys | "To download an object encrypted with an AWS KMS key, you need `kms:Decrypt` permissions for the key." | [SSE-KMS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html) |
+| | "There is no change to the encryption of the objects that existed in the bucket before default encryption was enabled." | [Default encryption](https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-bucket-encryption.html) |
+| DynamoDB, public policies | "DynamoDB will block you from creating or modifying the policy until" it is not public | [Block public access](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/rbac-bpa-rbp.html) |
+| Secrets, two accounts | "there must be an `allow` in both the resource policy for the secret and the policy attached to the identity" | [Who has access](https://docs.aws.amazon.com/secretsmanager/latest/userguide/determine-acccess_examine-iam-policies.html) |
+| Secrets, keys | "If the secret is encrypted using a customer-managed key instead of the AWS managed key `aws/secretsmanager`, then you also need `kms:Decrypt` permissions for that key." | [GetSecretValue](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue.html) |
+| | "you can decrypt `AWSCURRENT`, `AWSPENDING`, and `AWSPREVIOUS` versions with the previous key or the new key" | [Encryption](https://docs.aws.amazon.com/secretsmanager/latest/userguide/security-encryption.html) |
+| RDS-managed secrets | "After RDS is managing the database credentials for a DB instance, you can't change the KMS key that is used to encrypt the secret." | [RDS and Secrets Manager](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html) |
+| KMS, key policy first | "Unless the key policy explicitly allows it, you cannot use IAM policies to *allow* access to a KMS key. Without permission from the key policy, IAM policies that allow permissions have no effect." | [Key policies](https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html) |
+| KMS, two accounts | "Neither the key policy nor the IAM policy alone is sufficient" | [Other accounts](https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-modifying-external-accounts.html) |
+| KMS, grants | "Permission to create grants has security implications, much like allowing the `kms:PutKeyPolicy` permission to set policies." | [Grants](https://docs.aws.amazon.com/kms/latest/developerguide/grants.html) |
+| RDS, encryption | "Revoking the calling principal's access to the KMS key does not affect a running database" | [Encryption keys](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.Keys.html) |
+| Data API | "Data API transparently calls Secrets Manager, which allows (or denies) the user's request for the secret." | [Data API access](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.access.html) |
+| Cloud Storage, basic roles | "Principals granted roles/viewer gain the roles/storage.legacyBucketReader and roles/storage.legacyObjectReader roles for the bucket." | [IAM roles](https://docs.cloud.google.com/storage/docs/access-control/iam-roles) |
+| Cloud Storage, prevention | "Requests to buckets and objects authorized using allUsers and allAuthenticatedUsers fail with an HTTP 401 or 403 status code." | [Public access prevention](https://docs.cloud.google.com/storage/docs/public-access-prevention) |
+| Cloud Storage, lists | "ACLs) are disabled, and only bucket-level Identity and Access Management (IAM) permissions grant access to that bucket and the objects it contains" | [Uniform access](https://docs.cloud.google.com/storage/docs/uniform-bucket-level-access) |
+| Cloud Storage, keys | "If you destroy a key that encrypts existing objects, you will be unable to recover that data" | [Customer-managed keys](https://docs.cloud.google.com/storage/docs/encryption/customer-managed-keys) |
+
+**Terraform attributes** come from the provider's source and documentation on `main` (`internal/service/{s3/bucket,kms/key,secretsmanager/secret,secretsmanager/secret_version,rds/instance}.go`). `aws_s3_bucket.policy`, `aws_kms_key.policy` and `aws_secretsmanager_secret.policy` are optional and computed. The bucket's read function asks S3 for the policy even when another resource wrote it, and stores nothing when there is none. `secret_string_wo` and `password_wo` are write-only, so no state holds them. `aws_db_instance.master_user_secret` is computed and holds `secret_arn` and `kms_key_id`. The states in this repository are mock-generated and leave the computed attributes null, so they prove none of this.
+
+## Decisions
+
+### Decision 1: what a store is in the model
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) A plain `Component`, as a queue is: `type` `s3`, `dynamodb`, `secret`, `key` or `gcs`, `in` its region, `account` and `terraform` where known, no figures** | `cannot(X, "read", S3BucketData)` works. No availability figure changes, because nothing requires it | The four effects below |
+| (b) A component with a preset (`S3Standard`, `DynamoDb`) | Availability would be claimed | The storage class of the objects and the replicas are not in the bucket's resource. A guessed figure |
+| (c) A new kind of declaration that only permissions see | No other command changes | A second word for a thing that intents already declare as a component. Two declarations of one bucket, and no link between them |
+
+**Recommended: (a).** `availability.py` added a bucket and a key that nothing requires to 613 tracked models and compared nine commands. No availability figure and no verdict changed. These things did, and each needs a rule:
+
+1. **An intent that declares the store by hand clashes.** The unchanged `aws-static-site` intent fails with ``error[InvalidClause]: `aws_s3_bucket.site` is already the `terraform` address of `S3BucketSite` ``. That is loud, which is right. Writing `override const S3BucketSite: S3Standard = ...` gives today's `verify` output line for line. `aws-static-site` and `cortex-gcp` must move this way. `loki-aws` and `aws-serverless` declare their store with no address, so they would hold it twice, silently. The import cannot see the intent; the release note and the procedure in terraform-flow.md must say it, and the implementation moves these four.
+2. **A decided cost becomes `not decided`.** This happens in all 31 models of the corpus whose parts are all priced, with a changed exit code. It names the store without a price. **Keep it:** a total that leaves out a bucket was never the whole cost, and `override S3BucketData { monthlyCost: 0 }` says so on purpose. Leaving stores out quietly would be the convenience.
+3. **`OrphanComponent` warns for each store.** A component that a permission statement, `unlocks`, `encryptedWith` or an `account` connects to the permission model is not an orphan. Exempt the stores the import writes.
+4. **`property` explores more states** (21 become 24 in the skill's starter model). The verdicts are equal, but a large model may hit its bound. A component that nothing requires and no property names must be left out of the temporal system. The check is that the state counts stay equal.
+
+The diagram gains a node per store. The placement and network views leave out a store that nothing requires; the architecture view shows it.
+
+**Changes earlier Decisions.** P45's D-targets left stores undeclared and called declaring them "the real fix". T5 makes a managed database a role with parts. A bucket has no parts in the state, so it is one component.
+
+### Decision 2: objects, prefixes, indexes, streams, versions
+
+| Option | Effect |
+|---|---|
+| **(a) One component per bucket, table, secret and key. An Allow counts when it covers some part, a Deny only when it covers every part** | The reading P46 gave database users and P48 gave snapshots. `d-s3-02`: an Allow of `data/*` with a Deny of `data/private/*` reads the bucket |
+| (b) A component per prefix a policy names | Prefixes overlap, and a policy change would rename components |
+
+**Recommended: (a).** An index and a stream fold into their table, and versions, backups and exports into their store. What it cannot say is `cannot(X, "read", "data/private/")`. A user who needs that splits the bucket. The note `aws_iam_role.x: s3:GetObject on data/public/* is read as the bucket` prints once per set and store.
+
+### Decision 3: the AWS rows
+
+<!-- constrained-by ./managed-templates.md#decision-10-page-or-inference -->
+
+P48's Decision 10 applies: a row is "page" only when a quoted sentence states the effect, and the action must exist in the service reference with the resource type. The quote and the page of every row are in [`data/rows.tsv`](../prototype/permissions/datastores/data/rows.tsv), and `sources.py` checks both. *Italic* marks an inference.
+
+| Store | `read` | `write` | `delete` | `grant` | `revoke` |
+|---|---|---|---|---|---|
+| Bucket | `GetObject`, *`GetObjectVersion`*, *`GetDataAccess`* | `PutObject`, *`GetDataAccess`* | `DeleteObject`, *`DeleteObjectVersion`*, *`PutLifecycleConfiguration`*, *`UpdateObjectEncryption`* | `PutBucketPolicy`, *`PutBucketAcl`*, *`PutObjectAcl`*, *`PutObjectVersionAcl`* | `DeleteBucketPolicy`, `PutBucketPublicAccessBlock` |
+| Table | `GetItem`, `BatchGetItem`, `Query`, `Scan`, `PartiQLSelect`, `GetRecords`, *`ExportTableToPointInTime`*, *`EnableKinesisStreamingDestination`*, *`RestoreTableFromBackup`*, *`RestoreTableToPointInTime`* | `PutItem`, `UpdateItem`, `BatchWriteItem`, `PartiQLInsert`, `PartiQLUpdate` | `DeleteItem`, `BatchWriteItem`, *`PartiQLDelete`*, `DeleteTable`, *`UpdateTimeToLive`* | `PutResourcePolicy` | `DeleteResourcePolicy` |
+| Secret | `GetSecretValue` | `PutSecretValue`, `UpdateSecret`, *`UpdateSecretVersionStage`*, *`RotateSecret`* | `DeleteSecret` | `PutResourcePolicy` | `DeleteResourcePolicy` |
+| Key | `Decrypt`, *`ReEncryptFrom`* | none | `ScheduleKeyDeletion`, *`DeleteImportedKeyMaterial`* | `PutKeyPolicy`, `CreateGrant` | none |
+| Function | | | | `AddPermission`, `PutResourcePolicy` | |
+
+Known to give nothing, from their pages: `s3:DeleteBucket` ("must be deleted before the bucket itself can be deleted") and `kms:DisableKey` ("This change temporarily prevents use of the KMS key"). No action gives `write` on a key, so `cannot(X, "write", Key)` is met whatever the state holds; the import says so in a note.
+
+Readings that need a word:
+
+- **`read` of a key means using it to decrypt.** The key's material never leaves KMS.
+- **`GetDataAccess`** returns credentials of the role of an S3 Access Grants location. The import writes that role's reach as a set of its own that the caller assumes, so a bucket `Deny` on the caller does not bind it. With no `aws_s3control_access_grant` in the state, every bucket of the account is read as granted, with a note.
+- **`PutBucketAcl` and the object lists** give nothing while the state proves that lists are off and no set may call `s3:PutBucketOwnershipControls`.
+- **Access points** give nothing alone, by the quote above. Where the bucket's policy delegates to its access points, `s3:PutAccessPointPolicy` and `s3:CreateAccessPoint` give `grant`.
+- **`CreateJob` and `PutReplicationConfiguration`** act as a role that the caller passes. `pass` reads them.
+- **Every other data action** keeps the note of P46 with its name. A new store kind is taken off the note's service list only for the actions that have a row or are known to give nothing.
+
+| Option | Effect |
+|---|---|
+| **(a) The table above, inferences included and tagged** | Errs toward reachable, as P45 and P48 do |
+| (b) Only the page rows | A user with `PutLifecycleConfiguration` could expire a bucket, and the model would say `met` |
+
+**Recommended: (a).**
+
+### Decision 4: what a resource policy gives
+
+<!-- constrained-by ./grant-scope.md#outsiders-and-anonymous-callers -->
+
+P47's rules for queues carry over: in one account the resource policy is enough on its own, and between two accounts both sides must allow. New are the parts below.
+
+**(4a) `Deny` statements. This changes P45 and P47, which left them as a note.**
+
+| Option | Effect |
+|---|---|
+| (i) A note, as for queues today | Reachable is claimed where AWS denies (`d-s3-09`) |
+| **(ii) A `Guardrail` on that store, bounding the principals named, with Decision 16's cover rule; `revoke` for whoever may delete or replace the policy** | Right on both sides: `d-s3-09` met, and `d-s3-10` unmet because the caller may delete the policy |
+
+**Recommended: (ii)**, for queues, topics and functions as well. A `Deny` with a condition or `NotPrincipal` the import cannot read stays a note, which errs toward reachable. A `Deny` of `s3:GetObject` alone does not deny `read`, since `GetObjectVersion` still reads. That is Decision 16 at work, and the note must name the action that is left.
+
+**(4b) `"*"` and the public access block.** A `"*"` Allow gives its deeds to `IdentityAnyone`. An `aws_s3_bucket_public_access_block` or `aws_s3_account_public_access_block` with `restrict_public_buckets` becomes a `Guardrail` on `IdentityAnyone` and the outside identities, revoked by who may change the block (`d-s3-06`). Sets of the bucket's own account keep the deeds: the page leaves "authorized users within the bucket owner's account" and does not say whether the public statement itself authorizes them, so they are read as reached. Without such a resource in the state the block is unknown and read as off, with a note. The console default is on, but the state does not say it. DynamoDB refuses public policies itself, so there `"*"` cannot occur.
+
+**(4c) Access control lists.**
+
+| Option | Effect |
+|---|---|
+| (i) Read `acl` and `grant` of the bucket, and note that object lists are not in the state | An object made public by its own list is missed, with a note |
+| **(ii) As (i), and when the state does not prove lists off (`BucketOwnerEnforced`) or public ones ignored (`ignore_public_acls`), the objects are read as public** | `d-s3-11`. Pessimistic, with a note that names the resource that settles it |
+
+**Recommended: (ii)**, by the rule that an unknown is reachable. **It has a price:** a bucket with no `aws_s3_bucket_ownership_controls` is public in the model, though AWS creates new buckets with lists disabled. The remedy is one resource, or `override`. If the user finds this too loud, (i) is the convenience.
+
+**(4d) A policy the state does not hold.** An empty string is "no policy" (the provider's read found none). A null is unknown: P47's rule stands, and a principal of another account whose own policy names the store is admitted, with a note. The dedicated policy resource wins over the attribute, which may be from before the policy was attached.
+
+**(4e) Conditions** are read as in P45: an Allow with an unread condition holds, a Deny with one does not.
+
+### Decision 5: rewriting the policy is `grant` on the component
+
+**This changes P45's `sqs:SetQueueAttributes`, `sqs:AddPermission` and their SNS twins, which give the three deeds directly.**
+
+| Option | Effect |
+|---|---|
+| (a) The three deeds, as for queues | A set denied `s3:GetObject` that may call `PutBucketPolicy` is read as unable to read (`d-s3-04`). Wrong: it names a second principal |
+| **(b) `grant(C)`: from then on the attacker does any deed on `C` through each set it holds in `C`'s account, and through a principal of its own outside.** Guardrails on every principal still bind that outsider | One new deed on components, valid where the component has `shareable: true` |
+
+**Recommended: (b).** `shareable` marks a component with a resource policy. Without it, `any("*")` would open databases to outsiders, and a database has no such policy. The import writes it on stores, queues, topics and functions. For queues and topics no verdict of a tracked state is expected to change; a `Deny` on the caller stops hiding the route.
+
+The outsider errs toward reachable where a service refuses it: an AWS managed key keeps other accounts out of a secret or a table. The sets of the same account have the route anyway.
+
+### Decision 6: a KMS key's own policy
+
+KMS differs from every other service here: without the key policy, an identity policy gives nothing.
+
+| Option | Effect |
+|---|---|
+| (a) As a bucket: identity policy or key policy | A role with `kms:*` reads a key whose policy admits one administrator (`d-kms-01`) |
+| (b) The import drops the identity's Allow when the key policy does not delegate | Right for named statements. A pattern stays: `any("*")` of an administrator, or a `grant`, would still reach the key |
+| **(c) `admits: [read(S), any(A)]` on a component, as `trusts` on a set. An entry that names a set is enough in one account. An entry that names an account needs the set's own Allow as well. Across accounts both are needed** | The three sentences of the page, and patterns obey it |
+
+**Recommended: (c).** `aws_kms_grant` adds named entries. A key policy that the state does not hold is read as `admits` left out. KMS's own default admits the account, and leaving the field out is one step wider. Grants that AWS services create, and keys shared by AWS RAM, are not in a state; one note per key says so.
+
+In `d-kms-01` the administrator still reaches the key: it can take over the role that the key policy names. That is true in AWS too.
+
+### Decision 7: data under a key
+
+`encryptedWith: [K]` says that the data is lost with the key: `delete(K)` gives `delete` of the store. `encryptedWith: [caller(K)]` says in addition that the reader itself needs `read(K)`, in one request, with one identity.
+
+| Store | Who uses the key | The import writes |
+|---|---|---|
+| Secret that RDS manages, with a customer key | The caller, and the key cannot change | `[caller(K)]` |
+| Other secret with `kms_key_id` | The caller, but an older key may still open it, and the state does not show one | `[K]` and a note |
+| Bucket with a default key | The caller, object by object. Objects from before the setting, or with another key named at upload, do not follow it | `[K]` and a note |
+| Table, database | The service. RDS says so. The DynamoDB pages leave open whether the reader needs the key | `[K]`; for tables with a note |
+| Cloud Storage bucket | The project's service agent | `[K]` |
+
+| Option | Effect |
+|---|---|
+| **(a) `caller(K)` only where the state proves it, as in the table** | A user who knows better writes `override SecretsmanagerSecretDb { encryptedWith: [caller(KmsKeyK)] }`, which is then the user's claim |
+| (b) `caller(K)` wherever a customer key is configured | More `met`, and wrong for the objects and versions above (`d-kms-05`) |
+| (c) No link between key and data | Whoever deletes the key deletes nothing (`d-kms-04`) |
+
+**Recommended: (a).** (b) is what most readers expect, so the notes must say why the key is not counted. Deletion is read at its end, although KMS waits 7 to 30 days first. The model has no time in permissions.
+
+### Decision 8: a function's resource policy
+
+**Finding: today `lambda:AddPermission` and `lambda:PutResourcePolicy` give nothing.** The import prints `map to no deed of the action table`. Lambda's guide lists [`UpdateFunctionCode`](https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html) among the actions that a function's policy may allow. So a caller who may only add a permission can let its own account replace the code, and then holds the function's role. `d-lam-01` is `met` today.
+
+| Option | Effect |
+|---|---|
+| (a) As today: `aws_lambda_permission` is not modeled | Two routes missed |
+| **(b) Read its `Allow`s by the action table (`GetFunction`, `DeleteFunction`, `UpdateFunctionCode`); `InvokeFunction` gives nothing, as in P45; the two write actions are `grant`** | `d-lam-01`, `d-lam-02` |
+
+**Recommended: (b). It changes P47**, which kept the resource unmodeled. A permission resource shows only its own statement, so the note that the rest of the policy is unknown stays, and so does P47's reading of a named principal of another account.
+
+### Decision 9: what a secret unlocks
+
+| Option | Effect |
+|---|---|
+| (a) The import adds `read(Db)` to every set that reads the secret | It misses a set that reaches the secret in two steps or by a pattern |
+| **(b) `unlocks: [Login]` on a component: who reads it holds the sets, as who writes a function holds its `runsAs`** | One edge kind the evaluator has already |
+| (c) `read(Secret)` as a condition on `read(Db)` | A login is held for good; a condition is checked per request |
+
+**Recommended: (b).** The import writes one set per database, `DbInstanceOrdersLogin`, that reads and writes it. It lies in an account of its own (`DatabaseLogins`), so that no pattern of an administrator matches it.
+
+**How the import knows.** Never from a name. Values are compared inside the import and never printed, nor is a hash of them.
+
+| Evidence in the state | Reading |
+|---|---|
+| `master_user_secret.secret_arn` of the database | Holds the login. A secret that is not in the state otherwise becomes `DbInstanceOrdersMasterSecret` |
+| `secret_string`, or its `password`, equals the database's `password` | Holds it |
+| The documented JSON has `host` equal to the database's address or endpoint | Holds it, also when the password differs: another user of that database |
+| `aws_db_proxy.auth.secret_arn` | Holds a login of the proxy's targets |
+| The value equals `aws_iam_access_key.secret` | Holds that `IamUser...` |
+| The value is known, matches none of these, and has no `password` key | Holds none |
+| Unknown: no version, `secret_string_wo`, binary, or a `password` that matches nothing | **Holds every login whose own place is not proven**, with a note. `override X { unlocks: [] }` is the way out |
+
+**What it cannot know.** A database user made with SQL is in no state, so its password may lie in a secret that is read as holding none. One note per database says so. Credentials for systems outside the state unlock nothing.
+
+A reader of the login is said to reach the database whether or not the network lets it. P44 reads `rds-db:connect` the same way.
+
+### Decision 10: restore and the Data API
+
+**Both change P48's Decision 11, which said that (c) narrows once secrets are modeled.**
+
+**Restore.** A restored instance is a new database that keeps the old logins. Its data is read by a login, by resetting its password, or through the secret RDS makes when the call asks for it.
+
+| Option | Effect |
+|---|---|
+| (a) Keep (c): restore gives `read` | `d-res-01` stays `unmet` for a caller who can only restore |
+| (b) Restore gives `read` when the same set may also reset the copy's password | Misses the attacker who restores with one role and resets with another (`d-res-03`) |
+| **(c) A component for the copy, `createdBy` the sets that may restore, `runsAs` a set that reads the original. `rds:ModifyDBInstance` on some copy, or `secretsmanager:CreateSecret` with `GetSecretValue`, is `write` of the copy** | All three cases right. `createdBy` moves from sets to components, with the same meaning |
+
+**Recommended: (c).** The import writes a copy only for a database that some set may restore. The snapshot-sharing rows and `CopyDBSnapshot` stay as they are. The key of an encrypted snapshot is not required; which identity needs it on restore was not verified.
+
+**`rds-data:ExecuteStatement`** gives its deeds only when the same policies allow `GetSecretValue` on some secret that may hold a login of the cluster. The pages say that Secrets Manager answers the caller's own request. A name that matches no secret of the state may be such a secret, so `Resource: "*"` keeps today's reading (`d-data-02`), and no `GetSecretValue` at all gives nothing (`d-data-01`). A caller who learned the password another way holds the login already.
+
+**`rds-db:connect`** needs no secret and does not change.
+
+### Decision 11: Cloud Storage
+
+| Permission | Deed | Tag |
+|---|---|---|
+| `storage.objects.get` | `read` | page: "Read object data and metadata, excluding ACLs." |
+| `storage.objects.create` | `write` | page: "Add new objects to a bucket." |
+| `storage.objects.delete` | `delete` | page |
+| `storage.buckets.update` | `delete` | inference: the lifecycle rules are bucket metadata |
+| `storage.buckets.setIamPolicy`, `storage.managedFolders.setIamPolicy` | `grant` | page: "Update bucket IAM policies." |
+| `storage.objects.setIamPolicy` | `grant`, unless uniform access is on | page: "Update object ACLs." |
+| `storage.hmacKeys.create` | `assume` of a set that holds only the account's storage deeds | inference: "Create new HMAC keys for service accounts in a project." |
+
+`storage.buckets.delete` gives nothing on objects. All of these permissions are in P53's deny-policy list.
+
+- **Grants** on the project, folder and organization inherit; `google_storage_bucket_iam_{member,binding,policy}` and the managed-folder types add theirs.
+- **Convenience values. This narrows P48's Decision 9 note to BigQuery.** `roles/viewer`, `editor` and `owner` get the legacy roles that the page names, by the bucket's uniform-access setting. Without uniform access, viewers get the bucket role only, but the default object list "often grants additional access to convenience values", so they are read as reading. An authoritative policy or binding in the state that leaves the values out removes them (`g-gcs-03`).
+- **Public access.** `allUsers` and `allAuthenticatedUsers` are `IdentityAnyone`. `public_access_prevention: "enforced"` is a `Guardrail` that `storage.buckets.update` revokes. `inherited` depends on the organization's policy and is read as off, with a note.
+- **Lists.** As Decision 4c: with `uniform_bucket_level_access` false, objects are read as public unless prevention is enforced.
+
+| Option | Effect |
+|---|---|
+| **(a) As above** | |
+| (b) Grants alone, with the note P48 prints today | `roles/viewer` reads no bucket in the model and most buckets in fact (`g-gcs-02`) |
+
+**Recommended: (a).**
+
+### Decision 12: which other stores
+
+| Option | Effect |
+|---|---|
+| (a) AWS and Cloud Storage only | On Google Cloud, X2 stays open |
+| **(b) Also Google Secret Manager and Cloud KMS** | `secretmanager.versions.access` is `read`, `versions.add` `write`, `secrets.delete` and `versions.destroy` `delete`, the `setIamPolicy` permissions `grant`; `cloudkms.cryptoKeyVersions.useToDecrypt` is `read` and `.destroy` `delete`. Logins come from `google_sql_user.password`. Google keys need no `admits` |
+| (c) Also SSM parameters, ElastiCache users, EFS, ECR, BigQuery, Firestore, Spanner | Each needs its own pages |
+
+**Recommended: (b).** The services in (c) keep the note that names them. SSM `SecureString` parameters are the largest gap left, since they often hold passwords.
+
+### Decision 13: accounts, guardrails, compromise and notes
+
+- **A bucket's ARN names no account.** (a) Leave `account` out, with a note. (b) Take the state's only account. **Recommended: (a).** A provider alias may own the bucket, and nothing in the state says so. A component with no account counts as being in everyone's account, which errs toward reachable. It also escapes a guardrail's `over`. The note names the remedy, `override S3BucketData { account: ... }`.
+- **Existing guardrails begin to bind.** SCPs and RCPs on S3, DynamoDB, KMS and Secrets Manager name deeds that had no target. Every new row also counts for Decision 16, so a guardrail that denies `lambda:*` minus `AddPermission` no longer covers `grant`.
+- **Created principals** need no new rule. They reach stores by the rights they are given.
+- **`resistsCompromise` does not change** (P44, Decision 5). It follows the network, not permissions. The set blocks of `compromise` name the stores and logins.
+- **Notes.** The four services leave the "no row" note except for actions without a row. A `terraform` address of a policy, block or ownership resource is folded into its store, not listed as `not modeled`.
+- **Drift.** `account`, `admits`, `encryptedWith`, `unlocks` and the policy guardrails join the fields `drift` compares. `drift` names a changed secret by its address only.
+
+### Decision 14: cost
+
+<!-- constrained-by ./sat-performance.md#targets -->
+
+@@PERF@@
+
+### Decision 15: one stage or several
+
+| Sub-stage | Content | Decisions | Needs |
+|---|---|---|---|
+| P50a | Stores as components, the rows for `read`, `write` and `delete`, the migration of the intents, Cloud Storage grants | 1, 2, 3, 13, part of 11 | |
+| P50b | `grant` and `shareable`, resource policies with their Denies, the public access block, lists, `aws_lambda_permission`, convenience values | 4, 5, 8, rest of 11 | P50a |
+| P50c | Keys: `admits`, `encryptedWith` | 6, 7 | P50b |
+| P50d | Secrets: `unlocks`, restore, the Data API | 9, 10 | P50c for `caller(K)` |
+| P50e | Google Secret Manager and Cloud KMS | 12 | P50d |
+
+**Recommended: split.** Each part ends with its own checks. Between P50a and P50b the model would say `met` where a bucket policy admits a caller, so P50a must keep a note on every store: `the resource policy of X is not read yet`. If that window is not acceptable, P50a and P50b go out together. `lambda:AddPermission` is a missed takeover today and does not depend on stores. It can go first.
+
+## Pinned outputs
+
+These change when the Decisions are taken as recommended:
+
+- The generated files of `aws-static-site`, `aws-serverless`, `loki-aws` and `cortex-gcp`, and their intents (Decision 1).
+- `t-o6-a3` of `prototype/permissions/templates/checks.py`: `RestoreDBInstanceFromDBSnapshot` alone goes from `unmet` to `met` (Decision 10). The audit's cases 43 and 44, which also reset the copy's password, stay `unmet`.
+- `aws-94` of the audit has no store in its state, so it stays `met`.
+
+## Checks
+
+In [`prototype/permissions/datastores/`](../prototype/permissions/datastores/README.md), written before any implementation. The README has the results.
+
+- **`checks.py`**: 39 states. `--today` proves the premises on today's binary; the default mode is for the implementation; `--selfcheck` derives the verdicts from the expected declarations and shows that 25 rejected readings are caught.
+- **`oracle.py`**: the P47 oracle with the new rules, 12 mutants, random models. **`core.infra`**: 20 hand-derived verdicts that between them catch every mutant.
+- **`availability.py`**, **`perf.py`** and **`sources.py`**: Decisions 1, 14 and 3.
+
+## Left out
+
+- Object-level questions, S3 Object Lock and versioning as protection against `delete`, and the waiting periods for keys and secrets: a `delete` is read as final.
+- Multi-Region access points, Object Lambda and S3 Tables. DynamoDB replication between accounts.
+- Services that read a store on their own behalf (CloudFront reading a bucket by its service principal).
+- Secrets passed to a function or machine as environment variables. A write of the function already holds its role.
+
+## Open questions
+
+- **Does a DynamoDB reader need the customer key?** The page speaks of the service acting for the principal, and of principals who "have permission". Read as not needed.
+- **Which identity needs the key when an encrypted snapshot is restored?** Not verified. Read as not needed.
+- **What `aws_s3_bucket.policy` holds in a real state with no policy** (empty string or null) was read from the provider's source, not from a real state. The two readings differ in Decision 4d.
+- **Whether a public statement alone authorizes a user of the same account under `RestrictPublicBuckets`.** Read as reachable.
+- **The access point page's old address** (`access-points-delegating-control`), `auth-and-access_determine-acccess_examples` and KMS's `aws-managed-policies` returned 404. Nothing here relies on them.
