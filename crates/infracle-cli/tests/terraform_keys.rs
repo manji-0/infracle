@@ -1406,3 +1406,23 @@ fn a_secret_under_two_keys_asks_its_reader_for_none() {
         note(&out, "do not name one key of the state");
     }
 }
+
+/// A trust policy that names a session of a role lets the role assume, past its boundary; one that
+/// names the role's ARN is stopped by it.
+#[test]
+fn a_trust_that_names_a_session_lets_its_role_assume() {
+    let session = format!("arn:aws:sts::{HOME}:assumed-role/bound/s");
+    for (named, passes) in [(session, true), (arn(HOME, "bound"), false)] {
+        let trust = json!([{"Effect": "Allow", "Principal": {"AWS": named},
+                            "Action": "sts:AssumeRole"}]);
+        let mut all = bounded("role");
+        all.push(res(
+            "aws_iam_role.next",
+            json!({"name": "next", "arn": arn(HOME, "next"), "assume_role_policy": doc(trust)}),
+        ));
+        let out = import(&all);
+        let held = reaches(&out, "IamRoleBound", "hold", "IamRoleNext");
+        assert_eq!(held, passes, "{named}\n{out}");
+        assert!(!noted(&out, "which is not in the state"), "{out}");
+    }
+}

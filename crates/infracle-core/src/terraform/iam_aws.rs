@@ -904,8 +904,7 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The guardrail of each permissions boundary the import reads (Decision 8), and of each
     /// boundary a creator forces on the sets it creates (Decision 10). The ceiling also holds what
-    /// passes the boundary ([`Self::pass_boundary`]), and a user's what a same-account trust policy
-    /// gives its ARN (Decision 9).
+    /// passes the boundary ([`Self::pass_boundary`]).
     fn write_boundaries(&mut self) {
         for i in 0..self.bounds.len() {
             let (set, owner, statements) = {
@@ -913,23 +912,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 (b.set, b.owner.clone(), b.statements.clone())
             };
             let (mut allow, deny) = self.read_boundary(&owner, &statements, set);
-            let b = &self.bounds[i];
             if let Some(allow) = allow.as_mut() {
                 allow.extend(self.past_boundary.get(set).into_iter().flatten().cloned());
-            }
-            if !b.role {
-                if let Some(allow) = allow.as_mut() {
-                    for (role, trust) in &self.trust {
-                        let named = trust
-                            .trusts
-                            .iter()
-                            .flatten()
-                            .any(|t| *t == Identity::Resource(set.clone()));
-                        if named && self.account_of_set(role) == self.account_of_set(set) {
-                            allow.push(Item::on(Deed::Assume, Identity::Resource((*role).clone())));
-                        }
-                    }
-                }
             }
             let base = super::build::base_name(
                 self.principals
@@ -1270,8 +1254,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                         // The account itself: any set of it whose own allow permits the assume
                         // (Decision 4: an account in `trusts`).
                         named.push(self.account(account));
-                    } else if let Some(r) = self.by_arn.get(principal.as_str()) {
-                        named.push(Identity::Resource(r.address.clone()));
+                    } else if let resource::Named::Principal { of, session } =
+                        self.named(&principal)
+                    {
+                        named.push(Identity::Resource(of.address.clone()));
+                        if of.arn().and_then(Self::arn_account)
+                            == role.arn().and_then(Self::arn_account)
+                        {
+                            let assume = Item::on(Deed::Assume, target.clone());
+                            self.pass_boundary(of, session, &[assume]);
+                        }
                     } else {
                         self.notes.add(
                             &role.address,
@@ -2738,7 +2730,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         grantable
     }
 
-    /// Keeps what a resource policy of the same account gives `r` for the ceiling of its boundary: one
+    /// Keeps what a resource policy or a trust policy of the same account gives `r` for the ceiling of its boundary: one
     /// that names a user's ARN or a session of a role passes the boundary, one that names a role's
     /// ARN does not (docs/guardrail-import.md, Decision 9).
     fn pass_boundary(&mut self, r: &'a Resource, session: bool, items: &[Item]) {
