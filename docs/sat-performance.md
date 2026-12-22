@@ -4,7 +4,7 @@
 <!-- constrained-by ./grant-scope.md#fixpoint-and-encoding -->
 <!-- constrained-by ./permissions.md#implemented -->
 
-Status: **design; the Decisions are open.** Nothing under `crates/` changes until the user takes them. The measurements, the prototypes and the checks are in [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md).
+Status: **design; the user took every recommended Decision (2026-12-22).** Each Decision below records the option taken. The measurements, the prototypes and the checks are in [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md).
 
 ## Overview
 
@@ -170,7 +170,7 @@ This touches P44's rule "the chain is one the solver found" ([permissions.md, Im
 | **(a) Each `cannot` keeps today's formula clause for clause; only (H) applies to it** | Every chain stays byte-identical, by construction and by the baseline. `verify` on `chain` 400 goes from 237 s to 2.6 s, `audit-chain` 400 from 56 s to 0.60 s | The chain stays tied to batsat 0.6 with its default options: a solver upgrade or a change of the `cannot` encoding moves 11% of the oracle's chains |
 | (b) A chain defined without the model: after the verdict, fix the model by a rule (the earliest round, then the positions in declaration order, each fixed by assumptions) | Chains no longer depend on the solver, so checks may use (F) and (S) too, and the solver may change | Changes the chains of about 700 of the 6,292 baseline models once, and needs a rule and an oracle for it. The P49 requirement does not allow it |
 
-**Recommended: (a).** It is what P49 asks: every printed byte stays. The chain is valid either way, so (b) is not more correct; it is a different output, and it belongs in a stage that wants it (for example one that changes the solver).
+**Recommended and taken (2026-12-22): (a).** It is what P49 asks: every printed byte stays. The chain is valid either way, so (b) is not more correct; it is a different output, and it belongs in a stage that wants it (for example one that changes the solver).
 
 ### Decision 2: the encoding of the set blocks
 
@@ -180,7 +180,7 @@ This touches P44's rule "the chain is one the solver found" ([permissions.md, Im
 | **(b) Per subject, with (H), (F) and (R)** | `audit-sparse` 100 in 1.3 s, `sparse` 400 in 1.9 s, `guarded` 400 in 3.9 s, `dense` 200 in 24 s | A SAT check per round, a few solves per block |
 | (c) One formula per model, with (H), (F), (R) and the start as assumptions (S) | `dense` 200 in 5.2 s and 400 in 50 s; `sparse` 400 in 35 s and `guarded` 400 in 54 s | The `--smt2` files change (Decision 4); one formula holds every subject, so its rounds are the deepest subject's |
 
-**Recommended: (b).** Every option gives the same blocks on all 6,292 baseline models: the set blocks print answers, not a model, so the encoding is free. (b) is fastest or within 2 times of the fastest on five of the six shapes, and it keeps one formula per subject, the unit `--smt2` writes and P44 Decision 3 describes. This touches the user's example in the P49 row ("one formula per model and assumptions"): measured, (c) is the better choice only for `dense`, and up to 14 times slower elsewhere. If the user prefers (c) for its shape, the `dense` rows are its case.
+**Recommended and taken (2026-12-22): (b).** Every option gives the same blocks on all 6,292 baseline models: the set blocks print answers, not a model, so the encoding is free. (b) is fastest or within 2 times of the fastest on five of the six shapes, and it keeps one formula per subject, the unit `--smt2` writes and P44 Decision 3 describes. This touches the user's example in the P49 row ("one formula per model and assumptions"): measured, (c) is the better choice only for `dense`, and up to 14 times slower elsewhere. If the user prefers (c) for its shape, the `dense` rows are its case.
 
 Under (b) and (c) alike, `--smt2` gains the fixpoint queries and the disjunctions of (R) (Decision 4).
 
@@ -195,7 +195,7 @@ This refines [grant-scope.md, Fixpoint and encoding](./grant-scope.md#fixpoint-a
 | **(a) The set blocks stop at the first round equal to the one before as a function, checked by one SAT solve per round; a `cannot` keeps the literal test (Decision 1)** | The blocks' formulas end at the closure (593 rounds for `audit-sparse` 50 instead of 5,893) | One solve per round of a block |
 | (b) The literal test everywhere | Nothing changes | The blocks keep 3n to 7n rounds whenever a condition is reached |
 
-**Recommended: (a).** The bound `K` and its argument stay as they are; the SAT check only finds where the rounds stop changing, which the literal test misses.
+**Recommended and taken (2026-12-22): (a).** The bound `K` and its argument stay as they are; the SAT check only finds where the rounds stop changing, which the literal test misses.
 
 ### Decision 4: what `--smt2` writes
 
@@ -206,7 +206,7 @@ This changes P44's file layout (`<Set>.smt2` per set block, [permissions.md, Imp
 | **(a) The formula the CLI solves: under Decision 2 (b), `<Set>.smt2` as today with the fixpoint queries and the disjunctions of (R); under (c), one `blocks.smt2` with `check-sat-assuming`; `cannot-<i>.smt2` unchanged (Decision 1)** | The files remain what z3 can check against the CLI's answers, which is their purpose | The file layout changes; the z3 cross-check of P44 is redone on the new files |
 | (b) Keep today's files: with `--smt2`, the blocks are built the old way | Files byte-identical | The files no longer describe the formula the CLI took its answers from, and the slow path stays for `--smt2` |
 
-**Recommended: (a).** A file that describes a formula the CLI did not solve checks nothing.
+**Recommended and taken (2026-12-22): (a).** A file that describes a formula the CLI did not solve checks nothing.
 
 ### Decision 5: the SAT solver
 
@@ -218,7 +218,7 @@ This keeps P44 Decision 1 ([permissions.md](./permissions.md#decision-1-the-solv
 | (b) CaDiCaL or Kissat through `cc`-built bindings | Faster on hard instances; here solving is not the main cost after (R) | A C/C++ compiler for every build, other models, so 11% of the oracle's chains change |
 | (c) Another pure-Rust solver (`varisat`, `splr`) | No build change | Other models, chains change; `splr` is MPL-2.0 |
 
-**Recommended: (a).** Under Decision 1 (a) the chains depend on batsat's exact behaviour, and the measurements give no reason to pay for a change.
+**Recommended and taken (2026-12-22): (a).** Under Decision 1 (a) the chains depend on batsat's exact behaviour, and the measurements give no reason to pay for a change.
 
 ### Decision 6: the language server runs the `cannot` checks
 
@@ -229,11 +229,11 @@ This changes the language server's verdicts ([lsp.md, Stage 3](./lsp.md#stage-3-
 | **(a) `infracle.verify` runs every `cannot` and places each verdict on its check, with the CLI's line. `Stop` is checked before each check, before each round and, through batsat's `stop` callback, during each solve; a stopped check is `not decided` (`Stopped`)** | The server's verdicts equal the CLI's again, as lsp.md requires. A check that finishes gives the CLI's bytes; one that does not says so | Adds diagnostics where none were; the deadline must reach into the solver |
 | (b) Leave the server as it is | No change | The server shows a model with only `cannot` checks as having no verdict at all |
 
-**Recommended: (a).**
+**Recommended and taken (2026-12-22): (a).**
 
 ### Decision 7: the targets
 
-**Recommended: the budgets of [Targets](#targets), checked by `targets.py`, as the acceptance of P49's implementation.** They are set from the prototypes, at about twice their medians, on the shapes and sizes where today's code fails worst.
+**Recommended and taken (2026-12-22): the budgets of [Targets](#targets), checked by `targets.py`, as the acceptance of P49's implementation.** They are set from the prototypes, at about twice their medians, on the shapes and sizes where today's code fails worst.
 
 ## Targets
 
