@@ -12,7 +12,7 @@ These checks were written before any implementation, from [data-policies.md](../
 | `oracle.py` | The P47 oracle with `grant` on a component, `shareable`, `admits`, `encryptedWith` and `unlocks`, and 11 mutants | `python3 prototype/permissions/datastores/oracle.py B [count] [seed] [--today]` |
 | `core.infra`, `load.py` | 22 hand-derived verdicts; each mutant must change one of them | `python3 prototype/permissions/datastores/load.py --core` |
 | `availability.py` | What a bucket and a key change in nine commands on every tracked model, and the migration of one intent. `--after` is for the implementation | `python3 prototype/permissions/datastores/availability.py B [--after]` |
-| `sources.py`, `data/` | The 53 AWS rows against the service reference and the 17 Google rows against P48's role data and the deny-policy list; with the downloaded pages, every quote | `python3 -I prototype/permissions/datastores/sources.py [--pages DIR]` |
+| `sources.py`, `data/` | The 52 AWS rows against the service reference and the 17 Google rows against P48's role data and the deny-policy list; with the downloaded pages, every quote | `python3 -I prototype/permissions/datastores/sources.py [--pages DIR]` |
 | `sweep.py` | Which tracked states the Decisions reach | `python3 prototype/permissions/datastores/sweep.py B` |
 | `perf.py` | The P49 budgets on models that gain stores and secrets. A full run takes 10 to 16 minutes and must run alone; `--quick` leaves out the budgets over 10 s | `python3 prototype/permissions/datastores/perf.py B [--quick]` |
 
@@ -32,7 +32,7 @@ The states are written by hand. They show what the import must do with an attrib
 | `availability.py` | ok: 613 models, no exit code differs except for 31 whose cost is no longer decided, no line of an unlisted kind |
 | `availability.py --after` | FAIL, as it must before the implementation: the stores warn and `property` explores more states |
 | `sweep.py` | 30 states, 9 reached |
-| `sources.py --pages` | 53 AWS rows, 17 Google rows, 37 quotes, problems 0 |
+| `sources.py --pages` | 52 AWS rows, 17 Google rows, 37 quotes, problems 0 |
 | `perf.py` | rows over the P49 budget 0, run alone; the figures are in [Decision 14](../../../docs/data-policies.md#decision-14-cost) |
 
 `oracle.py` without `--today` is the comparison for the implementation: every model must agree.

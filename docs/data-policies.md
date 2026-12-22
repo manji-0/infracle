@@ -18,7 +18,7 @@ The permission model knows databases, queues, topics, functions and machines. It
 |---|---|---|---|
 | 1 | What a store is | A plain `Component`; an intent that declares it by hand moves to `override const` | T5's "a store is a role" does not apply; P45 D-targets |
 | 2 | How fine | The whole bucket, table, secret or key; Allow on some part, Deny only on every part | no |
-| 3 | The AWS rows | 53 rows, 35 with a page and 18 inferences | adds rows to P45 |
+| 3 | The AWS rows | 52 rows, 34 with a page and 18 inferences | adds rows to P45 |
 | 4 | Resource policies | Read with their Denies, public access block and access control lists; unknown is reachable | **P45 and P47: a resource policy's `Deny` was a note** |
 | 5 | Rewriting a resource policy | `grant` on a component | **P45's three deeds for the queue and topic rows** |
 | 6 | KMS key policies | `admits` on a component | no |
@@ -108,7 +108,7 @@ P48's Decision 10 applies: a row is "page" only when a quoted sentence states th
 | Table | `GetItem`, `BatchGetItem`, `Query`, `Scan`, `PartiQLSelect`, `GetRecords`, *`ExportTableToPointInTime`*, *`EnableKinesisStreamingDestination`*, *`RestoreTableFromBackup`*, *`RestoreTableToPointInTime`* | `PutItem`, `UpdateItem`, `BatchWriteItem`, `PartiQLInsert`, `PartiQLUpdate` | `DeleteItem`, `BatchWriteItem`, *`PartiQLDelete`*, `DeleteTable`, *`UpdateTimeToLive`* | `PutResourcePolicy` | `DeleteResourcePolicy` |
 | Secret | `GetSecretValue` | `PutSecretValue`, `UpdateSecret`, *`UpdateSecretVersionStage`*, *`RotateSecret`* | `DeleteSecret` | `PutResourcePolicy` | `DeleteResourcePolicy` |
 | Key | `Decrypt`, *`ReEncryptFrom`*, `CreateGrant` through a grantee | none | `ScheduleKeyDeletion`, *`DeleteImportedKeyMaterial`* | `PutKeyPolicy` | none |
-| Function | | | | `AddPermission`, `PutResourcePolicy` | |
+| Function | | | | `AddPermission` | |
 
 Known to give nothing, from their pages: `s3:DeleteBucket` ("must be deleted before the bucket itself can be deleted") and `kms:DisableKey` ("This change temporarily prevents use of the KMS key"). No action gives `write` on a key, so `cannot(X, "write", Key)` is met whatever the state holds; the import says so in a note.
 
@@ -124,7 +124,7 @@ Readings that need a word:
 
 | Option | Effect | Cost |
 |---|---|---|
-| **(a) The table above, inferences included and tagged** | Errs toward reachable, as P45 and P48 do | 53 rows, and four more services in the pinned service reference |
+| **(a) The table above, inferences included and tagged** | Errs toward reachable, as P45 and P48 do | 52 rows, and four more services in the pinned service reference |
 | (b) Only the page rows | A user with `PutLifecycleConfiguration` could expire a bucket, and the model would say `met` | 18 rows fewer |
 
 **Recommended: (a).**
@@ -208,12 +208,12 @@ In `d-kms-01` the administrator still reaches the key: it can take over the role
 
 ### Decision 8: a function's resource policy
 
-**Finding: today `lambda:AddPermission` and `lambda:PutResourcePolicy` give nothing.** The import prints `map to no deed of the action table`. Lambda's guide lists [`UpdateFunctionCode`](https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html) among the actions that a function's policy may allow. So a caller who may only add a permission can let its own account replace the code, and then holds the function's role. `d-lam-01` is `met` today.
+**Finding: on `1901b67` `lambda:AddPermission` gives nothing.** (Fixed ahead of P50 on 2026-12-22 with three rows, `read`, `write` and `delete` on the function, as queues have; Decision 5 turns them into `grant`.) `lambda:PutResourcePolicy` alone gives nothing, rightly: on a function it is "additionally requiring lambda:AddPermission and lambda:RemovePermission" ([Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html)). The import prints `map to no deed of the action table`. Lambda's guide lists [`UpdateFunctionCode`](https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html) among the actions that a function's policy may allow. So a caller who may only add a permission can let its own account replace the code, and then holds the function's role. `d-lam-01` is `met` today.
 
 | Option | Effect | Cost |
 |---|---|---|
 | (a) As today: `aws_lambda_permission` is not modeled | Two routes missed | none |
-| **(b) Read its `Allow`s by the action table (`GetFunction`, `DeleteFunction`, `UpdateFunctionCode`); `InvokeFunction` gives nothing, as in P45; the two write actions are `grant`** | `d-lam-01`, `d-lam-02` | Both tracked permissions allow only `InvokeFunction` to a service, so no verdict changes there |
+| **(b) Read its `Allow`s by the action table (`GetFunction`, `DeleteFunction`, `UpdateFunctionCode`); `InvokeFunction` gives nothing, as in P45; `AddPermission` is `grant`** | `d-lam-01`, `d-lam-02` | Both tracked permissions allow only `InvokeFunction` to a service, so no verdict changes there |
 
 **Recommended: (b). It changes P47**, which kept the resource unmodeled. A permission resource shows only its own statement, so the note that the rest of the policy is unknown stays, and so does P47's reading of a named principal of another account.
 
@@ -359,7 +359,7 @@ A reader of the login is said to reach the database whether or not the network l
 | P50d | Secrets: `unlocks`, restore, the Data API | 9, 10 | P50c for `caller(K)` |
 | P50e | Google Secret Manager and Cloud KMS | 12 | P50d |
 
-**Recommended: split.** Each part ends with its own checks. Between P50a and P50b the model would say `met` where a bucket policy admits a caller, so P50a must keep a note on every store: `the resource policy of X is not read yet`. If that window is not acceptable, P50a and P50b go out together. `lambda:AddPermission` is a missed takeover today and does not depend on stores. It can go first.
+**Recommended: split.** Each part ends with its own checks. Between P50a and P50b the model would say `met` where a bucket policy admits a caller, so P50a must keep a note on every store: `the resource policy of X is not read yet`. If that window is not acceptable, P50a and P50b go out together. `lambda:AddPermission` did not depend on stores and went first (2026-12-22).
 
 ## Pinned outputs
 

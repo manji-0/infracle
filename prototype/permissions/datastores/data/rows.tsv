@@ -52,4 +52,3 @@ kms:PutKeyPolicy	grant	key	key	page	https://docs.aws.amazon.com/kms/latest/APIRe
 kms:CreateGrant	read (through a grantee set)	key	key	page	https://docs.aws.amazon.com/kms/latest/developerguide/grants	Principals who get kms:CreateGrant permission from a policy can create grants for any grant operation on the KMS key. These principals are not required to have the permission that they are granting on the key.
 kms:DisableKey	nothing	key	key	page	https://docs.aws.amazon.com/kms/latest/APIReference/API_DisableKey	This change temporarily prevents use of the KMS key for cryptographic operations
 lambda:AddPermission	grant	function	function	page	https://docs.aws.amazon.com/lambda/latest/api/API_AddPermission	permission to use a function
-lambda:PutResourcePolicy	grant	function	function	page	https://docs.aws.amazon.com/lambda/latest/api/API_PutResourcePolicy	This operation replaces any existing policy on the Lambda resource.
