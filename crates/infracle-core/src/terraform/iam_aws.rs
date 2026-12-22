@@ -1827,6 +1827,26 @@ impl<'p, 'a> Reading<'p, 'a> {
                 // above.
                 if elsewhere {
                     match x.target {
+                        // The other side is the key's `admits`, which the solver asks, and which a
+                        // rewritten key policy widens.
+                        Target::Key if self.admissions.contains_key(x.address) => {}
+                        // The reader of a sealed store needs the key as well, so the principal
+                        // outside does not stand for this set once its policy is rewritten.
+                        Target::Secret
+                            if r.deed == Deed::Read
+                                && self.sealed.contains_key(x.address)
+                                && !self.unknown_policy.contains(x.address) =>
+                        {
+                            self.notes.add(
+                                owner,
+                                format!(
+                                    "{} on {} of another account is read as allowed by its \
+                                     resource policy, which someone may rewrite; its reader needs \
+                                     the key as well",
+                                    r.action, x.address
+                                ),
+                            );
+                        }
                         t if t.has_policy()
                             && t != Target::Function
                             && self.unknown_policy.contains(x.address) =>
@@ -2577,6 +2597,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             .declared
             .iter()
             .filter(|d| d.target.has_policy() && d.target != Target::Function)
+            // The solver asks a key's policy, by its `admits`.
+            .filter(|d| !self.admissions.contains_key(d.address))
             .map(|d| (d.address, d.arn, d.target))
             .collect();
         for r in self.principals.clone() {
@@ -2591,8 +2613,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     if st.effect != Effect::Allow {
                         continue;
                     }
-                    let Some(how) = admits(&st, arn) else {
-                        continue;
+                    // A session of the role is the role.
+                    let how = match admits(&st, arn) {
+                        Some(how) => how,
+                        None if self.names_session(&st, &r.address) => Admits::Named,
+                        None => continue,
                     };
                     let (conditions, unread) = match how {
                         Admits::Named => self.conditions(&st),
@@ -2640,7 +2665,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     if st.effect == Effect::Deny {
                         continue;
                     }
-                    let mut allow = Vec::new();
+                    let lifts = self.lifts_own(&st, &c.address);
+                    let mut allow = lifts.clone();
                     // The anonymous caller, by the rule S3b reads `sendersAll` with
                     // (docs/grant-scope.md, Outsiders: one reading). Its conditions are not read.
                     if principal == "*" {
@@ -2693,7 +2719,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     else {
                         continue;
                     };
-                    let mut items = Vec::new();
+                    let mut items = lifts;
                     self.read_statement(
                         &st,
                         &owner,

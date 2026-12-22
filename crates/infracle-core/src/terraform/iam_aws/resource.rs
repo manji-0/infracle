@@ -333,6 +333,10 @@ impl<'a> Derived<'a> {
         self.key
     }
 
+    pub(super) fn action(&self) -> &'static str {
+        self.action
+    }
+
     pub(super) fn identity(&self) -> &Identity {
         &self.identity
     }
@@ -536,6 +540,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             Some(of) => Named::Principal { of, session: true },
             None => Named::Unknown(principal.to_string()),
         }
+    }
+
+    /// Whether the statement names a session of the role at `role`.
+    pub(super) fn names_session(&self, st: &Statement, role: &Address) -> bool {
+        principals_of(st).iter().any(|p| {
+            matches!(self.named(p), Named::Principal { of, session: true } if &of.address == role)
+        })
     }
 
     /// The items one `Allow` of the policy of `address` gives its principals.
@@ -1085,6 +1096,34 @@ impl<'p, 'a> Reading<'p, 'a> {
         out
     }
 
+    /// The guardrails of the component's own policy, and of its public access block, that whoever
+    /// the statement lets rewrite the policy, or change the block, lifts: a Deny goes with the policy
+    /// it is in.
+    pub(super) fn lifts_own(&self, st: &Statement, address: &Address) -> Vec<Item> {
+        let x = self.declared_at(address);
+        let by = Statements(vec![st]);
+        self.guards
+            .iter()
+            .filter(|g| g.of == address && g.made != Made::AccountBlock)
+            .filter(|g| {
+                ROWS.iter()
+                    .filter(|r| match g.made {
+                        Made::Policy => Some(r.target) == x.target.policy(),
+                        _ => {
+                            r.target == Target::BucketBlock
+                                || (r.deed == Deed::Grant && r.target == x.target)
+                        }
+                    })
+                    .any(|r| x.covered(&by, r, true) == Some(true))
+            })
+            .map(|g| Item {
+                deed: Deed::Revoke,
+                target: Grantee::Decl(g.draft.identity.clone()),
+                conditions: Vec::new(),
+            })
+            .collect()
+    }
+
     /// Whether the row counts for a pattern of its deed over everything: a `grant` or a `revoke` of
     /// a component's policy only where the state holds what it acts on, and never an action whose
     /// derived set only its caller assumes.
@@ -1165,22 +1204,39 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map(|d| (d.address, d.arn))
             .collect();
         for (address, arn) in keys {
-            if !some(self, "kms:CreateGrant", arn) {
-                continue;
+            let of = base_name(self.resource(address));
+            let mut ways = vec![(
+                "kms:CreateGrant",
+                format!("{of}Grantee"),
+                format!("a grantee of {address}"),
+            )];
+            // Whoever may write the key policy may then create a grant, which is how a principal of
+            // another account uses the key with no policy of its own. Beside a store whose reader
+            // needs the key, that is one more way to read it.
+            if self.seals(address) {
+                ways.push((
+                    "kms:PutKeyPolicy",
+                    format!("{of}NewGrantee"),
+                    format!("a grantee of {address} under a new key policy"),
+                ));
             }
-            let label = format!("a grantee of {address}");
-            self.derived.push(Derived {
-                identity: Identity::Credential(label.clone()),
-                base: format!("{}Grantee", base_name(self.resource(address))),
-                label,
-                action: "kms:CreateGrant",
-                resource: arn.to_string(),
-                key: Some(address),
-                account: Self::arn_account(arn),
-                grantee: None,
-                allow: vec![Item::on(Deed::Read, Identity::Resource(address.clone()))],
-                callers: BTreeSet::new(),
-            });
+            for (action, base, label) in ways {
+                if !some(self, action, arn) {
+                    continue;
+                }
+                self.derived.push(Derived {
+                    identity: Identity::Credential(label.clone()),
+                    base,
+                    label,
+                    action,
+                    resource: arn.to_string(),
+                    key: Some(address),
+                    account: Self::arn_account(arn),
+                    grantee: None,
+                    allow: vec![Item::on(Deed::Read, Identity::Resource(address.clone()))],
+                    callers: BTreeSet::new(),
+                });
+            }
         }
         let buckets: Vec<&'a Address> = self
             .declared
@@ -1326,31 +1382,22 @@ impl<'p, 'a> Reading<'p, 'a> {
             if !Statements(vec![st]).covers_some(d.action, &Template(&d.resource)) {
                 continue;
             }
-            if only.is_none() && d.account.is_some() && mine.is_some() && d.account != mine {
-                // Across accounts the key's policy must let the caller in too.
-                let let_in = d.key.is_some_and(|key| {
-                    self.unknown_policy.contains(key)
-                        || arn.is_some_and(|arn| {
-                            self.policy_statements(key).iter().any(|(_, s)| {
-                                s.effect == Effect::Allow
-                                    && admits(s, arn).is_some()
-                                    && s.applies(d.action, &d.resource)
-                            })
-                        })
-                });
-                if !let_in {
-                    continue;
-                }
+            // What S3 Access Grants give is for the sets of their own account.
+            if only.is_none()
+                && d.key.is_none()
+                && d.account.is_some()
+                && mine.is_some()
+                && d.account != mine
+            {
+                continue;
             }
             if caller.is_some() && d.grantee.is_some() && d.grantee.as_deref() != arn {
                 continue;
             }
-            // In the key's account the key policy must let the caller's own policies count, or name
-            // it (Decision 6).
+            // The key policy must let the caller's own policies count, or name it (Decision 6), in
+            // the key's account as in another.
             let lets = match d.key {
-                Some(key) if only.is_none() && (mine.is_none() || d.account == mine) => {
-                    self.creates_grants(key, who)
-                }
+                Some(key) if only.is_none() => self.creates_grants(key, d.action, who),
                 _ => vec![Vec::new()],
             };
             if lets.is_empty() {
@@ -1475,7 +1522,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if st.effect != Effect::Allow {
                     continue;
                 }
-                let items = self.given(&st, &owner, address);
+                let mut items = self.given(&st, &owner, address);
+                items.extend(self.lifts_own(&st, address));
                 if items.is_empty() {
                     continue;
                 }

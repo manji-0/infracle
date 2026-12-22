@@ -23,10 +23,19 @@ enum Whom {
     Everyone,
 }
 
+/// What an entry lets them do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What {
+    /// A deed on the key itself, which its `admits` holds.
+    Deed(Deed),
+    /// An action that gives a grantee of the key ([`Derived`](super::resource::Derived)).
+    Grantee(&'static str),
+}
+
 /// A statement of a key policy, and what it says to whom.
 pub(super) struct Entry {
     whom: Whom,
-    deed: Deed,
+    what: What,
     conditions: Vec<Condition>,
 }
 
@@ -174,15 +183,30 @@ impl<'a> Reading<'_, 'a> {
                 if st.effect != Effect::Allow {
                     continue;
                 }
-                let items = self.given(&st, &owner, key);
-                if items.is_empty() {
+                let conditions = self.conditions(&st).0;
+                let arn = self.declared_at(key).arn;
+                let what: Vec<What> = self
+                    .given(&st, &owner, key)
+                    .iter()
+                    .filter(|i| i.deed != Deed::Assume)
+                    .map(|i| What::Deed(i.deed))
+                    .chain(
+                        self.derived
+                            .iter()
+                            .filter(|d| d.key() == Some(key))
+                            .map(|d| d.action())
+                            .filter(|a| st.applies(a, arn))
+                            .map(What::Grantee),
+                    )
+                    .collect();
+                if what.is_empty() {
                     continue;
                 }
                 for whom in self.whom(&st, &owner, key) {
-                    entries.extend(items.iter().map(|i| Entry {
+                    entries.extend(what.iter().map(|&what| Entry {
                         whom: whom.clone(),
-                        deed: i.deed,
-                        conditions: i.conditions.clone(),
+                        what,
+                        conditions: conditions.clone(),
                     }));
                 }
             }
@@ -190,10 +214,15 @@ impl<'a> Reading<'_, 'a> {
         }
     }
 
-    /// The conditions under which the policy of `key` lets the set or the account `who` of its own
-    /// account create a grant on it, by an entry that names it or its account; no condition, and
+    /// The conditions under which the policy of `key` lets `who` take `action`, which gives its
+    /// grantee, by an entry that names it or its account; no condition, and
     /// always, when the policy is unknown or `who` lives in no known account.
-    pub(super) fn creates_grants(&self, key: &Address, who: Who<'a>) -> Vec<Vec<Condition>> {
+    pub(super) fn creates_grants(
+        &self,
+        key: &Address,
+        action: &'static str,
+        who: Who<'a>,
+    ) -> Vec<Vec<Condition>> {
         let Some(entries) = self.admissions.get(key) else {
             return vec![Vec::new()];
         };
@@ -203,7 +232,7 @@ impl<'a> Reading<'_, 'a> {
         };
         let mut out: Vec<Vec<Condition>> = entries
             .iter()
-            .filter(|e| e.deed == Deed::Assume)
+            .filter(|e| e.what == What::Grantee(action))
             .filter(|e| match &e.whom {
                 Whom::Set(s) => s == set,
                 Whom::Account(a) => a == account,
@@ -221,16 +250,16 @@ impl<'a> Reading<'_, 'a> {
     /// other. Its pattern then has to reach the grantee.
     fn only_grants(&self, key: &Address) -> bool {
         let home = Self::arn_account(self.declared_at(key).arn);
-        let lets = |deed: Deed, free: bool| {
+        let lets = |what: What, free: bool| {
             self.admissions.get(key).is_some_and(|entries| {
                 entries.iter().any(|e| {
-                    e.deed == deed
+                    e.what == what
                         && matches!(&e.whom, Whom::Account(a) if Some(a.as_str()) == home)
                         && !(free && !e.conditions.is_empty())
                 })
             })
         };
-        lets(Deed::Assume, false) && !lets(Deed::Read, true)
+        lets(What::Grantee("kms:CreateGrant"), false) && !lets(What::Deed(Deed::Read), true)
     }
 
     /// The sets of the key's account some other set may be granted: a role or a user, or one that
@@ -285,12 +314,9 @@ impl<'a> Reading<'_, 'a> {
                 }
             }
             for e in entries {
-                if !matches!(
-                    e.deed,
-                    Deed::Read | Deed::Write | Deed::Delete | Deed::Grant
-                ) {
+                let What::Deed(deed) = e.what else {
                     continue;
-                }
+                };
                 let mut targets: Vec<Identity> = Vec::new();
                 match &e.whom {
                     Whom::Set(s) => targets.push(Identity::Resource(s.clone())),
@@ -323,7 +349,7 @@ impl<'a> Reading<'_, 'a> {
                     }
                 }
                 out.extend(targets.into_iter().map(|t| Item {
-                    deed: e.deed,
+                    deed,
                     target: Grantee::Decl(t),
                     conditions: e.conditions.clone(),
                 }));
@@ -411,6 +437,11 @@ impl<'a> Reading<'_, 'a> {
                 self.outside.encrypted.push((identity, list));
             }
         }
+    }
+
+    /// Whether the reader of some store needs `key`.
+    pub(super) fn seals(&self, key: &Address) -> bool {
+        self.sealed.values().flatten().any(|k| *k == key)
     }
 
     /// What the grantee of `key` reads beside it: the stores whose reader needs the key. Whoever

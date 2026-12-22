@@ -491,6 +491,42 @@ fn a_deny_without_an_action_or_a_resource_denies_nothing() {
     }
 }
 
+/// A Deny goes with the policy it is in, so whom the policy itself lets rewrite it is past the Deny,
+/// with no right of its own.
+#[test]
+fn whom_a_policy_lets_rewrite_it_lifts_its_denies() {
+    let deny = |actions: Value| json!({"Effect": "Deny", "Principal": "*", "Action": actions, "Resource": "*"});
+    let policy = |action: &str| {
+        under(json!([
+            to(
+                json!({"AWS": arn(HOME, "none")}),
+                json!(["kms:Decrypt", action])
+            ),
+            deny(json!(["kms:Decrypt", "kms:ReEncryptFrom"])),
+        ]))
+    };
+    assert!(readers(&with(policy("kms:PutKeyPolicy"), vec![])).1);
+    assert!(!readers(&with(policy("kms:Encrypt"), vec![])).1);
+    let bucket = |action: &str| {
+        let mut all = role(HOME, "none", json!([]));
+        all.push(res(
+            "aws_s3_bucket.data",
+            json!({"arn": "arn:aws:s3:::data", "bucket": "data", "id": "data", "region": "ap-northeast-1",
+                   "policy": doc(json!([
+                       to(json!({"AWS": arn(HOME, "none")}), json!(["s3:GetObject*", action])),
+                       deny(json!(["s3:GetObject*", "s3:GetDataAccess"])),
+                   ]))}),
+        ));
+        all.push(res(
+            "aws_s3_bucket_ownership_controls.data",
+            json!({"bucket": "data", "rule": [{"object_ownership": "BucketOwnerEnforced"}]}),
+        ));
+        reaches(&import(&all), "IamRoleNone", "read", "S3BucketData")
+    };
+    assert!(bucket("s3:PutBucketPolicy"));
+    assert!(!bucket("s3:PutObject"));
+}
+
 // ---- grants ----------------------------------------------------------------------------------------
 
 fn grant(values: Value) -> Value {
@@ -575,6 +611,17 @@ fn a_grant_reaches_another_account_and_a_key_policy_needs_its_policies() {
         if principal != json!("*") {
             assert!(!far(json!([]), key, vec![]), "{principal}");
         }
+    }
+    // A session of the role is the role, and one of a federated user is one of any user there.
+    let session = |name: &str| json!({"AWS": format!("arn:aws:sts::{FAR}:{name}")});
+    for principal in [
+        "assumed-role/far/session",
+        "federated-user/visitor",
+        "assumed-role/other/session",
+    ] {
+        let key = under(json!([to(session(principal), json!("kms:Decrypt"))]));
+        assert!(far(own.clone(), key.clone(), vec![]), "{principal}");
+        assert!(!far(json!([]), key, vec![]), "{principal}");
     }
     // An account outside the state is read as allowing its own sets.
     let out = import(&[under(json!([to(
@@ -742,7 +789,7 @@ fn a_key_the_state_does_not_hold_is_a_note_and_no_component() {
         &format!(
             "aws_secretsmanager_secret.db: it is encrypted with the key {other}, which is no \
              aws_kms_key of the state; that whoever deletes the key deletes the data, and that a \
-             reader may need the key, is not read"
+             reader may need the key, are not read"
         ),
     );
 }
@@ -861,6 +908,53 @@ fn an_account_outside_reads_a_public_secret_with_the_key_it_is_let_use() {
     assert!(
         reaches(&out, "IdentityAccount444455556666", "read", MASTER),
         "{out}"
+    );
+}
+
+/// A set of another account that holds the data and not the key, or the key and not the data, is let
+/// in by whoever rewrites the other's policy: the principal outside has only what was rewritten.
+#[test]
+fn a_set_of_another_account_reads_a_sealed_secret_once_a_policy_is_rewritten() {
+    let far = |own: Value, key: Value, secret: Value, home: Value| {
+        let mut all = managed(KEY, KEY, secret);
+        all.push(key);
+        all.extend(role(FAR, "far", own));
+        all.extend(role(HOME, "ops", home));
+        let assumes = json!([{"Effect": "Allow", "Principal": {"AWS": arn(HOME, "ops")}, "Action": "sts:AssumeRole"}]);
+        for r in &mut all {
+            if r["address"] == json!("aws_iam_role.far") {
+                r["values"]["assume_role_policy"] = json!(doc(assumes.clone()));
+            }
+        }
+        import(&all)
+    };
+    let get = json!("secretsmanager:GetSecretValue");
+    let assume = allow(json!("sts:AssumeRole"), &arn(FAR, "far"));
+    let secret = json!(doc(json!([to(
+        json!({"AWS": arn(FAR, "far")}),
+        get.clone()
+    )])));
+    let data = allow(get.clone(), SECRET);
+    let rewrites = allow(json!("kms:PutKeyPolicy"), KEY);
+    // It uses the key by a grant, or by its own policies, once the key policy is rewritten.
+    let out = far(
+        json!([data]),
+        default_policy(),
+        secret.clone(),
+        json!([assume, rewrites]),
+    );
+    assert!(reaches(&out, "IamRoleOps", "read", MASTER), "{out}");
+    let out = far(json!([data]), default_policy(), secret, json!([assume]));
+    assert!(!reaches(&out, "IamRoleOps", "read", MASTER), "{out}");
+    // It is let use the key, and the secret's policy is rewritten.
+    let key = under(json!([to(root(FAR), json!("kms:Decrypt"))]));
+    let own = json!([data, allow(json!("kms:Decrypt"), KEY)]);
+    let puts = allow(json!("secretsmanager:PutResourcePolicy"), SECRET);
+    let out = far(own.clone(), key.clone(), json!(""), json!([assume, puts]));
+    assert!(reaches(&out, "IamRoleOps", "read", MASTER), "{out}");
+    note(
+        &out,
+        "of another account is read as allowed by its resource policy, which someone may rewrite",
     );
 }
 

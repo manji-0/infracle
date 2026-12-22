@@ -215,12 +215,25 @@ pub(super) fn keys_of<'a>(
     for key in named {
         let found = keys_named(key, ids);
         if found.is_empty() {
+            // Where the service uses the key, its reader needs none.
+            let by_service = matches!(
+                r.tf_type.as_str(),
+                "aws_db_instance"
+                    | "aws_rds_cluster"
+                    | "aws_rds_cluster_instance"
+                    | "aws_elasticache_replication_group"
+                    | "aws_instance"
+            );
+            let reader = if by_service {
+                " is"
+            } else {
+                ", and that a reader may need the key, are"
+            };
             notes.add(
                 &r.address,
                 format!(
-                    "it is encrypted with the key {key}, which is no aws_kms_key of the state; that whoever \
-                     deletes the key deletes the data, and that a reader may need the key, is not \
-                     read"
+                    "it is encrypted with the key {key}, which is no aws_kms_key of the state; that \
+                     whoever deletes the key deletes the data{reader} not read"
                 ),
             );
         }
