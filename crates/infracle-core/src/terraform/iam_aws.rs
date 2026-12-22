@@ -646,7 +646,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     fn arn_account(arn: &str) -> Option<&str> {
         arn.split(':')
             .nth(4)
-            .filter(|a| !a.is_empty() && !a.contains('*'))
+            .filter(|a| !a.is_empty() && !a.contains(['*', '?']))
     }
 
     /// The account of the principal at `address`.

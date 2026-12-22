@@ -5,11 +5,9 @@ adds what an import would add, and times today's binary:
 
   stores   one store per two sets (no `runsAs`), read by three sets each. This is measured as it
            would be: a store is a component, whatever its type.
-  secrets  `stores`, and one secret per eight sets that holds the login of a component. Today's
-           binary has no `unlocks`, so a secret is written as a function that runs as the login and is
-           written instead of read: the same edge from a deed on a component to a held set. The new
-           rule's own cost is therefore a stand-in, not a measurement of an implementation.
-
+  secrets  `stores`, and one secret per eight sets that `unlocks` the login of a component, which reads
+           and writes it (P50d). Two sets read each; every fourth is under a key as `caller(K)`, which
+           one of the two reads. Needs a binary that knows the field.
   policies `stores`, each `shareable`, and one set per eight that may rewrite the policy of one
            (P50b). Needs a binary that knows the field; `--only policies` runs this column alone.
   keys     `stores`, and one key per eight sets (P50c), as an import writes a state of one account:
@@ -52,10 +50,15 @@ def grown(text, secrets, policies=False, keys=False):
             gives[sets[(i * 8 + 5) % len(sets)]].append(f"grant(Store{(i * 3) % (len(sets) // 2):03})")
     if secrets:
         for i in range(max(1, len(sets) // 8)):
-            new.append(f'const Login{i:03}: PermissionSet = {{ label: "login {i}", allow: [read({comps[(i * 11) % len(comps)]})], trusts: [] }}')
-            new.append(f'const Secret{i:03}: Component = {{ label: "secret {i}", type: "function", in: {zone}, runsAs: [Login{i:03}] }}')
+            at = comps[(i * 11) % len(comps)]
+            new.append(f'const Login{i:03}: PermissionSet = {{ label: "login {i}", allow: [read({at}), write({at})], trusts: [] }}')
+            sealed = f", encryptedWith: [caller(SecretKey{i:03})]" if i % 4 == 0 else ""
+            new.append(f'const Secret{i:03}: Component = {{ label: "secret {i}", type: "secret", in: {zone}, unlocks: [Login{i:03}]{sealed} }}')
             for k in range(2):
-                gives[sets[(i * 8 + 3 + k * 5) % len(sets)]].append(f"write(Secret{i:03})")
+                gives[sets[(i * 8 + 3 + k * 5) % len(sets)]].append(f"read(Secret{i:03})")
+            if sealed:
+                new.append(f'const SecretKey{i:03}: Component = {{ label: "key of secret {i}", type: "key", in: {zone} }}')
+                gives[sets[(i * 8 + 3) % len(sets)]].append(f"read(SecretKey{i:03})")
     if keys:
         new.append('const KeyHome: Account = { label: "the account of the keys" }')
         for i in range(max(1, len(sets) // 8)):

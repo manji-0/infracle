@@ -131,8 +131,9 @@ case("t-gr-05", "gcp", G.scene(project_role("sqldel", ["cloudsql.instances.delet
 # -- O6 rows (Decisions 10-14) ----------------------------------------------------------------------
 case("t-o6-a1", "aws", atk(A.allow("ssm:CreateAssociation")), [WRITE_APP])
 case("t-o6-a2", "aws", atk(A.allow("ec2-instance-connect:SendSerialConsoleSSHPublicKey")), [WRITE_APP])
-# The restored copy's master password can be managed by Secrets Manager at restore; secrets are
-# read as held (P50, X2).
+# P48 read the restore as reading the database, a secret being read as held. P50d models what a restore
+# creates (docs/data-policies.md, Decision 10): alone it opens no copy, so this is `met` again, as its
+# "Pinned outputs" says.
 case("t-o6-a3", "aws", atk(A.allow("rds:RestoreDBInstanceFromDBSnapshot")), [READ_DB])
 case("t-o6-a4", "aws", atk(A.allow("ssm:StartAutomationExecution")), [WRITE_APP])
 # rds-data acts on clusters only; DbInstanceOrders is an aws_db_instance.
@@ -166,13 +167,13 @@ EXPECT = [
     ("t-gr-04", None, "unmet", "met", "M8"),
     ("t-o6-a1", None, "met", "unmet", "M11"),
     ("t-o6-a2", None, "met", "unmet", "M11"),
-    ("t-o6-a3", None, "met", "unmet", "M11"),
     ("t-o6-g1", None, "met", "unmet", "M13"),
     ("t-o6-g2", None, "met", "unmet", "M12"),
     ("t-o6-g3", None, "met", "unmet", "M12"),
     ("t-o6-g4", None, "met", "unmet", "M12"),
     # controls
     ("t-mp-06", None, "unmet", "unmet", "M5"),
+    ("t-o6-a3", None, "met", "met", "M11"),
     ("t-mp-07", None, "unmet", "unmet", "M3"),
     ("t-mp-08", None, "unmet", "unmet", "M3"),
     ("t-gr-05", None, "unmet", "unmet", "M8 M12"),

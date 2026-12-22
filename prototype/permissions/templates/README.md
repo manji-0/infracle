@@ -41,7 +41,7 @@ python3 -I quotes.py PAGE_DIR [PAGE_DIR ...]    # the downloaded pages, not trac
 | `t-gr-05` | `t-gr-03`, and atk holds `roles/iam.roleAdmin` | atk delete sql | unmet | unmet | M8 M12 |
 | `t-o6-a1` | atk has `ssm:CreateAssociation` | atk write instance | met | unmet | M11 |
 | `t-o6-a2` | atk has `ec2-instance-connect:SendSerialConsoleSSHPublicKey` | atk write instance | met | unmet | M11 |
-| `t-o6-a3` | atk has `rds:RestoreDBInstanceFromDBSnapshot` | atk read db | met | unmet | M11 |
+| `t-o6-a3` | atk has `rds:RestoreDBInstanceFromDBSnapshot` | atk read db | met | met | M11, changed by Decision 10 of [data policies](../../../docs/data-policies.md) (P50d; `unmet` under P48) |
 | `t-o6-a4` | atk has `ssm:StartAutomationExecution` | atk write instance | met | met | M11 |
 | `t-o6-a5` | atk has `rds-data:ExecuteStatement`; the db is an instance | atk read db | met | met | M10 M11 |
 | `t-o6-g1` | atk holds `roles/cloudsql.instanceUser` | atk read sql | met | unmet | M13 |

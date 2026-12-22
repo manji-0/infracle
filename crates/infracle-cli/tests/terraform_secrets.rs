@@ -517,6 +517,90 @@ fn a_proxy_opens_its_targets_with_its_secret() {
 }
 
 #[test]
+fn two_proxies_whose_secrets_nobody_can_name_yet_have_two() {
+    let proxy = |name: &str| {
+        res(
+            &format!("aws_db_proxy.{name}"),
+            json!({"name": name, "region": "ap-northeast-1",
+                   "arn": format!("arn:aws:rds:ap-northeast-1:{HOME}:db-proxy:prx-{name}"),
+                   "auth": [{"auth_scheme": "SECRETS", "secret_arn": null}]}),
+        )
+    };
+    let out = with(vec![
+        known(),
+        ledger(json!({"master_password": "fake-of-ledger"})),
+        proxy("p"),
+        proxy("q"),
+        res(
+            "aws_db_proxy_target.p",
+            json!({"db_proxy_name": "p", "db_instance_identifier": "orders"}),
+        ),
+        res(
+            "aws_db_proxy_target.q",
+            json!({"db_proxy_name": "q", "db_cluster_identifier": "ledger"}),
+        ),
+    ]);
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    assert!(reaches(&out, "IamRoleAtk", "read", CLUSTER), "{out}");
+}
+
+#[test]
+fn a_version_of_a_secret_nobody_names_is_of_one_and_proves_no_other_whole() {
+    let loose = || version("x", json!({"secret_id": null, "secret_string": PASSWORD}));
+    let out = with(vec![known(), loose()]);
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    // The secret has no version of its own: this one says nothing of the rest of what it holds.
+    let other = ledger(json!({"master_password": "fake-of-ledger"}));
+    let out = with(vec![secret(), known(), other, loose()]);
+    assert!(reaches(&out, "IamRoleAtk", "read", CLUSTER), "{out}");
+}
+
+#[test]
+fn a_guardrail_on_the_account_closes_the_secret_and_the_copy_only_whole() {
+    let run = |denied: Value| {
+        let mut all = role(
+            HOME,
+            "atk",
+            json!([allow(json!([RESTORE, "rds:ModifyDBInstance", GET]), "*")]),
+        );
+        all.extend([
+            orders(json!({"manage_master_user_password": true, "resource_id": "db-ORDERS",
+                          "master_user_secret": [{"secret_arn": MANAGED}]})),
+            res(
+                "aws_organizations_organization.o",
+                json!({"id": "o-1", "master_account_id": "333333333333",
+                       "roots": [{"id": "r-1", "arn": "arn:aws:organizations::333333333333:root/o-1/r-1"}],
+                       "accounts": []}),
+            ),
+            res(
+                "aws_organizations_policy.p",
+                json!({"id": "p-1", "name": "p", "type": "SERVICE_CONTROL_POLICY",
+                       "arn": "arn:aws:organizations::333333333333:policy/o-1/service_control_policy/p-1",
+                       "content": doc(json!([allow(json!("*"), "*"), denied]))}),
+            ),
+            res(
+                "aws_organizations_policy_attachment.p",
+                json!({"policy_id": "p-1", "target_id": HOME}),
+            ),
+        ]);
+        let out = import(&all);
+        assert!(!noted(&out, "it binds none"), "{out}");
+        reaches(&out, "IamRoleAtk", "read", DB)
+    };
+    assert!(run(deny(json!("s3:*"), "*")));
+    // The secret alone is closed: a new master password still opens the database and a copy.
+    assert!(run(deny(json!("secretsmanager:*"), "*")));
+    assert!(run(deny(
+        json!(["secretsmanager:*", "rds:*", "rds-db:*"]),
+        "arn:aws:rds:ap-northeast-1:111111111111:db:orders"
+    )));
+    assert!(!run(deny(
+        json!(["secretsmanager:*", "rds:*", "rds-db:*"]),
+        "*"
+    )));
+}
+
+#[test]
 fn an_access_key_in_a_secret_is_the_user() {
     let id = "AKIAFAKEFAKEFAKEFAKE";
     let fake = "fakefakefakefakefakefakefakefakefakefake";

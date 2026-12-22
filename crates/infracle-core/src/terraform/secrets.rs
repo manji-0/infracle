@@ -98,7 +98,7 @@ pub(super) fn complete(state: &State) -> Option<State> {
         return None;
     }
     let secrets = ids.of_type("aws_secretsmanager_secret");
-    let home = only_account(state);
+    let home = home_of(state);
     let mut made: Vec<Resource> = Vec::new();
     let known = |made: &[Resource], reference: &str| {
         secrets.iter().any(|s| is_named(s, reference))
@@ -121,7 +121,7 @@ pub(super) fn complete(state: &State) -> Option<State> {
         // RDS makes the secret, and the state does not say under which ARN.
         let manages = db.attrs.flag("manage_master_user_password") == Some(true);
         if arns.is_empty() && (manages || !blocks.is_empty()) {
-            let arn = managed_template(db, home.as_deref());
+            let arn = managed_template(db, &home);
             if someone_reads(&ids, &arn, Some(db)) {
                 made.push(secret(&label, &base, &arn, db).with(key, None));
             }
@@ -136,10 +136,15 @@ pub(super) fn complete(state: &State) -> Option<State> {
             let unknown = arn.is_none() && with_secret;
             let arn = match arn {
                 Some(arn) => arn.to_string(),
-                None if unknown => any_template(proxy, home.as_deref()),
+                None if unknown => any_template(proxy, &home),
                 None => continue,
             };
-            if !known(&made, &arn) && (!unknown || someone_reads(&ids, &arn, None)) {
+            // Two secrets nobody can name are two.
+            let add = match unknown {
+                true => someone_reads(&ids, &arn, None),
+                false => !known(&made, &arn),
+            };
+            if add {
                 let (label, base) = of(proxy, &arn, made.len());
                 made.push(secret(&label, &base, &arn, proxy));
             }
@@ -147,15 +152,24 @@ pub(super) fn complete(state: &State) -> Option<State> {
     }
     for version in ids.of_type("aws_secretsmanager_secret_version") {
         let named = references(version);
-        if named.is_empty() || named.iter().any(|n| known(&made, n)) {
+        if named.iter().any(|n| known(&made, n)) {
             continue;
         }
-        let arn = match named.iter().find(|n| n.starts_with("arn:")) {
-            Some(arn) => arn.to_string(),
-            None => named_template(version, home.as_deref(), named[0]),
+        let arn = match (named.iter().find(|n| n.starts_with("arn:")), named.first()) {
+            (Some(arn), _) => arn.to_string(),
+            (None, Some(name)) => named_template(version, &home, name),
+            // It is of some secret of the state, each of which is read as having it, or of none.
+            (None, None) if !secrets.is_empty() => continue,
+            (None, None) => {
+                let any = any_template(version, &home);
+                if !someone_reads(&ids, &any, None) {
+                    continue;
+                }
+                any
+            }
         };
         let (label, base) = of(version, &arn, made.len());
-        let name = Some(named[0]).filter(|n| !n.starts_with("arn:"));
+        let name = named.first().copied().filter(|n| !n.starts_with("arn:"));
         made.push(secret(&label, &base, &arn, version).with(None, name));
     }
     let bare: Vec<usize> = state
@@ -175,7 +189,7 @@ pub(super) fn complete(state: &State) -> Option<State> {
             let prefix = r.attrs.text("name_prefix")?;
             Some(format!("{prefix}?*"))
         });
-        let arn = named_template(&r, home.as_deref(), name.as_deref().unwrap_or("?*"));
+        let arn = named_template(&r, &home, name.as_deref().unwrap_or("?*"));
         full.resources[i] = r.with_text("arn", arn);
     }
     full.resources.extend(made);
@@ -223,50 +237,89 @@ fn of(r: &Resource, arn: &str, n: usize) -> (String, String) {
     (label, format!("{}Secret", base_name(r)))
 }
 
-/// The one account the ARNs of the state name.
-fn only_account(state: &State) -> Option<String> {
-    let mut accounts = state
-        .resources
-        .iter()
-        .filter_map(|r| r.arn()?.split(':').nth(4))
-        .filter(|a| a.len() == 12 && a.bytes().all(|b| b.is_ascii_digit()));
-    let first = accounts.next()?;
-    accounts.all(|a| a == first).then(|| first.to_string())
+/// An account id nobody knows, after `front`. Its length keeps a template from running into the
+/// parts after it; but after a `*`, a run of `?` makes the match of a [`Template`] try every place
+/// it may start at, so there it is any text.
+fn some_account(front: &[&str]) -> &'static str {
+    match front.iter().any(|p| p.contains('*')) {
+        true => "?*",
+        false => "????????????",
+    }
 }
 
-/// The partition, the region and the account of `r`, `?*` where the state does not give them.
-fn place_of(r: &Resource, home: Option<&str>) -> (String, String, String) {
+/// The partition and the account the ARNs of the state name, where they name one.
+struct Home {
+    partition: String,
+    account: Option<String>,
+}
+
+fn home_of(state: &State) -> Home {
+    let arns: Vec<Vec<&str>> = state
+        .resources
+        .iter()
+        .filter_map(|r| Some(r.arn()?.split(':').collect()))
+        .collect();
+    let only = |n: usize, is: fn(&str) -> bool| -> Vec<&str> {
+        let found: BTreeSet<&str> = arns
+            .iter()
+            .filter_map(|a| a.get(n).copied())
+            .filter(|x| is(x))
+            .collect();
+        found.into_iter().collect()
+    };
+    let partition = match only(1, |p| p.starts_with("aws"))[..] {
+        [] => "aws",
+        [one] => one,
+        _ => "aws*",
+    };
+    let id = |a: &str| a.len() == 12 && a.bytes().all(|b| b.is_ascii_digit());
+    let account = match only(4, id)[..] {
+        [one] => Some(one.to_string()),
+        _ => None,
+    };
+    Home {
+        partition: partition.to_string(),
+        account,
+    }
+}
+
+/// The partition, the region and the account of `r`, by a wildcard where the state does not give
+/// them.
+fn place_of(r: &Resource, home: &Home) -> (String, String, String) {
     let part = |n: usize| {
         r.arn()
             .and_then(|a| a.split(':').nth(n))
             .filter(|p| !p.is_empty())
     };
+    let partition = part(1).unwrap_or(&home.partition);
+    let region = part(3).or_else(|| r.attrs.text("region")).unwrap_or("?*");
+    let account = part(4)
+        .or(home.account.as_deref())
+        .unwrap_or_else(|| some_account(&[partition, region]));
     (
-        part(1).unwrap_or("aws*").to_string(),
-        part(3)
-            .or_else(|| r.attrs.text("region"))
-            .unwrap_or("?*")
-            .to_string(),
-        part(4).or(home).unwrap_or("?*").to_string(),
+        partition.to_string(),
+        region.to_string(),
+        account.to_string(),
     )
 }
 
 /// The ARNs of the secret RDS manages for `db`. "Managed secrets use a naming convention that
 /// includes the managing service ID", `rds!` (Secrets Manager, Secrets managed by other services).
-fn managed_template(db: &Resource, home: Option<&str>) -> String {
+fn managed_template(db: &Resource, home: &Home) -> String {
     let (partition, region, account) = place_of(db, home);
     format!("arn:{partition}:secretsmanager:{region}:{account}:secret:rds!?*")
 }
 
-fn any_template(r: &Resource, home: Option<&str>) -> String {
+fn any_template(r: &Resource, home: &Home) -> String {
     let (partition, region, _) = place_of(r, home);
     // A proxy may use a secret of another account.
-    format!("arn:{partition}:secretsmanager:{region}:?*:secret:?*")
+    let account = some_account(&[&partition, &region]);
+    format!("arn:{partition}:secretsmanager:{region}:{account}:secret:?*")
 }
 
 /// "Secrets Manager automatically adds a hyphen and six random characters after the secret name at
 /// the end of the ARN" (CreateSecret).
-fn named_template(r: &Resource, home: Option<&str>, name: &str) -> String {
+fn named_template(r: &Resource, home: &Home, name: &str) -> String {
     let (partition, region, account) = place_of(r, home);
     format!("arn:{partition}:secretsmanager:{region}:{account}:secret:{name}-??????")
 }
@@ -342,7 +395,7 @@ pub(super) fn unlimited(ids: &Ids<'_>, account: Option<&str>) -> bool {
         .iter()
         .map(|r| r.arn().and_then(|a| a.split(':').nth(4)))
         .collect();
-    accounts.extend(account.filter(|a| !a.contains('*')).map(Some));
+    accounts.extend(account.filter(|a| !a.contains(['*', '?'])).map(Some));
     let organized = !ids.of_type("aws_organizations_policy").is_empty();
     let denied = identity_statements(ids).iter().any(|st| {
         st.effect == Effect::Deny
@@ -1070,11 +1123,11 @@ fn look(ids: &Ids<'_>, s: &Resource, dbs: &[Database<'_>], keys: &[UserKey<'_>])
     let mut versions = 0;
     for v in ids.of_type("aws_secretsmanager_secret_version") {
         let named = references(v);
-        // One that names no secret may be a version of any.
+        // One that names no secret may be a version of any, and shows none of them whole.
         if !named.is_empty() && !named.iter().any(|n| is_named(s, n)) {
             continue;
         }
-        versions += 1;
+        versions += usize::from(!named.is_empty());
         let text = v.attrs.text("secret_string");
         match text.map(leaves) {
             Some(Some(found)) => compare(&mut f, &found, dbs, keys),
