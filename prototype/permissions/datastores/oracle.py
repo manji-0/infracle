@@ -248,6 +248,27 @@ def decorate(rng, m):
                     st["deny"].append(named(rng.choice(DATA), c))
             if m.components[c].get("unlocks") and rng.random() < 0.3:
                 st["allow"].append(named("read", c))
+    # planted corners that the draws above rarely reach
+    plain = [s for s in sets if not m.sets[s]["created_by"]]
+    if len(plain) >= 2 and len(comps) >= 2:
+        s, t = rng.sample(plain, 2)
+        i = rng.randrange(1, len(comps))
+        c, k = comps[rng.randrange(i)], comps[i]
+        r = rng.random()
+        if r < 0.2:  # `any` on a shareable component, with its own deny of one deed
+            m.components[c]["shareable"] = True
+            m.sets[s]["allow"].append(named("any", c))
+            m.sets[s]["deny"].append({"action": "read", "targets": [(c, False)], "conds": []})
+        elif r < 0.4:  # the data and its key in two hands of one attacker
+            m.components[c]["encrypted_with"] = [(k, True)]
+            m.sets[s]["allow"] += [named("read", c), named("pass", t)]
+            m.sets[t]["allow"].append(named("read", k))
+        elif r < 0.6:  # a guardrail on everyone, which binds the outsider too
+            m.components[c]["shareable"] = True
+            m.sets[s]["allow"].append(named("grant", c))
+            m.guardrails["Fence"] = {"deny": [{"action": "read", "targets": [(c, False)], "conds": []}],
+                                     "ceiling": None, "bounds": [("*", True)], "over": None, "account": None,
+                                     "managed_from": None}
     return m
 
 

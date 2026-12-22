@@ -27,11 +27,11 @@ The states are written by hand. They show what the import must do with an attrib
 | `checks.py` | failures 46: the 46 flips, 39 with no verdict and 7 with today's. The controls pass |
 | `checks.py --selfcheck` | 46 flips, 7 controls, 25 wrong-import checks; failures 0 |
 | `load.py --core` | 20 checks, 12 mutants, failures 0. The binary rejects `core.infra`, whose fields it does not know |
-| `oracle.py B 300 4242 --today` | ok: 300 models in P47 syntax agree with the binary and with `../p47/oracle.py`; 292 with a new field are rejected; every mutant changes some model. 148 s; the default of 100 models takes about 50 s |
+| `oracle.py B 300 4242 --today` | ok: 300 models in P47 syntax agree with the binary and with `../p47/oracle.py`; 297 with a new field are rejected; every mutant changes at least 12 of them. 3 minutes; the default of 100 models takes about one |
 | `availability.py` | ok: 613 models, no exit code differs except for 31 whose cost is no longer decided, no line of an unlisted kind |
 | `sources.py --pages` | 53 rows, 31 quotes, problems 0 |
 | `perf.py` | see [Decision 14](../../../docs/data-policies.md#decision-14-cost) |
 
-`oracle.py` without `--today` is the comparison for the implementation: every model must agree. `key-by-any-set` and `outsider-unbound` change only 3 and 2 of the 300 random models, so `core.infra` holds a check for each.
+`oracle.py` without `--today` is the comparison for the implementation: every model must agree.
 
 `out/` holds the generated files and is not tracked.
