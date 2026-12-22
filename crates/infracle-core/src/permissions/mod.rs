@@ -103,7 +103,16 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
     }
     for (i, check) in model.cannot.iter().enumerate() {
         let decided = stop.check().and_then(|()| {
-            let mut b = Build::new(model, check.subject, check.origin, smt, stop)?;
+            // Its formula, numbering and query stay as before P49: the chain is read from the
+            // model batsat finds for them (docs/sat-performance.md, Decision 1).
+            let mut b = Build::new(
+                model,
+                check.subject,
+                check.origin,
+                smt,
+                stop,
+                Fixpoint::Literal,
+            )?;
             let verdict = b.cannot(check)?;
             Ok((verdict, b.f.smt().map(str::to_string)))
         });
@@ -121,43 +130,97 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
     report
 }
 
-/// The block of set `s`, and its SMT-LIB text when `smt`.
+/// The block of set `s`, and its SMT-LIB text when `smt`. Its rounds stop at the first round
+/// equal to the one before as a function (Decision 3), and its goals are read from models
+/// ([`answer_together`], Decision 2): only answers are printed, so any SAT-sound encoding gives
+/// the same block (docs/sat-performance.md).
 fn set_block(
     model: &Model,
     s: PermissionSetId,
     smt: bool,
     stop: &Stop,
 ) -> Result<(Reach, Option<String>), Stopped> {
-    let mut b = Build::new(model, Holder::Set(s), None, smt, stop)?;
+    let mut b = Build::new(model, Holder::Set(s), None, smt, stop, Fixpoint::Function)?;
     let (sets, comps) = (b.sets.clone(), b.comps.clone());
-    let mut holds = Vec::new();
-    for &t in &sets {
-        let t = PermissionSetId(t as u32);
-        let goal = b.h[b.top()][t.index()];
-        let note = format!("hold {}", model.permission_set(t).name);
-        if b.f.query(goal, &note)? {
-            holds.push(t);
-        }
-    }
-    let mut damage: [Vec<ComponentId>; 3] = Default::default();
-    for (i, a) in Action::DATA.into_iter().enumerate() {
+    let top = b.top();
+    // The goals in the order the block prints them: the sets held, then each deed on each
+    // component.
+    let mut goals: Vec<(Lit, String)> = sets
+        .iter()
+        .map(|&t| {
+            let note = format!("hold {}", model.permission_sets[t].name);
+            (b.h[top][t], note)
+        })
+        .collect();
+    for a in Action::DATA {
         for &c in &comps {
             let c = ComponentId(c as u32);
             let goal = b.goal(a, c);
-            let note = format!("{} {}", a.word(), model.component(c).name);
-            if b.f.query(goal, &note)? {
-                damage[i].push(c);
-            }
+            goals.push((goal, format!("{} {}", a.word(), model.component(c).name)));
         }
     }
-    let [read, write, delete] = damage;
+    let lits: Vec<Lit> = goals.iter().map(|&(l, _)| l).collect();
+    let answers = answer_together(&mut b.f, &lits)?;
+    b.f.comment(
+        "the answers of the block, each true in the model of a query above or false by an \
+         unsatisfiable one",
+    );
+    for ((goal, note), &answer) in goals.iter().zip(&answers) {
+        b.f.record(*goal, note, answer);
+    }
+    let pick = |range: std::ops::Range<usize>, ids: &[usize]| -> Vec<usize> {
+        range
+            .zip(ids)
+            .filter(|&(j, _)| answers[j])
+            .map(|(_, &x)| x)
+            .collect()
+    };
+    let (ns, nc) = (sets.len(), comps.len());
+    let components = |v: Vec<usize>| v.into_iter().map(|x| ComponentId(x as u32)).collect();
     let reach = Reach {
-        holds,
-        read,
-        write,
-        delete,
+        holds: pick(0..ns, &sets)
+            .into_iter()
+            .map(|x| PermissionSetId(x as u32))
+            .collect(),
+        read: components(pick(ns..ns + nc, &comps)),
+        write: components(pick(ns + nc..ns + 2 * nc, &comps)),
+        delete: components(pick(ns + 2 * nc..ns + 3 * nc, &comps)),
     };
     Ok((reach, b.f.smt().map(str::to_string)))
+}
+
+/// Whether each goal can be true (Decision 2, (R)). One query asks the disjunction of the goals
+/// still open; every goal true in its model can be true, and the rest are asked again together,
+/// until a disjunction is unsatisfiable, which settles every goal in it as false. Each
+/// satisfiable query settles at least one goal (its model makes the disjunction true), so the
+/// queries are at most the goals that can be true, plus one.
+fn answer_together(f: &mut Formula<Batsat>, goals: &[Lit]) -> Result<Vec<bool>, Stopped> {
+    let mut known: Vec<Option<bool>> = goals
+        .iter()
+        .map(|&g| (g == f.falsity()).then_some(false))
+        .collect();
+    loop {
+        let open: Vec<usize> = (0..goals.len()).filter(|&j| known[j].is_none()).collect();
+        if open.is_empty() {
+            break;
+        }
+        let any = f.or(open.iter().map(|&j| goals[j]).collect());
+        if !f.query(any, &format!("some of {} open goals", open.len()))? {
+            for j in open {
+                known[j] = Some(false);
+            }
+            break;
+        }
+        let mut settled = false;
+        for j in open {
+            if f.value(goals[j]) {
+                known[j] = Some(true);
+                settled = true;
+            }
+        }
+        assert!(settled, "a model of a disjunction makes none of it true");
+    }
+    Ok(known.into_iter().map(|x| x == Some(true)).collect())
 }
 
 /// The indices of `names`, in name order.
@@ -235,6 +298,18 @@ struct Build<'m> {
     comps: Vec<usize>,
     /// Checked before each round; the solver checks it during each solve.
     stop: Stop,
+    fixpoint: Fixpoint,
+}
+
+/// Where the rounds stop: both at a round equal to the one before, which is the fixpoint (each
+/// round is a function of the one before), and at the bound `K` otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fixpoint {
+    /// Equal literal by literal: a `cannot`, whose formula stays as it was (Decision 1).
+    Literal,
+    /// Equal as functions of the inputs, asked by one solve per round after the literal test:
+    /// a set block (Decision 3).
+    Function,
 }
 
 impl<'m> Build<'m> {
@@ -244,6 +319,7 @@ impl<'m> Build<'m> {
         origin: Option<NetworkId>,
         smt: bool,
         stop: &Stop,
+        fixpoint: Fixpoint,
     ) -> Result<Self, Stopped> {
         let n = m.permission_sets.len();
         let positions = match origin {
@@ -295,6 +371,7 @@ impl<'m> Build<'m> {
             sets: names_order(m.permission_sets.iter().map(|s| s.name.as_str())),
             comps: names_order(m.components.iter().map(|c| c.name.as_str())),
             stop: stop.clone(),
+            fixpoint,
         };
         b.running = (0..n).map(|t| b.compute_running(t)).collect();
         b.rounds()?;
@@ -824,8 +901,37 @@ impl<'m> Build<'m> {
                 // Each round is a function of the one before: nothing changes from here on.
                 break;
             }
+            if self.fixpoint == Fixpoint::Function && !self.turns_a_bit_on(k)? {
+                // Round k + 1 equals round k for every choice of the inputs, so every later
+                // round equals it too.
+                break;
+            }
         }
         Ok(())
+    }
+
+    /// Whether some bit of round `k + 1` can be on where round `k`'s is off, for some choice of
+    /// the inputs (one solve; a constant needs none). Every bit is monotone, so when none can,
+    /// the two rounds are equal as functions.
+    fn turns_a_bit_on(&mut self, k: usize) -> Result<bool, Stopped> {
+        let mut pairs: Vec<(Lit, Lit)> = self.h[k + 1]
+            .iter()
+            .copied()
+            .zip(self.h[k].clone())
+            .collect();
+        for (new, old) in self.g[k + 1].iter().zip(&self.g[k]) {
+            pairs.extend(new.iter().copied().zip(old.iter().copied()));
+        }
+        pairs.extend(self.r[k + 1].iter().copied().zip(self.r[k].iter().copied()));
+        let mut on = Vec::new();
+        for (new, old) in pairs {
+            if new != old {
+                on.push(self.f.and(vec![new, -old]));
+            }
+        }
+        let any = self.f.or(on);
+        let note = format!("round {} turns on a bit round {k} has off", k + 1);
+        self.f.decide(any, &note)
     }
 
     /// Some held set does `a` to `c` at the end.
@@ -1437,7 +1543,7 @@ mod tests {
     fn a_formula_is_given_up_before_a_round_once_the_stop_holds() {
         let model = chain(5);
         let s0 = Holder::Set(PermissionSetId(0));
-        let free = Build::new(&model, s0, None, false, &Stop::never()).unwrap();
+        let free = Build::new(&model, s0, None, false, &Stop::never(), Fixpoint::Literal).unwrap();
         assert_eq!(
             free.top(),
             5,
@@ -1446,7 +1552,7 @@ mod tests {
         let raised = Stop::new(None, Arc::new(AtomicBool::new(true)));
         // No solve is asked while the rounds are built: only the check before a round stops it.
         assert!(matches!(
-            Build::new(&model, s0, None, false, &raised),
+            Build::new(&model, s0, None, false, &raised, Fixpoint::Literal),
             Err(Stopped)
         ));
     }

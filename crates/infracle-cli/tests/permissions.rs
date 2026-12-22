@@ -463,9 +463,96 @@ fn smt2_writes_the_queries_of_each_set_and_each_check() {
     let text = std::fs::read_to_string(dir.path().join("cannot-1.smt2")).unwrap();
     assert!(text.contains("(declare-const "), "{text}");
     assert_eq!(text.matches("(check-sat)").count(), 1, "{text}");
+    // A set's file is the formula the CLI solved (docs/sat-performance.md, Decision 4): the
+    // query that stops the rounds, the disjunctions of the open goals, and then one query per
+    // goal with the answer the block prints, read from a model or settled by a disjunction.
     let reader = std::fs::read_to_string(dir.path().join("Reader.smt2")).unwrap();
-    // one query per held set candidate and per action on each component
-    assert_eq!(reader.matches("(check-sat)").count(), 5 + 3 * 6, "{reader}");
+    let notes: Vec<&str> = reader.lines().filter(|l| l.starts_with("; ")).collect();
+    let answers = |prefix: &str| -> Vec<&str> {
+        notes
+            .iter()
+            .filter(|l| l.starts_with(prefix))
+            .map(|l| l.rsplit(": ").next().unwrap())
+            .collect()
+    };
+    // Reader's rounds are constants: the literal test stops them, with no solve.
+    let rounds = answers("; round ");
+    assert!(rounds.iter().all(|&a| a == "sat"), "{reader}");
+    let open = answers("; some of ");
+    assert!(!open.is_empty(), "{reader}");
+    let goals = ["; hold ", "; read ", "; write ", "; delete "];
+    let per_goal: usize = goals.iter().map(|g| answers(g).len()).sum();
+    // one per held set candidate and per action on each component, as before
+    assert_eq!(per_goal, 5 + 3 * 6, "{reader}");
+    assert_eq!(
+        reader.matches("(check-sat)").count(),
+        rounds.len() + open.len() + per_goal,
+        "{reader}"
+    );
+    // The answers in the file are the lines `compromise` prints.
+    let run = infracle(&["compromise", &sample("permissions/escalation.infra")]);
+    let block = run
+        .stdout
+        .split("\n\n")
+        .find(|b| b.starts_with("permission set Reader "))
+        .unwrap();
+    let holds: Vec<&str> = answers("; hold ")
+        .iter()
+        .zip(notes.iter().filter(|l| l.starts_with("; hold ")))
+        .filter(|(&a, _)| a == "sat")
+        .map(|(_, l)| l["; hold ".len()..].rsplit_once(": ").unwrap().0)
+        .collect();
+    assert!(
+        block.contains(&format!("  holds: {}\n", holds.join(", "))),
+        "{block}\n{reader}"
+    );
+}
+
+/// Two sets that assume each other from different networks, reached from `S0` from either: each
+/// round rebuilds their rows as new gates over the positions, so the literal test does not
+/// hold where the rounds stop changing, and the solve per round finds it.
+const POSITIONED_CYCLE: &str = r#"const S0: PermissionSet = { label: "s0", allow: [assume(S1).from(Lan), assume(S2).from(Internet)] }
+const S1: PermissionSet = { label: "s1", allow: [assume(S2).from(Corp)] }
+const S2: PermissionSet = { label: "s2", allow: [assume(S1).from(Lan), delete(Db)] }
+"#;
+
+#[test]
+fn smt2_shows_the_solve_that_stops_the_rounds_of_a_block() {
+    let (_model_dir, path) = fixture(&format!("{BASE}{POSITIONED_CYCLE}"));
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().display().to_string();
+    let run = infracle(&["compromise", "--smt2", &out, &path]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains(
+            "permission set S0 \"s0\"\n  holds: S0, S1, S2\n  read: none\n  write: none\n  delete: Db\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    let s0 = std::fs::read_to_string(dir.path().join("S0.smt2")).unwrap();
+    let rounds: Vec<&str> = s0
+        .lines()
+        .filter(|l| l.starts_with("; round "))
+        .map(|l| l.rsplit(": ").next().unwrap())
+        .collect();
+    // Rounds 1 and 2 turn a bit on for some position; round 3 equals round 2 for every one.
+    assert_eq!(rounds, ["sat", "sat", "unsat"], "{s0}");
+}
+
+#[test]
+fn smt2_leaves_what_compromise_prints_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().display().to_string();
+    for model in [
+        "permissions/escalation.infra",
+        "permissions/guardrails.infra",
+    ] {
+        let plain = infracle(&["compromise", &sample(model)]);
+        let written = infracle(&["compromise", "--smt2", &out, &sample(model)]);
+        assert_eq!(plain.stdout, written.stdout, "{model}");
+        assert_eq!(plain.code, written.code, "{model}");
+    }
 }
 
 // ---- diagnostics ------------------------------------------------------------------------------

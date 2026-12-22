@@ -285,6 +285,26 @@ impl<S: Sat> Formula<S> {
         } else {
             self.sat.solve(&[goal])?
         };
+        self.record(goal, note, sat);
+        Ok(sat)
+    }
+
+    /// Whether `goal` can be true, with no model kept: a constant goal is answered without a
+    /// solve. Written as [`Formula::query`] writes.
+    pub fn decide(&mut self, goal: Lit, note: &str) -> Result<bool, Stopped> {
+        let sat = if self.is_const(goal) {
+            goal == self.truth
+        } else {
+            self.sat.solve(&[goal])?
+        };
+        self.record(goal, note, sat);
+        Ok(sat)
+    }
+
+    /// Writes the query of `goal` with the answer the CLI took for it, without a solve: for an
+    /// answer read from a model or settled by another query (each such record is a query z3
+    /// can check on its own).
+    pub fn record(&mut self, goal: Lit, note: &str, sat: bool) {
         if let Some(smt) = &mut self.smt {
             let answer = if sat { "sat" } else { "unsat" };
             writeln!(
@@ -294,7 +314,13 @@ impl<S: Sat> Formula<S> {
             )
             .unwrap();
         }
-        Ok(sat)
+    }
+
+    /// A comment line in the SMT-LIB text.
+    pub fn comment(&mut self, text: &str) {
+        if let Some(smt) = &mut self.smt {
+            writeln!(smt, "; {text}").unwrap();
+        }
     }
 
     /// The value of `l` in the model of the last query that was satisfiable.
