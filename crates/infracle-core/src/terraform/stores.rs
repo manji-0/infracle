@@ -212,9 +212,11 @@ pub(super) fn keys_of<'a>(
             named.push(key);
         }
     }
+    let mut lacking = false;
     for key in named {
         let found = keys_named(key, ids);
         if found.is_empty() {
+            lacking = true;
             // Where the service uses the key, its reader needs none.
             let by_service = matches!(
                 r.tf_type.as_str(),
@@ -253,12 +255,16 @@ pub(super) fn keys_of<'a>(
         .join(", ");
     // RDS: "you can't change the KMS key that is used to encrypt the secret", and whoever reads it
     // needs `kms:Decrypt`. The two resources must name one key.
-    let one = managed.is_some_and(|(_, key)| key.is_some()) && out.len() == 1;
+    let one = !lacking && managed.is_some_and(|(_, key)| key.is_some()) && out.len() == 1;
     if one {
         out[0].1 = Use::Caller;
         return out;
     }
     let why = match r.tf_type.as_str() {
+        "aws_secretsmanager_secret" if managed.is_some() => {
+            "its reader needs the key too, but the secret and its database do not name one key of the \
+             state"
+        }
         "aws_secretsmanager_secret" => {
             "its reader needs the key too, but an older key may still open it, and the state does \
              not show one"

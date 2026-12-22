@@ -5,7 +5,7 @@
 //! read as open, with a note that names it.
 
 use super::super::build::base_name;
-use super::super::channels::for_services;
+use super::super::channels::{for_services, is_session_of};
 use super::super::iam_actions::{Row, Target};
 use super::super::stores::is_for_bucket;
 use super::*;
@@ -525,28 +525,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         if whole {
             return Named::Account(account);
         }
-        // `arn:aws:sts::<account>:assumed-role/<role>/<session>`.
-        let role = principal
-            .split_once(":assumed-role/")
-            .and_then(|(_, rest)| rest.split('/').next())
-            .and_then(|name| {
-                self.principals.iter().find(|r| {
-                    r.tf_type == "aws_iam_role"
-                        && r.attrs.text("name") == Some(name)
-                        && r.arn().and_then(Self::arn_account) == Some(account.as_str())
-                })
-            });
+        let role = self
+            .principals
+            .iter()
+            .find(|r| r.arn().is_some_and(|arn| is_session_of(principal, arn)));
         match role {
             Some(of) => Named::Principal { of, session: true },
             None => Named::Unknown(principal.to_string()),
         }
-    }
-
-    /// Whether the statement names a session of the role at `role`.
-    pub(super) fn names_session(&self, st: &Statement, role: &Address) -> bool {
-        principals_of(st).iter().any(|p| {
-            matches!(self.named(p), Named::Principal { of, session: true } if &of.address == role)
-        })
     }
 
     /// The items one `Allow` of the policy of `address` gives its principals.
@@ -1624,18 +1610,19 @@ impl<'p, 'a> Reading<'p, 'a> {
                 // The sets of the account whose own policies allow it, which are read as they are;
                 // of another account of the state, through `cross`.
                 Named::Account(_) => {}
-                Named::Principal { of, .. } => {
+                Named::Principal { of, session } => {
                     if let Some(i) = self.principals.iter().position(|r| r.address == of.address) {
                         // "The grantee principal can use the permissions in the grant just as they
                         // would if the permissions came from a key policy, IAM policy": of another
                         // account it needs no policy of its own.
                         if self.is_grant(owner) {
+                            self.pass_boundary(of, session, items);
                             drafts[i].allow.extend(items.iter().cloned());
                             let set = Identity::Resource(of.address.clone());
                             self.record_callers(&set, items);
                             continue;
                         }
-                        self.give_named(&mut drafts[i], of, address, items.to_vec(), grantable);
+                        self.give_named(&mut drafts[i], (of, session), address, items.to_vec(), grantable);
                     }
                 }
                 Named::Outside { account, .. } => {

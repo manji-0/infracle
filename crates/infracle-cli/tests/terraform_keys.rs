@@ -1306,3 +1306,103 @@ fn drift_compares_whom_a_key_admits_and_the_keys_of_a_store() {
         "{found:?}"
     );
 }
+
+const BOUNDARY: &str = "arn:aws:iam::111111111111:policy/bound";
+
+/// A role or a user (`kind`) of the key's account, `bound`, whose boundary allows only `ec2:*`.
+fn bounded(kind: &str) -> Vec<Value> {
+    let arn = format!("arn:aws:iam::{HOME}:{kind}/bound");
+    vec![
+        res(
+            &format!("aws_iam_{kind}.bound"),
+            json!({"name": "bound", "arn": arn, "permissions_boundary": BOUNDARY,
+                   "assume_role_policy": doc(json!([]))}),
+        ),
+        res(
+            "aws_iam_policy.bound",
+            json!({"name": "bound", "arn": BOUNDARY, "id": BOUNDARY,
+                   "policy": doc(json!([allow(json!("ec2:*"), "*")]))}),
+        ),
+    ]
+}
+
+/// "Permissions granted directly to a session are not limited by an implicit deny in ... a permissions
+/// boundary", nor are those granted to a user's ARN; those granted to a role's ARN are.
+#[test]
+fn what_names_a_session_or_a_user_passes_the_boundary() {
+    let user = format!("arn:aws:iam::{HOME}:user/bound");
+    let session = format!("arn:aws:sts::{HOME}:assumed-role/bound/s");
+    for (kind, set, named, passes) in [
+        ("role", "IamRoleBound", arn(HOME, "bound"), false),
+        ("role", "IamRoleBound", session, true),
+        ("user", "IamUserBound", user, true),
+    ] {
+        let who = json!({"AWS": named});
+        let with = |r: Value| {
+            let mut all = bounded(kind);
+            all.push(r);
+            import(&all)
+        };
+        let out = with(under(json!([to(who.clone(), json!("kms:Decrypt"))])));
+        assert_eq!(
+            reaches(&out, set, "read", "KmsKeyK"),
+            passes,
+            "{named}\n{out}"
+        );
+        let policy = doc(json!([to(
+            who.clone(),
+            json!("secretsmanager:GetSecretValue")
+        )]));
+        let out = with(res(
+            "aws_secretsmanager_secret.s",
+            json!({"arn": SECRET, "name": "s", "policy": policy}),
+        ));
+        let secret = "SecretsmanagerSecretS";
+        assert_eq!(reaches(&out, set, "read", secret), passes, "{named}\n{out}");
+        let out = with(res(
+            "aws_sqs_queue.q",
+            json!({"arn": format!("arn:aws:sqs:ap-northeast-1:{HOME}:q"), "name": "q",
+                   "policy": doc(json!([to(who, json!("sqs:SendMessage"))]))}),
+        ));
+        assert_eq!(
+            reaches(&out, set, "write", "SqsQueueQ"),
+            passes,
+            "{named}\n{out}"
+        );
+    }
+}
+
+/// A grantee uses the key "just as they would if the permissions came from a key policy".
+#[test]
+fn a_grant_to_a_user_passes_the_boundary() {
+    for (kind, set, passes) in [
+        ("user", "IamUserBound", true),
+        ("role", "IamRoleBound", false),
+    ] {
+        let mut all = bounded(kind);
+        all.push(default_policy());
+        all.push(grant(json!({
+            "key_id": "k1", "operations": ["Decrypt"],
+            "grantee_principal": format!("arn:aws:iam::{HOME}:{kind}/bound")
+        })));
+        let out = import(&all);
+        assert_eq!(reaches(&out, set, "read", "KmsKeyK"), passes, "{out}");
+    }
+}
+
+/// `caller(K)` asks that the secret and the database name one key. Where one of them names a key that
+/// the state lacks, the secret may be under that one.
+#[test]
+fn a_secret_under_two_keys_asks_its_reader_for_none() {
+    let other = "arn:aws:kms:ap-northeast-1:111111111111:key/k2";
+    for (secret, database) in [(KEY, other), (other, KEY)] {
+        let mut all = managed(secret, database, json!(""));
+        let read = allow(json!("secretsmanager:GetSecretValue"), SECRET);
+        all.extend(role(HOME, "data", json!([read])));
+        all.push(default_policy());
+        let out = import(&all);
+        assert_eq!(keys(&out, MASTER).as_deref(), Some("[KmsKeyK]"), "{out}");
+        assert!(reaches(&out, "IamRoleData", "read", MASTER), "{out}");
+        note(&out, "do not name one key of the state");
+    }
+}

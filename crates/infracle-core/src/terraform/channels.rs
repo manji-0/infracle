@@ -534,7 +534,8 @@ fn read_grant<'a>(
             if own.contains(account) {
                 let here = c.arn.split(':').nth(4);
                 for (role, parts) in takers {
-                    if iam.roles[role].arn() != Some(principal) {
+                    let arn = iam.roles[role].arn();
+                    if !arn.is_some_and(|a| a == principal || is_session_of(principal, a)) {
                         continue;
                     }
                     // A role of another account needs its own allow too, of an action this
@@ -572,8 +573,19 @@ fn read_grant<'a>(
     }
 }
 
+/// Whether `principal` is a session of the role at `arn`. Whoever assumes a role chooses the session's
+/// name, so an `Allow` for one session is one for the role; a `Deny` for one binds nobody.
+pub(super) fn is_session_of(principal: &str, arn: &str) -> bool {
+    let named = principal.split_once(":assumed-role/");
+    let role = arn
+        .split_once(":role/")
+        .and_then(|(_, path)| path.rsplit('/').next());
+    named.is_some_and(|(_, rest)| rest.split('/').next() == role)
+        && account_of(principal) == account_of(arn)
+}
+
 /// How an `Allow` of a resource policy names the principal `arn` in a request from another
-/// account: by its ARN, by its account (the account's root or its bare id, which delegates to
+/// account: by its ARN or a session of it, by its account (the account's root or its bare id, which delegates to
 /// the account's principals whose own policies allow), or as anyone under the reading of
 /// [`open_to_anyone`]. `None` when it names none of them (docs/grant-scope.md, Scope).
 pub(super) fn admits(st: &Statement, arn: &str) -> Option<Admits> {
@@ -592,7 +604,7 @@ pub(super) fn admits(st: &Statement, arn: &str) -> Option<Admits> {
     };
     if principals
         .iter()
-        .any(|p| *p == arn || *p == account || root(p))
+        .any(|p| *p == arn || *p == account || root(p) || is_session_of(p, arn))
     {
         return Some(Admits::Named);
     }

@@ -403,7 +403,7 @@ impl<'a> Reading<'_, 'a> {
             return admits(st, &made) == Some(Admits::Named);
         };
         let arn = self.resource(address).arn().unwrap_or(&made);
-        admits(st, arn) == Some(Admits::Named) || self.names_session(st, address)
+        admits(st, arn) == Some(Admits::Named)
     }
 
     /// Writes the `admits` of each key whose policy the import reads, once every set is made: an
@@ -503,7 +503,9 @@ impl<'a> Reading<'_, 'a> {
         }
         for r in self.principals.clone() {
             let theirs = r.arn().and_then(Self::arn_account);
-            if r.tf_type == "aws_iam_user" && (home.is_none() || theirs == home) {
+            // AWS says that a role passes its boundary where a `"*"` is narrowed by `aws:PrincipalArn`,
+            // and nothing of a bare one: read as passing it.
+            if home.is_none() || theirs == home {
                 self.past_boundary
                     .entry(&r.address)
                     .or_default()

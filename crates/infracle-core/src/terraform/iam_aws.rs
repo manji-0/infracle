@@ -903,9 +903,9 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The guardrail of each permissions boundary the import reads (Decision 8), and of each
-    /// boundary a creator forces on the sets it creates (Decision 10). A user's ceiling also holds
-    /// what a same-account resource policy or trust policy gives its ARN, which passes the
-    /// boundary (Decision 9).
+    /// boundary a creator forces on the sets it creates (Decision 10). The ceiling also holds what
+    /// passes the boundary ([`Self::pass_boundary`]), and a user's what a same-account trust policy
+    /// gives its ARN (Decision 9).
     fn write_boundaries(&mut self) {
         for i in 0..self.bounds.len() {
             let (set, owner, statements) = {
@@ -914,9 +914,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             let (mut allow, deny) = self.read_boundary(&owner, &statements, set);
             let b = &self.bounds[i];
+            if let Some(allow) = allow.as_mut() {
+                allow.extend(self.past_boundary.get(set).into_iter().flatten().cloned());
+            }
             if !b.role {
                 if let Some(allow) = allow.as_mut() {
-                    allow.extend(self.past_boundary.get(set).into_iter().flatten().cloned());
                     for (role, trust) in &self.trust {
                         let named = trust
                             .trusts
@@ -2614,11 +2616,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     if st.effect != Effect::Allow {
                         continue;
                     }
-                    // A session of the role is the role.
-                    let how = match admits(&st, arn) {
-                        Some(how) => how,
-                        None if self.names_session(&st, &r.address) => Admits::Named,
-                        None => continue,
+                    let Some(how) = admits(&st, arn) else {
+                        continue;
                     };
                     let (conditions, unread) = match how {
                         Admits::Named => self.conditions(&st),
@@ -2713,7 +2712,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                             .allow
                             .extend(allow.iter().cloned());
                     }
-                    let Some(r) = self.by_arn.get(principal.as_str()).copied() else {
+                    let resource::Named::Principal { of: r, session } = self.named(&principal)
+                    else {
                         continue;
                     };
                     let Some(i) = self.principals.iter().position(|p| p.address == r.address)
@@ -2729,7 +2729,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         &mut items,
                         &mut Vec::new(),
                     );
-                    self.give_named(&mut drafts[i], r, &c.address, items, &grantable);
+                    self.give_named(&mut drafts[i], (r, session), &c.address, items, &grantable);
                 }
             }
         }
@@ -2738,12 +2738,24 @@ impl<'p, 'a> Reading<'p, 'a> {
         grantable
     }
 
+    /// Keeps what a resource policy of the same account gives `r` for the ceiling of its boundary: one
+    /// that names a user's ARN or a session of a role passes the boundary, one that names a role's
+    /// ARN does not (docs/guardrail-import.md, Decision 9).
+    fn pass_boundary(&mut self, r: &'a Resource, session: bool, items: &[Item]) {
+        if session || r.tf_type == "aws_iam_user" {
+            self.past_boundary
+                .entry(&r.address)
+                .or_default()
+                .extend(items.iter().cloned());
+        }
+    }
+
     /// Gives the set `d` of the principal `r` what the policy of the component `address`, which names
     /// it, gives.
     fn give_named(
         &mut self,
         d: &mut Draft,
-        r: &'a Resource,
+        (r, session): (&'a Resource, bool),
         address: &'a Address,
         items: Vec<Item>,
         grantable: &BTreeSet<Address>,
@@ -2756,14 +2768,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             .and_then(|x| Self::arn_account(x.arn));
         if home.is_none() || r.arn().and_then(Self::arn_account) == home {
             // In the same account (or one the state does not name: a bucket's) the resource policy is
-            // enough on its own, and a grant to a user's ARN passes its boundary
-            // (docs/guardrail-import.md, Decision 9).
-            if r.tf_type == "aws_iam_user" {
-                self.past_boundary
-                    .entry(&r.address)
-                    .or_default()
-                    .extend(items.iter().cloned());
-            }
+            // enough on its own.
+            self.pass_boundary(r, session, &items);
             d.allow.extend(items);
             return;
         }

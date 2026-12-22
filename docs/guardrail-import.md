@@ -256,7 +256,7 @@ An RCP binds by target (`over` = the account), on the services it covers, for ca
 | (a) P47: no ceiling for such a user | Toward reachable: the user's identity allows past the boundary count (`g-pb-04`'s delete would read `unmet`) | none |
 | **(b) The ceiling also holds every deed a same-account resource policy or trust policy gives that user's ARN** | AWS's rule exactly: the resource policy's grant passes the boundary's implicit deny, the identity allow does not, and the boundary's explicit denies bind both | The user's guardrail lists those deeds |
 
-**Recommended: (b).** The same holds for a role session ARN; the import reads no session principal today, so none is written. A grant to `"*"` with an `aws:PrincipalArn` condition is written on `IdentityAnyone` (the condition is not read) and so is never limited by a boundary, as the evaluation page says.
+**Recommended: (b).** The same holds for a role session ARN; since P50c the import writes it for a policy that names a session, whose name the one who assumes the role chooses. A grant to `"*"` with an `aws:PrincipalArn` condition is written on `IdentityAnyone` (the condition is not read) and so is never limited by a boundary, as the evaluation page says.
 
 ### Decision 10: a boundary forced at creation
 

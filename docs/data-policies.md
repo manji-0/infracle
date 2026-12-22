@@ -477,7 +477,7 @@ A note names each such set. The cost: a set that only another role can grant is 
 
 **Data under a key**
 
-- **The table of Decision 7 is followed.** `caller(K)` is written for the secret that RDS manages, and only when the secret and the database name the same key.
+- **The table of Decision 7 is followed.** `caller(K)` is written for the secret that RDS manages, and only when the secret and the database name the same key. Where one of them names a key that the state lacks, `[K]` is written, with a note.
 - **Also `[K]`**: a queue, the volumes of an instance, a Redis group, an `aws_s3_object` with a key of its own, and the older inline block of a bucket. Decision 7 is silent on them. Leaving them out would have read deletion of the key as harmless.
 - **A key AWS manages** (`alias/aws/…`) is no customer key and is left out.
 - **A key that the state does not hold** gives a note and no component.
@@ -496,6 +496,9 @@ A note names each such set. The cost: a set that only another role can grant is 
 - `aws:SourceArn` or `aws:SourceAccount` under a `Null` operator was read as "for a service only", though it lets everyone in.
 - A role of another account of the state with `Action: *` got the pattern `any("*")` and no name. A pattern stops at its account, so what a component of the first account lets that role do was lost.
 - A `Deny` in a key policy with no `Action` or no `Resource` was read as a deny, though AWS gives it no effect.
+- A policy that names a session of a role (`arn:aws:sts::…:assumed-role/…`) was read as stopped by the role's permissions boundary, and one of a queue or a topic was not read at all. "Permissions granted directly to a session are not limited by an implicit deny in an identity-based policy, a permissions boundary, or session policy" ([evaluation](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html)). A role named by its ARN is still stopped.
+
+**A grant and a permissions boundary.** The KMS pages do not say how they meet. A grantee uses the key "just as they would if the permissions came from a key policy", so a grant to a user's ARN or to a session passes the boundary, and one to a role's ARN does not.
 
 **Checks.** `keys.py` writes random key policies, grants and secrets, evaluates AWS's rules for them independently of the binary, and compares. A check that the rules reach and the binary calls `met` fails it. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50c-2026-12-22).
 
