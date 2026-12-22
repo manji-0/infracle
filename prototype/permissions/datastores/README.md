@@ -114,13 +114,13 @@ The six P50d entries left `LATER`: `d-kms-06`, `d-sec-01`, `d-sec-02`, `d-sec-04
 | `oracle.py B 500 4242 --p50b`, `--p50c` and `--p50d`, and seeds 7 and 99 | ok, every model agrees |
 | `load.py --core B` | 22 checks, 11 mutants, failures 0 |
 | `keys.py B 1000 4242`, and seeds 7 and 99 | 45000 checks; false `met` 0 |
-| `logins.py B 2000 4242`, and seeds 7 and 99 | 96000 checks, 26136 reached by AWS's rules; false `met` 0; wider than the rules only where its header says so; 205 left out by the words of Decision 9 |
+| `logins.py B 2000 4242`, and seeds 7 and 99 | 96000 checks, 28794 reached by AWS's rules; false `met` 0; wider than the rules only where its header says so; 388 left out by the words of Decision 9 |
 | `availability.py B --after` | ok |
 | `perf.py B` | 11 rows in 5 columns; one over the budget under load and none when measured again, by the table below |
 
 `logins.py` found one wrong `met` while the import was written, and tests written by hand four more. Each has a test in `crates/infracle-cli/tests/terraform_secrets.rs`.
 
-**What the wider reading of Decision 10 (c) costs.** A build that lets RDS keep the password of a restored copy for Oracle only, as the AWS pages say, changes 646 of 48000 checks on 3000 states of `logins.py`, all from `unmet` to `met`, none of them reached by the rules. No verdict of `checks.py` here, in `../templates/` or in `../guardrails/` differs.
+**What the wider reading of Decision 10 (c) costs.** A build that lets RDS keep the password of a restored copy for Oracle only, as the AWS pages say, changes 646 of 48000 checks on 3000 states of `logins.py` (drawn before it had values with several credentials), all from `unmet` to `met`, none of them reached by the rules. No verdict of `checks.py` here, in `../templates/` or in `../guardrails/` differs.
 
 Seconds, median of three runs, one benchmark at a time. Another program was compiling during the first rows (load average 12 falling to 3 on 18 cores).
 
