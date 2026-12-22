@@ -8,7 +8,8 @@ same. Each model is classified:
 - `same`: every file equal;
 - `sets`: only set files differ, every `cannot-<i>.smt2` is byte-identical (allowed);
 - `cannot`: a `cannot-<i>.smt2` differs (not allowed);
-- `names`: the file names differ (not allowed).
+- `names`: the file names differ (not allowed);
+- `output`: the run's stdout, stderr or exit code differs (not allowed).
 
 `z3`: runs B with `--smt2` on the given models and gives each file to z3; z3's answer to every
 `(check-sat)` must be the answer the comment before the query says the CLI took
@@ -39,14 +40,17 @@ QUERY = re.compile(r"^; (.*): (sat|unsat)\n\(push 1\)\n", re.M)
 def smt2(binary, path):
     d = tempfile.mkdtemp(prefix="p49smt")
     try:
-        subprocess.run([binary, "compromise", path, "--smt2", d], capture_output=True)
-        return {n: open(os.path.join(d, n), "rb").read() for n in sorted(os.listdir(d))}
+        r = subprocess.run([binary, "compromise", path, "--smt2", d], capture_output=True)
+        files = {n: open(os.path.join(d, n), "rb").read() for n in sorted(os.listdir(d))}
+        return (r.stdout, r.stderr, r.returncode), files
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
 
 def classify(ref, binary, path):
-    a, b = smt2(ref, path), smt2(binary, path)
+    (ra, a), (rb, b) = smt2(ref, path), smt2(binary, path)
+    if ra != rb:
+        return "output", path
     if sorted(a) != sorted(b):
         return "names", path
     differ = [n for n in a if a[n] != b[n]]
@@ -71,7 +75,7 @@ def files(a):
     for kind, path in got:
         counts[kind] = counts.get(kind, 0) + 1
     print(f"models {len(got)}: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
-    bad = [(k, p) for k, p in got if k in ("cannot", "names")]
+    bad = [(k, p) for k, p in got if k in ("cannot", "names", "output")]
     for k, p in bad[:20]:
         print(f"  {k}: {p}")
     return 1 if bad else 0
