@@ -730,15 +730,36 @@ impl<'m> Build<'m> {
         }
         let falsity = self.f.falsity();
         layers.retain(|&(_, l)| l != falsity);
+        // A block prints answers only, so it leaves out a way in that another term of the same
+        // disjunction has already: a `cannot` keeps it, for the chain that names the set.
+        let known = self.fixpoint == Fixpoint::Function && set.is_some() && slot.is_some();
+        let opened = slot.filter(|_| !(known && self.outsider_as_well(a, obj, &layers)));
         let r = Request {
             own: self.f.or(own),
             granted,
-            opened: slot,
+            opened,
             layers,
             context,
         };
         self.requests.insert((s, a, obj), r.clone());
         r
+    }
+
+    /// Whether what a set with `layers` does to `obj` through its opened policy is done without
+    /// it too. The bit of the policy itself is in every disjunction `grant` on it is in; the
+    /// outsider's request is in every other one ([`Build::outside`]), and is let in whenever the
+    /// set is, when each layer that blocks the outsider blocks the set as well.
+    fn outsider_as_well(&mut self, a: Action, obj: Object, layers: &[(usize, Lit)]) -> bool {
+        if a == Action::Grant {
+            return true;
+        }
+        let truth = self.f.truth();
+        let outsider = self.request(self.outsider(), a, obj);
+        outsider.layers.iter().all(|&(l, covered)| {
+            layers
+                .iter()
+                .any(|&(x, by)| x == l && (by == truth || by == covered))
+        })
     }
 
     /// The statement's conditions, all true at the request's position.

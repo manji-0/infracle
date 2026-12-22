@@ -459,6 +459,40 @@ const Block: Guardrail = { label: "b", deny: [read(Shop)], bounds: [Anon], accou
     );
 }
 
+/// A block leaves out the terms of a set that the principal outside gives too
+/// (docs/data-policies.md, Decision 14); where a guardrail binds only the principal outside, or
+/// binds the set by another position, the set's own term decides.
+#[test]
+fn a_block_reads_what_a_set_does_through_the_policy_it_rewrites() {
+    let (_dir, path) = fixture(&format!(
+        r#"{BASE}{STORE}const Anon: PermissionSet = {{ label: "a", anyone: true, trusts: [] }}
+const Block: Guardrail = {{ label: "b", deny: [read(Shop)], bounds: [Anon], account: Prod }}
+const Fence: Guardrail = {{ label: "f", deny: [delete(Shop)], bounds: ["*"] }}
+const Editor: PermissionSet = {{ label: "e", allow: [grant(Shop)], account: Prod }}
+const Denied: PermissionSet = {{ label: "d", allow: [grant(Shop)], deny: [read(Shop)], account: Prod }}
+"#
+    ));
+    let out = infracle(&["compromise", &path]).stdout;
+    let block = |set: &str| {
+        let at = out
+            .split("\n\n")
+            .find(|b| b.contains(&format!("permission set {set} ")));
+        let lines = at.unwrap_or_else(|| panic!("no {set} in\n{out}")).lines();
+        lines
+            .skip(2)
+            .map(|l| l.trim().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        block("Editor"),
+        lines(&["read: Shop", "write: Shop", "delete: none"])
+    );
+    assert_eq!(
+        block("Denied"),
+        lines(&["read: none", "write: Shop", "delete: none"])
+    );
+}
+
 #[test]
 fn a_guardrail_with_a_condition_binds_the_principal_outside_where_it_holds() {
     let with = |from: &str| {
