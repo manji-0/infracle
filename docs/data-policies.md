@@ -551,6 +551,8 @@ Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([langua
 
 **Drift.** `unlocks` is compared for a model with a `cannot`. A login the state proves and the model leaves out is a difference, and so is one of a database or a user of the state that the model adds. A login that is only assumed may be left out: that is the claim its note asks for. A secret that the state only names is compared by its label, and is reported when no declaration has it.
 
+**Cost (Decision 14).** A set block and a `cannot` ask, per round, who reads each component with `unlocks`. A model without the field gives the same output and formula as before, and takes 1 to 2% longer. With one secret per eight sets every row stays within its budget. A login that writes a component which itself runs as a set does not: that is a new escalation, and costs about as much as the same edge by `runsAs` ([README](../prototype/permissions/datastores/README.md#results-on-p50d-2026-12-23)).
+
 **Checks.** `logins.py` draws random secrets, databases, boundaries and policies, evaluates AWS's rules independently of the binary, and compares. It found one wrong `met` while the import was written: a version that names no secret made another secret look whole. Tests written by hand found three more, each fixed: a boundary that leaves a copy's secret open, and a database identifier or a secret name that two Regions share. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50d-2026-12-23).
 
 ## Left out

@@ -116,12 +116,30 @@ The six P50d entries left `LATER`: `d-kms-06`, `d-sec-01`, `d-sec-02`, `d-sec-04
 | `keys.py B 1000 4242`, and seeds 7 and 99 | 45000 checks; false `met` 0 |
 | `logins.py B 2000 4242`, and seeds 7 and 99 | 96000 checks, 26136 reached by AWS's rules; false `met` 0; wider than the rules only where its header says so; 205 left out by the words of Decision 9 |
 | `availability.py B --after` | ok |
-| `perf.py B` | PERFSUMMARY |
+| `perf.py B` | 11 rows in 5 columns; one over the budget under load and none when measured again, by the table below |
 
 `logins.py` found one wrong `met` while the import was written, and tests written by hand three more. Each has a test in `crates/infracle-cli/tests/terraform_secrets.rs`.
 
 **What the wider reading of Decision 10 (c) costs.** A build that lets RDS keep the password of a restored copy for Oracle only, as the AWS pages say, changes 646 of 48000 checks on 3000 states of `logins.py`, all from `unmet` to `met`, none of them reached by the rules. No verdict of `checks.py` here, in `../templates/` or in `../guardrails/` differs.
 
-PERFTABLE
+Seconds, median of three runs, one benchmark at a time. Another program was compiling during the first rows (load average 12 falling to 3 on 18 cores).
+
+| Model, sets, command | Budget | Base | Stores | Stores and secrets | Stores with policies | Stores with keys |
+|---|---|---|---|---|---|---|
+| `audit-chain` 100 `compromise` | 2.0 | 1.02 | 1.26 | 1.56 | 1.40 | 1.39 |
+| `audit-chain` 200 `compromise` (1) | 20.0 | 11.17 | 14.80 | 24.77 | 20.72 | 14.79 |
+| `audit-chain` 400 `verify` | 2.0 | 0.62 | 0.62 | 0.84 | 0.74 | 0.67 |
+| `chain` 400 `verify` | 6.0 | 2.57 | 2.58 | 3.40 | 3.05 | 2.74 |
+| `audit-sparse` 100 `compromise` | 3.0 | 1.34 | 1.44 | 1.93 | 1.63 | 1.65 |
+| `audit-sparse` 200 `compromise` | 35.0 | 21.04 | 19.11 | 29.28 | 23.97 | 23.47 |
+| `sparse` 400 `compromise` | 4.0 | 2.02 | 2.39 | 3.69 | 3.32 | 2.87 |
+| `dense` 100 `compromise` | 4.0 | 1.81 | 2.15 | 2.83 | 2.49 | 2.45 |
+| `dense` 200 `compromise` | 50.0 | 19.39 | 23.20 | 32.16 | 27.04 | 26.81 |
+| `guarded` 400 `compromise` | 8.0 | 3.95 | 4.75 | 5.57 | 5.63 | 5.20 |
+| `guarded` 400 `verify` | 0.1 | 0.02 | 0.02 | 0.03 | 0.02 | 0.02 |
+
+(1) Over the budget of 20 s with secrets and with policies, while that program ran. Measured again at a load average of 3: 17.33 s with secrets (17.32 to 17.34), and 15.44 s with policies against 15.53 on the binary of `ae0f535`. `../perf/targets.py` ran under the same load and had two rows over: `audit-chain` 100 at 2.74 s and `audit-sparse` 200 at 35.37 s. Measured again in alternating runs they take 1.01 s against 0.99 on `ae0f535`, and 18.99 against 18.72.
+
+**The secrets column is a new model.** Each secret holds the login of a database, which runs as no set, as an import writes it. A login that reads and writes a component with `runsAs` is one more escalation, and goes over the budgets: 49 s for `audit-sparse` 100 (budget 3), 3.4 s for `audit-chain` 100 (budget 2) and 9.4 s for `sparse` 400 (budget 4). The same edges written with `runsAs` take 45, 2.9 and 7.9 s on `ae0f535`, so most of that is the graph and not the field.
 
 `out/` holds the generated files and is not tracked.
