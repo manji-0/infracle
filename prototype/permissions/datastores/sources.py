@@ -8,7 +8,7 @@ usage: python3 -I sources.py                                 the rows against da
 
 Every action of data/rows.tsv must exist in the service reference with the resource type of its row.
 Every permission of data/gcp-rows.tsv must be held by a predefined role of P48's data, and must be one
-that a deny policy can name.
+that a deny policy can name, but for those of NOT_DENIABLE, which must not be.
 With --pages, the quote of each row must stand on the page the row cites (a file whose name is the URL
 without its scheme, `/` as `_`), and every quotation of the memo of 25 characters or more must stand in
 some page, or in docs/ for a quotation of an earlier decision. The pages are not tracked.
@@ -23,6 +23,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "../../.."))
 MEMO = os.path.join(REPO, "docs/data-policies.md")
 ROWS, REF = os.path.join(HERE, "data/rows.tsv"), os.path.join(HERE, "data/service-reference.tsv")
+
+
+# Not in Google's list of the permissions that deny policies support (fetched 2026-12-23).
+NOT_DENIABLE = {"cloudkms.cryptoKeyVersions.useToDecryptViaDelegation"}
 
 
 def table(path):
@@ -69,7 +73,10 @@ def main():
         service, rest = permission.split(".", 1)
         if not re.search(rf"[\t ,]{re.escape(permission)}[\s,]", roles):
             bad.append(f"{permission}: no predefined role holds it")
-        if f"{service}.googleapis.com/{rest}" not in denies:
+        nameable = re.search(rf"^{re.escape(service)}\.googleapis\.com/{re.escape(rest)}\t", denies, re.M)
+        if permission in NOT_DENIABLE and nameable:
+            bad.append(f"{permission}: a deny policy can name it now")
+        if permission not in NOT_DENIABLE and not nameable:
             bad.append(f"{permission}: a deny policy cannot name it")
     memo = open(MEMO).read() if os.path.exists(MEMO) else ""
     for action, *_ in rows:

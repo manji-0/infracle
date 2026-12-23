@@ -20,3 +20,8 @@ cloudkms.keyRings.setIamPolicy	grant	key	inference	https://docs.cloud.google.com
 secretmanager.secrets.update	delete	secret	inference	https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets	will be automatically deleted at expiration. Expired secrets are irreversibly deleted.
 secretmanager.secrets.update	write	secret	inference	https://docs.cloud.google.com/secret-manager/docs/assign-alias-to-secret-version	access the secret versions using their aliases in the same way that you can access secret versions by
 secretmanager.secrets.rotate	write	secret	inference	https://docs.cloud.google.com/iam/docs/deny-permissions-support	secretmanager.googleapis.com/secrets.rotate
+secretmanager.secrets.backup	read	secret	inference	https://docs.cloud.google.com/secret-manager/docs/create-backups	A secret backup is a copy of a secret's metadata and all its versions from the point in time you create the backup.
+secretmanager.backups.restore	read	secret	inference	https://docs.cloud.google.com/secret-manager/docs/restore-backups	Restoring a backup always creates a new secret.
+cloudkms.cryptoKeyVersions.useToDecryptViaDelegation	read	key	inference	https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles	Enables Decrypt operations via other Google Cloud services
+cloudkms.cryptoKeyVersions.useToDecapsulate	read	key	inference	https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles	Enables Decapsulate and GetPublicKey operations
+cloudkms.singleTenantHsmInstanceProposals.execute	delete	key	inference	https://docs.cloud.google.com/kms/docs/create-manage-single-tenant-hsm	You can delete an instance to permanently destroy it and its keys.

@@ -81,7 +81,7 @@ impl Kind {
 /// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
 /// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
 /// rows table); every permission is in the generated role data.
-const ROWS: [(&str, Deed, Kind, bool, Source); 52] = [
+const ROWS: [(&str, Deed, Kind, bool, Source); 57] = [
     (
         "iam.serviceAccounts.actAs",
         Deed::Pass,
@@ -453,11 +453,68 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 52] = [
         false,
         Source::Inference,
     ),
+    // A backup holds every version, and a restore writes them to a secret of its own, perhaps in another
+    // project. Each half is read as enough (Implemented (P50e)).
+    (
+        "secretmanager.secrets.backup",
+        Deed::Read,
+        Kind::Secret,
+        false,
+        Source::Inference,
+    ),
+    (
+        "secretmanager.backups.restore",
+        Deed::Read,
+        Kind::Secret,
+        false,
+        Source::Inference,
+    ),
+    // No deny policy can name it, so none closes the read of a key.
+    (
+        "cloudkms.cryptoKeyVersions.useToDecryptViaDelegation",
+        Deed::Read,
+        Kind::Key,
+        false,
+        Source::Inference,
+    ),
+    // Only where the key may be for it ([`applies`]), as the next one.
+    (
+        "cloudkms.cryptoKeyVersions.useToDecapsulate",
+        Deed::Read,
+        Kind::Key,
+        false,
+        Source::Inference,
+    ),
+    (
+        "cloudkms.singleTenantHsmInstanceProposals.execute",
+        Deed::Delete,
+        Kind::Key,
+        false,
+        Source::Inference,
+    ),
 ];
 
-/// The permissions on what holds a secret or a key, which a grant on the secret or the key itself
-/// does not give: "setIamPolicy" of a key ring.
-const ABOVE: [&str; 1] = ["cloudkms.keyRings.setIamPolicy"];
+/// The permissions on what holds a secret or a key, or on a copy of it, which a grant on the secret or
+/// the key itself does not give.
+const ABOVE: [&str; 3] = [
+    "cloudkms.keyRings.setIamPolicy",
+    "cloudkms.singleTenantHsmInstanceProposals.execute",
+    "secretmanager.backups.restore",
+];
+
+/// Whether a permission gives its deed on `r`: some do so only where `r` is set for it.
+fn applies(permission: &str, r: &Resource) -> bool {
+    match permission {
+        "storage.objects.setIamPolicy" => !storage::is_uniform(r),
+        "cloudkms.cryptoKeyVersions.useToDecapsulate" => {
+            matches!(r.attrs.text("purpose"), None | Some("KEY_ENCAPSULATION"))
+        }
+        "cloudkms.singleTenantHsmInstanceProposals.execute" => {
+            super::stores::protection(r).is_none_or(|p| p == "HSM_SINGLE_TENANT")
+        }
+        _ => true,
+    }
+}
 
 /// Whether a page states a GCP row, as for the AWS rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -481,7 +538,12 @@ fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
         ("cloudsql.users.create", Deed::Write, Kind::Sql, false),
         ("cloudsql.users.update", Deed::Read, Kind::Sql, false),
         ("cloudsql.instances.login", Deed::Write, Kind::Sql, false),
-        ("secretmanager.secrets.update", Deed::Write, Kind::Secret, false),
+        (
+            "secretmanager.secrets.update",
+            Deed::Write,
+            Kind::Secret,
+            false,
+        ),
     ])
 }
 
@@ -1883,12 +1945,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter(|(_, dk, _)| *dk == k)
             .map(|(a, _, p)| (*a, *p))
             .filter(|(a, _)| {
-                permission != "storage.objects.setIamPolicy"
-                    || !self
-                        .ids
-                        .resources()
-                        .iter()
-                        .any(|r| &r.address == *a && storage::is_uniform(r))
+                let mut resources = self.ids.resources().iter();
+                resources
+                    .find(|r| &r.address == *a)
+                    .is_none_or(|r| applies(permission, r))
             })
             .collect();
         // A permission on another resource than the one granted on gives nothing.
@@ -2393,6 +2453,11 @@ mod tests {
             "cloudkms.keyRings.setIamPolicy",
             "secretmanager.secrets.update",
             "secretmanager.secrets.rotate",
+            "secretmanager.secrets.backup",
+            "secretmanager.backups.restore",
+            "cloudkms.cryptoKeyVersions.useToDecryptViaDelegation",
+            "cloudkms.cryptoKeyVersions.useToDecapsulate",
+            "cloudkms.singleTenantHsmInstanceProposals.execute",
         ];
         for (permission, _, _, _, source) in super::ROWS {
             let want = if inference.contains(&permission) {
@@ -2402,7 +2467,7 @@ mod tests {
             };
             assert_eq!(source, want, "{permission}");
         }
-        assert_eq!(super::ROWS.len(), 52);
+        assert_eq!(super::ROWS.len(), 57);
     }
 
     use super::*;

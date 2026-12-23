@@ -83,6 +83,12 @@ pub(super) fn google_secret(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildE
     Ok(())
 }
 
+/// The protection level of the versions of a crypto key.
+pub(super) fn protection(r: &Resource) -> Option<&str> {
+    let template = r.attrs.blocks("version_template").into_iter().next()?;
+    template.text("protection_level")
+}
+
 /// A crypto key of Cloud KMS, in the location of its ring: a region (`asia-northeast1`), a
 /// multi-region (`europe`) or `global`.
 pub(super) fn google_key(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
@@ -411,11 +417,37 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
                      RAM, are not in a state; who reaches it only through them is not read",
                 );
             }
-            gcp_names::CRYPTO_KEY => notes.add(
-                &r.address,
-                "no action writes a key, so a `cannot` that asks for \"write\" on it is met \
-                 whatever the state holds",
-            ),
+            gcp_names::CRYPTO_KEY => {
+                notes.add(
+                    &r.address,
+                    "no action writes a key, so a `cannot` that asks for \"write\" on it is met \
+                     whatever the state holds",
+                );
+                notes.add(
+                    &r.address,
+                    "Google does not document what cloudkms.cryptoKeyVersions.trustedImportExport \
+                     exports, so who holds it is not read",
+                );
+                if matches!(r.attrs.text("purpose"), Some("ASYMMETRIC_SIGN" | "MAC")) {
+                    notes.add(
+                        &r.address,
+                        "it signs, and who may sign with it is not read",
+                    );
+                }
+                match protection(r) {
+                    Some("HSM_SINGLE_TENANT") => notes.add(
+                        &r.address,
+                        "whoever has its single-tenant HSM instance deleted deletes it; that takes a \
+                         quorum of approvals, which is not read",
+                    ),
+                    Some(p) if p.starts_with("EXTERNAL") => notes.add(
+                        &r.address,
+                        "its key material is outside Google Cloud, and who may use or delete it there \
+                         is not read",
+                    ),
+                    _ => {}
+                }
+            }
             "aws_s3_bucket" => notes.add(
                 &r.address,
                 "its ARN names no account, so it is read as in every account, and a guardrail over \

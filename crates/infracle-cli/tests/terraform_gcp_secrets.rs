@@ -260,7 +260,16 @@ fn each_permission_gives_its_deed() {
         // An expiry deletes the secret, and an alias makes its readers get another version.
         ("secretmanager.secrets.update", SECRET, "wd"),
         ("secretmanager.secrets.rotate", SECRET, "w"),
+        // A backup is a copy of every version, which a restore writes to a secret of its own.
+        ("secretmanager.secrets.backup", SECRET, "r"),
+        ("secretmanager.backups.restore", SECRET, "r"),
+        ("secretmanager.backups.create", SECRET, ""),
         ("cloudkms.cryptoKeyVersions.useToDecrypt", K, "r"),
+        (
+            "cloudkms.cryptoKeyVersions.useToDecryptViaDelegation",
+            K,
+            "r",
+        ),
         ("cloudkms.cryptoKeyVersions.destroy", K, "d"),
         ("secretmanager.versions.disable", SECRET, ""),
         ("secretmanager.secrets.get", SECRET, ""),
@@ -681,4 +690,97 @@ fn a_deny_of_one_project_does_not_close_a_secret_that_may_be_in_another() {
     let d = deny("d", &["secretmanager.googleapis.com/*.*"], json!({}));
     let out = with(vec![nameless, on_project(ACCESSOR), d]);
     assert_eq!(deeds(&out, SECRET), "r", "{out}");
+}
+
+#[test]
+fn a_deny_of_the_access_alone_leaves_the_backups_open() {
+    let base = vec![secret(), key(), on_project(ACCESSOR), {
+        grant("project", "k", DECRYPTER, json!({"project": P}))
+    }];
+    let run = |permissions: &[&str]| {
+        with([base.clone(), vec![deny("d", permissions, json!({}))]].concat())
+    };
+    let access = "secretmanager.googleapis.com/versions.access";
+    let out = run(&[access]);
+    assert_eq!(deeds(&out, SECRET), "r", "{out}");
+    note(
+        &out,
+        "secretmanager.backups.restore, secretmanager.secrets.backup also give it",
+    );
+    let out = run(&[
+        access,
+        "secretmanager.googleapis.com/secrets.backup",
+        "secretmanager.googleapis.com/backups.restore",
+    ]);
+    assert_eq!(deeds(&out, SECRET), "", "{out}");
+    // No deny policy can name the decryption through another service.
+    let out = run(&["cloudkms.googleapis.com/cryptoKeyVersions.useToDecrypt"]);
+    assert_eq!(deeds(&out, K), "r", "{out}");
+    note(
+        &out,
+        "cloudkms.cryptoKeyVersions.useToDecryptViaDelegation also give it",
+    );
+}
+
+#[test]
+fn a_grant_on_the_secret_is_none_on_a_backup_of_it() {
+    let (role, id) = custom("one", &["secretmanager.backups.restore"]);
+    let on = json!({"secret_id": "db", "project": P});
+    let out = with(vec![
+        secret(),
+        role,
+        grant("secret_manager_secret", "a", &id, on),
+    ]);
+    assert_eq!(deeds(&out, SECRET), "", "{out}");
+}
+
+#[test]
+fn a_key_of_encapsulation_is_read_by_who_decapsulates() {
+    let permission = "cloudkms.cryptoKeyVersions.useToDecapsulate";
+    for (purpose, want) in [
+        (json!("KEY_ENCAPSULATION"), "r"),
+        (json!("ENCRYPT_DECRYPT"), ""),
+        (json!(null), "r"),
+    ] {
+        let out = by(permission, vec![key_with(json!({"purpose": purpose}))]);
+        assert_eq!(deeds(&out, K), want, "{purpose}\n{out}");
+    }
+}
+
+#[test]
+fn what_of_a_key_is_not_read_has_a_note() {
+    let of = |more: Value| with(vec![key_with(more), on_project("roles/viewer")]);
+    for purpose in ["ASYMMETRIC_SIGN", "MAC"] {
+        note(
+            &of(json!({"purpose": purpose})),
+            "it signs, and who may sign with it is not read",
+        );
+    }
+    let hsm = json!({"version_template": [{"protection_level": "HSM_SINGLE_TENANT"}]});
+    note(
+        &of(hsm),
+        "whoever has its single-tenant HSM instance deleted deletes it",
+    );
+    let plain = of(json!({}));
+    assert!(
+        !noted(&plain, "it signs") && !noted(&plain, "HSM"),
+        "{plain}"
+    );
+    note(&plain, "cloudkms.cryptoKeyVersions.trustedImportExport");
+    let external = json!({"version_template": [{"protection_level": "EXTERNAL_VPC"}]});
+    note(&of(external), "its key material is outside Google Cloud");
+}
+
+#[test]
+fn who_has_a_single_tenant_hsm_deleted_deletes_its_keys() {
+    let permission = "cloudkms.singleTenantHsmInstanceProposals.execute";
+    for (level, want) in [
+        (json!("HSM_SINGLE_TENANT"), "d"),
+        (json!("SOFTWARE"), ""),
+        (json!(null), "d"),
+    ] {
+        let template = json!({"version_template": [{"protection_level": level}]});
+        let out = by(permission, vec![key_with(template)]);
+        assert_eq!(deeds(&out, K), want, "{level}\n{out}");
+    }
 }
