@@ -27,15 +27,15 @@ pub(super) struct DbCopy<'a> {
     /// `arn:<partition>:<service>:<region>:<account>` for a service, by [`DbCopy::arn`].
     partition: &'a str,
     region: &'a str,
-    /// RDS writes a managed password for a restored copy of this engine without a second call: Oracle,
-    /// or one the state does not name.
+    /// A restore may ask RDS to keep the copy's password in a secret: "Applies to RDS for Oracle
+    /// only", so for Oracle, or an engine the state does not name. RDS Custom has no such secret.
     managed_at_restore: bool,
     /// What the copies someone may make are: instances, clusters.
     instances: bool,
     clusters: bool,
     creators: BTreeSet<Identity>,
-    /// The sets that may restore it and let RDS keep the copy's password in a new secret.
-    by_secret: BTreeSet<&'a Address>,
+    /// Some set may restore it and let RDS keep the copy's password in a new secret.
+    kept: bool,
     callers: BTreeSet<Identity>,
     /// Someone may restore it or open a copy who has no login of the database itself.
     notable: bool,
@@ -64,15 +64,10 @@ impl<'a> DbCopy<'a> {
         out
     }
 
-    /// The secret RDS would make for the copy.
-    fn secret(&self) -> String {
-        self.arn("secretsmanager", "secret:rds!?*")
-    }
-
-    /// Whether the set can have such a secret in front of it: it made the copy itself, or for an
-    /// engine whose restore makes the secret, someone did.
-    fn has_secret(&self, set: &Address) -> bool {
-        self.by_secret.contains(set) || (self.managed_at_restore && !self.by_secret.is_empty())
+    /// The secret RDS would make for the copy, for an engine whose restore makes one.
+    fn secret(&self) -> Option<String> {
+        self.managed_at_restore
+            .then(|| self.arn("secretsmanager", "secret:rds!?*"))
     }
 }
 
@@ -126,7 +121,7 @@ impl<'a> Reading<'_, 'a> {
                 instances: false,
                 clusters: false,
                 creators: BTreeSet::new(),
-                by_secret: BTreeSet::new(),
+                kept: false,
                 callers: BTreeSet::new(),
                 notable: false,
             };
@@ -163,12 +158,10 @@ impl<'a> Reading<'_, 'a> {
                 let creator = copy
                     .creators
                     .contains(&Identity::Resource(p.address.clone()));
-                if creator
-                    && allows()
-                        .any(|st| Statements(vec![st]).covers_some(CREATE, &Template(&secret)))
-                {
-                    copy.by_secret.insert(&p.address);
-                }
+                copy.kept |= creator
+                    && secret.as_ref().is_some_and(|t| {
+                        allows().any(|st| Statements(vec![st]).covers_some(CREATE, &Template(t)))
+                    });
             }
             // Behind a limit, a set that is granted everything may still restore a copy.
             if !secrets::unlimited(self.ids, account) {
@@ -203,13 +196,13 @@ impl<'a> Reading<'_, 'a> {
             });
             // What a ceiling leaves open says nothing of who makes the secret: the set may be granted
             // the rest.
-            let made = ceiling || who.set().is_none_or(|s| c.has_secret(s));
-            let secret = made && {
-                let t = c.secret();
-                [GET, SHARE]
-                    .iter()
-                    .any(|a| by.covers_some(a, &Template(&t)))
-            };
+            let made = ceiling || who.set().is_none() || c.kept;
+            let secret = made
+                && c.secret().is_some_and(|t| {
+                    [GET, SHARE]
+                        .iter()
+                        .any(|a| by.covers_some(a, &Template(&t)))
+                });
             if !direct && !secret {
                 continue;
             }
@@ -231,15 +224,16 @@ impl<'a> Reading<'_, 'a> {
         self.copies
             .iter()
             .filter(|c| {
-                let secret = c.secret();
                 let direct = c
                     .open()
                     .iter()
                     .all(|(action, t)| by.covers_every(action, &Template(t)));
                 direct
-                    && [GET, SHARE]
-                        .iter()
-                        .all(|a| by.covers_every(a, &Template(&secret)))
+                    && c.secret().is_none_or(|t| {
+                        [GET, SHARE]
+                            .iter()
+                            .all(|a| by.covers_every(a, &Template(&t)))
+                    })
             })
             .map(|c| (Deed::Assume, Grantee::Decl(c.identity.clone())))
             .collect()
@@ -296,9 +290,15 @@ impl<'a> Reading<'_, 'a> {
             }
             self.notes.add(
                 &c.of.address,
-                "who may restore a copy of it is known, and whether a copy exists is not: a set that \
-                 may reset the password of one, connect to one or read the secret RDS makes for one \
-                 is read as reading the database",
+                if c.managed_at_restore {
+                    "who may restore a copy of it is known, and whether a copy exists is not: a set \
+                     that may reset the password of one, connect to one or read the secret RDS makes \
+                     for one is read as reading the database"
+                } else {
+                    "who may restore a copy of it is known, and whether a copy exists is not: a set \
+                     that may reset the password of one or connect to one is read as reading the \
+                     database"
+                },
             );
             let mut draft = Draft::new(
                 c.identity,

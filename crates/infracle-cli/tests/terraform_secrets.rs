@@ -1082,14 +1082,6 @@ fn a_restore_alone_opens_nothing_and_each_way_in_opens_the_copy() {
             json!("rds-db:connect"),
             "arn:aws:rds-db:*:*:dbuser:db-*/app",
         ),
-        allow(json!([GET, "secretsmanager:CreateSecret"]), "*"),
-        allow(
-            json!([
-                "secretsmanager:CreateSecret",
-                "secretsmanager:PutResourcePolicy"
-            ]),
-            "*",
-        ),
     ] {
         let out = copy_run(json!({}), json!([restore, more]));
         assert!(reaches(&out, "IamRoleAtk", "read", DB), "{more}\n{out}");
@@ -1103,8 +1095,50 @@ fn a_restore_alone_opens_nothing_and_each_way_in_opens_the_copy() {
         allow(json!(GET), "*"),
         allow(json!([GET, "secretsmanager:CreateSecret"]), SECRET),
     ] {
-        let out = copy_run(json!({}), json!([restore, more]));
-        assert!(!reaches(&out, "IamRoleAtk", "read", DB), "{more}\n{out}");
+        for engine in ["postgres", "oracle-ee"] {
+            let out = copy_run(json!({"engine": engine}), json!([restore, more]));
+            assert!(!reaches(&out, "IamRoleAtk", "read", DB), "{more}\n{out}");
+        }
+    }
+}
+
+/// `ManageMasterUserPassword` of a restore "Applies to RDS for Oracle only", and RDS Custom has no
+/// password in Secrets Manager.
+#[test]
+fn a_restore_hands_the_password_to_a_secret_for_oracle_only() {
+    for more in [
+        allow(json!([GET, "secretsmanager:CreateSecret"]), "*"),
+        allow(
+            json!([
+                "secretsmanager:CreateSecret",
+                "secretsmanager:PutResourcePolicy"
+            ]),
+            "*",
+        ),
+    ] {
+        for (engine, opens) in [
+            (json!("oracle-ee"), true),
+            (json!("oracle-se2-cdb"), true),
+            (Value::Null, true),
+            (json!("postgres"), false),
+            (json!("custom-oracle-ee"), false),
+        ] {
+            let mut all = role(HOME, "atk", json!([allow(json!(RESTORE), "*"), more]));
+            let mut db = orders(json!({"resource_id": "db-ORDERS"}));
+            db["values"]["engine"] = engine.clone();
+            all.push(db);
+            let out = import(&all);
+            assert_eq!(
+                reaches(&out, "IamRoleAtk", "read", DB),
+                opens,
+                "{engine} {more}\n{out}"
+            );
+            assert_eq!(
+                noted(&out, "or read the secret RDS makes for one"),
+                opens,
+                "{engine}\n{out}"
+            );
+        }
     }
 }
 
@@ -1145,10 +1179,10 @@ fn two_roles_may_restore_and_open_a_copy_together() {
 
 #[test]
 fn a_deny_closes_a_copy_only_when_every_way_in_is_covered() {
-    let run = |denied: Value| {
+    let run = |engine: &str, denied: Value| {
         let mine = "arn:aws:rds:ap-northeast-1:111111111111:db:orders";
         let out = copy_run(
-            json!({}),
+            json!({"engine": engine}),
             json!([
                 allow(
                     json!([
@@ -1172,20 +1206,26 @@ fn a_deny_closes_a_copy_only_when_every_way_in_is_covered() {
         );
         !closed
     };
-    // The guard of the one database leaves a copy of another name open.
-    assert!(run(deny(json!("rds:DeleteDBInstance"), "*")));
-    assert!(run(deny(json!(["rds:Modify*", "rds-db:*"]), "*")));
-    assert!(run(deny(
-        json!(["rds:Modify*", "rds-db:*", "secretsmanager:*"]),
-        "arn:aws:rds:*:*:db:copy-*"
-    )));
-    assert!(!run(deny(
-        json!(["rds:Modify*", "rds-db:*", "secretsmanager:*"]),
-        "*"
-    )));
+    for engine in ["postgres", "oracle-ee"] {
+        // The guard of the one database leaves a copy of another name open.
+        assert!(run(engine, deny(json!("rds:DeleteDBInstance"), "*")));
+        assert!(run(
+            engine,
+            deny(
+                json!(["rds:Modify*", "rds-db:*", "secretsmanager:*"]),
+                "arn:aws:rds:*:*:db:copy-*"
+            )
+        ));
+        assert!(!run(
+            engine,
+            deny(json!(["rds:Modify*", "rds-db:*", "secretsmanager:*"]), "*")
+        ));
+    }
+    // The secret is a way in for Oracle only.
+    let direct = deny(json!(["rds:Modify*", "rds-db:*"]), "*");
+    assert!(run("oracle-ee", direct.clone()));
+    assert!(!run("postgres", direct));
 }
-
-// ---- Decision 10: the Data API -------------------------------------------------------------------
 
 fn data_api(more: Vec<Value>, statements: Value) -> String {
     let mut all = role(HOME, "atk", statements);
@@ -1240,7 +1280,7 @@ fn a_deny_of_the_secret_does_not_take_the_data_api_away() {
 
 #[test]
 fn a_boundary_that_leaves_one_way_into_a_copy_leaves_them_all() {
-    let run = |limit: Value| {
+    let run = |engine: &str, limit: Value| {
         let mut all = role(
             HOME,
             "atk",
@@ -1254,7 +1294,7 @@ fn a_boundary_that_leaves_one_way_into_a_copy_leaves_them_all() {
         );
         all[0]["values"]["permissions_boundary"] = json!(format!("arn:aws:iam::{HOME}:policy/b"));
         all.extend([
-            orders(json!({"resource_id": "db-ORDERS"})),
+            orders(json!({"resource_id": "db-ORDERS", "engine": engine})),
             res(
                 "aws_iam_policy.b",
                 json!({"name": "b", "arn": format!("arn:aws:iam::{HOME}:policy/b"),
@@ -1263,10 +1303,13 @@ fn a_boundary_that_leaves_one_way_into_a_copy_leaves_them_all() {
         ]);
         reaches(&import(&all), "IamRoleAtk", "read", DB)
     };
-    assert!(run(allow(json!("rds:*"), "*")));
+    for engine in ["postgres", "oracle-ee"] {
+        assert!(run(engine, allow(json!("rds:*"), "*")));
+        assert!(!run(engine, allow(json!("s3:*"), "*")));
+    }
     // Wider than AWS: this boundary leaves only the secret, and the role may only reset.
-    assert!(run(allow(json!(GET), "*")));
-    assert!(!run(allow(json!("s3:*"), "*")));
+    assert!(run("oracle-ee", allow(json!(GET), "*")));
+    assert!(!run("postgres", allow(json!(GET), "*")));
 }
 
 #[test]

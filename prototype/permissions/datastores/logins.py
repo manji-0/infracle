@@ -25,8 +25,8 @@ then what the state shows of it: its value, two values, a null, no version, a ro
 A check these rules reach and the binary calls `met` fails the run. The other way it fails unless `wide`
 reaches it too: the same rules with a state's silence read as "may", and with the places where the import
 errs on purpose. There a Deny is left out, since the import reads one only where it covers every action of
-a deed; a copy may have been restored by another principal of the account, of any engine; and a secret
-the state does not have may hold a login for the Data API.
+a deed; a copy may have been restored by another principal of the account; and a secret the state does
+not have may hold a login for the Data API.
 """
 import json
 import os
@@ -384,10 +384,11 @@ def asks_elsewhere(w, p):
 
 
 def copied(w, holds, d, wide):
+    oracle = d == "one" and w["engine"].startswith("oracle")
     if wide:
         # The import reads who restores by its own policies alone, and a boundary that leaves one way into a
         # copy open as leaving each of them.
-        ways = [GET, SHARE, CONNECT, *RESET.values()]
+        ways = [CONNECT, *RESET.values(), *([GET, SHARE] if oracle else [])]
         shut = {p for p, limit in w["boundary"].items() if not any(glob(a, x, re.I) for st in limit for a in st["Action"] for x in ways)}
         holds, w = holds - shut, dict(w, boundary={})
     home = [p for p in WHO if p[1] == HOME and (wide or p in holds)]
@@ -397,7 +398,6 @@ def copied(w, holds, d, wide):
         makers = [p for p in home if any(may(w, p, r, s, wide=True) for r in RESTORE.values() for s in SNAPSHOT.values())]
     if not makers:
         return False
-    oracle = d == "one" and w["engine"].startswith("oracle")
     for p in (p for p in holds if p[1] == HOME):
         kinds = DBS if wide else [d]
         for k in kinds:
@@ -409,7 +409,7 @@ def copied(w, holds, d, wide):
                 return True
         # The import takes the ARN of any secret RDS makes for one the copy may have.
         for made in (MADE, managed("one"), managed("two")) if wide else (MADE,):
-            if (oracle or wide) and any(may(w, m, CREATE, x, wide=wide) for m in makers for x in {made, MADE, *([managed("one"), managed("two")] if wide else [])}):
+            if oracle and any(may(w, m, CREATE, x, wide=wide) for m in makers for x in {made, MADE, *([managed("one"), managed("two")] if wide else [])}):
                 if may(w, p, GET, made, wide=wide) or may(w, p, SHARE, made, wide=wide):
                     return True
     return False
