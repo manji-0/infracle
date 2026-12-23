@@ -512,6 +512,8 @@ The provider alias is not in a state (`provider_name` has none), and a module or
 
 `prototype/permissions/compute/names.py` checks the rule on random states against AWS's evaluation.
 
+**Google Cloud.** A name of a Cloud Run service, a function or an instance is of one project and one location or zone, so two projects of a state may both have an `api`. A grant on one (`google_cloud_run_v2_service_iam_*`, `google_cloudfunctions2_function_iam_*`, `google_compute_instance_iam_*`) was put on the first resource of the short name: a wrong `met` on the one granted, and a wrong `unmet` on the other. It is now matched by its full name, or by its short name with the `project` and the `location` or `zone` beside it, as the grants on secrets and keys are ([data-policies.md](./data-policies.md), P50e). Where the state leaves a part out, the grant is read on each resource it may be on, with a note. A grant on one that the state lacks is on none, and a note says so; before, there was no note.
+
 ## Implemented in P46
 
 <!-- derived-from ./audit-permissions-2026-12.md#decisions-taken-2026-12-20 -->

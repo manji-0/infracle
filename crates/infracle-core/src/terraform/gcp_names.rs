@@ -1,6 +1,6 @@
-//! How a resource of Google Cloud names a secret, a crypto key or a key ring
-//! (docs/data-policies.md, Implemented (P50e)): `projects/P/secrets/S`, `P/L/R/K`, or a short name
-//! beside a `project`. The project may stand there by its id or by its number, and the state may not
+//! How a resource of Google Cloud names a secret, a crypto key, a key ring, a Cloud Run service, a
+//! function or an instance (docs/data-policies.md, Implemented (P50e); docs/iam-import.md, Names and
+//! accounts): `projects/P/secrets/S`, `P/L/R/K`, or a short name beside a `project`. The project may stand there by its id or by its number, and the state may not
 //! say which project has a number. So two names are the same, may be the same, or are not.
 
 use super::build::Ids;
@@ -13,6 +13,9 @@ pub(super) enum Thing {
     RegionalSecret,
     Ring,
     Key,
+    Service,
+    Function,
+    Instance,
 }
 
 impl Thing {
@@ -22,6 +25,30 @@ impl Thing {
             Thing::RegionalSecret => &["locations", "secrets"],
             Thing::Ring => &["locations", "keyRings"],
             Thing::Key => &["locations", "keyRings", "cryptoKeys"],
+            Thing::Service => &["locations", "services"],
+            Thing::Function => &["locations", "functions"],
+            Thing::Instance => &["zones", "instances"],
+        }
+    }
+
+    /// The attribute that gives the place in which a short name stands.
+    fn place(self) -> Option<&'static str> {
+        match self.collections()[0] {
+            "locations" => Some("location"),
+            "zones" => Some("zone"),
+            _ => None,
+        }
+    }
+
+    /// The attribute by which a grant names the thing it is on.
+    pub(super) fn named_by(self) -> &'static str {
+        match self {
+            Thing::Secret | Thing::RegionalSecret => "secret_id",
+            Thing::Ring => "key_ring_id",
+            Thing::Key => "crypto_key_id",
+            Thing::Service => "name",
+            Thing::Function => "cloud_function",
+            Thing::Instance => "instance_name",
         }
     }
 
@@ -37,7 +64,18 @@ impl Thing {
         } else if is("google_kms_key_ring") {
             Some(Thing::Ring)
         } else {
-            None
+            // Other types start with these names: `google_compute_instance_group`.
+            [
+                (SERVICE, Thing::Service),
+                (FUNCTION, Thing::Function),
+                (INSTANCE, Thing::Instance),
+            ]
+            .into_iter()
+            .find(|(ty, _)| {
+                let rest = tf_type.strip_prefix(ty);
+                rest.is_some_and(|r| r.is_empty() || r.starts_with("_iam_"))
+            })
+            .map(|(_, thing)| thing)
         }
     }
 }
@@ -48,6 +86,9 @@ pub(super) const SECRETS: [&str; 2] = [
     "google_secret_manager_regional_secret",
 ];
 pub(super) const CRYPTO_KEY: &str = "google_kms_crypto_key";
+pub(super) const SERVICE: &str = "google_cloud_run_v2_service";
+pub(super) const FUNCTION: &str = "google_cloudfunctions2_function";
+pub(super) const INSTANCE: &str = "google_compute_instance";
 
 /// One name of a thing. A part the state does not give is `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,11 +131,11 @@ impl<'a> Name<'a> {
         }
     }
 
-    /// The name with the project and the location written beside it, where it gives none itself.
+    /// The name with the project and the location or the zone written beside it, where it gives none itself.
     fn beside(mut self, thing: Thing, r: &'a Resource) -> Name<'a> {
         self.project = self.project.or_else(|| r.attrs.text("project"));
-        if thing.collections()[0] == "locations" && self.parts[0].is_none() {
-            self.parts[0] = r.attrs.text("location");
+        if let (Some(place), None) = (thing.place(), self.parts[0]) {
+            self.parts[0] = r.attrs.text(place);
         }
         self
     }
@@ -139,11 +180,9 @@ pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
     };
     let mut out: Vec<Name<'_>> = Vec::new();
     if r.tf_type.contains("_iam_") {
-        out.extend(match thing {
-            Thing::Secret | Thing::RegionalSecret => short("secret_id"),
-            Thing::Ring => short("key_ring_id"),
-            Thing::Key => short("crypto_key_id"),
-        });
+        out.extend(short(thing.named_by()));
+    } else if [SERVICE, FUNCTION, INSTANCE].contains(&tf_type) {
+        out.extend([full("id"), short("name")].into_iter().flatten());
     } else if is_thing && thing == Thing::Key {
         out.extend(full("id"));
         let ring = r.attrs.text("key_ring").map(|t| Name::read(Thing::Ring, t));

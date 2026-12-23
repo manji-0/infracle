@@ -81,7 +81,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         let stores: Vec<&'a Address> = stores.map(|(a, _, _)| *a).collect();
         let is_store = |s: &Scope<'a>| match s {
             Scope::Resource(a) => stores.contains(a),
-            Scope::Each(_) | Scope::Ring(_) => true,
+            Scope::Each(those) => those.iter().all(|a| stores.contains(a)),
+            Scope::Ring(_) => true,
             _ => false,
         };
         // (where, role, basic role, project)

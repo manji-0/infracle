@@ -7,7 +7,7 @@
 
 use super::build::{camel, Ids, Pass};
 use super::compute_actions;
-use super::gcp_names::{self, Same, Thing, CRYPTO_KEY, SECRETS};
+use super::gcp_names::{self, Same, Thing, CRYPTO_KEY, FUNCTION, INSTANCE, SECRETS, SERVICE};
 use super::gcp_roles;
 use super::iam_sets::{identity_base, Draft, Item, Outside};
 use super::messaging::Notes;
@@ -778,7 +778,7 @@ enum Scope<'a> {
     Resource(&'a Address),
     /// A subscription, which folds into its topic: only consuming applies.
     Subscription(&'a Address),
-    /// The secrets or keys a name may stand for, where the state does not settle which.
+    /// The secrets, keys, services, functions or instances a name may stand for, where the state does not settle which.
     Each(Vec<&'a Address>),
     /// A key ring, by its keys.
     Ring(Vec<&'a Address>),
@@ -1337,6 +1337,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             let covers = |r: &Resource| match &g.scope {
                 Scope::Resource(a) => **a == r.address,
+                Scope::Each(those) => those.contains(&&r.address),
                 _ if on_resource => false,
                 _ => project_of_resource(r).is_none_or(|p| projects.iter().any(|x| x == p)),
             };
@@ -2127,12 +2128,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .map(|(a, _)| resource(a))
                     .collect()
             }
-            Scope::Resource(a) if kind != Kind::ProjectInstances => of_kind
+            // It is on a project, whichever instance the grant is on.
+            Scope::Resource(_) | Scope::Each(_) if kind == Kind::ProjectInstances => Vec::new(),
+            Scope::Resource(a) => of_kind
                 .into_iter()
                 .filter(|(d, _)| d == a)
                 .map(|(a, _)| resource(a))
                 .collect(),
-            Scope::Resource(_) => Vec::new(),
             Scope::Each(those) | Scope::Ring(those) => of_kind
                 .into_iter()
                 .filter(|(d, _)| those.contains(d))
@@ -2236,22 +2238,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             found.map(|b| Scope::Resource(&b.address))
         } else {
-            let (ty, attr) = match t {
-                _ if t.starts_with("google_cloud_run_v2_service_iam_") => {
-                    ("google_cloud_run_v2_service", "name")
-                }
-                _ if t.starts_with("google_cloudfunctions2_function_iam_") => {
-                    ("google_cloudfunctions2_function", "cloud_function")
-                }
-                _ => ("google_compute_instance", "instance_name"),
-            };
-            let name = a.text(attr).unwrap_or_default();
-            let short = name.rsplit('/').next().unwrap_or(name);
-            self.ids
-                .of_type(ty)
-                .iter()
-                .find(|x| x.attrs.text("name") == Some(short))
-                .map(|x| Scope::Resource(&x.address))
+            unreachable!("a grant type of GRANTS: {t}")
         };
         let Some(scope) = scope else {
             return Vec::new();
@@ -2288,7 +2275,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect()
     }
 
-    /// The secret, the key or the keys of the ring that a grant is on. One whose name the state
+    /// The secret, the key, the keys of the ring, the service, the function or the instance that a grant is on. One whose name the state
     /// gives in part, or not at all, may be on each that it does not rule out (toward reachable),
     /// with a note.
     fn scope_of_thing(&mut self, r: &'a Resource, thing: Thing) -> Option<Scope<'a>> {
@@ -2297,6 +2284,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             Thing::Secret => &SECRETS[..1],
             Thing::RegionalSecret => &SECRETS[1..],
             Thing::Ring | Thing::Key => &[CRYPTO_KEY],
+            Thing::Service => &[SERVICE],
+            Thing::Function => &[FUNCTION],
+            Thing::Instance => &[INSTANCE],
         };
         let (mut sure, mut maybe): (Vec<&'a Address>, Vec<&'a Address>) = Default::default();
         for x in self.ids.of_types(types) {
@@ -2310,10 +2300,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Same::No => {}
             }
         }
-        let named = ["secret_id", "crypto_key_id", "key_ring_id"]
-            .iter()
-            .find_map(|k| r.attrs.text(k))
-            .unwrap_or_default();
+        let named = r.attrs.text(thing.named_by()).unwrap_or_default();
         if names.is_empty() {
             self.notes.add(
                 &r.address,
@@ -2338,7 +2325,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Thing::Key => {
                         format!("the key {named} is not in the state; the grant is not read")
                     }
-                    _ => format!("the secret {named} is not in the state; the grant is not read"),
+                    _ => {
+                        let what = match thing {
+                            Thing::Service => "service",
+                            Thing::Function => "function",
+                            Thing::Instance => "instance",
+                            _ => "secret",
+                        };
+                        format!("the {what} {named} is not in the state; the grant is not read")
+                    }
                 },
             );
             return None;
