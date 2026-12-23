@@ -404,7 +404,7 @@ Seconds of user CPU, the least of one to three runs, `54c2920` and the implement
 - **A unit test** compares each plain request of a mixed model with the statements read one by one.
 - **The larger shapes:** `verify` of `sparse` 400 `deploy` prints the bytes the reference prints after 166 s, and its `compromise --smt2` writes the same 405 files. `verify` of `guarded` 400 `deploy` prints the bytes the reference prints after 46 minutes.
 - **The oracles** of P47 and of P50 (`--p50b`, `--p50c`, `--p50d`), 500 models at seeds 4242 and 99: no difference.
-- **The deadline test of `lsp_verify.rs` has lost its margin.** Its chain of 400 sets took a debug build seconds per check. The first check now takes 0.15 to 0.2 s at a load near 22, against the deadline of 0.1 s. With 1,500 sets it takes about 2.5 s, and the answer is the one the test expects.
+- **The deadline test of `lsp_verify.rs` uses a chain of 1,500 sets, before 400.** On 400 sets the first check now takes a debug build 0.15 to 0.2 s, too near the deadline of 0.1 s. On 1,500 it takes about 2.5 s.
 - **The language server:** `guarded` 400 `deploy` with a deadline of 0.1 s answers in 0.115 s, every check `not decided`.
 
 ### Tried and dropped

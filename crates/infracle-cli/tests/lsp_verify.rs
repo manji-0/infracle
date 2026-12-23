@@ -563,7 +563,7 @@ fn each_cannot_sits_on_its_check_with_the_line_and_chain_verify_prints() {
 }
 
 /// A chain of `n` sets, each assuming the next, and five `cannot` checks along it: each check
-/// builds `n` rounds, which takes a debug build seconds at 400 sets, so only a stop inside the
+/// builds `n` rounds, which takes a debug build seconds at 1,500 sets, so only a stop inside the
 /// rounds of the first check gives an answer in time.
 fn long_chain(n: usize) -> String {
     let mut out = String::new();
@@ -582,7 +582,7 @@ fn long_chain(n: usize) -> String {
 fn a_cannot_past_its_deadline_is_not_decided_and_the_answer_comes_back() {
     let tmp = tempfile::tempdir().unwrap();
     let path = fs::canonicalize(tmp.path()).unwrap().join("chain.infra");
-    let text = long_chain(400);
+    let text = long_chain(1500);
     fs::write(&path, &text).unwrap();
     let mut server = Client::start_with_options(json!({ "verifyTimeoutSeconds": 0.1 }));
     server.open(&path, &text);
@@ -603,7 +603,7 @@ fn a_cannot_past_its_deadline_is_not_decided_and_the_answer_comes_back() {
         .collect();
     assert_eq!(shown.len(), 5);
     assert!(
-        shown[0].starts_with("cannot(S0, \"hold\", S399): not decided (Stopped:"),
+        shown[0].starts_with("cannot(S0, \"hold\", S1499): not decided (Stopped:"),
         "{shown:?}"
     );
 }
