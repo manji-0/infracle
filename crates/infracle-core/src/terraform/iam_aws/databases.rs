@@ -4,7 +4,7 @@
 
 use super::super::build::base_name;
 use super::super::iam_actions::Target;
-use super::super::secrets::{self, login_label, Login};
+use super::super::secrets;
 use super::resource::{principals_of, Named};
 use super::*;
 
@@ -325,7 +325,7 @@ impl<'a> Reading<'_, 'a> {
                 Identity::Resource(c.of.address.clone()),
             )];
             draft.created_by = c.creators.into_iter().collect();
-            draft.account = Some(self.derived_home());
+            draft.account = Some(self.outside.derived_home());
             drafts.push(draft);
         }
     }
@@ -448,95 +448,5 @@ impl<'a> Reading<'_, 'a> {
                 });
             !known
         })
-    }
-
-    // ---- logins ------------------------------------------------------------------------------------------
-
-    /// Writes what each secret unlocks, and the login of each database some secret does. A login lives
-    /// in an account of its own, so that no pattern of an administrator matches it.
-    pub(super) fn write_logins(&mut self, drafts: &mut Vec<Draft>) {
-        let unlocks = std::mem::take(&mut self.unlocks);
-        let names = self.p.names_of_resources();
-        for (address, text) in &unlocks.notes {
-            self.notes.add(address, text.clone());
-        }
-        let identity = |l: &Login| match l {
-            Login::Database(a) => Identity::Credential(login_label(a)),
-            Login::User(a) => Identity::Resource(a.clone()),
-        };
-        let declared = |l: &&Login| match l {
-            Login::Database(a) => names.contains_key(a),
-            Login::User(_) => true,
-        };
-        let mut some = false;
-        for (secret, held) in &unlocks.secrets {
-            let Some(name) = names.get(secret) else {
-                continue;
-            };
-            some = true;
-            let proven = held
-                .proven
-                .iter()
-                .filter(declared)
-                .map(|l| (identity(l), true));
-            let assumed: Vec<&Login> = held.assumed.iter().filter(declared).collect();
-            if !assumed.is_empty() {
-                let who: Vec<String> = assumed
-                    .iter()
-                    .map(|l| match l {
-                        Login::Database(a) => login_label(a),
-                        Login::User(a) => a.to_string(),
-                    })
-                    .collect();
-                let why: Vec<&str> = held.why.iter().map(String::as_str).collect();
-                self.notes.add(
-                    secret,
-                    format!(
-                        "what it unlocks is not proved ({}), so whoever reads it is read as holding \
-                         {}; if it holds none of them, write `override {} {{ unlocks: [] }}`",
-                        why.join("; "),
-                        who.join(", "),
-                        name.as_str()
-                    ),
-                );
-            }
-            let sets: Vec<(Identity, bool)> = proven
-                .chain(assumed.into_iter().map(|l| (identity(l), false)))
-                .collect();
-            if !sets.is_empty() {
-                self.outside
-                    .unlocks
-                    .push((Identity::Resource(secret.clone()), sets));
-            }
-        }
-        for db in unlocks.databases() {
-            if !names.contains_key(db) {
-                continue;
-            }
-            let base = format!("{}Login", base_name(self.resource(db)));
-            let mut d = Draft::new(
-                Identity::Credential(login_label(db)),
-                base,
-                login_label(db),
-                Some(Vec::new()),
-            );
-            let on = Identity::Resource(db.clone());
-            d.allow = vec![Item::on(Deed::Read, on.clone()), Item::on(Deed::Write, on)];
-            d.account = Some(self.derived_home());
-            drafts.push(d);
-        }
-        if some {
-            for d in self
-                .declared
-                .iter()
-                .filter(|d| d.target == Target::Database)
-            {
-                self.notes.add(
-                    d.address,
-                    "a user made in it with SQL is in no state, so a secret that holds only such a \
-                     user's password is read as unlocking nothing here",
-                );
-            }
-        }
     }
 }

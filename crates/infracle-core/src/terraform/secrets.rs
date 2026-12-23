@@ -14,10 +14,11 @@ use super::iam_aws::{self, managed_doc};
 use super::skeleton::Deed;
 use super::state::{Address, Attrs, Resource, State};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The databases of AWS with a master user, whose logins a secret may hold.
-const DATABASES: [&str; 2] = ["aws_db_instance", "aws_rds_cluster"];
+pub(super) const DATABASES: [&str; 2] = ["aws_db_instance", "aws_rds_cluster"];
 
 /// The attribute of a secret this file [makes](complete): the address of the resource that names it,
 /// a database for its master password.
@@ -44,6 +45,16 @@ pub(super) enum Login {
     Database(Address),
     /// The IAM user of this address, by its access key or its console password.
     User(Address),
+}
+
+impl Login {
+    /// What a note calls it.
+    pub(super) fn label(&self) -> String {
+        match self {
+            Login::Database(a) => login_label(a),
+            Login::User(a) => a.to_string(),
+        }
+    }
 }
 
 /// What one secret holds.
@@ -763,7 +774,10 @@ struct Database<'a> {
     /// The identifiers whose addresses the state does not give.
     bare: BTreeSet<String>,
     identifiers: BTreeSet<String>,
-    password: Option<&'a str>,
+    /// The passwords of its users that the state gives.
+    passwords: Vec<&'a str>,
+    /// It has a password the state does not give.
+    open: bool,
     /// RDS keeps the master password in a secret of its own.
     managed: bool,
     /// The database whose users it has: the source of a replica.
@@ -772,13 +786,14 @@ struct Database<'a> {
     restored: Vec<usize>,
 }
 
-/// A credential of an IAM user in the state.
-struct UserKey<'a> {
-    user: &'a Address,
+/// A credential in the state of who is no database: an IAM user.
+struct Key<'a> {
+    of: Login,
     id: Option<&'a str>,
-    secret: Option<&'a str>,
-    /// An access key, whose secret has one length; else a console password.
-    access_key: bool,
+    /// The texts that are it; none where the state does not give it.
+    secrets: Vec<Cow<'a, str>>,
+    /// What a note calls it, when it is a key, whose secret has one length; a console password is none.
+    word: Option<&'static str>,
 }
 
 fn host(text: &str) -> String {
@@ -896,6 +911,10 @@ fn databases<'a>(ids: &Ids<'a>) -> Vec<Database<'a>> {
             })
             .filter(|&s| s != i)
             .collect();
+        let password = r
+            .attrs
+            .text("password")
+            .or_else(|| r.attrs.text("master_password"));
         out.push(Database {
             r,
             hosts,
@@ -904,10 +923,8 @@ fn databases<'a>(ids: &Ids<'a>) -> Vec<Database<'a>> {
                 .iter()
                 .filter_map(|(_, id)| id.map(str::to_ascii_lowercase))
                 .collect(),
-            password: r
-                .attrs
-                .text("password")
-                .or_else(|| r.attrs.text("master_password")),
+            passwords: password.into_iter().collect(),
+            open: password.is_none(),
             managed: r.attrs.flag("manage_master_user_password") == Some(true)
                 || !r.attrs.blocks("master_user_secret").is_empty(),
             same: i,
@@ -1057,7 +1074,7 @@ fn targets_of(ids: &Ids<'_>, proxy: &Resource, dbs: &[Database<'_>]) -> (BTreeSe
     (out, whole && some)
 }
 
-fn user_keys<'a>(ids: &Ids<'a>) -> Vec<UserKey<'a>> {
+fn user_keys<'a>(ids: &Ids<'a>) -> Vec<Key<'a>> {
     let mut out = Vec::new();
     for (ty, secret, access_key) in [
         ("aws_iam_access_key", "secret", true),
@@ -1067,11 +1084,11 @@ fn user_keys<'a>(ids: &Ids<'a>) -> Vec<UserKey<'a>> {
             let users = ids.of_type("aws_iam_user").iter().filter(|u| {
                 k.attrs.text("user").is_none() || k.attrs.text("user") == u.attrs.text("name")
             });
-            out.extend(users.map(|u| UserKey {
-                user: &u.address,
+            out.extend(users.map(|u| Key {
+                of: Login::User(u.address.clone()),
                 id: k.id().filter(|i| access_key && i.len() >= 16),
-                secret: k.attrs.text(secret),
-                access_key,
+                secrets: k.attrs.text(secret).map(Cow::from).into_iter().collect(),
+                word: access_key.then_some("the access key of"),
             }));
         }
     }
@@ -1122,8 +1139,14 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
             ));
         }
     }
-    let mut placed: BTreeSet<usize> = found.iter().flat_map(|f| f.places.clone()).collect();
-    placed.extend((0..dbs.len()).filter(|&i| dbs[i].managed));
+    let places: BTreeSet<(usize, usize)> = found.iter().flat_map(|f| f.places.clone()).collect();
+    // Every password of it is in some secret.
+    let whole = |i: usize| {
+        let db = &dbs[i];
+        let mut each = 0..db.passwords.len();
+        db.managed || (!db.open && each.all(|n| places.contains(&(i, n))))
+    };
+    let mut placed: BTreeSet<usize> = (0..dbs.len()).filter(|&i| whole(i)).collect();
     let groups: BTreeSet<usize> = placed.iter().map(|&i| dbs[i].same).collect();
     placed.extend((0..dbs.len()).filter(|&i| groups.contains(&dbs[i].same)));
     let keyed: BTreeSet<usize> = found.iter().flat_map(|f| f.keys.clone()).collect();
@@ -1136,7 +1159,7 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
             .collect();
         held.proven.extend(holds.iter().map(|&i| login(i)));
         held.proven
-            .extend(f.keys.iter().map(|&k| Login::User(keys[k].user.clone())));
+            .extend(f.keys.iter().map(|&k| keys[k].of.clone()));
         let unknown = f.all || (f.unknown && !f.explained);
         let mut why = f.why;
         let mut assumed: BTreeSet<Login> = BTreeSet::new();
@@ -1146,7 +1169,7 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
         }
         if f.unknown && !f.explained {
             let open = (0..keys.len()).filter(|k| !keyed.contains(k));
-            assumed.extend(open.map(|k| Login::User(keys[k].user.clone())));
+            assumed.extend(open.map(|k| keys[k].of.clone()));
         }
         if f.somebody {
             let users = ids.of_type("aws_iam_user");
@@ -1154,7 +1177,7 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
         }
         // A credential the state does not give cannot be told from a text of the value.
         if f.may_be_password && !unknown {
-            for i in (0..dbs.len()).filter(|i| dbs[*i].password.is_none() && !placed.contains(i)) {
+            for i in (0..dbs.len()).filter(|i| dbs[*i].open && !placed.contains(i)) {
                 why.insert(format!(
                     "the password of {} is not in the state, so the value cannot be compared with it",
                     dbs[i].r.address
@@ -1163,13 +1186,15 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
             }
         }
         if f.may_be_key && !unknown {
-            for k in keys.iter().filter(|k| k.access_key && k.secret.is_none()) {
+            for k in keys.iter().filter(|k| k.secrets.is_empty()) {
+                let Some(word) = k.word else {
+                    continue;
+                };
                 why.insert(format!(
-                    "the access key of {} is not in the state, so the value cannot be compared \
-                     with it",
-                    k.user
+                    "{word} {} is not in the state, so the value cannot be compared with it",
+                    k.of.label()
                 ));
-                assumed.insert(Login::User(k.user.clone()));
+                assumed.insert(k.of.clone());
             }
         }
         // A restored copy keeps the logins of what it was restored from until someone changes them.
@@ -1203,10 +1228,10 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
 /// What one secret shows on its own.
 #[derive(Default)]
 struct Finding {
-    /// The databases it holds a login of, and those of which it holds the master's.
+    /// The databases it holds a login of, and which of their passwords the state gives it holds.
     holds: BTreeSet<usize>,
-    places: BTreeSet<usize>,
-    /// The credentials of IAM users it holds.
+    places: BTreeSet<(usize, usize)>,
+    /// The other credentials it holds.
     keys: BTreeSet<usize>,
     /// The state does not show what it holds.
     unknown: bool,
@@ -1230,7 +1255,7 @@ impl Finding {
     }
 }
 
-fn look(ids: &Ids<'_>, s: &Resource, dbs: &[Database<'_>], keys: &[UserKey<'_>]) -> Finding {
+fn look(ids: &Ids<'_>, s: &Resource, dbs: &[Database<'_>], keys: &[Key<'_>]) -> Finding {
     let mut f = Finding::default();
     // RDS writes the secret of a master password, and nobody else does.
     for (i, db) in dbs.iter().enumerate() {
@@ -1240,7 +1265,6 @@ fn look(ids: &Ids<'_>, s: &Resource, dbs: &[Database<'_>], keys: &[UserKey<'_>])
         if made || (s.arn().is_some() && arns.iter().any(|a| s.arn() == Some(a))) {
             f.managed = true;
             f.holds.insert(i);
-            f.places.insert(i);
         }
     }
     if f.managed {
@@ -1302,7 +1326,7 @@ struct Beside {
 ///
 /// An address says what one password beside it is for, and the id of a key what one secret beside
 /// it is: a value may hold the settings of a whole application.
-fn compare(f: &mut Finding, leaves: &[Leaf], dbs: &[Database<'_>], keys: &[UserKey<'_>]) {
+fn compare(f: &mut Finding, leaves: &[Leaf], dbs: &[Database<'_>], keys: &[Key<'_>]) {
     let mut beside: BTreeMap<usize, Beside> = BTreeMap::new();
     // The texts nothing in themselves explains.
     let mut open: Vec<&Leaf> = Vec::new();
@@ -1310,9 +1334,14 @@ fn compare(f: &mut Finding, leaves: &[Leaf], dbs: &[Database<'_>], keys: &[UserK
         let object = beside.entry(leaf.object).or_default();
         let (mut named, mut opened) = (BTreeSet::new(), BTreeSet::new());
         for (i, db) in dbs.iter().enumerate() {
-            if db.password.is_some_and(|p| leaf.holds(p)) {
+            for (n, _) in db
+                .passwords
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| leaf.holds(p))
+            {
                 f.holds.insert(i);
-                f.places.insert(i);
+                f.places.insert((i, n));
                 opened.insert(db.same);
             }
             let key = leaf.key();
@@ -1331,7 +1360,7 @@ fn compare(f: &mut Finding, leaves: &[Leaf], dbs: &[Database<'_>], keys: &[UserK
         let mut found_keys = 0;
         for (k, key) in keys.iter().enumerate() {
             let id = key.id.is_some_and(|id| leaf.text.contains(id));
-            let secret = key.secret.is_some_and(|s| leaf.holds(s));
+            let secret = key.secrets.iter().any(|s| leaf.holds(s));
             if id {
                 object.ids.insert(k);
             }

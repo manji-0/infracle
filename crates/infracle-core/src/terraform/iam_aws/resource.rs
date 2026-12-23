@@ -1442,15 +1442,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             .or_else(|| self.copied_account(identity))
     }
 
-    /// The account the derived sets live in, which is no account of AWS.
-    pub(super) fn derived_home(&mut self) -> Identity {
-        self.outside.accounts.get(
-            "derived",
-            || "Derived".to_string(),
-            "what a secret, a restored copy or a grant gives",
-        )
-    }
-
     pub(super) fn write_derived(&mut self, drafts: &mut Vec<Draft>) {
         for d in std::mem::take(&mut self.derived) {
             let beside = d.key.map(|k| self.grantee_reads(k)).unwrap_or_default();
@@ -1462,7 +1453,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             );
             draft.allow = d.allow.clone();
             draft.allow.extend(beside);
-            draft.account = Some(self.derived_home());
+            draft.account = Some(self.outside.derived_home());
             drafts.push(draft);
         }
     }

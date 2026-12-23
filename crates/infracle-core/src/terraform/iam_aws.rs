@@ -10,6 +10,7 @@ use super::channels::{
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_sets::{identity_base, Doc, Draft, GuardDraft, Item, Outside};
+use super::logins;
 use super::messaging::Notes;
 use super::secrets::{self, Unlocks};
 use super::skeleton::{Condition, Deed, Grantee, Identity};
@@ -932,7 +933,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.write_org_guards(&mut drafts);
         self.write_derived(&mut drafts);
         self.write_copies(&mut drafts);
-        self.write_logins(&mut drafts);
+        let unlocks = std::mem::take(&mut self.unlocks);
+        logins::write(self.p, unlocks, self.notes, self.outside, &mut drafts);
         self.unread_parts(false);
         self.place_components();
         for d in self.declared.iter().filter(|d| d.target.has_policy()) {

@@ -1652,7 +1652,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             let keys = super::stores::google_keys_of(r, self.ids, self.notes);
             if !keys.is_empty() {
-                let keys = keys.iter().map(|k| (Identity::Resource(k.address.clone()), false));
+                let keys = keys
+                    .iter()
+                    .map(|k| (Identity::Resource(k.address.clone()), false));
                 self.outside.encrypted.push((identity, keys.collect()));
             }
         }

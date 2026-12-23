@@ -21,6 +21,7 @@ mod iam_actions;
 mod iam_aws;
 mod iam_gcp;
 mod iam_sets;
+mod logins;
 mod messaging;
 mod pubsub;
 mod registry;

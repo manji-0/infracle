@@ -809,7 +809,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             if kind == Kind::Rcp {
                 over.push(account_id);
                 if deny.iter().any(|i| self.derived_target(i).is_some()) {
-                    over.push(self.derived_home());
+                    over.push(self.outside.derived_home());
                 }
             }
             let g = &self.org_guards[i];

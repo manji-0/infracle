@@ -211,6 +211,15 @@ pub(super) struct Outside {
 pub(super) const ANYONE: [&str; 3] = ["*", "allUsers", "allAuthenticatedUsers"];
 
 impl Outside {
+    /// The account the derived sets live in, which is no account of a provider.
+    pub(super) fn derived_home(&mut self) -> Identity {
+        self.accounts.get(
+            "derived",
+            || "Derived".to_string(),
+            "what a secret, a restored copy or a grant gives",
+        )
+    }
+
     /// The identity labelled `label`, made with no statement and `trusts: []` the first time.
     /// The anonymous caller's set is marked `anyone`.
     pub(super) fn get(&mut self, label: &str, base: impl FnOnce() -> String) -> &mut Draft {
