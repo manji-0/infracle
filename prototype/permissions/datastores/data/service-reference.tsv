@@ -27,9 +27,10 @@ kms:DeleteImportedKeyMaterial	key
 kms:DisableKey	key
 kms:PutKeyPolicy	key
 kms:ReEncryptFrom	key
+kms:ReplicateKey	key
 kms:ScheduleKeyDeletion	key
 lambda:AddPermission	function
-lambda:PutResourcePolicy	function,runtime,webFunction
+s3:CreateAccessPoint	accesspoint
 s3:DeleteBucket	bucket
 s3:DeleteBucketPolicy	bucket
 s3:DeleteObject	accesspointobject,object
@@ -37,6 +38,8 @@ s3:DeleteObjectVersion	accesspointobject,object
 s3:GetDataAccess	accessgrantsinstance
 s3:GetObject	accesspointobject,object
 s3:GetObjectVersion	accesspointobject,object
+s3:PutAccessPointPolicy	accesspoint
+s3:PutAccountPublicAccessBlock	
 s3:PutBucketAcl	bucket
 s3:PutBucketPolicy	bucket
 s3:PutBucketPublicAccessBlock	bucket
@@ -53,3 +56,5 @@ secretsmanager:PutSecretValue	Secret
 secretsmanager:RotateSecret	Secret
 secretsmanager:UpdateSecret	Secret
 secretsmanager:UpdateSecretVersionStage	Secret
+sns:RemovePermission	topic
+sqs:RemovePermission	queue

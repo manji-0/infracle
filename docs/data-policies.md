@@ -405,6 +405,7 @@ Decisions 1 to 5, 8, 11 and 13 are implemented. The evaluator is `crates/infracl
 
 - **They are read without IAM in the state too**, for queues, topics and functions as for stores. A queue that admits another account or anyone now gives that identity its set in a state with no role.
 - **`sqs:RemovePermission` and `sns:RemovePermission` revoke** the guardrails of the policy, like `SetQueueAttributes`. Decision 3 lists no row for them. This is an inference toward reachable: a `Deny` added with a label can be removed with it.
+- **`s3:PutAccountPublicAccessBlock` revokes** the block of the account, as `s3:PutBucketPublicAccessBlock` revokes that of a bucket. Decision 3 lists no row for it.
 - **Whoever may rewrite a bucket's policy also lifts its public access block.** A policy that names one outside account is not public, so the block does not stop it.
 - **A guardrail of a bucket whose account is unknown** has `managedFrom` with every account of the state. A bucket's ARN names no account, so without this no pattern would reach the guardrail.
 - **A public access block closes a policy only when some `Allow` for anyone has no condition.** When each has one, whether AWS calls the policy public is not read, and the block is read as leaving it open, with a note.

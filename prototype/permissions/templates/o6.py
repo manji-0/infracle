@@ -13,12 +13,14 @@ gcp_predefined_roles.tsv, which replaced gcp_roles.rs's HOLDERS in P48), the tag
 the memo's AWS rows table (a bold **page** in the last column moves a row to page; a row whose last
 column starts with "inference" is an inference after) and, for the rows P48 adds, from Decision
 11's table (a tag that is exactly "page" is page; any other, a chain with an inferred step, is an
-inference, Decision 10), and prints:
+inference, Decision 10); for the rows of P50, from the tag column of
+../datastores/data/rows.tsv, which the crate must carry as it is, and prints:
   - each AWS row: action, deed, target, tag today, tag after, exists, resource types;
   - each GCP permission of the rows and of gcp_roles.rs, and whether the data lists it;
   - the new rows of Decisions 11 and 12 and whether they exist;
   - the counts the memo states.
-Exits 1 if an action or permission does not exist, or a row of the crate is missing from the memo.
+Exits 1 if an action or permission does not exist, if a row of the crate is missing from both, or if a
+row of P50 has another tag in the crate.
 """
 import json
 import os
@@ -29,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "../../.."))
 SRC = os.path.join(REPO, "crates/infracle-core/src/terraform")
 MEMO = os.path.join(REPO, "docs/managed-templates.md")
+P50_ROWS = os.path.join(HERE, "../datastores/data/rows.tsv")
 ROLES = os.path.join(HERE, "data/gcp-predefined-roles.tsv")
 
 NEW_AWS = ["ssm:CreateAssociation", "ssm:UpdateAssociation", "ec2-instance-connect:SendSerialConsoleSSHPublicKey",
@@ -120,6 +123,16 @@ def memo_aws_tags():
     return tags
 
 
+def p50_aws_tags():
+    """action -> its tags in P50's rows table."""
+    tags = {}
+    for line in open(P50_ROWS):
+        if line.strip() and not line.startswith("#"):
+            f = line.rstrip("\n").split("\t")
+            tags.setdefault(f[0], set()).add(f[4].capitalize())
+    return tags
+
+
 def expand(action):
     """iam:Put/DeleteUserPermissionsBoundary -> both."""
     m = re.match(r"^([a-z0-9-]+):(\w+)/(\w+?)(User\w+|Role\w+|Group\w+)$", action)
@@ -145,13 +158,18 @@ def main():
     sdir = sys.argv[1]
     bad = 0
     rows, nothing = aws_rows()
-    tags = memo_aws_tags()
+    tags, p50 = memo_aws_tags(), p50_aws_tags()
     print(f"AWS rows in iam_actions.rs: {len(rows)} ({len({r[0] for r in rows})} actions); known nothing: {', '.join(nothing)}")
     moved_up = moved_down = 0
     for action, deed, target, src, reading in rows:
         t = tags.get(action)
-        after = sorted({x[1] for x in t})[0] if t else "MISSING"
-        if not t:
+        if t:
+            after = sorted({x[1] for x in t})[0]
+        elif action in p50:
+            after = src if src in p50[action] else sorted(p50[action])[0]
+            bad += after != src
+        else:
+            after = "MISSING"
             bad += 1
         res = sref(sdir, action)
         exists = "permission only" if res is False and reading in ("PassRole", "DbUser") else (
