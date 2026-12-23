@@ -68,26 +68,29 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect()
     }
 
-    /// The grants with each binding of a convenience value on a bucket, the defaults included,
-    /// replaced by one for each member that holds its basic role on the project.
+    /// The grants with each binding of a convenience value on a bucket (the defaults included), a
+    /// secret, a key or a ring replaced by one for each member that holds its basic role on the project.
     pub(super) fn with_convenience(
         &mut self,
         grants: Vec<Grant<'a>>,
         projects: &Projects,
     ) -> Vec<Grant<'a>> {
         let buckets = self.buckets();
-        let is_bucket = |g: &Grant<'a>| match &g.scope {
-            Scope::Resource(a) => buckets.iter().any(|(b, _)| &b.address == *a),
+        let stores = self.declared.iter().filter(|(_, k, _)| k.is_store());
+        let stores: Vec<&'a Address> = stores.map(|(a, _, _)| *a).collect();
+        let is_store = |s: &Scope<'a>| match s {
+            Scope::Resource(a) => stores.contains(a),
+            Scope::Each(_) | Scope::Ring(_) => true,
             _ => false,
         };
-        // (bucket, role, basic role, project)
-        let mut values: Vec<(&'a Address, String, &'static str, String)> = Vec::new();
+        // (where, role, basic role, project)
+        let mut values: Vec<(Scope<'a>, String, &'static str, String)> = Vec::new();
         let mut out: Vec<Grant<'a>> = Vec::new();
         let basics = |g: &&Grant<'a>| gcp_roles::LEGACY_BASIC.contains(&g.role.as_str());
         let known: Vec<Grant<'a>> = grants.iter().filter(basics).cloned().collect();
         for g in grants {
             match (&g.scope, convenience(&g.member)) {
-                (Scope::Resource(a), Some((basic, project))) if is_bucket(&g) => {
+                (on, Some((basic, project))) if is_store(on) => {
                     let held =
                         |x: &Grant<'a>| x.role == basic && projects.covers(&x.scope, project);
                     if !known.iter().any(held) {
@@ -109,7 +112,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             ),
                         );
                     }
-                    values.push((a, g.role.clone(), basic, project.to_string()));
+                    values.push((on.clone(), g.role.clone(), basic, project.to_string()));
                 }
                 _ => out.push(g),
             }
@@ -145,18 +148,23 @@ impl<'p, 'a> Reading<'p, 'a> {
                 for p in &theirs {
                     let named = format!("{member}:{p}");
                     let (basic, p) = convenience(&named).expect("a convenience value");
-                    values.push((&b.address, role.to_string(), basic, p.to_string()));
+                    values.push((
+                        Scope::Resource(&b.address),
+                        role.to_string(),
+                        basic,
+                        p.to_string(),
+                    ));
                 }
             }
         }
         let mut more: Vec<Grant<'a>> = Vec::new();
-        for (bucket, role, basic, project) in values {
+        for (on, role, basic, project) in values {
             for g in out.iter().filter(|g| g.role == basic) {
                 if !projects.covers(&g.scope, &project) {
                     continue;
                 }
                 let new = Grant {
-                    scope: Scope::Resource(bucket),
+                    scope: on.clone(),
                     role: role.clone(),
                     member: g.member.clone(),
                     condition: g.condition.clone(),

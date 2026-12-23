@@ -12,6 +12,7 @@ mod cloudflare;
 mod datastores;
 mod drift;
 mod gcp;
+mod gcp_names;
 mod gcp_roles;
 mod gcp_security;
 mod hybrid;

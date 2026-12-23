@@ -6,6 +6,7 @@
 //! declarations, nested by `partOf` (docs/grant-scope.md, Scope).
 
 use super::build::{camel, Ids, Pass};
+use super::gcp_names::{self, Same, Thing, CRYPTO_KEY, SECRETS};
 use super::gcp_roles;
 use super::iam_sets::{identity_base, Draft, Item, Outside};
 use super::messaging::Notes;
@@ -29,6 +30,10 @@ enum Kind {
     Sql,
     /// A Cloud Storage bucket with its objects (docs/data-policies.md, Decision 11).
     Bucket,
+    /// A secret of Secret Manager with its versions, global or regional (Decision 12).
+    Secret,
+    /// A crypto key of Cloud KMS with its versions (Decision 12).
+    Key,
     /// Every instance of the project the grant is on.
     ProjectInstances,
     /// The project, folder or organization the grant is on, as an `Account`: what its allow
@@ -54,6 +59,11 @@ enum Kind {
 }
 
 impl Kind {
+    /// A store that only the permission checks read: its project may not be in the state.
+    fn is_store(self) -> bool {
+        matches!(self, Kind::Bucket | Kind::Secret | Kind::Key)
+    }
+
     /// A `write` of this kind takes the compute over, which needs `actAs` on every account it
     /// runs as (Decision 9).
     fn needs_act_as(self) -> bool {
@@ -71,7 +81,7 @@ impl Kind {
 /// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
 /// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
 /// rows table); every permission is in the generated role data.
-const ROWS: [(&str, Deed, Kind, bool, Source); 41] = [
+const ROWS: [(&str, Deed, Kind, bool, Source); 50] = [
     (
         "iam.serviceAccounts.actAs",
         Deed::Pass,
@@ -361,7 +371,76 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 41] = [
         false,
         Source::Inference,
     ),
+    // Secret Manager and Cloud KMS (docs/data-policies.md, Decision 12).
+    (
+        "secretmanager.versions.access",
+        Deed::Read,
+        Kind::Secret,
+        false,
+        Source::Page,
+    ),
+    (
+        "secretmanager.versions.add",
+        Deed::Write,
+        Kind::Secret,
+        false,
+        Source::Page,
+    ),
+    (
+        "secretmanager.secrets.delete",
+        Deed::Delete,
+        Kind::Secret,
+        false,
+        Source::Page,
+    ),
+    (
+        "secretmanager.versions.destroy",
+        Deed::Delete,
+        Kind::Secret,
+        false,
+        Source::Inference,
+    ),
+    (
+        "secretmanager.secrets.setIamPolicy",
+        Deed::Grant,
+        Kind::Secret,
+        false,
+        Source::Inference,
+    ),
+    (
+        "cloudkms.cryptoKeyVersions.useToDecrypt",
+        Deed::Read,
+        Kind::Key,
+        false,
+        Source::Page,
+    ),
+    (
+        "cloudkms.cryptoKeyVersions.destroy",
+        Deed::Delete,
+        Kind::Key,
+        false,
+        Source::Page,
+    ),
+    (
+        "cloudkms.cryptoKeys.setIamPolicy",
+        Deed::Grant,
+        Kind::Key,
+        false,
+        Source::Inference,
+    ),
+    // Not from a grant on the key alone ([`Reading::under`]).
+    (
+        "cloudkms.keyRings.setIamPolicy",
+        Deed::Grant,
+        Kind::Key,
+        false,
+        Source::Inference,
+    ),
 ];
+
+/// The permissions on what holds a secret or a key, which a grant on the secret or the key itself
+/// does not give: "setIamPolicy" of a key ring.
+const ABOVE: [&str; 1] = ["cloudkms.keyRings.setIamPolicy"];
 
 /// Whether a page states a GCP row, as for the AWS rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -403,7 +482,7 @@ pub(super) fn read_permissions() -> Vec<&'static str> {
 }
 
 /// The grant resource types the sets are read from.
-const GRANTS: [&str; 33] = [
+const GRANTS: [&str; 45] = [
     "google_project_iam_member",
     "google_project_iam_binding",
     "google_project_iam_policy",
@@ -437,6 +516,18 @@ const GRANTS: [&str; 33] = [
     "google_storage_managed_folder_iam_member",
     "google_storage_managed_folder_iam_binding",
     "google_storage_managed_folder_iam_policy",
+    "google_secret_manager_secret_iam_member",
+    "google_secret_manager_secret_iam_binding",
+    "google_secret_manager_secret_iam_policy",
+    "google_secret_manager_regional_secret_iam_member",
+    "google_secret_manager_regional_secret_iam_binding",
+    "google_secret_manager_regional_secret_iam_policy",
+    "google_kms_crypto_key_iam_member",
+    "google_kms_crypto_key_iam_binding",
+    "google_kms_crypto_key_iam_policy",
+    "google_kms_key_ring_iam_member",
+    "google_kms_key_ring_iam_binding",
+    "google_kms_key_ring_iam_policy",
 ];
 
 pub(super) fn has_iam(ids: &Ids<'_>) -> bool {
@@ -487,7 +578,7 @@ pub(super) fn state_projects<'a>(ids: &Ids<'a>) -> Vec<&'a str> {
         let p = if r.tf_type == "google_project" {
             r.attrs.text("project_id")
         } else {
-            project_of_resource(r)
+            project_in(ids, r)
         };
         if let Some(p) = p.filter(|p| !p.is_empty()) {
             if !out.contains(&p) {
@@ -568,6 +659,20 @@ enum Scope<'a> {
     Resource(&'a Address),
     /// A subscription, which folds into its topic: only consuming applies.
     Subscription(&'a Address),
+    /// The secrets or keys a name may stand for, where the state does not settle which.
+    Each(Vec<&'a Address>),
+    /// A key ring, by its keys.
+    Ring(Vec<&'a Address>),
+}
+
+impl Scope<'_> {
+    /// It is on resources, and not on the projects that hold them.
+    fn is_on_resource(&self) -> bool {
+        matches!(
+            self,
+            Scope::Resource(_) | Scope::Subscription(_) | Scope::Each(_) | Scope::Ring(_)
+        )
+    }
 }
 
 #[derive(Clone)]
@@ -668,6 +773,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             ("google_compute_instance", Kind::Instance),
             ("google_sql_database_instance", Kind::Sql),
             ("google_storage_bucket", Kind::Bucket),
+            (SECRETS[0], Kind::Secret),
+            (SECRETS[1], Kind::Secret),
+            (CRYPTO_KEY, Kind::Key),
         ];
         let types: Vec<&str> = kinds.iter().map(|(t, _)| *t).collect();
         let declared = ids
@@ -676,7 +784,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter(|r| r.tf_type == "google_service_account" || p.is_declared(&r.address))
             .map(|r| {
                 let kind = kinds.iter().find(|(t, _)| *t == r.tf_type).unwrap().1;
-                (&r.address, kind, project_of_resource(r))
+                (&r.address, kind, project_in(ids, r))
             })
             .collect();
         Reading {
@@ -956,7 +1064,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             })
             .collect();
         for g in &grants {
-            if matches!(g.scope, Scope::Resource(_) | Scope::Subscription(_))
+            if g.scope.is_on_resource()
                 || !self
                     .permissions(&g.role, &g.owner)
                     .contains(&"iam.serviceAccounts.actAs")
@@ -1070,7 +1178,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         self.read_public(&grants, &mut drafts);
         self.write_signing(&mut drafts);
-        for (a, _, _) in self.declared.iter().filter(|(_, k, _)| *k == Kind::Bucket) {
+        for (a, _, _) in self.declared.iter().filter(|(_, k, _)| k.is_store()) {
             self.outside
                 .shareable
                 .push(Identity::Resource((*a).clone()));
@@ -1412,7 +1520,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter_map(|(a, _, _)| {
                 Some((
                     Identity::Resource((*a).clone()),
-                    own_project(find(a)?)?.to_string(),
+                    own_project(self.ids, find(a)?)?.to_string(),
                 ))
             })
             .collect();
@@ -1420,15 +1528,17 @@ impl<'p, 'a> Reading<'p, 'a> {
             let Some(r) = find(&address).filter(|r| r.tf_type.starts_with("google_")) else {
                 continue;
             };
-            if let Some(project) = own_project(r) {
+            if let Some(project) = own_project(self.ids, r) {
                 if !placed.iter().any(|(k, _)| k == &key) {
                     placed.push((key, project.to_string()));
                 }
             }
         }
         super::stores::note_unread(self.ids, "google_", self.notes);
-        for r in self.ids.of_type("google_storage_bucket") {
-            if own_project(r).is_none() {
+        let mut stores = vec!["google_storage_bucket", CRYPTO_KEY];
+        stores.extend(SECRETS);
+        for r in self.ids.of_types(&stores) {
+            if own_project(self.ids, r).is_none() {
                 self.notes.add(
                     &r.address,
                     "the state does not give its project, so it is read as in every project",
@@ -1661,9 +1771,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             // The member's own created service accounts in the projects this grant covers: the
             // rows on a project's accounts reach them by name (Decision 8).
-            if kind == Kind::Account
-                && !matches!(g.scope, Scope::Resource(_) | Scope::Subscription(_))
-            {
+            if kind == Kind::Account && !g.scope.is_on_resource() {
                 let mine = self.creates.get(holder).cloned().unwrap_or_default();
                 for p in self.projects_under(&g.scope) {
                     if mine.contains(&p) {
@@ -1765,6 +1873,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                         .any(|r| &r.address == *a && storage::is_uniform(r))
             })
             .collect();
+        // A permission on another resource than the one granted on gives nothing.
+        if matches!(scope, Scope::Resource(_) | Scope::Each(_)) && ABOVE.contains(&permission) {
+            return Vec::new();
+        }
         match scope {
             Scope::Projects(_) | Scope::Folder(_) | Scope::Organization(_) => {
                 let projects = self.projects_under(scope);
@@ -1772,9 +1884,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .into_iter()
                     .filter(|(_, p)| match p {
                         Some(p) => projects.iter().any(|x| x == p),
-                        // A bucket whose project the state does not give may be of any (toward
+                        // A store whose project the state does not give may be of any (toward
                         // reachable); a note says so.
-                        None => kind == Kind::Bucket,
+                        None => kind.is_store(),
                     })
                     .map(|(a, _)| resource(a))
                     .collect()
@@ -1785,6 +1897,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .map(|(a, _)| resource(a))
                 .collect(),
             Scope::Resource(_) => Vec::new(),
+            Scope::Each(those) | Scope::Ring(those) => of_kind
+                .into_iter()
+                .filter(|(d, _)| those.contains(d))
+                .map(|(a, _)| resource(a))
+                .collect(),
             Scope::Subscription(topic) if permission == "pubsub.subscriptions.consume" => {
                 vec![resource(topic)]
             }
@@ -1866,6 +1983,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     self.topic(&topic)
                 })
                 .map(Scope::Subscription)
+        } else if let Some(thing) = Thing::of(t) {
+            self.scope_of_thing(r, thing)
         } else if t.starts_with("google_storage_") {
             let name = bucket_name(a.text("bucket").unwrap_or_default());
             let found = self
@@ -1931,6 +2050,69 @@ impl<'p, 'a> Reading<'p, 'a> {
             .into_iter()
             .map(|m| grant(role, m, condition.clone()))
             .collect()
+    }
+
+    /// The secret, the key or the keys of the ring that a grant is on. One whose name the state
+    /// gives in part, or not at all, may be on each that it does not rule out (toward reachable),
+    /// with a note.
+    fn scope_of_thing(&mut self, r: &'a Resource, thing: Thing) -> Option<Scope<'a>> {
+        let names = gcp_names::names_of(r);
+        let types: &[&str] = match thing {
+            Thing::Secret => &SECRETS[..1],
+            Thing::RegionalSecret => &SECRETS[1..],
+            Thing::Ring | Thing::Key => &[CRYPTO_KEY],
+        };
+        let (mut sure, mut maybe): (Vec<&'a Address>, Vec<&'a Address>) = Default::default();
+        for x in self.ids.of_types(types) {
+            let theirs = match thing {
+                Thing::Ring => gcp_names::ring_of(x),
+                _ => gcp_names::names_of(x),
+            };
+            match gcp_names::same(self.ids, &names, &theirs) {
+                Same::Yes => sure.push(&x.address),
+                Same::Maybe => maybe.push(&x.address),
+                Same::No => {}
+            }
+        }
+        let named = ["secret_id", "crypto_key_id", "key_ring_id"]
+            .iter()
+            .find_map(|k| r.attrs.text(k))
+            .unwrap_or_default();
+        if names.is_empty() {
+            self.notes.add(
+                &r.address,
+                "the state does not name what it is on; read as on every one of the state",
+            );
+        } else if !maybe.is_empty() {
+            let list = maybe.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+            self.notes.add(
+                &r.address,
+                format!(
+                    "{named} may be {}, which the state does not settle; read as on each",
+                    list.join(", ")
+                ),
+            );
+        } else if sure.is_empty() {
+            self.notes.add(
+                &r.address,
+                match thing {
+                    Thing::Ring => {
+                        format!("no key of the ring {named} is in the state; the grant is not read")
+                    }
+                    Thing::Key => {
+                        format!("the key {named} is not in the state; the grant is not read")
+                    }
+                    _ => format!("the secret {named} is not in the state; the grant is not read"),
+                },
+            );
+            return None;
+        }
+        sure.extend(maybe);
+        Some(match (thing, &sure[..]) {
+            (Thing::Ring, _) => Scope::Ring(sure),
+            (_, [one]) => Scope::Resource(one),
+            _ => Scope::Each(sure),
+        })
     }
 
     /// The declared topic of a full name.
@@ -2089,6 +2271,17 @@ fn project_of_resource(r: &Resource) -> Option<&str> {
         .or_else(|| self_link_project(r))
 }
 
+/// The project of a resource by its id: that of a secret or a key by any of its names
+/// ([`gcp_names::home`]), and of any other as the state writes it.
+fn project_in<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
+    let t = r.tf_type.as_str();
+    if SECRETS.contains(&t) || t == CRYPTO_KEY {
+        gcp_names::home(ids, r)
+    } else {
+        project_of_resource(r)
+    }
+}
+
 /// The project a resource's `self_link` names (`…/projects/<id>/…`).
 fn self_link_project(r: &Resource) -> Option<&str> {
     let (_, rest) = r.attrs.text("self_link")?.split_once("/projects/")?;
@@ -2097,10 +2290,10 @@ fn self_link_project(r: &Resource) -> Option<&str> {
 
 /// The project a component lives in (Decision 4): [`project_of_resource`], or none when its
 /// `project` and its `self_link` disagree, as the import cannot tell which holds.
-fn own_project(r: &Resource) -> Option<&str> {
+fn own_project<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
     match (r.attrs.text("project"), self_link_project(r)) {
         (Some(p), Some(s)) if p != s => None,
-        _ => project_of_resource(r),
+        _ => project_in(ids, r),
     }
 }
 
@@ -2175,6 +2368,11 @@ mod tests {
             "cloudsql.instances.login",
             "storage.buckets.update",
             "storage.hmacKeys.create",
+            // docs/data-policies.md, Decision 12.
+            "secretmanager.versions.destroy",
+            "secretmanager.secrets.setIamPolicy",
+            "cloudkms.cryptoKeys.setIamPolicy",
+            "cloudkms.keyRings.setIamPolicy",
         ];
         for (permission, _, _, _, source) in super::ROWS {
             let want = if inference.contains(&permission) {
@@ -2184,7 +2382,7 @@ mod tests {
             };
             assert_eq!(source, want, "{permission}");
         }
-        assert_eq!(super::ROWS.len(), 41);
+        assert_eq!(super::ROWS.len(), 50);
     }
 
     use super::*;

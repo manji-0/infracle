@@ -1,10 +1,12 @@
 //! The data stores that only the permission checks read (docs/data-policies.md, Decision 1): an S3
-//! bucket, a DynamoDB table, a Secrets Manager secret, a KMS key and a Cloud Storage bucket. Each is
+//! bucket, a DynamoDB table, a Secrets Manager secret, a KMS key, a Cloud Storage bucket, and a secret
+//! and a key of Google Cloud. Each is
 //! a plain `Component` with its `type`, its region and its address, and no figure: the state gives
 //! no storage class of the objects and no replica, and nothing of the file requires it. Its
 //! `account` is written with the permission sets, where the state names it.
 
 use super::build::{BuildError, Ids, Pass};
+use super::gcp_names;
 use super::messaging::Notes;
 use super::secrets::MADE_FOR;
 use super::skeleton::{Field, Ty};
@@ -54,6 +56,46 @@ pub(super) fn gcs(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         None => "the state does not name its location".to_string(),
     };
     declare(r, p, "gcs", region, &why);
+    Ok(())
+}
+
+/// A secret of Secret Manager: a regional one is in its location, a global one in the region of its
+/// one replica, or in none.
+pub(super) fn google_secret(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let mut regions: Vec<String> = r
+        .attrs
+        .blocks("replication")
+        .into_iter()
+        .flat_map(|b| b.blocks("user_managed"))
+        .flat_map(|b| b.blocks("replicas"))
+        .filter_map(|b| b.text("location"))
+        .chain(r.attrs.text("location"))
+        .map(str::to_lowercase)
+        .collect();
+    regions.sort_unstable();
+    regions.dedup();
+    let why = match regions.len() {
+        0 => "Google replicates it, or the state does not name its regions".to_string(),
+        n => format!("it is replicated to {n} regions"),
+    };
+    let region = (regions.len() == 1).then(|| regions.remove(0));
+    declare(r, p, "secret", region, &why);
+    Ok(())
+}
+
+/// A crypto key of Cloud KMS, in the location of its ring: a region (`asia-northeast1`), a
+/// multi-region (`europe`) or `global`.
+pub(super) fn google_key(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let location = gcp_names::names_of(r)
+        .iter()
+        .find_map(|n| n.location())
+        .map(str::to_lowercase);
+    let region = location.clone().filter(|l| l.contains('-'));
+    let why = match &location {
+        Some(l) => format!("its location {l} is no single region"),
+        None => "the state does not name its location".to_string(),
+    };
+    declare(r, p, "key", region, &why);
     Ok(())
 }
 
@@ -310,7 +352,7 @@ pub(super) fn keys_of<'a>(
 }
 
 /// The customer key a store of Google Cloud names as the one that encrypts it.
-fn google_key(r: &Resource) -> Option<&str> {
+fn google_key_of(r: &Resource) -> Option<&str> {
     match r.tf_type.as_str() {
         "google_sql_database_instance" => r.attrs.text("encryption_key_name"),
         "google_storage_bucket" => r
@@ -330,7 +372,7 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
         .iter()
         .filter(|r| r.tf_type.starts_with(prefix))
     {
-        if let Some(key) = google_key(r) {
+        if let Some(key) = google_key_of(r) {
             notes.add(
                 &r.address,
                 format!(
@@ -369,6 +411,11 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
                      RAM, are not in a state; who reaches it only through them is not read",
                 );
             }
+            gcp_names::CRYPTO_KEY => notes.add(
+                &r.address,
+                "no action writes a key, so a `cannot` that asks for \"write\" on it is met \
+                 whatever the state holds",
+            ),
             "aws_s3_bucket" => notes.add(
                 &r.address,
                 "its ARN names no account, so it is read as in every account, and a guardrail over \

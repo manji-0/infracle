@@ -161,6 +161,12 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_secretsmanager_secret", stores::aws),
     declares("aws_kms_key", stores::aws),
     declares("google_storage_bucket", stores::gcs),
+    declares("google_secret_manager_secret", stores::google_secret),
+    declares(
+        "google_secret_manager_regional_secret",
+        stores::google_secret,
+    ),
+    declares("google_kms_crypto_key", stores::google_key),
     // A firewall rule that allows is a `Firewall`; one that denies, is disabled or is for egress
     // is a note or nothing. They are read after every mapping (security.rs).
     folded("google_compute_firewall"),
@@ -293,6 +299,21 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("google_storage_managed_folder_iam_member"),
     folded("google_storage_managed_folder_iam_binding"),
     folded("google_storage_managed_folder_iam_policy"),
+    // ---- P50e: Secret Manager and Cloud KMS (docs/data-policies.md, Decision 12) ----
+    // A version is folded into its secret or its key, and a ring into its keys.
+    folded("google_kms_key_ring"),
+    folded("google_secret_manager_secret_iam_member"),
+    folded("google_secret_manager_secret_iam_binding"),
+    folded("google_secret_manager_secret_iam_policy"),
+    folded("google_secret_manager_regional_secret_iam_member"),
+    folded("google_secret_manager_regional_secret_iam_binding"),
+    folded("google_secret_manager_regional_secret_iam_policy"),
+    folded("google_kms_crypto_key_iam_member"),
+    folded("google_kms_crypto_key_iam_binding"),
+    folded("google_kms_crypto_key_iam_policy"),
+    folded("google_kms_key_ring_iam_member"),
+    folded("google_kms_key_ring_iam_binding"),
+    folded("google_kms_key_ring_iam_policy"),
 ];
 
 pub(super) fn mapping_of(tf_type: &str) -> Option<&'static Mapping> {
