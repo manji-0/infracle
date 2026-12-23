@@ -26,7 +26,7 @@ The permission import knows three kinds of compute: instances, functions, and Cl
 | 6 | What compute is given | Injected secrets and login values are read, in a sub-stage of their own | **P50: environment secrets were left out** |
 | 7 | Code that is pulled | A new field `codeFrom` | no |
 | 8 | Guardrails, accounts, messages, networks | The existing rules, applied to the new components | S3b and S3c gain senders |
-| 9 | Cost | The P49 budgets for today's models; new rows for grown ones | no |
+| 9 | Cost | The P49 budgets, also for models with a deployer; three rows fail today and are fixed before P51b | no |
 | 10 | Order | A first stage of notes, then six stages | the audit's single P51 |
 | 11 | Google's default accounts | The conditional Editor role of the two default accounts is read as granted, with a note | **P48 Decision 12: its quoted sentence is no longer the whole of the documentation** |
 | 12 | Managed instance groups without `actAs` | Read as a takeover, with a note, until a live test says otherwise | **P47 Decision 9, for this one route** |
@@ -317,15 +317,43 @@ Compute runs what lies somewhere else: an object in a bucket, an image behind a 
 
 <!-- constrained-by ./sat-performance.md#targets -->
 
-PERFTABLE
+`perf.py` grows the models of P49's targets with one compute per four sets and times today's binary, in seconds. In `idle` nobody writes the compute. In `deploy` two sets write all of it, as a pipeline and an administrator do. In `written` each compute has a writer of its own, spread over the model. In `shared` one compute in five is a cluster that runs as six sets and has three writers. The tool stops a run at six times the budget, or at 10 s if that is more.
+
+| Model, sets, command | P49 budget | Today | `idle` | `deploy` | `written` | `shared` |
+|---|---|---|---|---|---|---|
+| `audit-chain` 100 `compromise` | 2.0 | 1.02 | 1.18 | 1.17 | 1.19 | 1.87 |
+| `audit-chain` 400 `verify` | 2.0 | 0.62 | 0.65 | 0.29 | 0.65 | 0.35 |
+| `chain` 400 `verify` | 6.0 | 2.57 | 2.73 | 1.49 | 2.73 | 1.62 |
+| `audit-sparse` 100 `compromise` | 3.0 | 1.35 | 1.45 | 2.27 | **9.40** | **stopped** |
+| `sparse` 400 `compromise` | 4.0 | 1.99 | 2.25 | **stopped** | **4.01** | **stopped** |
+| `dense` 100 `compromise` | 4.0 | 1.80 | 2.10 | 2.03 | 2.14 | 2.19 |
+| `guarded` 400 `compromise` | 8.0 | 3.88 | 4.58 | **stopped** | **8.95** | **stopped** |
+| `guarded` 400 `verify` | 0.1 | 0.02 | 0.02 | **stopped** | 0.03 | **0.12** |
+
+The columns come from two runs on one machine. In the second, `deploy` and Today ran alone.
+
+- **Components alone are cheap.** `idle` is within every budget.
+- **Edges are what costs.** The edges of `written` as plain `pass`, with no compute at all, take 9.13 s on `audit-sparse` 100. This is P50's finding again.
+- **One writer of much compute is the likely shape, and it is slow on large models.** It is felt between 200 and 400 sets (`--sizes`, one run each):
+
+| Model, command | Sets | Today | `deploy` | The same edges as `pass` |
+|---|---|---|---|---|
+| `sparse` `compromise` | 200 | 0.37 | 0.75 | 0.65 |
+| | 400 | 2.02 | over 40 | over 40 |
+| `guarded` `verify` | 200 | 0.01 | 0.27 | 0.03 |
+| | 400 | 0.02 | **over 40** | 4.01 |
+| `audit-sparse` `compromise` | 200 | 18.38 | 26.08 | 24.73 |
+
+- On `guarded` the compute itself adds to the edges: 400 sets take over 40 s through `write` and `runsAs`, and 4 s through `pass`. With fewer compute on the same 400 sets, 10 take 0.11 s and 20 take 6.62 s. I did not look for the reason in the solver.
+- `codeFrom` is not measured: today's binary has no equivalent. The three rows of `targets.py` with a budget over 10 s were not run with P49's method.
 
 | Option | Effect | Cost |
 |---|---|---|
-| **(a) The P49 budgets hold for the models of today. `idle` and `deploy` become rows with the same budgets. `written` and `shared` are recorded without a budget** | A slow case is known and not hidden | The user may meet it before a fix exists |
-| (b) Budgets for all four | The stage cannot land before the closure is faster | Work of the size of P49, of unknown success |
+| **(a) The P49 budgets hold for the models of today, and `idle` and `deploy` become rows with the same budgets. The three `deploy` rows that fail are fixed before P51b lands. `written` and `shared` are recorded without a budget** | An import that names a deployer does not make `verify` stall | Work on the closure or the encoding, of a size I cannot state. It delays the first takeover verdict |
+| (b) No new budgets; the slow rows are written down | P51b lands at once | `verify` on a large guarded model goes from 0.02 s to more than 40 s |
 | (c) Fewer edges: a cluster runs as one set that passes the others | Fewer `runsAs` | A guardrail that denies `iam:PassRole` would cut the edge: a false `met` |
 
-**Recommended: (a).** **Strongest argument against:** the slow shapes are only unlikely, and I have no large real state to show it. A platform account with a hundred roles and a cluster is the very place this tool is for.
+**Recommended: (a).** P51a does not wait for it. **Strongest argument against:** the shapes are synthetic, no tracked state has 400 sets, and the fix may cost more than the rest of P51.
 
 ### Decision 10: the order
 
@@ -334,7 +362,7 @@ Each stage leaves a note for what the next ones read, so no main in between answ
 | Stage | Content |
 |---|---|
 | P51a | Notes only: Decision 2 (a), the four Google types out of `ignored`, and a note on each action of [Decision 4](#decision-4-the-rows) that a set holds |
-| P51b | The AWS kinds but EKS: components without a network, `runsAs`, rows, the groups of Decision 16. The note says that network and environment are not read |
+| P51b | First the speed of [Decision 9](#decision-9-cost). Then the AWS kinds but EKS: components without a network, `runsAs`, rows, the groups of Decision 16. The note says that network and environment are not read |
 | P51c | Managed instance groups, Cloud Run jobs, Composer, [Decision 11](#decision-11-googles-default-accounts), [Decision 12](#decision-12-managed-instance-groups-without-actas) |
 | P51d | EKS and GKE |
 | P51e | What the compute is given |
@@ -388,7 +416,7 @@ I found no page that settles it, and I did not test it.
 | `python3 prototype/permissions/compute/checks.py B` | For the implementation |
 | `python3 prototype/permissions/compute/load.py --core` | `codeFrom` and its mutants |
 | `python3 prototype/permissions/compute/availability.py B` | Decision 1 |
-| `python3 prototype/permissions/compute/perf.py B` | Decision 9 |
+| `python3 prototype/permissions/compute/perf.py B` | Decision 9, small sizes; `--sizes` and `--budget` give its tables |
 | `python3 -I prototype/permissions/compute/sources.py --pages DIR` | Rows against the service reference and the role data, quotes against the pages |
 
 ## Left out

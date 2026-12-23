@@ -15,10 +15,12 @@ adds what an import would add, and times today's binary:
 Every written compute is an escalation the base model does not have, so the sets reached grow too.
 Method as ../perf/bench.py: a warm-up, three runs, the median, equal output each time, one at a time.
 
-Run from the repository root:  python3 prototype/permissions/compute/perf.py B [--all] [--only COLUMN,COLUMN] | --sizes
-  --sizes  `deploy` and `hub` on models of 50 to 400 sets, with one compute per four sets, one run each
-           stopped at 40 s: from which size the hub is felt
-  default  the rows whose budget is 10 s or less; --all also the others
+Run from the repository root:  python3 prototype/permissions/compute/perf.py B [--sizes | --budget [--all] [--only COLUMN,COLUMN]]
+  default   `deploy` and `hub` on models of 50 to 200 sets, with one compute per four sets, one run each:
+            from which size the hub is felt. Leaves out the audit shapes at 200 sets. Under a minute
+  --sizes   the same up to 400 sets with every shape, each run stopped at 40 s: about 8 minutes
+  --budget  every column at the rows of ../perf/targets.py whose budget is 10 s or less, each run stopped
+            at six times its budget: about 10 minutes, alone on the machine. --all adds the other rows
 """
 import os
 import re
@@ -73,10 +75,12 @@ def grown(text, name):
     return "\n".join(out + new) + "\n"
 
 
-def sizes(binary):
+def sizes(binary, full):
     print(f"{'shape':13} {'sets':>4} {'command':10} " + " ".join(f"{n:>8}" for n in ("base", "deploy", "hub")))
     for shape, command in (("audit-chain", "compromise"), ("audit-sparse", "compromise"), ("sparse", "compromise"), ("guarded", "verify")):
         for n in (50, 100, 200, 400):
+            if not full and (n == 400 or (n == 200 and shape.startswith("audit"))):
+                continue
             text, cells = open(bench.model(shape, n)).read(), []
             for name in ("base", "deploy", "hub"):
                 path = os.path.join(OUT, "size.infra")
@@ -93,8 +97,8 @@ def sizes(binary):
 def main():
     binary = os.path.abspath(sys.argv[1])
     os.makedirs(OUT, exist_ok=True)
-    if "--sizes" in sys.argv:
-        return sizes(binary)
+    if "--budget" not in sys.argv:
+        return sizes(binary, "--sizes" in sys.argv)
     over = skipped = 0
     names = [n for n in NAMES if "--only" not in sys.argv or n in sys.argv[sys.argv.index("--only") + 1].split(",")]
     print(f"{'shape':13} {'sets':>4} {'command':10} {'budget':>7} " + " ".join(f"{n:>8}" for n in names))

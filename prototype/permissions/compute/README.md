@@ -1,0 +1,58 @@
+# Compute checks: what runs as a role besides instances and functions (P51)
+
+<!-- derived-from ../../../docs/compute-roles.md#checks -->
+
+These checks were written before any implementation, from [compute-roles.md](../../../docs/compute-roles.md) alone. Its Decisions are open: the expected verdicts are those of the recommended options. Run every command from the repository root. `B` is the binary under test (default `target/release/infracle`).
+
+| File | What it checks | Run |
+|---|---|---|
+| `checks.py` | 52 Terraform states built with the audit labs (`../audit/awslab.py`, `gcplab.py`) and the organization of `../guardrails/checks.py`: 47 flips and 24 controls | `python3 prototype/permissions/compute/checks.py [--today \| --selfcheck] [B]` |
+| `expected/<case>.infra` | The declarations that decide the checks of the case, derived by hand. It leaves out others the import would write, such as a node group | used by `--selfcheck` |
+| `expected/<case>.wrong.infra` | A rejected reading; its first line names the check it must change | used by `--selfcheck` |
+| `oracle.py`, `load.py`, `core.infra` | The P50 oracle and loader with `codeFrom`, 6 hand-derived verdicts and 2 mutants | `python3 prototype/permissions/compute/load.py --core` |
+| `availability.py` | The options of Decision 1 on `aws-ecs-aurora-redis`, a service exposed to the Internet, and what a service and a stack change in nine commands on every tracked model | `python3 prototype/permissions/compute/availability.py B` |
+| `perf.py` | The P49 models with compute added | `python3 prototype/permissions/compute/perf.py B [--sizes \| --budget [--all] [--only COLUMNS]]` |
+| `sources.py`, `data/` | The 45 AWS rows against the service reference and the 19 Google rows against P48's role data and the deny-policy list; with the downloaded pages, every quote | `python3 -I prototype/permissions/compute/sources.py [--pages DIR]` |
+| `sweep.py` | Which tracked states hold such compute | `python3 prototype/permissions/compute/sweep.py` |
+
+The compute has no declaration on today's binary, so a check on it has no verdict there (`none`). `--today` also asserts the lines of the import that state the premise: the resource is `not modeled`, the action has no row, or, for managed instance groups, no line names the resource.
+
+Where an expected file uses no `codeFrom`, `--selfcheck` evaluates it with `load.py` and with the binary, and the two must agree. So today's evaluator already gives every verdict of P51 but those of Decision 7, once the import writes the declarations.
+
+The states are written by hand, after the shapes of the tracked states. They show what the import must do with an attribute, and they do not prove what a provider writes there. Nothing was tested against a cloud account.
+
+## Results on the binary of `6bd8de1` (2026-12-23)
+
+| Command | Result |
+|---|---|
+| `checks.py --today` | 47 flips, 24 controls, 80 lines of the import; failures 0 |
+| `checks.py --selfcheck` | the same checks and 50 wrong imports; failures 0 |
+| `checks.py` | fails, as it must: 51 failures, the 47 flips and the notes of four cases |
+| `load.py --core` | 6 checks, 2 mutants, failures 0 |
+| `availability.py` | ok: 614 models, no exit code differs but for a cost, no line of an unknown kind; 30 decided costs become `not decided` |
+| `perf.py` | the small sizes; no verdict of its own |
+| `perf.py --budget` | three `deploy` rows, four `written` or `shared` rows over the budget ([Decision 9](../../../docs/compute-roles.md#decision-9-cost)) |
+| `sources.py --pages` | 45 AWS rows, 19 Google rows, 28 quotes of the memo, problems 0 |
+| `sweep.py` | 11 tracked states |
+
+`perf.py --budget` was run in parts, with `--only`, and not once as a whole. The columns `written` and `shared` ran while the machine had other load.
+
+The pages are not tracked. To check the quotes again, download each page of `data/` and of the memo's table into one directory, under its URL without the scheme and with `/` as `_`.
+
+## What today's binary gets wrong
+
+Each line is a flip of `checks.py` on `cannot(..., "hold", ...)` or `"read"` with the verdict `met` today.
+
+| Case | The caller holds | The way |
+|---|---|---|
+| `c-asg-01` | `ssm:SendCommand` | the instances of a group run as an administrator; no note names the role and the group together |
+| `c-asg-02`, `c-asg-05` | `ec2:CreateLaunchTemplateVersion`, and `ec2:ModifyLaunchTemplate` | a new version of the template carries another profile |
+| `c-ecs-01`, `03`, `08`, `09`, `11` | `ecs:ExecuteCommand`, `ssm:StartSession`, `ecs:RunTask` | the task role, or the host's role |
+| `c-gr-01` | both ways into a task | an SCP closes one of them |
+| `c-cb-01`, `c-cf-01`, `c-cf-03`, `c-glue-01`, `c-batch-01`, `c-sfn-01` | one action of the service | the service role |
+| `c-eks-01`, `03`, `05`, `06` | `eks:*`, or an access entry | the nodes, IRSA and Pod Identity |
+| `c-gke-01`, `c-gke-02` | `roles/container.developer`, `roles/container.admin` | the nodes and the workload pool |
+| `c-job-01`, `c-dag-01` | an override of a job, an Airflow command | the account of the job or environment |
+| `c-env-01`, `c-env-02` | `ecs:ExecuteCommand`, `ecs:DescribeTaskDefinition` | an injected secret, a key in plain text |
+| `c-pull-01`, `c-pull-03` | a write of a bucket | the bucket holds the code |
+| `c-mig-01` | `roles/compute.instanceAdmin.v1` | **not proven**: it depends on whether Google checks `actAs` (Decision 12) |
