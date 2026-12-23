@@ -29,7 +29,12 @@ unknown project may be any; each half of a backup is enough; and a secret whose 
 state does not explain, or is not shown, may hold every one.
 Also there: a rule closes nothing in a project the state does not prove to lie under it; one with exceptions
 binds only the principals the state names; who updates a custom role gives its members every deed in their
-own accounts; and who owns the organization sets its policy.
+own accounts; who owns the organization sets its policy; and who sets the policy of a key writes it, though
+Google has no such permission.
+
+Never drawn, and left to the tests in Rust: replicas, clones and restores; managed rotation; root, write-only
+and dual passwords; keys of accounts outside the state; signing keys of no resource; Cloud DNS and Private
+Service Connect; folders in folders; a state that holds AWS too.
 
 Counted apart: a login whose own place another secret proves is not read into a secret of unknown value
 (Decision 9).
@@ -502,8 +507,10 @@ class Reach:
                     return True
         if isinstance(p, tuple) and p[1] in above:
             role = "roles/editor" if p[0] == "apis" else "roles/cloudbuild.builds.builder"
-            # A policy of the project, or a binding of the role on it, leaves out the grant of Google.
-            gone = any(g["on"] == p[1] and (g["as"] == "policy" or (g["as"] == "binding" and g["role"] == role))
+            # A policy of the project, or a binding of the role on it, leaves out the grant of Google. A
+            # binding with a condition is another binding.
+            gone = any(g["on"] == p[1] and (g["as"] == "policy" or (g["as"] == "binding" and g["role"] == role and
+                                                                    g["if"] is None))
                        for g in w["grants"])
             return permission in ROLE_DATA[role] and (self.wide or not gone)
         return False
@@ -541,8 +548,7 @@ class Reach:
                                                       "secretmanager.secrets.restore", "secretmanager.versions.access")
                        ) and self.has(p, BACKUP, x):
                     self.do(p, "read", x)
-            if kind == "key" and self.set & set(self.above(x)):
-                # Google has no write of a key; the checker lets who sets a policy do every deed.
+            if self.wide and kind == "key" and self.set & set(self.above(x)):
                 self.deeds.add(("write", x))
         for r in RINGS:
             if self.has(p, SETS["ring"], r, {SETS["key"], SETS["ring"]}):

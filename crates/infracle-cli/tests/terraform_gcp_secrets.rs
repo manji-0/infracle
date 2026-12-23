@@ -1875,6 +1875,9 @@ fn planted() -> (Value, Vec<String>) {
         "replicakey",
         "binary",
         "template",
+        "kms",
+        "parameter",
+        "annotation",
     ];
     let mut marks: Vec<String> = raw.iter().map(|n| mark(n)).collect();
     let mut all = vec![
@@ -1980,6 +1983,25 @@ fn planted() -> (Value, Vec<String>) {
         "google_kms_secret_ciphertext.c",
         json!({"crypto_key": KEY, "plaintext": mark("ciphertext")}),
     ));
+    for ty in ["google_kms_secret", "google_kms_secret_asymmetric"] {
+        let attrs = json!({"crypto_key": KEY, "plaintext": mark("kms")});
+        all.push(res(&format!("data.{ty}.x"), attrs));
+    }
+    let noted = json!({"annotations": {"password": mark("annotation")}, "secret_id": "listed", "project": P});
+    for ty in [
+        "google_secret_manager_secret",
+        "google_secret_manager_regional_secret",
+    ] {
+        all.push(res(&format!("data.{ty}.x"), noted.clone()));
+        all.push(res(
+            &format!("data.{ty}s.x"),
+            json!({"secrets": [noted.clone()]}),
+        ));
+    }
+    all.push(res(
+        "google_parameter_manager_parameter_version.v",
+        json!({"parameter_data": mark("parameter")}),
+    ));
     marks.push(coded);
     marks.push(encoded(&file));
     (state(&all), marks)
@@ -2083,6 +2105,7 @@ fn a_state_that_cannot_be_read_prints_no_value() {
         .unwrap()
     {
         let secret = r["type"].as_str().unwrap().contains("secret_version")
+            || r["mode"] == "data"
             || r["type"] == "google_sql_user"
             || r["type"] == "google_service_account_key";
         if secret {
@@ -2348,6 +2371,44 @@ fn who_a_deny_leaves_out_and_who_sets_the_policy_reads_the_secret() {
     );
     // Whom it binds gives nobody the access.
     let out = with([some(), vec![everyone(&id), shut(json!([]))]].concat());
+    assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
+}
+
+#[test]
+fn an_exception_may_hold_the_service_accounts_of_a_project_that_may_lie_in_the_folder() {
+    let folder =
+        "principalSet://cloudresourcemanager.googleapis.com/folders/77/type/ServiceAccount";
+    let every = ["secretmanager.googleapis.com/*.*"];
+    let shut = || deny("d", &every, json!({"exception_principals": [folder]}));
+    let base = || {
+        vec![
+            secret(),
+            on_secret(ACCESSOR),
+            shut(),
+            on_folder("roles/viewer"),
+        ]
+    };
+    let out = with(base());
+    assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+    let elsewhere = project(json!({"org_id": "999"}));
+    let out = with([base(), vec![elsewhere]].concat());
+    assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
+}
+
+#[test]
+fn the_deny_admin_of_an_organization_that_may_be_above_lifts_the_deny() {
+    let shut = || {
+        let mut d = deny("d", &["secretmanager.googleapis.com/*.*"], json!({}));
+        d["values"]["parent"] = json!("cloudresourcemanager.googleapis.com%2Ffolders%2F77");
+        d
+    };
+    let inside = || project(json!({"folder_id": "77"}));
+    let admin = || on_org("roles/iam.denyAdmin");
+    let base = || vec![secret(), on_secret(ACCESSOR), shut(), inside(), admin()];
+    let out = with(base());
+    assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+    let known = folder("77", "organizations/888");
+    let out = with([base(), vec![known]].concat());
     assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
 }
 

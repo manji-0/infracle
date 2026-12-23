@@ -150,11 +150,11 @@ Seconds, median of three runs, one benchmark at a time. Another program was comp
 | Command | Result |
 |---|---|
 | `checks.py`, `--selfcheck` | 57 flips, 7 controls; left to a later stage 0; 32 wrong-import checks; failures 0 |
-| `gcp.py B 8000 5`, and seeds 99, 2026 and 31337 | 2672796 checks, 208987 reached by Google's rules; false `met` 0; wider than the rules only where its header says so; 635 left out by the words of Decision 9 |
+| `gcp.py B 8000 5`, and seeds 99, 2026 and 31337 | 2672796 checks, 191510 reached by Google's rules; false `met` 0; wider than the rules only where its header says so; 622 left out by the words of Decision 9 |
 | `logins.py B 1000 4242`, `keys.py B 500 4242` | false `met` 0; wider than the rules only where their headers say so |
 | `sources.py` | 58 AWS rows, 26 Google rows, problems 0. The quotes were checked against the pages when each row was added |
 
-`gcp.py` found four wrong `met` that were older than P50e, and one of P50e: a private key whose line breaks are written as `\n` was not known again. It fails on each of 15 mistakes put into the import one at a time (1000 states of seed 77 for each): a grant that reaches no project below, an assumed place taken as proven, `allUsers` bound by a rule with exceptions, nobody a policy is opened to, one denied permission that closes a deed, a denial condition and an exception ignored, a ring grant that reaches no key, only the first version read, a value or a rotation that raises no doubt, a signing key that opens nothing, a secret that only a version names dropped, and the rows of decapsulation and backup taken away.
+`gcp.py` found four wrong `met` that were older than P50e, and one of P50e: a private key whose line breaks are written as `\n` was not known again. It fails on each of 15 mistakes put into the import one at a time (`3000 77` for each, and `8000 5` for nobody a policy is opened to; the signing key shows as an `unmet` the rules do not explain, the others as a false `met`): a grant that reaches no project below, an assumed place taken as proven, `allUsers` bound by a rule with exceptions, nobody a policy is opened to, one denied permission that closes a deed, a denial condition and an exception ignored, a ring grant that reaches no key, only the first version read, a value or a rotation that raises no doubt, a signing key that opens nothing, a secret that only a version names dropped, and the rows of decapsulation and backup taken away.
 
 The evaluator did not change, so `oracle.py` and `perf.py` have no new figures.
 
