@@ -30,7 +30,7 @@ glue:UpdateJobFromSourceControl	write	glue	job	page	https://docs.aws.amazon.com/
 glue:DeleteJob	delete	glue	job	page	https://docs.aws.amazon.com/glue/latest/webapi/API_DeleteJob	Deletes a specified job definition.
 batch:SubmitJob	write	batch	job-definition	page	https://docs.aws.amazon.com/batch/latest/APIReference/API_ContainerOverrides	The command to send to the container that overrides the default command from the Docker image or the job definition.
 batch:DeregisterJobDefinition	delete	batch	job-definition-revision	page	https://docs.aws.amazon.com/batch/latest/APIReference/API_DeregisterJobDefinition	Deregisters an AWS Batch job definition.
-states:UpdateStateMachine	write	states	statemachine	page	https://docs.aws.amazon.com/step-functions/latest/apireference/API_UpdateStateMachine	Updates an existing state machine by modifying its definition
+states:UpdateStateMachine	write	states	statemachine	inference	https://docs.aws.amazon.com/step-functions/latest/apireference/API_UpdateStateMachine	Updates an existing state machine by modifying its definition
 states:DeleteStateMachine	delete	states	statemachine	page	https://docs.aws.amazon.com/step-functions/latest/apireference/API_DeleteStateMachine	Deletes a state machine.
 eks:AssociateAccessPolicy	write	eks	access-entry	page	https://docs.aws.amazon.com/eks/latest/APIReference/API_AssociateAccessPolicy	Associates an access policy and its scope to an access entry.
 eks:UpdateAccessEntry	write	eks	access-entry	inference	https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateAccessEntry	Updates an access entry.

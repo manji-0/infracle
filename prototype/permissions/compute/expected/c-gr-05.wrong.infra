@@ -1,0 +1,3 @@
+// changes: cannot(IamRoleAtk, "read", LambdaFunctionWorker) to met
+// a Deny of GetFunction read as a Deny of every read
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

@@ -21,7 +21,7 @@ The permission import knows three kinds of compute: instances, functions, and Cl
 | 1 | What it is in the model | A plain `Component` with `runsAs`, attached to its network, never a member of a target group | **the `ignored` rows of T1 and T3; the `runsAs` table of P45** |
 | 2 | Which kinds | 15 resource kinds as components; every other resource that names a role gets a note | **P45: a service with no row is a note about the service** |
 | 3 | What each one runs as | The task role, plus the host's role where there is a host; an execution role only through what it injects | no |
-| 4 | The rows | 45 AWS rows and 19 Google rows, 36 with a page and 28 inferences | adds rows to P45; **widens Decision 16's groups** |
+| 4 | The rows | 45 AWS rows and 19 Google rows, 35 with a page and 29 inferences | adds rows to P45; **widens Decision 16's groups** |
 | 5 | Kubernetes | One component per cluster, which runs as its nodes and its workload identities; `write` is its administration | **P45: a `sub` condition is a note** |
 | 6 | What compute is given | Injected secrets and login values are read, in a sub-stage of their own | **P50: environment secrets were left out** |
 | 7 | Code that is pulled | A new field `codeFrom` | no |
@@ -30,6 +30,7 @@ The permission import knows three kinds of compute: instances, functions, and Cl
 | 10 | Order | A first stage of notes, then six stages | the audit's single P51 |
 | 11 | Google's default accounts | The conditional Editor role of the two default accounts is read as granted, with a note | **P48 Decision 12: its quoted sentence is no longer the whole of the documentation** |
 | 12 | Managed instance groups without `actAs` | Read as a takeover, with a note, until a live test says otherwise | **P47 Decision 9, for this one route** |
+| 13 | A cluster's administrators whom the state cannot show | A note, and not reachable. **This asks the user to waive the house rule that the unknown is reachable** | no |
 
 The language gains one field, `codeFrom` (Decision 7). It is monotone: a larger attacker never reaches less. Everything else is the syntax of today.
 
@@ -165,8 +166,8 @@ One question decides each row: does the call check the right to pass the role? I
 
 | Action | Deed on | Tag | Condition of the row |
 |---|---|---|---|
-| `ecs:ExecuteCommand` | `write` service | page | |
-| `ssm:StartSession` | `write` service | page | on an ECS task ARN |
+| `ecs:ExecuteCommand` | `write` service | page | `enable_execute_command` is true or unknown; when it is false, with `ecs:UpdateService` |
+| `ssm:StartSession` | `write` service | page | on an ECS task ARN; the same condition |
 | `ecs:RunTask`, `ecs:StartTask` | `write` of the hosts | inference | EC2 capacity. A task definition without a role passes none |
 | `ecs:UpdateService`, `ecs:CreateService` | `write` of the hosts | inference | with `ecs:RegisterTaskDefinition`, on EC2 capacity |
 | `ecs:UpdateService` | `delete` service | inference | it can set the count to zero |
@@ -177,7 +178,8 @@ One question decides each row: does the call check the right to pass the role? I
 | `autoscaling:UpdateAutoScalingGroup`, `autoscaling:DeleteAutoScalingGroup` | `delete` group | page | |
 | `codebuild:StartBuild`, `codebuild:StartBuildBatch` | `write` project | page | |
 | `codebuild:StartCommandExecution` | `write` project | page | |
-| `codebuild:StartSandbox`, `codebuild:StartSandboxConnection`, `codebuild:UpdateProject` | `write` project | inference | |
+| `codebuild:StartSandbox`, `codebuild:StartSandboxConnection` | `write` project | inference | |
+| `codebuild:UpdateProject` | `write` project | inference | the role is an optional field; the reference lists `iam:PassRole` |
 | `codebuild:DeleteProject` | `delete` project | page | |
 | `cloudformation:UpdateStack` | `write` stack | page | |
 | `cloudformation:ExecuteChangeSet` | `write` stack | page | with `cloudformation:CreateChangeSet` |
@@ -187,7 +189,7 @@ One question decides each row: does the call check the right to pass the role? I
 | `glue:DeleteJob` | `delete` job | page | |
 | `batch:SubmitJob` | `write` definition | page | |
 | `batch:DeregisterJobDefinition` | `delete` definition | page | |
-| `states:UpdateStateMachine` | `write` machine | page | |
+| `states:UpdateStateMachine` | `write` machine | inference | the role is an optional field; the reference lists `iam:PassRole` |
 | `states:DeleteStateMachine` | `delete` machine | page | |
 | `eks:AssociateAccessPolicy` | `write` cluster | page | |
 | `eks:CreateAccessEntry`, `eks:UpdateAccessEntry` | `write` cluster | inference | a group of the entry may be bound to anything |
@@ -216,6 +218,10 @@ One question decides each row: does the call check the right to pass the role? I
 - `states:StartExecution`, `run.jobs.run`, `cloudformation:CreateChangeSet` alone: they start, or prepare, what somebody else wrote.
 - Every Create call that names a role, and `iam:PassRole` with it: P45 D-pass gives `pass` whatever the service.
 
+**ECS Exec has to be on.** "You can't turn on ECS Exec for existing tasks. It can only be turned on for new tasks." ([ECS Exec](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-exec.html)). `UpdateService` has the switch and can force a deployment, so the two actions together are enough (`c-ecs-13`, `c-ecs-14`). A null value is unknown and read as on. A task definition that no service names has no switch in the state, and is read as on. The session also needs rights of the task role itself. They are not read, so the row is wider there on purpose.
+
+**A launch template's default version** does not move with `CreateLaunchTemplateVersion`: I found no parameter for it on the page of the call. So `$Default` needs both actions (`c-asg-05`, `c-asg-06`).
+
 **`iam:PassRole` through a launch template.** The page says that a user without `iam:PassRole` can change the role by way of the template. The service reference lists `iam:PassRole` among the actions of `CreateLaunchTemplateVersion`. The two disagree, or the check covers only some uses. The page describes this very case, so the row follows it.
 
 **`ecs:StopTask` and `ec2:TerminateInstances` on a member** are not `delete`: the service or the group replaces what is stopped.
@@ -223,7 +229,7 @@ One question decides each row: does the call check the right to pass the role? I
 | Option | Effect |
 |---|---|
 | **(a) The tables** | |
-| (b) Only the `page` rows | 28 rows fewer. `CreateAccessEntry` and the `RunTask` route to a host would give a false `met` |
+| (b) Only the `page` rows | 29 rows fewer. `CreateAccessEntry` and the `RunTask` route to a host would give a false `met` |
 | (c) `write` for every action the reference marks as a write | No page to read, and `UpdateService` on Fargate becomes a takeover it is not |
 
 **Recommended: (a).** **Strongest argument against:** the `RunTask` rows chain three facts from three pages. No single page says that a caller without `iam:PassRole` reaches the host's role, and I tested nothing against AWS.
@@ -247,11 +253,10 @@ A state with a cluster rarely holds what runs in it. Three things are known: the
 
 **What cannot be known, each with a note on the cluster:**
 
-- The creator of an EKS cluster. No state names it. The note says so unless `bootstrap_cluster_creator_admin_permissions` is false. Reading it as every set of the account would make every check on a cluster `unmet`. Reading it as every set that holds `eks:CreateCluster` would blame people who created nothing.
-- RBAC bindings inside the cluster. `container.clusters.connect` and `eks:AccessKubernetesApi` give nothing by themselves.
+- The creator of an EKS cluster, and who the bindings inside a cluster admit ([Decision 13](#decision-13-a-clusters-unknown-administrators)).
 - Which pods run, and from which images.
 
-**Recommended: (a).** **Strongest argument against:** the unknown creator resolves toward unreachable, against the house rule, and only a note shows it. A team that gives developers one namespace each gets an `unmet` for all of them.
+**Recommended: (a).** **Strongest argument against:** a team that gives developers one namespace each gets an `unmet` for all of them.
 
 ### Decision 6: what the compute is given
 
@@ -297,7 +302,7 @@ Compute runs what lies somewhere else: an object in a bucket, an image behind a 
 
 ### Decision 8: guardrails, accounts, messages and networks
 
-- **Decision 16 of P53.** A deny covers `write` on a service only when it covers every row that gives it: `ecs:ExecuteCommand` and `ssm:StartSession` together (`c-gr-01`, `c-gr-02`). A group that uses `$Latest` adds `ec2:CreateLaunchTemplateVersion` to the routes of `pass` on an EC2 role. An SCP that denies `iam:PassRole` alone then no longer covers that `pass`. **Some `met` verdicts of today become `unmet`.** They are right: the page describes the route.
+- **Decision 16 of P53.** A deny covers `write` on a service only when it covers every row that gives it: `ecs:ExecuteCommand` and `ssm:StartSession` together (`c-gr-01`, `c-gr-02`). A group that uses `$Latest` adds `ec2:CreateLaunchTemplateVersion` to the routes of `pass` on an EC2 role. An SCP covers `pass` today when it denies `iam:PassRole` and `iam:UpdateAssumeRolePolicy`. Beside such a group it has to deny the template action too (`c-gr-03`, `c-gr-04`). **Some `met` verdicts of today become `unmet`.** They are right: the page describes the route. The new `read` rows widen the groups of functions and instances the same way: a Deny of `lambda:GetFunction` alone no longer covers `read` (`c-gr-05`). The same effect on instances and Cloud Run services has no check.
 - **`iam:PassedToService`** stays as P47 Decision 11 reads it. The launch-template route passes to EC2.
 - **Accounts.** A component takes the account of its ARN, or of its project. `aws_ecs_task_definition`, `aws_autoscaling_group` and the others all have an ARN.
 - **Created principals.** A created role can be put on new compute, which `pass` on it covers. No change.
@@ -324,7 +329,7 @@ Compute runs what lies somewhere else: an object in a bucket, an image behind a 
 | `audit-chain` 100 `compromise` | 2.0 | 1.02 | 1.18 | 1.17 | 1.19 | 1.87 |
 | `audit-chain` 400 `verify` | 2.0 | 0.62 | 0.65 | 0.29 | 0.65 | 0.35 |
 | `chain` 400 `verify` | 6.0 | 2.57 | 2.73 | 1.49 | 2.73 | 1.62 |
-| `audit-sparse` 100 `compromise` | 3.0 | 1.35 | 1.45 | 2.27 | **9.40** | **stopped** |
+| `audit-sparse` 100 `compromise` | 3.0 | 1.35 | 1.45 | 2.27 to 3.28 | **9.40** | **stopped** |
 | `sparse` 400 `compromise` | 4.0 | 1.99 | 2.25 | **stopped** | **4.01** | **stopped** |
 | `dense` 100 `compromise` | 4.0 | 1.80 | 2.10 | 2.03 | 2.14 | 2.19 |
 | `guarded` 400 `compromise` | 8.0 | 3.88 | 4.58 | **stopped** | **8.95** | **stopped** |
@@ -332,6 +337,7 @@ Compute runs what lies somewhere else: an object in a bucket, an image behind a 
 
 The columns come from two runs on one machine. In the second, `deploy` and Today ran alone.
 
+- `audit-sparse` 100 with `deploy` is on the border of its budget: 2.27 s by the method above, 2.32 s and 3.28 s in single runs, and 3.16 s while another program ran.
 - **Components alone are cheap.** `idle` is within every budget.
 - **Edges are what costs.** The edges of `written` as plain `pass`, with no compute at all, take 9.13 s on `audit-sparse` 100. This is P50's finding again.
 - **One writer of much compute is the likely shape, and it is slow on large models.** It is felt between 200 and 400 sets (`--sizes`, one run each):
@@ -349,7 +355,7 @@ The columns come from two runs on one machine. In the second, `deploy` and Today
 
 | Option | Effect | Cost |
 |---|---|---|
-| **(a) The P49 budgets hold for the models of today, and `idle` and `deploy` become rows with the same budgets. The three `deploy` rows that fail are fixed before P51b lands. `written` and `shared` are recorded without a budget** | An import that names a deployer does not make `verify` stall | Work on the closure or the encoding, of a size I cannot state. It delays the first takeover verdict |
+| **(a) The P49 budgets hold for the models of today, and `idle` and `deploy` become rows with the same budgets. The three `deploy` rows that fail, and the one on the border, are fixed before P51b lands. `written` and `shared` are recorded without a budget** | An import that names a deployer does not make `verify` stall | Work on the closure or the encoding, of a size I cannot state. It delays the first takeover verdict |
 | (b) No new budgets; the slow rows are written down | P51b lands at once | `verify` on a large guarded model goes from 0.02 s to more than 40 s |
 | (c) Fewer edges: a cluster runs as one set that passes the others | Fewer `runsAs` | A guardrail that denies `iam:PassRole` would cut the edge: a false `met` |
 
@@ -405,6 +411,23 @@ I found no page that settles it, and I did not test it.
 
 **Recommended: (a), and a live test before P51c lands.** One project, one member with the role, one group. **Strongest argument against:** P47 already chose the other reading for instances on the strength of a page, and the role's description leans the same way here.
 
+### Decision 13: a cluster's unknown administrators
+
+The house rule resolves what the state does not say toward reachable, with a note. Two facts about a cluster are of that kind, and the recommendation departs from the rule for both.
+
+| The creator of an EKS cluster | Effect | Cost |
+|---|---|---|
+| **(a) A note on the cluster, unless `bootstrap_cluster_creator_admin_permissions` is false. The note asks for `write` of the cluster on the set that created it** | The checks stay useful | **A false `met` for the creator, until somebody reads the note** (`c-eks-04`, `c-eks-07`) |
+| (b) Every set that may call `eks:CreateCluster` | Follows the rule in part | It blames people who created nothing, and misses a creator who lost the permission |
+| (c) Every set of the account | Follows the rule | Every check on a cluster is `unmet`, for every role |
+
+| Bindings inside a cluster | Effect | Cost |
+|---|---|---|
+| **(a) A set that can only connect (`container.clusters.connect`, `eks:AccessKubernetesApi`) gets nothing, with a note** | A viewer is a viewer | **A false `met` when RBAC gives it more** (`c-gke-03`) |
+| (b) Such a set gets `write` | Follows the rule | Each cluster viewer is an administrator. And connecting by IP address needs no such permission, so the rule would have to reach every set |
+
+**Recommended: (a) for both.** The three cases named above are expected values of this recommendation: another choice changes them. **Strongest argument against:** the creator is the one principal certain to be an administrator, and this is the one place where the design leaves a known false `met` to a note.
+
 ## Checks
 
 `prototype/permissions/compute/`. The [README](../prototype/permissions/compute/README.md) has the results. `B` is the binary.
@@ -419,6 +442,8 @@ I found no page that settles it, and I did not test it.
 | `python3 prototype/permissions/compute/perf.py B` | Decision 9, small sizes; `--sizes` and `--budget` give its tables |
 | `python3 -I prototype/permissions/compute/sources.py --pages DIR` | Rows against the service reference and the role data, quotes against the pages |
 
+**Terraform attributes.** The states follow the tracked ones for ECS, Auto Scaling, EKS clusters and node groups, managed instance groups and GKE. I wrote the attributes of CodeBuild, CloudFormation, Glue, Batch, Step Functions, SageMaker, capacity providers, access entries, Pod Identity, the EKS `identity` and `access_config` blocks, Cloud Run jobs and Composer from memory. The implementation must check each against the provider's documentation.
+
 ## Left out
 
 - Metadata restrictions, permissions boundaries of a pod, network policies, and admission control inside a cluster.
@@ -431,5 +456,5 @@ I found no page that settles it, and I did not test it.
 
 1. Does Compute Engine check `actAs` when a template is written or set on a group ([Decision 12](#decision-12-managed-instance-groups-without-actas))? Only a live test answers.
 2. Does `ecs:RunTask` with a task definition that has no role succeed without `iam:PassRole`? The pages imply it.
-3. Does `codebuild:UpdateProject` check `iam:PassRole` when the role does not change? The same for `glue:UpdateJob`. Both are read as `write`.
+3. Do `codebuild:UpdateProject`, `glue:UpdateJob` and `states:UpdateStateMachine` check `iam:PassRole` when the role does not change? All three are read as `write`.
 4. Should a hand-written member of a target group take the `runsAs` of the generated service, by a rule and not by a note?

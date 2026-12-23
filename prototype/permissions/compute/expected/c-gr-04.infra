@@ -1,0 +1,3 @@
+const AutoscalingGroupApp: Component = { label: "aws_autoscaling_group.app", type: "vm", in: ApNortheast1, runsAs: [IamRoleApp], account: AwsAccount111111111111, terraform: "aws_autoscaling_group.app" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(AutoscalingGroupApp), pass(IamRoleAdmin, IamRoleApp)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }
+const ScpGuard111111111111: Guardrail = { label: "aws_organizations_policy.guard on 111111111111", deny: [pass(IamRoleAdmin, IamRoleApp), write(AutoscalingGroupApp)], bounds: [AwsAccount111111111111] }

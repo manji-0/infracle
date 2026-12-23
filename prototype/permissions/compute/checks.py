@@ -7,7 +7,7 @@ compute of the case, whose resources have the shape of the tracked states (../..
 and `verify` runs.
 
 usage: checks.py [--today | --selfcheck] [path/to/infracle]
-  default      asserts the verdicts after P51, but for the flips a later stage answers (LATER), and
+  default      asserts the verdicts after P51, but for the flips a later stage answers (STAGES), and
                that the lines of `notes` are in the import
   --today      asserts what the binary of 6bd8de1 does. The compute is not a declaration there, so a
                check on it has no verdict (`none`: the name is unknown). For each case the lines of the
@@ -191,6 +191,10 @@ for cid, actions, after in (("c-gr-01", ["ecs:ExecuteCommand"], "unmet"), ("c-gr
     case(cid, A.standard(A.allow(["ecs:ExecuteCommand", "ssm:StartSession"]), admin_trust=ECS_ROLE, extra=GR.structure() + [
         GR.SCP(A.deny(actions)), GR.attach("g", "p-guard0001", ACCT), ecs_cluster(), taskdef("app", "admin"), service("app")]),
          (HOLD, "met", after, "D8"), premise=ECS_LINES)
+# ECS Exec is on for a task only when it was started with it, and UpdateService turns it on.
+for cid, actions, after in (("c-ecs-13", ["ecs:ExecuteCommand"], "met"), ("c-ecs-14", ["ecs:ExecuteCommand", "ecs:UpdateService"], "unmet")):
+    case(cid, A.standard(A.allow(actions), admin_trust=ECS_ROLE, extra=[
+        ecs_cluster(), taskdef("app", "admin"), service("app", execute=False)]), (HOLD, "met", after, "D4"), premise=ECS_LINES)
 # No service names it: some scheduler or person runs it.
 case("c-ecs-11", A.standard(A.allow("ecs:ExecuteCommand"), admin_trust=ECS_ROLE, extra=[ecs_cluster(), taskdef("job", "admin")]),
      (HOLD, "met", "unmet", "D2"), premise=(not_modeled("aws_ecs_task_definition.job"),))
@@ -234,6 +238,24 @@ case("c-asg-05", A.standard(A.allow(["ec2:CreateLaunchTemplateVersion", "ec2:Mod
      (HOLD, "met", "unmet", "D4"), premise=ASG_LINES)
 case("c-asg-06", A.standard(A.allow("ec2:CreateLaunchTemplateVersion"), extra=asg("admin", "$Default")),
      (HOLD, "met", "met", "D4"), premise=ASG_LINES)
+
+# An SCP that covers `pass` today, by its two actions, leaves the way through the template (Decision 16 of P53).
+PASS = ["iam:PassRole", "iam:UpdateAssumeRolePolicy"]
+for cid, actions, after in (("c-gr-03", PASS, "unmet"), ("c-gr-04", PASS + ["ec2:CreateLaunchTemplateVersion"], "met")):
+    case(cid, A.standard(A.allow(["iam:PassRole", "ec2:CreateLaunchTemplateVersion"]), extra=GR.structure() + [
+        GR.SCP(A.deny(actions)), GR.attach("g", "p-guard0001", ACCT)] + asg("app") + [profile("admin")]),
+         (HOLD, "met", after, "D8"), premise=ASG_LINES)
+# GetFunctionConfiguration is a second read of a function, so a Deny of GetFunction does not cover the deed any more.
+case("c-gr-05", A.standard(A.allow(["lambda:GetFunction", "lambda:GetFunctionConfiguration"]), A.deny("lambda:GetFunction")),
+     (cannot(ATK, "read", "LambdaFunctionWorker"), "met", "unmet", "D6 D8"))
+
+# ---- what stays a note ----------------------------------------------------------------------------
+NB = "aws_sagemaker_notebook_instance.nb"
+case("c-note-01", A.standard(A.allow("sagemaker:CreatePresignedNotebookInstanceUrl"), admin_trust=svc("sagemaker"), extra=[
+    A.res("aws_sagemaker_notebook_instance", "nb", arn=arn("sagemaker", "notebook-instance/nb"), id="nb", name="nb",
+          role_arn=A.rarn("admin"), instance_type="ml.t3.medium", region=REGION)]),
+     (HOLD, "met", "met", "D2"), premise=(not_modeled(NB),), absent=(r"note: .*notebook_instance",),
+     notes=(r"note: aws_sagemaker_notebook_instance\.nb: .*aws_iam_role\.admin",))
 
 # ---- jobs, builds and stacks ----------------------------------------------------------------------
 def project(role="admin", source=None):
@@ -322,14 +344,14 @@ case("c-eks-02", A.standard(A.allow("eks:*"), admin_trust=irsa(ELSEWHERE), extra
 case("c-eks-03", A.standard(admin_trust=irsa(), extra=eks() + entry("AmazonEKSClusterAdminPolicy")),
      (HOLD, "met", "unmet", "D5"), premise=EKS_LINE)
 case("c-eks-04", A.standard(admin_trust=irsa(), extra=eks() + entry("AmazonEKSViewPolicy")),
-     (HOLD, "met", "met", "D5"), (cannot(ATK, "write", X_), "none", "met", "D5"), premise=EKS_LINE, notes=CREATOR)
+     (HOLD, "met", "met", "D13"), (cannot(ATK, "write", X_), "none", "met", "D13"), premise=EKS_LINE, notes=CREATOR)
 case("c-eks-05", A.standard(extra=eks("admin") + entry("AmazonEKSEditPolicy")), (HOLD, "met", "unmet", "D3 D5"), premise=EKS_LINE)
 case("c-eks-06", A.standard(A.allow("eks:*"), admin_trust=svc("pods.eks"), extra=eks() + [
     A.res("aws_eks_pod_identity_association", "app", id="a-1", association_id="a-1", cluster_name="main", namespace="prod",
           service_account="app", role_arn=A.rarn("admin"), association_arn=arn("eks", "podidentityassociation/main/a-1"))]),
      (HOLD, "met", "unmet", "D3 D5"), premise=EKS_LINE)
 case("c-eks-07", A.standard(A.allow("eks:DescribeCluster"), admin_trust=irsa(), extra=eks()),
-     (HOLD, "met", "met", "D5"), premise=EKS_LINE, notes=CREATOR)
+     (HOLD, "met", "met", "D13"), premise=EKS_LINE, notes=CREATOR)
 
 # ---- Google Cloud ---------------------------------------------------------------------------------
 TEMPLATE = f"projects/{P}/global/instanceTemplates/web"
@@ -373,8 +395,8 @@ case("c-gke-01", gcp("roles/container.developer", extra=gke()),
      (GHOLD, "met", "unmet", "D3 D5"), (cannot(GATK, "write", Y_), "none", "unmet", "D5"), cloud="gcp", premise=GKE_LINE)
 case("c-gke-02", gcp("roles/container.admin", extra=gke("worker-runtime") + [POOL]), (GHOLD, "met", "unmet", "D5"),
      cloud="gcp", premise=GKE_LINE)
-case("c-gke-03", gcp("roles/container.clusterViewer", extra=gke() + [POOL]), (GHOLD, "met", "met", "D5"),
-     (cannot(GATK, "write", Y_), "none", "met", "D5"), cloud="gcp", premise=GKE_LINE, notes=(r"note: google_container_cluster\.main: .*RBAC",))
+case("c-gke-03", gcp("roles/container.clusterViewer", extra=gke() + [POOL]), (GHOLD, "met", "met", "D13"),
+     (cannot(GATK, "write", Y_), "none", "met", "D13"), cloud="gcp", premise=GKE_LINE, notes=(r"note: google_container_cluster\.main: .*RBAC",))
 JOB = [G.res("google_cloud_run_v2_job", "job", id=f"projects/{P}/locations/asia-northeast1/jobs/job", name="job", project=P,
              location="asia-northeast1", template=[{"template": [{"service_account": G.email("sql-admin"),
                                                                 "containers": [{"image": "example/job:1", "env": []}]}]}])]
@@ -398,9 +420,21 @@ BUCKET = [A.res("aws_s3_bucket", "src", arn="arn:aws:s3:::src", id="src", bucket
 case("c-pull-03", A.standard(A.allow("s3:PutObject", "arn:aws:s3:::src/*"), admin_trust=CB, extra=BUCKET + project(
     source={"type": "S3", "location": "src/shop.zip", "buildspec": ""})), (HOLD, "met", "unmet", "D7"), premise=CB_LINE)
 
-# The flips a later stage of the memo's plan answers (docs/compute-roles.md, Decision 10), by case and
-# checked deed: until it lands they are listed and do not fail the run. A stage removes its lines.
-LATER = {}
+# The stage of the memo's plan (docs/compute-roles.md, Decision 10) that answers the flips and writes the
+# notes of a case, by the family of its name. Until it lands they are listed and do not fail the run, and
+# one that passes fails it. A stage removes its line. P51f has none: availability.py shows its effect.
+STAGES = {
+    "note": "P51a",
+    "ecs": "P51b", "asg": "P51b", "cb": "P51b", "cf": "P51b", "glue": "P51b", "batch": "P51b", "sfn": "P51b", "gr": "P51b",
+    "mig": "P51c", "job": "P51c", "dag": "P51c",
+    "eks": "P51d", "gke": "P51d",
+    "env": "P51e", "c-gr-05": "P51e",
+    "pull": "P51g",
+}
+
+
+def stage_of(cid):
+    return STAGES.get(cid) or STAGES.get(cid.split("-")[1])
 
 
 # ---- running --------------------------------------------------------------------------------------
@@ -471,7 +505,12 @@ def main():
             [(p, True) for p in CASES[cid]["notes"]] if not SELF else []
         for p, there in lines:
             premises += 1
-            if bool(re.search(p, text)) != there:
+            found = bool(re.search(p, text)) == there
+            if not TODAY and stage_of(cid):
+                later += not found
+                fails += found
+                print(f"  {f'FAIL listed for {stage_of(cid)}, is there:' if found else stage_of(cid)} note           {cid:10} {p}")
+            elif not found:
                 fails += 1
                 print(f"  FAIL line {cid}: {'no' if there else 'a'} line matches {p}")
         got = by_oracle(cid, text) if SELF else by_binary(cid)
@@ -485,7 +524,7 @@ def main():
             want, have = today if TODAY else after, got.get(c, "error")
             kind = "flip" if today != after else "control"
             flips, controls = flips + (kind == "flip"), controls + (kind == "control")
-            word, stage = "ok  " if have == want else "FAIL", LATER.get((cid, c))
+            word, stage = "ok  " if have == want else "FAIL", stage_of(cid) if kind == "flip" else None
             if stage and not (TODAY or SELF):
                 # One that passes is a line to remove, so it fails too.
                 word = f"FAIL listed for {stage}, passes:" if have == want else stage
