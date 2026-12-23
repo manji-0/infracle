@@ -120,7 +120,7 @@ The six P50d entries left `LATER`: `d-kms-06`, `d-sec-01`, `d-sec-02`, `d-sec-04
 
 `logins.py` found one wrong `met` while the import was written, and tests written by hand four more. Each has a test in `crates/infracle-cli/tests/terraform_secrets.rs`.
 
-**What the wider reading of Decision 10 (c) costs.** A build that lets RDS keep the password of a restored copy for Oracle only, as the AWS pages say, changes 646 of 48000 checks on 3000 states of `logins.py` (drawn before it had values with several credentials), all from `unmet` to `met`, none of them reached by the rules. No verdict of `checks.py` here, in `../templates/` or in `../guardrails/` differs.
+**The secret of a restored copy, for Oracle only (2026-12-23).** The import first let RDS keep the password of a restored copy for every engine. It now does so for Oracle, or an engine the state does not give, as the AWS pages say. `logins.py` no longer excuses the wider reading: at `B 1000 4242` the build of `07d3fb2` fails 129 of 16000 checks, all `unmet` that neither the rules nor their wider form reach. The current build passes that seed, 7 and 99, with no false `met`.
 
 Seconds, median of three runs, one benchmark at a time. Another program was compiling during the first rows (load average 12 falling to 3 on 18 cores).
 
