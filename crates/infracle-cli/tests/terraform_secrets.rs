@@ -850,6 +850,33 @@ fn a_database_with_a_secret_has_one_note_about_users_made_with_sql() {
 }
 
 #[test]
+fn what_is_made_outside_terraform_and_may_be_in_a_secret_has_a_note() {
+    let later = "a version added to it outside Terraform is in no state";
+    let made = "a key made outside Terraform is in no state";
+    let user = || {
+        let arn = format!("arn:aws:iam::{HOME}:user/ci");
+        res("aws_iam_user.ci", json!({"name": "ci", "arn": arn}))
+    };
+    // The value is known, and it holds no login of the database.
+    let out = with_value("nothing", vec![known(), user()]);
+    note(&out, later);
+    assert!(!noted(&out, made), "{out}");
+    // It holds the only login there is.
+    let out = with_value(PASSWORD, vec![known()]);
+    assert!(!noted(&out, later), "{out}");
+    // The value is not known: every login and key of the state is read, and no other.
+    let out = with(vec![secret(), known(), user()]);
+    note(&out, made);
+    assert!(!noted(&out, later), "{out}");
+    let out = with(vec![secret(), known()]);
+    assert!(!noted(&out, made), "{out}");
+    // RDS alone writes the secret of a master password.
+    let managed = json!([{"secret_arn": MANAGED, "secret_status": "active"}]);
+    let out = with(vec![managed_db(managed), user()]);
+    assert!(!noted(&out, later) && !noted(&out, made), "{out}");
+}
+
+#[test]
 fn an_administrator_pattern_matches_no_login() {
     let mut all = role(
         HOME,

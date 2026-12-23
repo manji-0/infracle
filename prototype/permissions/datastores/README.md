@@ -158,4 +158,8 @@ Seconds, median of three runs, one benchmark at a time. Another program was comp
 
 The evaluator did not change, so `oracle.py` and `perf.py` have no new figures.
 
+## Results after P50e (2026-12-23)
+
+`gcp.py` now draws a second folder, which may lie in the first, and rules that name the service accounts of a folder or of a project by its number. So its worlds differ from those of the figures above. On `1500 5` the binary of `93a2cda` gives 156 false `met`, and the binary with [these changes](../../../docs/data-policies.md#after-p50e) gives 0, with nothing wider than the rules outside its header.
+
 `out/` holds the generated files and is not tracked.

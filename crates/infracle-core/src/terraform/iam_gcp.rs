@@ -989,33 +989,22 @@ impl<'p, 'a> Reading<'p, 'a> {
             for p in self.unplaced(&above) {
                 let project = self.project(&p);
                 let top = self.outside.accounts.top(&project);
-                let place = (top.clone(), above.clone());
-                let note = match &top {
-                    _ if self.assumed.contains(&place) => continue,
+                let what = match &top {
                     _ if top == project => {
-                        self.assumed.insert(place);
-                        format!(
-                            "no google_project of the state gives where the project {p} lies; {word} \
-                             is read as above it"
-                        )
+                        format!("no google_project of the state gives where the project {p} lies")
                     }
                     Identity::Scope(k) => {
                         let Some(folder) = k.strip_prefix("gcp-folder:") else {
                             continue;
                         };
-                        let what = format!(
-                            "no google_folder of the state gives where folders/{folder} lies"
-                        );
-                        if matches!(g.scope, Scope::Folder(_)) {
-                            format!("{what}; it is not read as in {word}")
-                        } else {
-                            self.assumed.insert(place);
-                            format!("{what}; {word} is read as above it")
-                        }
+                        format!("no google_folder of the state gives where folders/{folder} lies")
                     }
                     _ => continue,
                 };
-                self.notes.add(&g.owner, note);
+                if self.assumed.insert((top, above.clone())) {
+                    let note = format!("{what}; {word} is read as above it");
+                    self.notes.add(&g.owner, note);
+                }
             }
         }
     }
@@ -1549,7 +1538,8 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The projects outside a folder or an organization that the state does not prove to be: it does
-    /// not say what lies above them, or above the folder they are in.
+    /// not say what lies above them, or above the folder they are in. A folder below that one is not
+    /// above it.
     fn unplaced(&self, above: &Identity) -> Vec<String> {
         let is_kind =
             |i: &Identity, kind: &str| matches!(i, Identity::Scope(k) if k.starts_with(kind));
@@ -1565,7 +1555,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.projects_where(|p| {
             let top = accounts.top(p);
             let known = placed.contains(&top) || is_kind(&top, "gcp-organization:");
-            !known && !accounts.within(p, above)
+            !known && !accounts.within(p, above) && !accounts.within(above, &top)
         })
     }
 

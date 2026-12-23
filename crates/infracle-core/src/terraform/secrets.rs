@@ -82,6 +82,8 @@ pub(super) struct Held {
     /// The state does not show that it does not, for these reasons.
     pub assumed: BTreeSet<Login>,
     pub why: BTreeSet<String>,
+    /// What it may hold that no state shows, where that could unlock more.
+    pub unseen: Option<&'static str>,
 }
 
 /// What the secrets of the state unlock.
@@ -1254,6 +1256,10 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
         (placed, of().flat_map(|f| f.keys.clone()).collect())
     };
     let by_cloud = [settled(false), settled(true)];
+    // Whom a key made outside Terraform may be of.
+    let mut people: BTreeSet<Login> = known.accounts.iter().map(|(_, l)| l.clone()).collect();
+    let users = ids.of_type("aws_iam_user").iter();
+    people.extend(users.map(|u| Login::User(u.address.clone())));
     for (s, f) in secrets.iter().zip(found) {
         let (placed, keyed) = &by_cloud[usize::from(f.google)];
         let mut held = Held::default();
@@ -1345,6 +1351,22 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
             held.assumed = assumed;
             held.why = why;
         }
+        let is_held = |l: &Login| held.proven.contains(l) || held.assumed.contains(l);
+        let some_person = people.iter().any(|l| !is_held(l));
+        held.unseen = if f.managed {
+            None
+        } else if any {
+            some_person.then_some(
+                "a key made outside Terraform is in no state, so whoever reads the secret is not read as \
+                 holding one",
+            )
+        } else {
+            let some_database = (0..dbs.len()).any(|i| !is_held(&login(i)));
+            (some_person || some_database).then_some(
+                "a version added to it outside Terraform is in no state, so what only such a version holds \
+                 is not read",
+            )
+        };
         out.secrets.insert(s.address.clone(), held);
     }
     out

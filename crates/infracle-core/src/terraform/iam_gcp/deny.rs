@@ -215,7 +215,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let mut excepted: Vec<Identity> = Vec::new();
             let mut unknown = Vec::new();
             for e in dr.texts("exception_principals") {
-                match self.deny_principal(e, drafts, true) {
+                match self.deny_principal(r, e, drafts, true) {
                     Principal::Sets(sets) => excepted.extend(sets),
                     Principal::Everyone | Principal::Unknown => unknown.push(e),
                 }
@@ -235,7 +235,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let mut everyone = false;
             let mut bound: Vec<Identity> = Vec::new();
             for d in dr.texts("denied_principals") {
-                match self.deny_principal(d, drafts, false) {
+                match self.deny_principal(r, d, drafts, false) {
                     Principal::Everyone => everyone = true,
                     Principal::Sets(sets) if sets.is_empty() => self.notes.add(
                         &r.address,
@@ -358,7 +358,13 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// What a deny policy's principal stands for (Decision 11), as a denied principal or as an
     /// exception: a set of unknown members binds only its own set when denied, and may hold any
     /// set when excepted.
-    fn deny_principal(&mut self, principal: &str, drafts: &[Draft], exception: bool) -> Principal {
+    fn deny_principal(
+        &mut self,
+        rule: &Resource,
+        principal: &str,
+        drafts: &[Draft],
+        exception: bool,
+    ) -> Principal {
         let known = |label: &str, outside: &[Draft]| -> Vec<Identity> {
             outside
                 .iter()
@@ -407,7 +413,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             principal.strip_prefix("principalSet://cloudresourcemanager.googleapis.com/")
         {
             if let Some(node) = rest.strip_suffix("/type/ServiceAccount") {
-                return Principal::Sets(self.service_accounts_under(node, drafts, exception));
+                return Principal::Sets(self.service_accounts_under(rule, node, drafts, exception));
             }
         }
         // A pool's subject, or its set: the federated identity P46 writes for the same string.
@@ -422,13 +428,15 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// may hold those of a project that only may lie there.
     fn service_accounts_under(
         &mut self,
+        rule: &Resource,
         node: &str,
         drafts: &[Draft],
         exception: bool,
     ) -> Vec<Identity> {
         let scope = if let Some(p) = node.strip_prefix("projects/") {
             let (projects, note) = projects_named(self.ids, p);
-            if note.is_some() {
+            // An exception may be of each project it may name; a rule binds only whom it names.
+            if note.is_some() && !exception {
                 return Vec::new();
             }
             Scope::Projects(projects)
@@ -439,10 +447,21 @@ impl<'p, 'a> Reading<'p, 'a> {
         } else {
             return Vec::new();
         };
-        let projects = match exception {
-            true => self.projects_under(&scope),
-            false => self.projects_in(&scope),
-        };
+        let mut projects = self.projects_in(&scope);
+        if let (true, Some(above)) = (exception, self.account_of(&scope)) {
+            let may_be = self.unplaced(&above);
+            if !may_be.is_empty() {
+                self.notes.add(
+                    &rule.address,
+                    format!(
+                        "the state does not give whether {} lies in {node}; the service accounts there \
+                         are read as excepted",
+                        may_be.join(", ")
+                    ),
+                );
+            }
+            projects.extend(may_be);
+        }
         let mut out: Vec<Identity> = Vec::new();
         for r in &self.accounts {
             if super::project_of_resource(r).is_some_and(|p| projects.iter().any(|x| x == p)) {

@@ -2,7 +2,7 @@
 Cloud against Google's rules.
 
 Who reaches a secret, a key, what a key encrypts and what a secret opens (docs/data-policies.md,
-Implemented (P50e)). Each random world has an organization, a folder and two projects; three service
+Implemented (P50e)). Each random world has an organization, two folders, perhaps one in the other, and two projects; three service
 accounts, a person and anyone; two secrets, one of them perhaps regional or of no resource of the state;
 three keys in two rings; two Cloud SQL instances and a bucket, each perhaps under a key; a service account
 key and a signing key. The world is drawn first, then what the state shows of it. Google's rules are
@@ -25,16 +25,17 @@ written out here, from its pages and the whole role data of ../templates/data, w
 A check these rules reach and the binary calls `met` fails the run. The other way it fails unless `wide`
 reaches it too: the same rules with the state's silence read as "may". There a condition of a grant holds and
 one of a rule does not; a rule closes a deed only when it alone denies every permission that gives it; an
-unknown project may be any; each half of a backup is enough; and a secret whose value shows a credential the
+unknown project may be any; a project or a folder that the state does not place may lie in any folder that is
+not below it; each half of a backup is enough; and a secret whose value shows a credential the
 state does not explain, or is not shown, may hold every one.
 Also there: a rule closes nothing in a project the state does not prove to lie under it; one with exceptions
-binds only the principals the state names; who updates a custom role gives its members every deed in their
+binds only the principals the state names; whom an exception may hold is left out; who updates a custom role gives its members every deed in their
 own accounts; who owns the organization sets its policy; and who sets the policy of a key writes it, though
 Google has no such permission.
 
 Never drawn, and left to the tests in Rust: replicas, clones and restores; managed rotation; root, write-only
 and dual passwords; keys of accounts outside the state; signing keys of no resource; Cloud DNS and Private
-Service Connect; folders in folders; a state that holds AWS too.
+Service Connect; more than two folders; a state that holds AWS too.
 
 Counted apart: a login whose own place another secret proves is not read into a secret of unknown value
 (Decision 9).
@@ -52,7 +53,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 B = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "../../../target/release/infracle"))
 COUNT = int(sys.argv[2]) if len(sys.argv) > 2 else 300
 SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 5151
-ORG, FOLDER = "999", "77"
+ORG = "999"
+FOLDERS = {"folder": "77", "sub": "88"}
 P1, P2 = "shop-prod", "shop-dev"
 NUM = {P1: "111000111000", P2: "222000222000"}
 L = "asia-northeast1"
@@ -147,8 +149,10 @@ def up(w, x):
         return ["org"]
     if x == "folder":
         return ["folder", "org"]
+    if x == "sub":
+        return ["sub", *up(w, w["sub in"])]
     if x == P1:
-        return [P1, "folder", "org"] if w["nested"] else [P1, "org"]
+        return [P1, *up(w, w["in"])]
     if x == P2:
         return [P2, "org"]
     if x in KEYS:
@@ -158,6 +162,26 @@ def up(w, x):
     if x in SAS:
         return [x, *up(w, SAS[x])]
     return [x, *up(w, w["home"][x])]
+
+
+def proven(w, x):
+    """The part of `up` that the state shows."""
+    out = []
+    for n in up(w, x):
+        out.append(n)
+        if n in (P1, P2) and not w["project"][n]["there"] or n in FOLDERS and not w["folders"][n]:
+            break
+    return out
+
+
+def may_hold(w, x):
+    """What holds `x` or may, by what the state shows: beside `up`, each folder that it does not place below
+    the one whose place it does not give."""
+    out = up(w, x)
+    last = proven(w, x)[-1]
+    if last == "org":
+        return out
+    return out + ["org"] + [f for f in FOLDERS if last not in proven(w, f)]
 
 
 CREDENTIALS = [("sql", "orders", 0), ("sql", "orders", 1), ("sql", "ledger", 0), ("sa", "b"), ("hmac", "b")]
@@ -195,7 +219,8 @@ def value(rng, holds):
 
 def make(rng):
     w = {"home": {"s1": P1, "s2": rng.choice([P1, P2]), "orders": P1, "ledger": P2, "data": P1}}
-    w["nested"] = rng.random() < 0.7            # P1 lies in the folder
+    w["in"] = rng.choice(["org", "folder", "folder", "sub", "sub"])      # where P1 lies
+    w["sub in"] = rng.choice(["org", "folder"])
     w["regional"] = {"s1": False, "s2": rng.random() < 0.3}
     w["hidden"] = rng.random() < 0.2 and not w["regional"]["s2"]     # s2 is no resource of the state
     w["purpose"] = {k: rng.choice(["ENCRYPT_DECRYPT"] * 3 + ["KEY_ENCAPSULATION"]) for k in KEYS}
@@ -203,11 +228,11 @@ def make(rng):
     w["cmek"] = {x: rng.choice([None, "k1", "k2", "k3"]) for x in ("s1", "orders", "ledger", "data")}
     w["custom"] = {f"projects/{p}/roles/cr{i}": rng.sample(POOL, rng.randint(1, 4)) for i, p in ((0, P1), (1, P2))}
     grants = []
-    places = ["org", "folder", P1, P1, P2, "s1", "s1", "s2", "k1", "k2", "r1", "r2", "a", "b", "c", "data"]
+    places = ["org", "folder", "folder", "sub", P1, P1, P2, "s1", "s1", "s2", "k1", "k2", "r1", "r2", "a", "b", "c", "data"]
     for _ in range(rng.randint(2, 6)):
         on = rng.choice(places)
         home = {P1, P2} & set(up(w, on))
-        own = [r for r in w["custom"] if on not in ("org", "folder") and r.split("/")[1] in home]
+        own = [r for r in w["custom"] if on not in ("org", *FOLDERS) and r.split("/")[1] in home]
         if own and rng.random() < 0.35:
             role = rng.choice(own)
         elif on in SAS:
@@ -228,10 +253,10 @@ def make(rng):
         else:
             permissions = rng.sample(DENIABLE, rng.randint(1, 4))
         w["rules"].append({
-            "on": rng.choice(["org", "folder", P1, P1, P2]), "permissions": permissions,
+            "on": rng.choice(["org", "folder", "sub", P1, P1, P2]), "permissions": permissions,
             "but": rng.sample(DENIABLE[3:], 1) if rng.random() < 0.15 else [],
-            "who": rng.choice([["all"], ["all"], ["a"], ["a", "b"], [EVE], ["in " + P1]]),
-            "not": rng.choice([[], [], [], ["a"], ["b"], [EVE]]),
+            "who": rng.choice([["all"], ["all"], ["a"], ["a", "b"], [EVE], ["in " + P1], ["in folder"], ["number " + P1]]),
+            "not": rng.choice([[], [], [], [], ["a"], ["b"], [EVE], ["in folder"], ["in sub"], ["number " + P1]]),
             "if": rng.choice([None] * 5 + [True, False]), "form": rng.randrange(2)})
     w["versions"] = {}
     for s in ("s1", "s2"):
@@ -251,7 +276,7 @@ def make(rng):
     w["now"] = {s: rng.sample(CREDENTIALS, 1) for s in ("s1", "s2")}
     w["given"] = {c: rng.random() < 0.85 for c in CREDENTIALS}
     w["project"] = {p: {"there": rng.random() < 0.8, "number": rng.random() < 0.8} for p in (P1, P2)}
-    w["folder"] = rng.random() < 0.8
+    w["folders"] = {f: rng.random() < 0.6 for f in FOLDERS}
     w["by"] = {s: rng.randrange(4) for s in ("s1", "s2")}
     return w
 
@@ -284,17 +309,21 @@ def known(w, p):
     return w["project"][p]["there"] and w["project"][p]["number"]
 
 
+def node(x):
+    return f"organizations/{ORG}" if x == "org" else f"folders/{FOLDERS[x]}" if x in FOLDERS else f"projects/{x}"
+
+
 def state(w):
     out = []
     for p in (P1, P2):
         if w["project"][p]["there"]:
             out.append(res(f"google_project.{p.replace('-', '_')}", id=f"projects/{p}", project_id=p,
                            number=NUM[p] if w["project"][p]["number"] else None,
-                           folder_id=FOLDER if p == P1 and w["nested"] else None,
-                           org_id=None if p == P1 and w["nested"] else ORG))
-    if w["folder"]:
-        out.append(res("google_folder.f", id=f"folders/{FOLDER}", name=f"folders/{FOLDER}", folder_id=FOLDER,
-                       parent=f"organizations/{ORG}"))
+                           folder_id=FOLDERS.get(w["in"]) if p == P1 else None,
+                           org_id=None if p == P1 and w["in"] in FOLDERS else ORG))
+    for f, n in FOLDERS.items():
+        if w["folders"][f]:
+            out.append(res(f"google_folder.{f}", id=node(f), name=node(f), folder_id=n, parent=node(up(w, f)[1])))
     for s, p in SAS.items():
         i = f"projects/{p}/serviceAccounts/{email(s)}"
         out.append(res(f"google_service_account.{s}", id=i, name=i, account_id=s, email=email(s), project=p))
@@ -361,13 +390,12 @@ def state(w):
         if g["on"] != "data":
             out.append(grant(w, i, g))
     for i, r in enumerate(w["rules"]):
-        node = {"org": f"organizations/{ORG}", "folder": f"folders/{FOLDER}"}.get(r["on"])
-        node = node or f"projects/{NUM[r['on']] if r['form'] and known(w, r['on']) else r['on']}"
+        on = node(NUM[r["on"]] if r["on"] in NUM and r["form"] and known(w, r["on"]) else r["on"])
         rule = {"denied_principals": [principal(x) for x in r["who"]], "denied_permissions": r["permissions"],
                 "exception_principals": [principal(x) for x in r["not"]], "exception_permissions": r["but"],
                 "denial_condition": [] if r["if"] is None else [{"title": "t", "expression": "x"}]}
         out.append(res(f"google_iam_deny_policy.d{i}", name=f"d{i}",
-                       parent=f"cloudresourcemanager.googleapis.com%2F{node.replace('/', '%2F')}",
+                       parent=f"cloudresourcemanager.googleapis.com%2F{on.replace('/', '%2F')}",
                        rules=[{"deny_rule": [rule]}]))
     return {"format_version": "1.0", "terraform_version": "1.9.0", "values": {"root_module": {"resources": out}}}
 
@@ -375,8 +403,10 @@ def state(w):
 def principal(x):
     if x == "all":
         return "principalSet://goog/public:all"
-    if x.startswith("in "):
-        return f"principalSet://cloudresourcemanager.googleapis.com/projects/{x[3:]}/type/ServiceAccount"
+    if x.startswith(("in ", "number ")):
+        kind, of = x.split()
+        at = node(NUM[of] if kind == "number" else of)
+        return f"principalSet://cloudresourcemanager.googleapis.com/{at}/type/ServiceAccount"
     if x in SAS:
         return f"principal://iam.googleapis.com/projects/-/serviceAccounts/{email(x)}"
     return f"principal://goog/subject/{x.split(':')[1]}"
@@ -393,8 +423,8 @@ def grant(w, i, g):
     on, f = g["on"], g["form"]
     if on == "org":
         t, v = "organization", {"org_id": ORG}
-    elif on == "folder":
-        t, v = "folder", {"folder": f"folders/{FOLDER}"}
+    elif on in FOLDERS:
+        t, v = "folder", {"folder": node(on)}
     elif on in (P1, P2):
         t, v = "project", {"project": NUM[on] if f == 1 and known(w, on) else on}
     elif on in SAS:
@@ -438,11 +468,24 @@ def rule_names(r, permission):
             and not any(v1(x).match(permission) for x in r["but"]))
 
 
-def rule_binds(r, p, wide):
-    def among(names):
-        return any(x == "all" or x == p or (x.startswith("in ") and SAS.get(p) == x[3:]) for x in names)
-    # Whether the set of a project's service accounts holds the agents of Google is not said.
-    return among(r["who"]) and not among(r["not"])
+def rule_binds(w, r, p, wide):
+    def is_of(x, but):
+        """Whether the principal `x` of the rule holds `p`; `but`: as an exception."""
+        if x in ("all", p):
+            return True
+        if not x.startswith(("in ", "number ")):
+            return False
+        kind, of = x.split()
+        # Whether the set of a project's service accounts holds the agents of Google is not said.
+        home = p[1] if wide and but and isinstance(p, tuple) else SAS.get(p)
+        if home is None:
+            return False
+        if not wide:
+            return of in up(w, home)
+        if kind == "number" and not known(w, of):
+            return but and not known(w, home)
+        return of in (may_hold if but else proven)(w, home)
+    return any(is_of(x, False) for x in r["who"]) and not any(is_of(x, True) for x in r["not"])
 
 
 def denied(w, p, permission, x, wide, whole):
@@ -451,14 +494,11 @@ def denied(w, p, permission, x, wide, whole):
     if wide:
         # A rule closes nothing in a project the state does not prove to lie under it, and one with
         # exceptions binds only those the state names.
-        home = next((n for n in above if n in (P1, P2)), None)
-        there = home is None or w["project"][home]["there"]
-        proved = {"folder": there, "org": there and (home != P1 or not w["nested"] or w["folder"])}
-        above = [n for n in above if proved.get(n, True)]
+        above = proven(w, x)
     for r in w["rules"]:
         if wide and r["not"] and p == MALLORY:
             continue
-        if r["on"] not in above or not rule_binds(r, p, wide):
+        if r["on"] not in above or not rule_binds(w, r, p, wide):
             continue
         if wide and (r["if"] is not None or not all(rule_names(r, q) for q in whole)):
             continue
@@ -480,15 +520,7 @@ class Reach:
                 return
 
     def above(self, x):
-        out = up(self.w, x)
-        if self.wide:
-            # The state does not say where the project lies: under each folder and organization.
-            for p in (P1, P2):
-                if p in out and not self.w["project"][p]["there"]:
-                    out = out + ["folder", "org"]
-            if "folder" in out:
-                out = out + ["org"]
-        return out
+        return may_hold(self.w, x) if self.wide else up(self.w, x)
 
     def has(self, p, permission, x, whole=()):
         w = self.w
@@ -562,16 +594,16 @@ class Reach:
                     # Its members are read as given every deed in their own account; anyone has none.
                     of = [g["who"] for g in w["grants"] if g["role"] in self.opened]
                     self.set |= {SAS[q] for q in of if q in SAS}
-                    self.set |= {"org", "folder"} if ANYONE in of else set()
+                    self.set |= {"org", *FOLDERS} if ANYONE in of else set()
             for service, permission in (("apis", "deploymentmanager.deployments.create"),
                                         ("apis", "deploymentmanager.deployments.update"),
                                         ("build", "cloudbuild.builds.create")):
                 if self.has(p, permission, x):
                     self.held.add((service, x))
-        for x in ("folder", "org"):
+        for x in (*FOLDERS, "org"):
             if self.wide and x == "org" and self.has(p, SETS["project"], x):
                 self.set.add(x)             # O2: an owner of the organization is read as setting its policy
-            if self.has(p, SETS["folder"], x) and x == "folder" or self.has(p, SETS["org"], x) and x == "org":
+            if self.has(p, SETS["folder"], x) and x in FOLDERS or self.has(p, SETS["org"], x) and x == "org":
                 self.set.add(x)
         for s in SAS:
             if any(self.has(p, q, s, ACT) for q in ACT):

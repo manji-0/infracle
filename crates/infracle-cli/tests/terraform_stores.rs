@@ -132,6 +132,7 @@ fn a_store_is_a_plain_component_in_its_region() {
         "aws_s3_bucket.data: its ARN names no account, so it is read as in every account",
     );
     note(&out, "aws_kms_key.k: no action writes a key");
+    note(&out, "met but for who may change its policy");
     // P50d, Decision 9: what a secret unlocks is read, and there is no database here to unlock.
     assert!(!noted(&out, "unlock"), "{out}");
 }

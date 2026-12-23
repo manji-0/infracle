@@ -474,6 +474,11 @@ pub(super) fn google_keys_of<'a>(
     out
 }
 
+/// Who may change the policy of a component is read as doing any deed on it.
+const NO_WRITE: &str =
+    "no action writes a key, so a `cannot` that asks for \"write\" on it is met but \
+                        for who may change its policy";
+
 /// What the import does not read of the stores, so that no output looks complete when it is not.
 pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
     for r in ids
@@ -502,8 +507,7 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
             "aws_kms_key" => {
                 notes.add(
                     &r.address,
-                    "no action writes a key, so a `cannot` that asks for \"write\" on it is met \
-                     whatever the state holds",
+                    NO_WRITE,
                 );
                 notes.add(
                     &r.address,
@@ -514,8 +518,7 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
             gcp_names::CRYPTO_KEY => {
                 notes.add(
                     &r.address,
-                    "no action writes a key, so a `cannot` that asks for \"write\" on it is met but \
-                     for who may set its policy",
+                    NO_WRITE,
                 );
                 notes.add(
                     &r.address,

@@ -557,7 +557,7 @@ Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([langua
 - `rds-db:connect` on a proxy (`dbuser:prx-…`), and `rds-data:BatchExecuteStatement`, which has no row (a note names it).
 - `rds:CreateDBInstanceReadReplica` and `rds:CreateBlueGreenDeployment`, which also make a second database with the data.
 - The auth token of an ElastiCache group in a secret.
-- An access key made outside Terraform, in a secret whose value the state does not show. An unknown secret is read as holding the access keys of the state only, and no note says so.
+- An access key made outside Terraform, in a secret whose value the state does not show. An unknown secret is read as holding the access keys of the state only. A note on the secret says so.
 
 **Drift.** `unlocks` is compared for a model with a `cannot`. A login the state proves and the model leaves out is a difference, and so is one of a database or a user of the state that the model adds. A login that is only assumed may be left out: that is the claim its note asks for. A secret that the state only names is compared by its label, and is reported when no declaration has it.
 
@@ -619,13 +619,12 @@ By [Decision 16](./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny
 
 **Not read, so a `cannot` can be `met` wrongly**
 
-- **A version added outside Terraform beside one that the state has.** The secret is read as holding what the state's versions hold. AWS has the same limit.
+- **A version added outside Terraform beside one that the state has.** The secret is read as holding what the state's versions hold. A note on the secret says so. AWS has the same limit.
 - A Cloud SQL user made outside Terraform. One note for each instance says so.
 - A second copy of a proven login in a secret of unknown value ([P50d](#implemented-p50d)). `gcp.py` counts these apart.
 - A secret that only the environment of a Cloud Run service or a function names, a credentials file of the type `authorized_user`, and a private key that belongs to no key of the state and has no file around it.
-- A service account key made outside Terraform, in a secret whose value the state does not show. An unknown secret is read as holding the keys of the state only, and no note says so. AWS has the same limit.
+- A service account key made outside Terraform, in a secret whose value the state does not show. An unknown secret is read as holding the keys of the state only. A note on the secret says so. AWS has the same limit.
 - Who may sign or make a MAC with a key, and `cloudkms.cryptoKeyVersions.trustedImportExport`, which Google does not document. Notes name both.
-- A folder grant over a project in a folder whose parent the state does not give (`gcp-13c`, Decision O2). A note names it.
 
 **Named as `not modeled`:** Parameter Manager, `google_kms_secret_ciphertext`, import jobs, Autokey, key handles, EKM connections, `google_kms_crypto_key_version`, `google_sql_ssl_cert`, API keys, and the data sources `google_kms_secret`, `google_kms_secret_asymmetric` and those that list secrets.
 
@@ -637,6 +636,20 @@ By [Decision 16](./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny
 - A rule that names X did not see that X, who may set the policy of the project, can open it to somebody else. A set `Opened<Account>` stands for that principal, unless a rule also denies X the setting.
 
 **Checks.** `gcp.py` draws random projects, grants, deny policies, custom roles, keys and secrets, evaluates Google's rules independently of the binary, and compares. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50e-2026-12-23).
+
+## After P50e
+
+<!-- derived-from #implemented-p50e -->
+<!-- constrained-by ./grant-scope.md#semantics -->
+
+The user took these on 2026-12-23. The language and the evaluator did not change.
+
+- **A folder grant reaches a project in a folder that the state does not place** (`gcp-13c`), as an organization grant does since P50e. A note names the folder. It does not where the state places that folder elsewhere (`gcp-13d`), or places the folder of the grant in it.
+- **Every imported secret that may hold more than its output says has a note.** A secret of known value: a version added outside Terraform is not read. One of unknown value: a key made outside Terraform is not read. There is none where nothing more could be unlocked, or where RDS or Google's managed rotation writes the secret.
+- **The note on an AWS key** no longer says that a `cannot` on `write` is always `met`. Who may change the key policy is read as writing the key.
+- **A deny of `versions.access` alone still leaves `read` open**, because of the backups.
+
+**Two more wrong `met` that were older**, both on whom a deny rule excepts. A set of the service accounts of a folder or an organization held those of an unplaced project only when some grant named the same folder. A set named by a project number that the state does not give held nobody. Both are now read as holding whom they may, with a note.
 
 ## Left out
 

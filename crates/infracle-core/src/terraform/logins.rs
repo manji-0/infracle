@@ -57,6 +57,9 @@ pub(super) fn write(
             continue;
         };
         some = true;
+        if let Some(text) = held.unseen {
+            notes.add(secret, text);
+        }
         let proven = held
             .proven
             .iter()

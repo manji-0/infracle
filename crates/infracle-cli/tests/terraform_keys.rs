@@ -196,6 +196,22 @@ fn a_key_policy_that_names_a_role_admits_that_role_alone() {
     }
 }
 
+/// What the note on a key says of `write`.
+#[test]
+fn nobody_writes_a_key_but_who_may_change_its_policy() {
+    for (action, reached) in [("kms:PutKeyPolicy", true), ("kms:Decrypt", false)] {
+        let key = under(json!([to(json!({"AWS": arn(HOME, "app")}), json!(action))]));
+        let mut all = role(HOME, "app", json!([]));
+        all.push(key);
+        let out = import(&all);
+        assert_eq!(
+            reaches(&out, "IamRoleApp", "write", "KmsKeyK"),
+            reached,
+            "{out}"
+        );
+    }
+}
+
 /// `kms:PutKeyPolicy` of a set's own policies rewrites nothing where the key policy does not let
 /// it, and neither does `kms:CreateGrant` make a grant.
 #[test]

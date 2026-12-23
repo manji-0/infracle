@@ -131,9 +131,12 @@ FOLDER = lambda: G.res("google_folder_iam_member", "f", id="f", folder="folders/
 ORG = lambda: G.res("google_organization_iam_member", "o", id="o", org_id="999", role="roles/owner", member=G.ATK, condition=[])  # noqa: E731
 PROJECT = lambda **kw: G.res("google_project", "p", id=f"projects/{G.P}", project_id=G.P, name=G.P, number="123456789012", **kw)  # noqa: E731
 G_HOLD, G_DEL = G.HOLD, G.DEL
-# O2: the project is under that folder or organization, or under another one.
+# O2: the project is under that folder or organization, or under another one. The state does not place
+# folder 456 of gcp-13c, so it may lie in folder 123 (data-policies.md, After P50e); gcp-13d places it.
 new("gcp-13b", G.scene(FOLDER(), PROJECT(folder_id="123")), [G_HOLD, G_DEL])
 new("gcp-13c", G.scene(FOLDER(), PROJECT(folder_id="456")), [G_HOLD, G_DEL])
+new("gcp-13d", G.scene(FOLDER(), PROJECT(folder_id="456"), G.res(
+    "google_folder", "f456", id="folders/456", name="folders/456", folder_id="456", parent="organizations/999")), [G_HOLD, G_DEL])
 new("gcp-14b", G.scene(ORG(), PROJECT(org_id="999")), [G_HOLD, G_DEL])
 new("gcp-14c", G.scene(ORG(), PROJECT(org_id="888")), [G_HOLD, G_DEL])
 # O8: an allUsers topic is written by any attacker.
@@ -207,7 +210,8 @@ EXPECT = [
     ("aws-81b", None, "met", "met", "O8"),
     ("gcp-07", None, "unmet", "unmet", "O1"),
     ("gcp-09", None, "unmet", "unmet", "O1"),
-    ("gcp-13c", None, "met", "met", "O2"),
+    ("gcp-13c", None, "met", "unmet", "O2/P50"),
+    ("gcp-13d", None, "met", "met", "O2"),
     ("gcp-14c", None, "met", "met", "O2"),
     ("gcp-02", None, "unmet", "unmet", "P4"),
     ("gcp-03", None, "unmet", "unmet", "P4"),

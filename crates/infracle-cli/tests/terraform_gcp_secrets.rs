@@ -485,7 +485,8 @@ fn a_grant_on_a_folder_or_an_organization_reaches_the_secrets_and_keys_below() {
     ]);
     assert_eq!(deeds(&out, SECRET), "r", "{out}");
     assert_eq!(deeds(&out, K), "r", "{out}");
-    let out = with(vec![secret(), project("78"), folder, on_folder]);
+    let other = folder_in("78", "organizations/999");
+    let out = with(vec![secret(), project("78"), folder, other, on_folder]);
     assert_eq!(deeds(&out, SECRET), "", "{out}");
 }
 
@@ -2254,7 +2255,7 @@ fn on_folder(role: &str) -> Value {
     grant("folder", "f", role, json!({"folder": "folders/77"}))
 }
 
-fn folder(id: &str, parent: &str) -> Value {
+fn folder_in(id: &str, parent: &str) -> Value {
     let name = format!("folders/{id}");
     let attrs = json!({"id": name, "name": name, "folder_id": id, "parent": parent});
     res(&format!("google_folder.f{id}"), attrs)
@@ -2270,14 +2271,14 @@ fn an_organization_is_over_a_folder_whose_parent_the_state_does_not_give() {
         "no google_folder of the state gives where folders/77 lies; organizations/999",
     );
     // The state says of which organization it is.
-    let known = folder("77", "organizations/888");
+    let known = folder_in("77", "organizations/888");
     let out = with(vec![secret(), under(), known, on_org(ACCESSOR)]);
     assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
 }
 
 #[test]
 fn a_folder_and_an_organization_are_both_over_a_project_the_state_does_not_hold() {
-    let org = || folder("77", "organizations/999");
+    let org = || folder_in("77", "organizations/999");
     for grants in [
         vec![on_org("roles/viewer"), on_folder(ACCESSOR)],
         vec![on_folder(ACCESSOR), on_org("roles/viewer")],
@@ -2407,7 +2408,7 @@ fn the_deny_admin_of_an_organization_that_may_be_above_lifts_the_deny() {
     let base = || vec![secret(), on_secret(ACCESSOR), shut(), inside(), admin()];
     let out = with(base());
     assert!(reaches(&out, ATK, "read", SECRET), "{out}");
-    let known = folder("77", "organizations/888");
+    let known = folder_in("77", "organizations/888");
     let out = with([base(), vec![known]].concat());
     assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
 }
@@ -2452,15 +2453,71 @@ fn whom_a_deny_names_opens_the_project_to_somebody_else() {
 }
 
 #[test]
-fn a_folder_grant_does_not_say_who_lies_in_a_folder_the_state_does_not_place() {
-    let out = with(vec![
-        secret(),
-        project(json!({"folder_id": "456"})),
-        on_folder(ACCESSOR),
-    ]);
+fn a_folder_grant_reaches_a_project_in_a_folder_the_state_does_not_place() {
+    let base = || {
+        vec![
+            secret(),
+            project(json!({"folder_id": "456"})),
+            on_folder(ACCESSOR),
+        ]
+    };
     // Decision O2 (docs/grant-scope.md), case gcp-13c.
+    let out = with(base());
+    assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+    note(&out, "no google_folder of the state gives where folders/456 lies; folders/77 is read as above it");
+    // The state places the folder elsewhere, or the one of the grant below it.
+    for known in [
+        folder_in("456", "organizations/999"),
+        folder_in("77", "folders/456"),
+    ] {
+        let out = with([base(), vec![known]].concat());
+        assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
+        assert!(!noted(&out, "folders/77 is read as above it"), "{out}");
+    }
+}
+
+#[test]
+fn an_exception_may_hold_the_accounts_of_a_folder_the_state_does_not_place() {
+    let of = "principalSet://cloudresourcemanager.googleapis.com/folders/77/type/ServiceAccount";
+    let every = ["secretmanager.googleapis.com/*.*"];
+    let shut = || deny("d", &every, json!({"exception_principals": [of]}));
+    let base = || vec![secret(), on_secret(ACCESSOR), shut()];
+    // No grant names the folder.
+    for place in [vec![], vec![project(json!({"folder_id": "456"}))]] {
+        let out = with([base(), place].concat());
+        assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+    }
+    let place = vec![
+        project(json!({"folder_id": "456"})),
+        folder_in("456", "organizations/999"),
+    ];
+    let out = with([base(), place].concat());
     assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
-    note(&out, "no google_folder of the state gives where folders/456 lies; it is not read as in folders/77");
+}
+
+#[test]
+fn an_exception_may_hold_the_accounts_of_a_project_whose_number_the_state_does_not_give() {
+    let of = "principalSet://cloudresourcemanager.googleapis.com/projects/555/type/ServiceAccount";
+    let every = ["secretmanager.googleapis.com/*.*"];
+    let shut = || deny("d", &every, json!({"exception_principals": [of]}));
+    let plain = || secret_with(json!({"name": null}));
+    let base = || vec![plain(), on_secret(ACCESSOR), shut()];
+    let out = with(base());
+    assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+    let out = with([base(), vec![number(P, NUMBER)]].concat());
+    assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
+}
+
+#[test]
+fn what_is_made_outside_terraform_and_may_be_in_a_secret_has_a_note() {
+    let later = "a version added to it outside Terraform is in no state";
+    let made = "a key made outside Terraform is in no state";
+    let out = with_value("nothing", known());
+    note(&out, later);
+    assert!(!noted(&out, made), "{out}");
+    let out = with(vec![on_secret(ACCESSOR), secret()]);
+    note(&out, made);
+    assert!(!noted(&out, later), "{out}");
 }
 
 #[test]
