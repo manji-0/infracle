@@ -14,6 +14,7 @@
 //! the goals are asked under assumptions. Rounds keep a cycle of escalations from holding itself
 //! up; each round turns on a bit or the closure is fixed, so the number of bits bounds them.
 
+mod bits;
 pub mod formula;
 mod table;
 
@@ -21,10 +22,11 @@ use crate::ids::*;
 use crate::model::*;
 use crate::stop::{Stop, Stopped};
 use crate::terraform::iam::glob;
+use bits::{ones, BitRows};
 use formula::{Batsat, Formula, FxMap, Lit};
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
-use table::{Admission, Assume, Picked, Request, Requests, Table};
+use table::{Admission, Ask, Assume, Picked, Request, Requests, Table};
 
 /// Where the attacker sends a request from: a network of the model, or one it does not declare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,13 +322,13 @@ struct Changes {
     /// The sets that were not held, or for which something a request of theirs reads is another
     /// literal: what they may do is asked again. In order.
     asked: Vec<usize>,
-    /// Per set, whether it was held by another literal.
-    moved: Vec<bool>,
+    /// In one row, the sets that were held by another literal.
+    moved: BitRows,
 }
 
 impl Changes {
     fn has(&self, s: usize) -> bool {
-        self.moved[s] || self.asked.binary_search(&s).is_ok()
+        self.moved.has(0, s) || self.asked.binary_search(&s).is_ok()
     }
 }
 
@@ -471,7 +473,7 @@ impl<'m> Build<'m> {
         for (p, allows, denies) in &parts.policies {
             let allowed = any(self, allows);
             let denied = any(self, denies);
-            own.push(self.f.and(vec![allowed, -denied]));
+            own.push(self.f.both(allowed, -denied));
             layers.push((self.t.layer_of_policy(*p), denied));
         }
         for (g, denies, ceiling) in &parts.guards {
@@ -566,7 +568,7 @@ impl<'m> Build<'m> {
             .iter()
             .map(|&(l, covered)| {
                 let lifted = self.r[k][l];
-                self.f.and(vec![covered, -lifted])
+                self.f.both(covered, -lifted)
             })
             .collect();
         self.f.or(lits)
@@ -586,8 +588,8 @@ impl<'m> Build<'m> {
         let other = |rows: &[Row]| k > 0 && !Rc::ptr_eq(&rows[k], &rows[k - 1]);
         let (granted, revoked) = (other(&self.g), other(&self.r));
         let mut asked = Vec::new();
-        let mut moved = vec![false; self.holders.len()];
-        for (s, moved) in moved.iter_mut().enumerate() {
+        let mut moved = BitRows::new(1, self.holders.len());
+        for s in 0..self.holders.len() {
             let held = self.h[k][s];
             if held == f {
                 continue;
@@ -616,7 +618,9 @@ impl<'m> Build<'m> {
                 holder.version += 1;
                 asked.push(s);
             }
-            *moved = k > 0 && held != self.h[k - 1][s];
+            if k > 0 && held != self.h[k - 1][s] {
+                moved.insert(0, s);
+            }
         }
         Changes { asked, moved }
     }
@@ -675,21 +679,21 @@ impl<'m> Build<'m> {
             Some(x) => {
                 let own = self.f.or(allowed);
                 if x.same {
-                    let through = self.f.and(vec![own, x.account]);
+                    let through = self.f.both(own, x.account);
                     let ways = [x.named, through].into_iter().chain(opened).collect();
                     self.f.or(ways)
                 } else {
                     let policy = x.opened.map(|i| self.o[k][i]);
                     let gates = [x.named, x.account].into_iter().chain(policy).collect();
                     let admitted = self.f.or(gates);
-                    self.f.and(vec![own, admitted])
+                    self.f.both(own, admitted)
                 }
             }
         };
         // Asked also when nothing allows the request: the gates of a formula and their order are
         // part of what a `cannot` prints (docs/sat-performance.md, Decision 1).
         let blocked = self.blocked(k, r);
-        self.f.and(vec![allowed, -blocked])
+        self.f.both(allowed, -blocked)
     }
 
     /// `s` assumes `t` after `k` rounds (docs/grant-scope.md, Trust).
@@ -721,20 +725,15 @@ impl<'m> Build<'m> {
     /// The escalation from `s` to `t` in round `k`.
     fn escalation(&mut self, k: usize, s: usize, t: usize) -> Lit {
         let table = self.t;
-        let f = self.f.falsity();
         let ts = Object::Set(PermissionSetId(t as u32));
         let assumes = self.assumes(k, s, t);
         let passes = self.perm(k, s, Action::Pass, ts);
-        let mut ways = Vec::new();
-        ways.extend([assumes, passes].into_iter().filter(|&l| l != f));
-        for &c in &table.running[t] {
-            let writes = self.perm(k, s, Action::Write, Object::Component(c));
-            if writes != f {
-                ways.push(writes);
-            }
+        if table.running[t].is_empty() {
+            return self.f.either(assumes, passes);
         }
-        if ways.is_empty() {
-            return f;
+        let mut ways = vec![assumes, passes];
+        for &c in &table.running[t] {
+            ways.push(self.perm(k, s, Action::Write, Object::Component(c)));
         }
         self.f.or(ways)
     }
@@ -744,36 +743,76 @@ impl<'m> Build<'m> {
         if can == self.f.falsity() {
             return can;
         }
-        self.f.and(vec![self.h[k][s], can])
+        self.f.both(self.h[k][s], can)
+    }
+
+    /// Whom to ask for each bit of `ask`: for each set of `asked`, the bits no plain request
+    /// decides, and the first bit each plain request does. [`Build::refresh`] adds the others of a
+    /// request that gives something. A bit left out has a false term, whose gates, those of the
+    /// layers, exist since the first one was asked: skipping it leaves the formula as it is.
+    fn visit(&self, ask: Ask, asked: &[usize], visits: &mut Visits) {
+        for &s in asked {
+            let holder = self.holders[s].as_ref().expect("a held set");
+            let of = holder.requests.bits(ask);
+            for &bit in &of.always {
+                visits.add(bit, s);
+            }
+            for &bit in of.by_plain.iter().filter_map(|bits| bits.first()) {
+                visits.add(bit, s);
+                visits.first.insert(bit, s);
+            }
+        }
     }
 
     /// The terms of `bit` for round `k`: a held set, and what `can` says it does. `can` is asked of
-    /// the sets of `asked`; for any other its answer is the literal it was, so a set that is held by
-    /// another literal needs only the gate of the two.
+    /// the sets `visits` has for the bit, and for any other its answer is the literal it was: a set
+    /// that is held by another literal needs only the gate of the two.
     fn refresh(
         &mut self,
         k: usize,
         terms: &mut Terms,
         bit: usize,
-        changes: &Changes,
-        asked: &[usize],
+        moved: &BitRows,
+        visits: &mut Visits,
         mut can: impl FnMut(&mut Self, usize) -> Lit,
     ) {
-        let mut sets: Vec<usize> = terms.sets(bit).filter(|&s| changes.moved[s]).collect();
-        if !asked.is_empty() {
-            sets.extend(asked);
-            sets.sort_unstable();
-            sets.dedup();
-        }
-        for s in sets {
-            let can = match terms.can(bit, s) {
-                Some(can) if asked.binary_search(&s).is_err() => can,
-                _ => can(self, s),
-            };
-            if can != self.f.falsity() {
-                let term = self.f.and(vec![self.h[k][s], can]);
-                terms.set(bit, s, can, term);
+        let table = self.t;
+        let f = self.f.falsity();
+        let visited = std::mem::take(&mut visits.any[bit]);
+        for (w, &moved) in moved.row(0).iter().enumerate() {
+            if moved == 0 && !visited {
+                continue;
             }
+            let asked = visits.sets.row(bit)[w];
+            for s in ones(w, asked | terms.sets.row(bit)[w] & moved) {
+                let can = if asked & (1 << (s % 64)) != 0 {
+                    can(self, s)
+                } else {
+                    terms.can[terms.at(bit, s)]
+                };
+                if visits.first.has(bit, s) {
+                    let holder = self.holders[s].as_ref().expect("a held set");
+                    for (a, obj) in table.deciding(&holder.requests, visits.ask, bit) {
+                        let Some(i) = self.plain(s, a, obj) else {
+                            continue;
+                        };
+                        let bits = &holder.requests.bits(visits.ask).by_plain[i];
+                        if bits.first() == Some(&bit) && holder.may[i].1 != f {
+                            for &later in &bits[1..] {
+                                visits.add(later, s);
+                            }
+                        }
+                    }
+                }
+                if can != f {
+                    let term = self.f.both(self.h[k][s], can);
+                    terms.set(bit, s, can, term);
+                }
+            }
+        }
+        if visited {
+            visits.sets.clear(bit);
+            visits.first.clear(bit);
         }
     }
 
@@ -798,17 +837,20 @@ impl<'m> Build<'m> {
         self.o.push(Rc::new(vec![f; slots]));
         // Every bit is monotone, and a round that turns none on is the fixpoint.
         let bound = n + n * scopes + layers + slots;
-        let mut escalates = Terms::new(n);
-        let mut grants = Terms::new(n);
-        let mut revokes = Terms::new(layers);
-        let mut opens = Terms::new(slots);
-        let mut reads = Terms::new(table.unlocking.len());
+        let mut escalates = Terms::new(n, n);
+        let mut grants = Terms::new(n, n);
+        let mut revokes = Terms::new(layers, n);
+        let mut opens = Terms::new(slots, n);
+        let mut reads = Terms::new(table.unlocking.len(), n);
+        let mut escalators = Visits::new(Ask::Escalate, n, n);
+        let mut granters = Visits::new(Ask::Grant, n, n);
+        let mut revokers = Visits::new(Ask::Revoke, layers, n);
         // Per set, its `grant` of each account.
         let mut grants_account: Vec<Vec<Lit>> = vec![Vec::new(); n];
         for k in 0..bound {
             self.stop.check()?;
             let changes = self.enter(k);
-            let asked = &changes.asked;
+            let (asked, moved) = (&changes.asked, &changes.moved);
             // Every held set: asked again where a policy that decides the bit was rewritten.
             let held: Vec<usize> = (0..n).filter(|&s| self.h[k][s] != f).collect();
             let opened: Vec<bool> = (0..slots)
@@ -840,10 +882,14 @@ impl<'m> Build<'m> {
                 }
             }
             let mut h = Rc::clone(&self.h[k]);
+            self.visit(Ask::Escalate, asked, &mut escalators);
             for (tt, mut also) in unlocked.into_iter().enumerate() {
-                let again = table.running[tt].iter().any(|&c| reopened(c));
-                let asked = if again { &held } else { asked };
-                self.refresh(k, &mut escalates, tt, &changes, asked, |b, s| {
+                if table.running[tt].iter().any(|&c| reopened(c)) {
+                    for &s in &held {
+                        escalators.add(tt, s);
+                    }
+                }
+                self.refresh(k, &mut escalates, tt, moved, &mut escalators, |b, s| {
                     b.escalation(k, s, tt)
                 });
                 for &c in &table.running[tt] {
@@ -853,10 +899,11 @@ impl<'m> Build<'m> {
                 set_bit(&mut h, tt, bit);
             }
             let mut g = Rc::clone(&self.g[k]);
+            self.visit(Ask::Grant, asked, &mut granters);
             for tt in 0..n {
                 let ts = Object::Set(PermissionSetId(tt as u32));
                 let x = table.scope_index(self.m.permission_sets[tt].account);
-                self.refresh(k, &mut grants, tt, &changes, asked, |b, s| {
+                self.refresh(k, &mut grants, tt, moved, &mut granters, |b, s| {
                     b.perm(k, s, Action::Grant, ts)
                 });
                 let before = self.grant_bit(k, tt, x);
@@ -870,7 +917,7 @@ impl<'m> Build<'m> {
                             let got = self.holds_and(k, tt, can);
                             // The gate of each account comes before the request of the next.
                             let at = tt * scopes + a as usize;
-                            let bit = self.f.or(vec![g[at], got]);
+                            let bit = self.f.either(g[at], got);
                             set_bit(&mut g, at, bit);
                             got
                         })
@@ -878,16 +925,17 @@ impl<'m> Build<'m> {
                 } else {
                     for (a, &got) in grants_account[tt].iter().enumerate() {
                         if got != f {
-                            let bit = self.f.or(vec![g[tt * scopes + a], got]);
+                            let bit = self.f.either(g[tt * scopes + a], got);
                             set_bit(&mut g, tt * scopes + a, bit);
                         }
                     }
                 }
             }
             let mut r = Rc::clone(&self.r[k]);
+            self.visit(Ask::Revoke, asked, &mut revokers);
             for l in 0..layers {
                 let obj = table.layer_object(l);
-                self.refresh(k, &mut revokes, l, &changes, asked, |b, s| {
+                self.refresh(k, &mut revokes, l, moved, &mut revokers, |b, s| {
                     b.perm(k, s, Action::Revoke, obj)
                 });
                 let bit = revokes.or(&mut self.f, l, self.r[k][l], None);
@@ -896,10 +944,16 @@ impl<'m> Build<'m> {
             // The outsider's own `grant` needs the policy opened already, so it opens none.
             let mut o = Rc::clone(&self.o[k]);
             for (i, &c) in table.shareable.iter().enumerate() {
-                let asked = if opened[i] { &held } else { asked };
-                self.refresh(k, &mut opens, i, &changes, asked, |b, s| {
-                    b.perm(k, s, Action::Grant, Object::Component(c))
-                });
+                // No plain request is on a component with a policy of its own.
+                for &s in &held {
+                    if opened[i] || changes.has(s) {
+                        let can = self.perm(k, s, Action::Grant, Object::Component(c));
+                        let term = self.holds_and(k, s, can);
+                        if term != f {
+                            opens.set(i, s, can, term);
+                        }
+                    }
+                }
                 let bit = opens.or(&mut self.f, i, self.o[k][i], None);
                 set_bit(&mut o, i, bit);
             }
@@ -938,7 +992,7 @@ impl<'m> Build<'m> {
             }
             for (&new, &old) in new.iter().zip(old.iter()) {
                 if new != old {
-                    on.push(self.f.and(vec![new, -old]));
+                    on.push(self.f.both(new, -old));
                 }
             }
         }
@@ -1023,7 +1077,7 @@ impl<'m> Build<'m> {
             .filter_map(|&key| self.outside(k, Action::Read, key))
             .collect();
         let uses = self.f.or(uses);
-        Some(self.f.and(vec![p, uses]))
+        Some(self.f.both(p, uses))
     }
 
     /// The components on which `a` is `a` on `c`: itself, and for a delete the keys its data is
@@ -1652,54 +1706,78 @@ fn set_bit(row: &mut Row, i: usize, bit: Lit) {
     }
 }
 
+/// The sets a round asks for each bit of one kind.
+struct Visits {
+    ask: Ask,
+    /// Per bit, the sets, and whether there are any.
+    sets: BitRows,
+    any: Vec<bool>,
+    /// Those for which the bit is the first of some plain request.
+    first: BitRows,
+}
+
+impl Visits {
+    fn new(ask: Ask, bits: usize, sets: usize) -> Self {
+        Visits {
+            ask,
+            sets: BitRows::new(bits, sets),
+            any: vec![false; bits],
+            first: BitRows::new(bits, sets),
+        }
+    }
+
+    fn add(&mut self, bit: usize, s: usize) {
+        self.sets.insert(bit, s);
+        self.any[bit] = true;
+    }
+}
+
 /// The disjunctions of one kind of bit over the rounds: per bit, the terms of the held sets, the
 /// false ones left out, and the gate they last gave.
 struct Terms {
-    bits: Vec<Disjunction>,
+    /// The number of sets.
+    width: usize,
+    /// Per bit, the sets with a term.
+    sets: BitRows,
+    /// Per bit and set ([`Terms::at`]), what the set may do and its term.
+    can: Vec<Lit>,
+    term: Vec<Lit>,
+    gates: Vec<Disjunction>,
 }
 
 #[derive(Clone, Default)]
 struct Disjunction {
-    /// `(set, what it may do, the term)`, by set.
-    terms: Vec<(usize, Lit, Lit)>,
     /// Some term is not what it was when the gate was built.
     changed: bool,
-    /// What else was in the disjunction, and its literal; none before the first round.
-    last: Option<(Vec<Lit>, Lit)>,
+    /// The bit before, what else was in the disjunction, and its literal; none before the first
+    /// round.
+    last: Option<(Lit, Vec<Lit>, Lit)>,
 }
 
 impl Terms {
-    fn new(bits: usize) -> Self {
+    fn new(bits: usize, width: usize) -> Self {
         Terms {
-            bits: vec![Disjunction::default(); bits],
+            width,
+            sets: BitRows::new(bits, width),
+            can: vec![0; bits * width],
+            term: vec![0; bits * width],
+            gates: vec![Disjunction::default(); bits],
         }
     }
 
-    /// The sets with a term for `bit`.
-    fn sets(&self, bit: usize) -> impl Iterator<Item = usize> + '_ {
-        self.bits[bit].terms.iter().map(|&(s, ..)| s)
-    }
-
-    /// What `s` may do in its term for `bit`, when it has one.
-    fn can(&self, bit: usize, s: usize) -> Option<Lit> {
-        let terms = &self.bits[bit].terms;
-        let i = terms.binary_search_by_key(&s, |&(s, ..)| s).ok()?;
-        Some(terms[i].1)
+    fn at(&self, bit: usize, s: usize) -> usize {
+        bit * self.width + s
     }
 
     /// The term of set `s` for `bit` is `term` from this round on, which is not false. Bits are
     /// monotone, so it does not become false later.
     fn set(&mut self, bit: usize, s: usize, can: Lit, term: Lit) {
-        let d = &mut self.bits[bit];
-        match d.terms.binary_search_by_key(&s, |&(s, ..)| s) {
-            Ok(i) => {
-                d.changed |= d.terms[i].2 != term;
-                d.terms[i] = (s, can, term);
-            }
-            Err(i) => {
-                d.terms.insert(i, (s, can, term));
-                d.changed = true;
-            }
+        let i = self.at(bit, s);
+        self.sets.insert(bit, s);
+        self.can[i] = can;
+        if self.term[i] != term {
+            self.term[i] = term;
+            self.gates[bit].changed = true;
         }
     }
 
@@ -1712,17 +1790,20 @@ impl Terms {
         before: Lit,
         also: impl IntoIterator<Item = Lit>,
     ) -> Lit {
-        let d = &mut self.bits[bit];
-        let rest: Vec<Lit> = std::iter::once(before).chain(also).collect();
-        if let Some((last, l)) = &d.last {
-            if !d.changed && *last == rest {
+        let d = &mut self.gates[bit];
+        let also: Vec<Lit> = also.into_iter().collect();
+        if let Some((last, with, l)) = &d.last {
+            if !d.changed && *last == before && *with == also {
                 return *l;
             }
         }
         d.changed = false;
-        let terms = d.terms.iter().map(|&(.., term)| term);
-        let l = f.or(rest.iter().copied().chain(terms).collect());
-        d.last = Some((rest, l));
+        let words = self.sets.row(bit).iter().enumerate();
+        let row = &self.term[bit * self.width..];
+        let terms = words.flat_map(|(w, &bits)| ones(w, bits)).map(|s| row[s]);
+        let all = std::iter::once(before).chain(also.iter().copied());
+        let l = f.or(all.chain(terms).collect());
+        d.last = Some((before, also, l));
         l
     }
 }

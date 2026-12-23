@@ -150,7 +150,9 @@ pub struct Formula<S: Sat> {
     sat: S,
     /// The literal that is always true.
     truth: Lit,
-    /// The `or` gates, then the `and` gates, by their sorted inputs.
+    /// The `or` gates, then the `and` gates, by their sorted inputs: those of two inputs, which
+    /// are most of what is asked, and those of more.
+    pairs: [FxMap<(Lit, Lit), Lit>; 2],
     gates: [FxMap<Vec<Lit>, Lit>; 2],
     /// The SMT-LIB text so far, when it is asked for.
     smt: Option<String>,
@@ -165,6 +167,7 @@ impl<S: Sat> Formula<S> {
         Formula {
             sat,
             truth,
+            pairs: Default::default(),
             gates: Default::default(),
             smt,
         }
@@ -216,13 +219,49 @@ impl<S: Sat> Formula<S> {
         self.gate(false, xs)
     }
 
-    /// `and` when `conj`, else `or`: the unit of the operation is dropped, its zero decides.
-    fn gate(&mut self, conj: bool, mut xs: Vec<Lit>) -> Lit {
-        let (unit, zero) = if conj {
+    /// [`Formula::and`] of two literals.
+    pub fn both(&mut self, x: Lit, y: Lit) -> Lit {
+        self.pair(true, x, y)
+    }
+
+    /// [`Formula::or`] of two literals.
+    pub fn either(&mut self, x: Lit, y: Lit) -> Lit {
+        self.pair(false, x, y)
+    }
+
+    /// The literal that leaves an operation as it is, and the one that decides it.
+    fn unit_and_zero(&self, conj: bool) -> (Lit, Lit) {
+        if conj {
             (self.truth, -self.truth)
         } else {
             (-self.truth, self.truth)
-        };
+        }
+    }
+
+    /// What [`Formula::gate`] gives for two literals.
+    fn pair(&mut self, conj: bool, x: Lit, y: Lit) -> Lit {
+        let (unit, zero) = self.unit_and_zero(conj);
+        if x == zero || y == zero || x == -y {
+            return zero;
+        }
+        if x == unit || x == y {
+            return y;
+        }
+        if y == unit {
+            return x;
+        }
+        let key = (x.min(y), x.max(y));
+        if let Some(&g) = self.pairs[conj as usize].get(&key) {
+            return g;
+        }
+        let g = self.build(conj, &[key.0, key.1]);
+        self.pairs[conj as usize].insert(key, g);
+        g
+    }
+
+    /// `and` when `conj`, else `or`: the unit of the operation is dropped, its zero decides.
+    fn gate(&mut self, conj: bool, mut xs: Vec<Lit>) -> Lit {
+        let (unit, zero) = self.unit_and_zero(conj);
         xs.retain(|&x| x != unit);
         if xs.contains(&zero) {
             return zero;
@@ -234,18 +273,26 @@ impl<S: Sat> Formula<S> {
         if negated.iter().any(|x| plain.binary_search(&-x).is_ok()) {
             return zero;
         }
-        match xs.len() {
-            0 => return unit,
-            1 => return xs[0],
+        match xs[..] {
+            [] => return unit,
+            [x] => return x,
+            [x, y] => return self.pair(conj, x, y),
             _ => {}
         }
         if let Some(&g) = self.gates[conj as usize].get(xs.as_slice()) {
             return g;
         }
+        let g = self.build(conj, &xs);
+        self.gates[conj as usize].insert(xs, g);
+        g
+    }
+
+    /// The variable, the clauses and the text of a new gate over `xs`, sorted.
+    fn build(&mut self, conj: bool, xs: &[Lit]) -> Lit {
         let g = self.sat.var();
         // conj: g -> x for each x, and (all x) -> g. disj: x -> g for each x, and g -> (some x).
         let s = if conj { 1 } else { -1 };
-        for &x in &xs {
+        for &x in xs {
             self.sat.clause(&[-s * g, s * x]);
         }
         let mut last: Vec<Lit> = xs.iter().map(|&x| -s * x).collect();
@@ -256,7 +303,6 @@ impl<S: Sat> Formula<S> {
             let op = if conj { "and" } else { "or" };
             writeln!(smt, "(define-fun x{g} () Bool ({op} {}))", args.join(" ")).unwrap();
         }
-        self.gates[conj as usize].insert(xs, g);
         g
     }
 
@@ -359,6 +405,16 @@ mod tests {
         assert_eq!(f.and(vec![a, -a]), n);
         let g = f.and(vec![a, b]);
         assert_eq!(f.and(vec![b, a, a]), g);
+        // Two literals give what a list of them gives, constants and equal ones too.
+        for x in [t, n, a, -a, b, -b] {
+            for y in [t, n, a, -a, b, -b] {
+                let (both, either) = (f.both(x, y), f.either(x, y));
+                assert_eq!(f.and(vec![x, y]), both, "{x} {y}");
+                assert_eq!(f.or(vec![y, t, x]), t);
+                assert_eq!(f.or(vec![y, n, x]), either, "{x} {y}");
+                assert_eq!(f.and(vec![y, t, x, x]), both, "{x} {y}");
+            }
+        }
         assert_eq!(f.query(g, "a and b"), Ok(true));
         assert!(f.value(a) && f.value(b));
         let h = f.and(vec![g, -a]);

@@ -92,6 +92,27 @@ pub(super) enum Assume {
 /// of its own. Each formula builds it for itself.
 const OWN: u32 = u32::MAX;
 
+/// The kinds of bits a round asks every held set for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ask {
+    /// To hold a set: assume it, be passed it, write compute that runs as it. A bit per set.
+    Escalate,
+    /// To grant a set. A bit per set.
+    Grant,
+    /// To revoke a layer. A bit per layer.
+    Revoke,
+}
+
+/// The bits of one [`Ask`] whose term for a holder can be other than false.
+#[derive(Default)]
+pub(super) struct Bits {
+    /// Per plain request, the bits it decides, in order. All of them give the literal the first one
+    /// gives.
+    pub by_plain: Vec<Vec<usize>>,
+    /// The bits decided by a request that is not plain, or by a trust alone.
+    pub always: Vec<usize>,
+}
+
 /// The requests of one holder.
 pub(super) struct Requests {
     /// Per request ([`Table::place`]), its index in `plain`, or [`OWN`].
@@ -102,6 +123,8 @@ pub(super) struct Requests {
     pub assume: Vec<Assume>,
     /// Every layer that may block a request of the holder.
     pub layers: Vec<usize>,
+    /// By [`Ask`].
+    bits: [Bits; 3],
 }
 
 impl Requests {
@@ -109,6 +132,10 @@ impl Requests {
     pub fn plain_at(&self, place: usize) -> Option<usize> {
         let i = self.which[place];
         (i != OWN).then_some(i as usize)
+    }
+
+    pub fn bits(&self, deed: Ask) -> &Bits {
+        &self.bits[deed as usize]
     }
 }
 
@@ -693,6 +720,59 @@ impl<'m> Table<'m> {
         }
     }
 
+    /// The requests that decide `bit` of `deed`, without an `assume` that is not asked.
+    pub fn deciding<'t>(
+        &'t self,
+        r: &Requests,
+        deed: Ask,
+        bit: usize,
+    ) -> impl Iterator<Item = (Action, Object)> + 't {
+        let set = Object::Set(PermissionSetId(bit as u32));
+        let (assume, one, writes) = match deed {
+            Ask::Escalate => (
+                r.assume[bit] == Assume::Asked,
+                (Action::Pass, set),
+                self.running[bit].as_slice(),
+            ),
+            Ask::Grant => (false, (Action::Grant, set), [].as_slice()),
+            Ask::Revoke => (
+                false,
+                (Action::Revoke, self.layer_object(bit)),
+                [].as_slice(),
+            ),
+        };
+        assume
+            .then_some((Action::Assume, set))
+            .into_iter()
+            .chain([one])
+            .chain(
+                writes
+                    .iter()
+                    .map(|&c| (Action::Write, Object::Component(c))),
+            )
+    }
+
+    fn bits_of(&self, r: &Requests, deed: Ask, bits: usize) -> Bits {
+        let mut out = Bits {
+            by_plain: vec![Vec::new(); r.plain.len()],
+            always: Vec::new(),
+        };
+        for bit in 0..bits {
+            let mut always = deed == Ask::Escalate && r.assume[bit] == Assume::Trusted;
+            for (a, obj) in self.deciding(r, deed, bit) {
+                match self.place(a, obj).and_then(|i| r.plain_at(i)) {
+                    Some(i) if out.by_plain[i].last() != Some(&bit) => out.by_plain[i].push(bit),
+                    Some(_) => {}
+                    None => always = true,
+                }
+            }
+            if always {
+                out.always.push(bit);
+            }
+        }
+        out
+    }
+
     /// The requests of set `s`.
     pub fn requests(&self, s: usize) -> Rc<Requests> {
         if let Some(r) = &self.requests.borrow()[s] {
@@ -778,12 +858,19 @@ impl<'m> Table<'m> {
             .chain(set.policies.iter().map(|p| self.layer_of_policy(p.index())))
             .chain(self.bounding[s].iter().map(|&g| self.layer_of_guardrail(g)))
             .collect();
-        let r = Rc::new(Requests {
+        let mut r = Requests {
             which,
             plain,
             assume,
             layers,
-        });
+            bits: Default::default(),
+        };
+        r.bits = [
+            self.bits_of(&r, Ask::Escalate, m.permission_sets.len()),
+            self.bits_of(&r, Ask::Grant, m.permission_sets.len()),
+            self.bits_of(&r, Ask::Revoke, self.layers()),
+        ];
+        let r = Rc::new(r);
         self.requests.borrow_mut()[s] = Some(Rc::clone(&r));
         r
     }
