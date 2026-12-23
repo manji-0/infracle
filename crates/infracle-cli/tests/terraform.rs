@@ -2009,7 +2009,7 @@ fn import_of_the_gcp_state_makes_the_declarations_the_prototype_makes() {
     // instance, whose network has no firewall rule in the state. Then P21's (docs/terraform.md,
     // Entry and forwarding targets), which its prototype adds to that: each forwarding rule's `requires` and its
     // entry, a role of its own.
-    assert_matches_prototype(gshop_state_path(), "gshop.entry_import.txt", 21, 6, &[]);
+    assert_matches_prototype(gshop_state_path(), "gshop.entry_import.txt", 21, 8, &[]);
 }
 
 /// Regenerate it with
@@ -2069,9 +2069,20 @@ fn the_gcp_declarations_are_typed_with_the_gcp_presets_and_the_global_ones_sit_n
     );
     assert!(decl_line(&out, "SqlDatabaseInstanceOrders")
         .contains("needs: 1, switchover: 60s, replication: \"sync\""));
-    // Nothing the table lists is left out; the managed group, the template, the proxy and the
-    // URL map are read or ignored.
-    assert!(!out.contains("// not modeled:"), "{out}");
+    // The proxy and the URL map are read. The managed group and its template are listed: what they
+    // run holds a service account the import does not read (docs/compute-roles.md, P51a).
+    let not_modeled: Vec<&str> = out
+        .lines()
+        .filter(|l| l.starts_with("// not modeled:"))
+        .collect();
+    assert_eq!(
+        not_modeled,
+        [
+            "// not modeled: google_compute_instance_template.batch (google_compute_instance_template)",
+            "// not modeled: google_compute_region_instance_group_manager.batch \
+             (google_compute_region_instance_group_manager)",
+        ]
+    );
 }
 
 #[test]

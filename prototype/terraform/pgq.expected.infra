@@ -187,3 +187,5 @@ const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@
 // note: google_service_account.worker: roles/logging.logWriter holds no permission of the action table; read as giving nothing
 // note: the Google APIs Service Agent of shop-synthetic: its email needs the number of shop-synthetic, which no google_project of the state gives, so no grant of the state is read as naming it; an authoritative binding of roles/editor on the project leaves it out
 // note: the legacy Cloud Build service account of shop-synthetic: its email needs the number of shop-synthetic, which no google_project of the state gives, so no grant of the state is read as naming it; it is read with roles/cloudbuild.builds.builder, which Google grants it by default
+// not modeled: google_compute_instance_template.batch (google_compute_instance_template)
+// not modeled: google_compute_region_instance_group_manager.batch (google_compute_region_instance_group_manager)

@@ -392,7 +392,14 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
     })
     .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-    assert!(!out.contains("// not modeled:"), "{out}");
+    // The managed group and its template alone (docs/compute-roles.md, P51a).
+    assert!(
+        out.lines()
+            .filter(|l| l.starts_with("// not modeled:"))
+            .all(|l| l.contains("instance_group_manager.batch")
+                || l.contains("instance_template.batch")),
+        "{out}"
+    );
     assert!(!out.contains("data.google_iam_policy"), "{out}");
     // The notes of S3c follow those of S2b, the ones for the principals last; then the one of
     // the entry of the load balancer that forwards to two backend services (docs/terraform.md,

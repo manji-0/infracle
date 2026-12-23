@@ -126,14 +126,10 @@ pub(super) const MAPPINGS: &[Mapping] = &[
         gcp::backend_service,
     ),
     // An unmanaged group makes its instances fulfil the backend services that send to it. The
-    // instances of a managed group are not in the state: a note says so.
+    // instances of a managed group are not in the state: a note says so, and the group and its
+    // template are listed as not modeled, because they run as a service account (P51a).
     folded("google_compute_instance_group"),
-    ignored("google_compute_instance_group_manager"),
-    ignored("google_compute_region_instance_group_manager"),
     declares("google_compute_instance", gcp::instance),
-    // A template says no instance exists.
-    ignored("google_compute_instance_template"),
-    ignored("google_compute_region_instance_template"),
     declares(
         "google_compute_global_forwarding_rule",
         gcp::forwarding_rule,

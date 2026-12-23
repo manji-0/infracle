@@ -30,3 +30,5 @@ const GcpProjectShopSynthetic: Account = { label: "shop-synthetic" }
 // note: google_compute_instance.app["a"]: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
 // note: google_compute_instance.app["b"]: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
 // note: google_compute_instance.bastion: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
+// not modeled: google_compute_instance_template.batch (google_compute_instance_template)
+// not modeled: google_compute_region_instance_group_manager.batch (google_compute_region_instance_group_manager)

@@ -79,8 +79,6 @@ def base_name(r):
 
 FOLDED = {
     "google_compute_route", "google_compute_router", "google_compute_instance_group",
-    "google_compute_instance_group_manager", "google_compute_region_instance_group_manager",
-    "google_compute_instance_template", "google_compute_region_instance_template",
     "google_compute_url_map", "google_compute_region_url_map",
     "google_compute_target_http_proxy", "google_compute_target_https_proxy",
     "google_compute_region_target_http_proxy", "google_compute_region_target_https_proxy",
