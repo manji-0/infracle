@@ -124,10 +124,11 @@ impl<'a> Name<'a> {
 /// The names a grant, a version or a thing itself gives the thing it is on or is: none where the
 /// state gives none.
 pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
-    let Some(thing) = Thing::of(&r.tf_type) else {
+    let tf_type = r.tf_type.strip_prefix("data.").unwrap_or(&r.tf_type);
+    let Some(thing) = Thing::of(tf_type) else {
         return Vec::new();
     };
-    let is_thing = SECRETS.contains(&r.tf_type.as_str()) || r.tf_type == CRYPTO_KEY;
+    let is_thing = SECRETS.contains(&tf_type) || tf_type == CRYPTO_KEY;
     let full = |key: &str| {
         let text = r.attrs.text(key)?;
         text.contains("projects/").then(|| Name::read(thing, text))

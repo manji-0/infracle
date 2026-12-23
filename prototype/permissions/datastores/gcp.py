@@ -140,7 +140,7 @@ def up(w, x):
     if x == "folder":
         return ["folder", "org"]
     if x == P1:
-        return [P1, "folder", "org"]
+        return [P1, "folder", "org"] if w["nested"] else [P1, "org"]
     if x == P2:
         return [P2, "org"]
     if x in KEYS:
@@ -187,6 +187,7 @@ def value(rng, holds):
 
 def make(rng):
     w = {"home": {"s1": P1, "s2": rng.choice([P1, P2]), "orders": P1, "ledger": P2, "data": P1}}
+    w["nested"] = rng.random() < 0.7            # P1 lies in the folder
     w["regional"] = {"s1": False, "s2": rng.random() < 0.3}
     w["hidden"] = rng.random() < 0.2 and not w["regional"]["s2"]     # s2 is no resource of the state
     w["purpose"] = {k: rng.choice(["ENCRYPT_DECRYPT"] * 3 + ["KEY_ENCAPSULATION"]) for k in KEYS}
@@ -280,7 +281,8 @@ def state(w):
         if w["project"][p]["there"]:
             out.append(res(f"google_project.{p.replace('-', '_')}", id=f"projects/{p}", project_id=p,
                            number=NUM[p] if w["project"][p]["number"] else None,
-                           folder_id=FOLDER if p == P1 else None, org_id=None if p == P1 else ORG))
+                           folder_id=FOLDER if p == P1 and w["nested"] else None,
+                           org_id=None if p == P1 and w["nested"] else ORG))
     if w["folder"]:
         out.append(res("google_folder.f", id=f"folders/{FOLDER}", name=f"folders/{FOLDER}", folder_id=FOLDER,
                        parent=f"organizations/{ORG}"))
@@ -442,10 +444,10 @@ def denied(w, p, permission, x, wide, whole):
         # exceptions binds only those the state names.
         home = next((n for n in above if n in (P1, P2)), None)
         there = home is None or w["project"][home]["there"]
-        proved = {"folder": there, "org": there and (home != P1 or w["folder"])}
+        proved = {"folder": there, "org": there and (home != P1 or not w["nested"] or w["folder"])}
         above = [n for n in above if proved.get(n, True)]
     for r in w["rules"]:
-        if wide and p == MALLORY and r["not"]:
+        if wide and r["not"] and p == MALLORY:
             continue
         if r["on"] not in above or not rule_binds(r, p, wide):
             continue
@@ -553,6 +555,8 @@ class Reach:
                 if self.has(p, permission, x):
                     self.held.add((service, x))
         for x in ("folder", "org"):
+            if self.wide and x == "org" and self.has(p, SETS["project"], x):
+                self.set.add(x)             # O2: an owner of the organization is read as setting its policy
             if self.has(p, SETS["folder"], x) and x == "folder" or self.has(p, SETS["org"], x) and x == "org":
                 self.set.add(x)
         for s in SAS:

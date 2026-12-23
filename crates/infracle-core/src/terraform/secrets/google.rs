@@ -42,7 +42,7 @@ const FILE_KEYS: [&str; 12] = [
 
 // ---- the secrets the state proves and holds no resource of ---------------------------------------
 
-/// The secrets that a version or a grant of the state names and that no resource of it is: each exists,
+/// The secrets that a version, a data source or a grant of the state names and that no resource of it is: each exists,
 /// and who may read it is asked as for any other.
 pub(super) fn made(ids: &Ids<'_>) -> Vec<Resource> {
     let mut out: Vec<Resource> = Vec::new();
@@ -50,15 +50,15 @@ pub(super) fn made(ids: &Ids<'_>) -> Vec<Resource> {
         let known = ids.of_type(ty);
         let first = out.len();
         let grants = ["member", "binding", "policy"].map(|k| format!("{ty}_iam_{k}"));
+        let data = format!("data.{ty}");
         let mut types: Vec<&str> = VERSIONS[n].to_vec();
+        types.push(&data);
         types.extend(grants.iter().map(String::as_str));
         for r in ids.of_types(&types) {
             let names = names_of(r);
             let new = match names.is_empty() {
                 // It is of some secret of the state, or of none.
-                true => {
-                    known.is_empty() && out.len() == first && VERSIONS[n].contains(&&*r.tf_type)
-                }
+                true => known.is_empty() && out.len() == first && !r.tf_type.contains("_iam_"),
                 false => known
                     .iter()
                     .copied()
@@ -76,7 +76,13 @@ pub(super) fn made(ids: &Ids<'_>) -> Vec<Resource> {
             let mut secret = Resource {
                 address: Address::made(label),
                 tf_type: ty.to_string(),
-                name: format!("{}Secret", base_name(r)),
+                name: match r.tf_type.starts_with("data.") {
+                    true => base_name(&Resource {
+                        tf_type: ty.to_string(),
+                        ..r.clone()
+                    }),
+                    false => format!("{}Secret", base_name(r)),
+                },
                 index: None,
                 attrs: Attrs::default(),
             }

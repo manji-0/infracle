@@ -210,6 +210,34 @@ impl<'p, 'a> Reading<'p, 'a> {
             if deny.is_empty() {
                 continue;
             }
+            // Who sets the policy of what the rule denies may grant the deed to whom the rule leaves
+            // out. The checker asks that of anybody, whom a bound `allUsers` would bind too.
+            let mut bounds = bounds;
+            if everyone && !excepted.is_empty() && self.may_be_granted(&deny, drafts) {
+                let open: Vec<Grantee> = self
+                    .outside
+                    .drafts
+                    .iter()
+                    .filter(|d| d.anyone)
+                    .map(|d| Grantee::Decl(d.identity.clone()))
+                    .collect();
+                let before = bounds.len();
+                bounds.retain(|b| !open.contains(b));
+                if bounds.len() < before {
+                    self.notes.add(
+                        &r.address,
+                        format!(
+                            "rule {} leaves somebody out, and the state lets somebody set the policy \
+                             of what it denies; it is read as not binding who holds only what is \
+                             granted to everybody",
+                            i + 1
+                        ),
+                    );
+                }
+            }
+            if bounds.is_empty() {
+                continue;
+            }
             give_anyone(&bounds, drafts, &mut self.outside.drafts);
             self.outside.guards.push(GuardDraft {
                 identity: Identity::Guardrail {
@@ -227,6 +255,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                 managed_from: managed_from.clone(),
             });
         }
+    }
+
+    /// Some set of the state may change the policy of a target of `deny`, or of an account.
+    fn may_be_granted(&self, deny: &[Item], drafts: &[Draft]) -> bool {
+        let all = drafts.iter().chain(&self.outside.drafts);
+        let mut grants = all.flat_map(|d| &d.allow).filter(|i| i.deed == Deed::Grant);
+        grants.any(|g| match &g.target {
+            Grantee::Decl(Identity::Scope(_)) | Grantee::Pattern(_) => true,
+            target => deny.iter().any(|d| d.target == *target),
+        })
     }
 
     /// The organization at or above an account, when the state shows one, or those that may be.

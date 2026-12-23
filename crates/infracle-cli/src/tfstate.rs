@@ -47,6 +47,18 @@ const READ_DATA: &[&str] = &[
     "google_secret_manager_regional_secret_version_access",
 ];
 
+/// The data sources that name or hold a secret without being proof of its content. Each is kept under the
+/// type `data.<type>`, which no resource has: the import reads the first two as a secret of the
+/// provider, and lists the others as not modeled.
+const NAMES_SECRET: &[&str] = &[
+    "google_secret_manager_secret",
+    "google_secret_manager_regional_secret",
+    "google_secret_manager_secrets",
+    "google_secret_manager_regional_secrets",
+    "google_kms_secret",
+    "google_kms_secret_asymmetric",
+];
+
 fn module(module: &Value, state: &mut State) -> Result<(), String> {
     for resource in module
         .get("resources")
@@ -56,15 +68,16 @@ fn module(module: &Value, state: &mut State) -> Result<(), String> {
     {
         // A data source is read, not managed: nothing to model, except the ones the import
         // reads as proof of what the provider holds (READ_DATA).
-        if resource.get("mode").and_then(Value::as_str) == Some("data")
-            && !resource
-                .get("type")
-                .and_then(Value::as_str)
-                .is_some_and(|t| READ_DATA.contains(&t))
+        let tf_type = resource.get("type").and_then(Value::as_str);
+        if resource.get("mode").and_then(Value::as_str) != Some("data")
+            || tf_type.is_some_and(|t| READ_DATA.contains(&t))
         {
-            continue;
+            state.resources.push(parse(resource)?);
+        } else if tf_type.is_some_and(|t| NAMES_SECRET.contains(&t)) {
+            let mut r = parse(resource)?;
+            r.tf_type = format!("data.{}", r.tf_type);
+            state.resources.push(r);
         }
-        state.resources.push(parse(resource)?);
     }
     for child in module
         .get("child_modules")

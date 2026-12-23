@@ -2172,6 +2172,49 @@ fn drift_compares_what_a_secret_unlocks() {
     );
 }
 
+#[test]
+fn a_secret_that_only_a_data_source_names_may_hold_every_login() {
+    let global = json!({"id": "projects/shop-prod/secrets/db", "secret_id": "db", "project": P});
+    let regional = over(global.clone(), json!({"location": "asia-northeast1"}));
+    let base = || vec![sql(json!({})), user("app", json!({"password": PASSWORD}))];
+    for (ty, attrs) in [
+        ("google_secret_manager_secret", global),
+        ("google_secret_manager_regional_secret", regional),
+    ] {
+        let data = res(&format!("data.{ty}.db"), attrs);
+        let out = with([base(), vec![data.clone(), on_project(ACCESSOR)]].concat());
+        assert!(reaches(&out, ATK, "read", DB), "{ty}\n{out}");
+        note(&out, "the state has no version of it");
+        assert!(out.contains("SecretDb: Component = "), "{out}");
+    }
+    // One that is a resource too is one secret.
+    let data = res(
+        "data.google_secret_manager_secret.db",
+        json!({"id": "projects/shop-prod/secrets/db", "secret_id": "db", "project": P}),
+    );
+    let out = with([base(), vec![secret(), data]].concat());
+    assert_eq!(out.matches("type: \"secret\"").count(), 1, "{out}");
+}
+
+#[test]
+fn a_data_source_that_holds_a_secret_and_is_not_read_is_listed() {
+    let hidden = "fake-plain-text";
+    for ty in [
+        "google_secret_manager_secrets",
+        "google_secret_manager_regional_secrets",
+        "google_kms_secret",
+        "google_kms_secret_asymmetric",
+    ] {
+        let out = with(vec![res(
+            &format!("data.{ty}.x"),
+            json!({"plaintext": hidden}),
+        )]);
+        let line = format!("// not modeled: data.{ty}.x (data.{ty})");
+        assert!(out.contains(&line), "{out}");
+        assert!(!out.contains(hidden), "{out}");
+    }
+}
+
 // ---- where the state does not say what lies above -----------------------------------------------------
 
 fn project(more: Value) -> Value {
@@ -2259,6 +2302,50 @@ fn a_deny_of_a_folder_does_not_close_a_project_that_may_lie_elsewhere() {
     for deed in ["read", "write", "delete"] {
         assert!(!reaches(&out, ATK, deed, SECRET), "{deed} {out}");
     }
+}
+
+#[test]
+fn who_a_deny_leaves_out_and_who_sets_the_policy_reads_the_secret() {
+    let shut = |left_out: Value| {
+        let all = [
+            "secretmanager.googleapis.com/versions.access",
+            "secretmanager.googleapis.com/secrets.backup",
+            "secretmanager.googleapis.com/backups.restore",
+        ];
+        deny("d", &all, json!({"exception_principals": left_out}))
+    };
+    let atk = format!(
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/{}",
+        email("atk")
+    );
+    let everyone = |role: &str| {
+        let on = json!({"project": P, "secret_id": "db", "member": "allUsers"});
+        grant("secret_manager_secret", "all", role, on)
+    };
+    let (role, id) = custom("p", &["secretmanager.secrets.setIamPolicy"]);
+    let some = || vec![secret(), sa("other"), role.clone()];
+    // The attacker gives itself the access, by its own grant or by one to everybody.
+    for grants in [
+        vec![on_secret(&id), everyone("roles/secretmanager.secretVersionAdder")],
+        vec![everyone(&id)],
+    ] {
+        let out = with([some(), grants, vec![shut(json!([atk]))]].concat());
+        assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+        note(
+            &out,
+            "it is read as not binding who holds only what is granted to everybody",
+        );
+    }
+    // Nobody sets the policy: whom the rule leaves out reads the open secret, and no other does.
+    let out = with([some(), vec![everyone(ACCESSOR), shut(json!([atk]))]].concat());
+    assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+    assert!(
+        !reaches(&out, "ServiceAccountOther", "read", SECRET),
+        "{out}"
+    );
+    // Whom it binds gives nobody the access.
+    let out = with([some(), vec![everyone(&id), shut(json!([]))]].concat());
+    assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
 }
 
 #[test]
