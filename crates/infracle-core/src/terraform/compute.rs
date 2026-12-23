@@ -156,21 +156,21 @@ struct Identities<'a> {
 }
 
 /// The account in an ARN.
-fn account_in(arn: Option<&str>) -> Option<&str> {
+pub(super) fn account_in(arn: Option<&str>) -> Option<&str> {
     arn?.split(':')
         .nth(4)
         .filter(|a| !a.is_empty() && !a.contains(['*', '?']))
 }
 
 /// The account a resource of AWS says it lives in.
-fn account_of(r: &Resource) -> Option<&str> {
+pub(super) fn account_of(r: &Resource) -> Option<&str> {
     account_in(r.arn())
         .or_else(|| account_in(r.id()))
         .or_else(|| r.attrs.text("owner_id"))
 }
 
 /// Two resources may be of one account: a name means one thing in an account only.
-fn may_share_account(a: Option<&str>, b: Option<&str>) -> bool {
+pub(super) fn may_share_account(a: Option<&str>, b: Option<&str>) -> bool {
     a.is_none() || b.is_none() || a == b
 }
 
@@ -465,7 +465,7 @@ fn of_json(value: serde_json::Value) -> Attr {
 }
 
 /// `a`, `a and b`, `a, b and c`.
-fn listed(items: &[String]) -> String {
+pub(super) fn listed(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -537,4 +537,15 @@ pub(super) fn note_roles(ids: &Ids<'_>, notes: &mut Notes) {
             );
         }
     }
+}
+
+/// The roles and accounts that some resource of the state names, modeled or not.
+pub(super) fn placed_roles<'a>(ids: &'a Ids<'a>) -> BTreeSet<&'a Address> {
+    let identities = Identities::new(ids);
+    ids.resources()
+        .iter()
+        .filter(|r| !is_about_access(&r.tf_type) && !r.is_data())
+        .flat_map(|r| identities.named_by(r, false))
+        .map(|n| n.role)
+        .collect()
 }

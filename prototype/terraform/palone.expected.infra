@@ -54,6 +54,7 @@ const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@
 // note: PrincipalSyncPartnerProject: serviceAccount:sync@partner-project.iam.gserviceaccount.com may publish to google_pubsub_topic.partner_in; read as a part an attacker may take over
 // note: serviceAccount:shop-reports@shop-synthetic.iam.gserviceaccount.com: may publish to google_pubsub_topic.audit; no part of the state runs as serviceAccount:shop-reports@shop-synthetic.iam.gserviceaccount.com
 // note: serviceAccount:shop-app@shop-synthetic.iam.gserviceaccount.com: may publish to google_pubsub_topic.jobs, google_pubsub_topic.orders; no part of the state runs as serviceAccount:shop-app@shop-synthetic.iam.gserviceaccount.com
+// note: google_service_account.ci: roles/editor also holds 1 action that is not read, on a Cloud Run service (google_cloud_run_v2_service.intake and google_cloud_run_v2_service.worker)
 // note: google_service_account.ci: roles/editor is a legacy basic role: its members also get what BigQuery special group membership gives, which the import does not model
 // note: google_service_account.worker: roles/logging.logWriter holds no permission of the action table; read as giving nothing
 // note: the Google APIs Service Agent of shop-synthetic: its email needs the number of shop-synthetic, which no google_project of the state gives, so no grant of the state is read as naming it; an authoritative binding of roles/editor on the project leaves it out

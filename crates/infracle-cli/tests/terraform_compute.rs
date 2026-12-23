@@ -412,3 +412,242 @@ fn a_managed_group_leads_to_the_service_account_of_its_template() {
         assert!(notes(&out, quiet).is_empty(), "{quiet}\n{out}");
     }
 }
+
+// ---- the actions a set holds -------------------------------------------------------------------
+
+/// `aws_iam_role.batch`, which runs on compute the state does not hold, with these statements.
+fn batch(statements: Value) -> Vec<Value> {
+    let policy = json!({"Version": "2012-10-17", "Statement": statements}).to_string();
+    vec![
+        role("batch", "events.amazonaws.com"),
+        res(
+            "aws_iam_role_policy.batch",
+            json!({"name": "p", "role": "batch", "policy": policy}),
+        ),
+    ]
+}
+
+fn allow(action: Value, resource: &str) -> Value {
+    json!({"Effect": "Allow", "Action": action, "Resource": resource})
+}
+
+fn service_in(account: &str, name: &str) -> Value {
+    res(
+        &format!("aws_ecs_service.{name}"),
+        json!({"name": name, "arn": format!("arn:aws:ecs:r:{account}:service/c/{name}"),
+               "launch_type": "FARGATE"}),
+    )
+}
+
+/// What the note of `aws_iam_role.batch` says of its actions, or nothing.
+fn unread(mut state: Vec<Value>, more: Vec<Value>) -> Vec<String> {
+    state.extend(more);
+    notes(&import_of(state), "aws_iam_role.batch")
+        .into_iter()
+        .filter(|n| n.contains("not read"))
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn a_set_s_actions_on_a_kind_of_the_state_are_one_note_for_each_service() {
+    let set = batch(json!([allow(
+        json!([
+            "ecs:UpdateService",
+            "ecs:DeleteService",
+            "ecs:ExecuteCommand",
+            "glue:StartJobRun"
+        ]),
+        "*"
+    )]));
+    let on = "aws_ecs_service.app";
+    assert_eq!(
+        unread(set, vec![service_in(A, "app")]),
+        [format!(
+            "not read of its ecs actions: on an ECS service or task ({on}), ecs:ExecuteCommand may run \
+             code in it as its role; ecs:UpdateService and \
+             ecs:DeleteService may stop or delete it"
+        )]
+    );
+}
+
+#[test]
+fn an_action_on_a_kind_the_state_shows_nothing_of_has_no_note() {
+    let set = || batch(json!([allow(json!("ecs:ExecuteCommand"), "*")]));
+    assert!(unread(set(), vec![]).is_empty());
+    // One of another account is not the set's.
+    assert!(unread(set(), vec![service_in("222222222222", "app")]).is_empty());
+    // A role that tasks take and nothing in the state names runs on something outside it.
+    let tasks = role("task", "ecs-tasks.amazonaws.com");
+    assert_eq!(
+        unread(set(), vec![tasks.clone()]),
+        [
+            "not read of its ecs actions: on an ECS service or task (none in the state, which names \
+             aws_iam_role.task nowhere, and its trust names ecs-tasks.amazonaws.com), \
+             ecs:ExecuteCommand may run code in it as its role"
+        ]
+    );
+    // One that a resource of the state names is accounted for.
+    let nb = res(
+        "aws_sagemaker_notebook_instance.nb",
+        json!({"role_arn": role_arn("task")}),
+    );
+    assert!(unread(set(), vec![tasks, nb]).is_empty());
+}
+
+#[test]
+fn a_note_names_only_what_the_statements_reach() {
+    let app = format!("arn:aws:ecs:r:{A}:service/c/app");
+    let both = || vec![service_in(A, "app"), service_in(A, "web")];
+    let update = json!("ecs:UpdateService");
+    let n = unread(batch(json!([allow(update.clone(), &app)])), both());
+    assert!(n[0].contains("(aws_ecs_service.app)"), "{n:?}");
+    let denied = json!([allow(update.clone(), "*"),
+                        {"Effect": "Deny", "Action": "ecs:*", "Resource": app}]);
+    let n = unread(batch(denied), both());
+    assert!(n[0].contains("(aws_ecs_service.web)"), "{n:?}");
+    let all = json!([allow(update.clone(), "*"),
+                     {"Effect": "Deny", "Action": "ecs:*", "Resource": "*"}]);
+    assert!(unread(batch(all), both()).is_empty());
+    // A Deny under a condition does not always hold.
+    let some = json!([allow(update.clone(), "*"),
+        {"Effect": "Deny", "Action": "ecs:*", "Resource": "*",
+         "Condition": {"Bool": {"aws:MultiFactorAuthPresent": "false"}}}]);
+    assert_eq!(unread(batch(some), both()).len(), 1);
+    // A condition on iam:PassedToService leaves iam:PassRole alone.
+    let pass = json!([{"Effect": "Allow", "Action": ["iam:PassRole", "ecs:UpdateService"],
+        "Resource": "*", "Condition": {"StringEquals": {"iam:PassedToService": "ecs.amazonaws.com"}}}]);
+    assert!(unread(batch(pass), both()).is_empty());
+}
+
+#[test]
+fn a_permissions_boundary_takes_out_what_it_does_not_allow() {
+    let boundary = |action: &str| {
+        let arn = format!("arn:aws:iam::{A}:policy/edge");
+        let policy = json!({"Statement": [allow(json!(action), "*")]}).to_string();
+        let mut state = batch(json!([allow(json!("ecs:UpdateService"), "*")]));
+        state[0]["values"]["permissions_boundary"] = json!(arn);
+        state.push(res(
+            "aws_iam_policy.edge",
+            json!({"name": "edge", "arn": arn, "policy": policy}),
+        ));
+        unread(state, vec![service_in(A, "app")])
+    };
+    assert!(boundary("s3:*").is_empty());
+    assert_eq!(boundary("ecs:*").len(), 1);
+}
+
+#[test]
+fn a_pattern_is_counted_and_a_star_is_one_note() {
+    let cluster = || {
+        vec![res(
+            "aws_eks_cluster.main",
+            json!({"name": "main", "arn": format!("arn:aws:eks:r:{A}:cluster/main")}),
+        )]
+    };
+    let n = unread(batch(json!([allow(json!("eks:*"), "*")])), cluster());
+    assert_eq!(n.len(), 1, "{n:?}");
+    assert!(n[0].contains(" more by eks:*"), "{n:?}");
+    assert!(n[0].len() < 700, "{n:?}");
+    // What the policy names is listed, and never only counted.
+    let n = unread(
+        batch(json!([allow(
+            json!(["eks:*", "eks:MutateViaKubernetesApi"]),
+            "*"
+        )])),
+        cluster(),
+    );
+    assert!(n[0].contains("eks:MutateViaKubernetesApi may"), "{n:?}");
+    for statement in [
+        allow(json!("*"), "*"),
+        json!({"Effect": "Allow", "NotAction": "iam:*", "Resource": "*"}),
+    ] {
+        let n = unread(batch(json!([statement])), cluster());
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert!(
+            n[0].contains("actions that are not read, on an EKS cluster"),
+            "{n:?}"
+        );
+        assert!(n[0].len() < 300, "{n:?}");
+    }
+}
+
+#[test]
+fn a_host_of_tasks_is_one_only_with_capacity_of_the_account() {
+    let run = || batch(json!([allow(json!("ecs:RunTask"), "*")]));
+    let service = |values: Value| {
+        let mut r = service_in(A, "app");
+        for (k, v) in values.as_object().unwrap() {
+            r["values"][k] = v.clone();
+        }
+        unread(run(), vec![r]).join("")
+    };
+    let host = "a host of ECS tasks (aws_ecs_service.app)";
+    assert!(!service(json!({})).contains(host));
+    // "Defaults to `EC2`" (the provider).
+    assert!(service(json!({"launch_type": null})).contains(host));
+    let strategy = |p: &str| json!({"launch_type": "", "capacity_provider_strategy": [{"capacity_provider": p}]});
+    assert!(!service(strategy("FARGATE_SPOT")).contains(host));
+    assert!(service(strategy("mine")).contains(host));
+}
+
+#[test]
+fn a_grant_of_google_cloud_is_read_by_its_role_and_its_project() {
+    let grant = |role: &str, project: &str| {
+        res(
+            "google_project_iam_member.g",
+            json!({"project": project, "role": role, "condition": [],
+                   "member": "serviceAccount:ci@p-1.iam.gserviceaccount.com"}),
+        )
+    };
+    let job = || {
+        res(
+            "google_cloud_run_v2_job.job",
+            json!({"project": "p-1", "name": "job"}),
+        )
+    };
+    let of = |state: Vec<Value>| -> Vec<String> {
+        notes(&import_of(state), "google_service_account.ci")
+            .into_iter()
+            .filter(|n| n.contains("not read"))
+            .map(String::from)
+            .collect()
+    };
+    let n = of(vec![
+        account("ci"),
+        job(),
+        grant("roles/run.developer", "p-1"),
+    ]);
+    assert_eq!(n.len(), 1, "{n:?}");
+    assert!(
+        n[0].starts_with(
+            "not read of its run actions: on a Cloud Run job (google_cloud_run_v2_job.job), "
+        ) && n[0].contains("may run code in it as its service account"),
+        "{n:?}"
+    );
+    assert!(of(vec![
+        account("ci"),
+        job(),
+        grant("roles/run.developer", "p-2")
+    ])
+    .is_empty());
+    assert!(of(vec![account("ci"), grant("roles/run.developer", "p-1")]).is_empty());
+    let n = of(vec![account("ci"), job(), grant("roles/editor", "p-1")]);
+    assert!(n[0].starts_with("roles/editor also holds "), "{n:?}");
+    // A cluster outside the state that a workload identity of the state is of.
+    let pool = res(
+        "google_service_account_iam_member.wi",
+        json!({"role": "roles/iam.workloadIdentityUser", "condition": [],
+               "service_account_id": "projects/p-1/serviceAccounts/ci@p-1.iam.gserviceaccount.com",
+               "member": "serviceAccount:p-1.svc.id.goog[web/app]"}),
+    );
+    let n = of(vec![
+        account("ci"),
+        pool,
+        grant("roles/container.developer", "p-1"),
+    ]);
+    assert!(
+        n[0].contains("a GKE cluster (none in the state, which names the workload identity"),
+        "{n:?}"
+    );
+}

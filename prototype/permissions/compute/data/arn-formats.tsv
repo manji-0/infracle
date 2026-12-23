@@ -1,0 +1,37 @@
+# From the same files as service-reference.tsv: the ARN format of each resource type rows.tsv and gaps.tsv name.
+# service:type	format
+autoscaling:autoScalingGroup	arn:${Partition}:autoscaling:${Region}:${Account}:autoScalingGroup:${GroupId}:autoScalingGroupName/${GroupFriendlyName}
+batch:job-definition	arn:${Partition}:batch:${Region}:${Account}:job-definition/${JobDefinitionName}
+batch:job-definition-revision	arn:${Partition}:batch:${Region}:${Account}:job-definition/${JobDefinitionName}:${Revision}
+cloudformation:stack	arn:${Partition}:cloudformation:${Region}:${Account}:stack/${StackName}/${Id}
+codebuild:project	arn:${Partition}:codebuild:${Region}:${Account}:project/${ProjectName}
+codebuild:sandbox	arn:${Partition}:codebuild:${Region}:${Account}:sandbox/${SandboxId}
+ec2:fleet	arn:${Partition}:ec2:${Region}:${Account}:fleet/${FleetId}
+ec2:instance	arn:${Partition}:ec2:${Region}:${Account}:instance/${InstanceId}
+ec2:launch-template	arn:${Partition}:ec2:${Region}:${Account}:launch-template/${LaunchTemplateId}
+ec2:spot-fleet-request	arn:${Partition}:ec2:${Region}:${Account}:spot-fleet-request/${SpotFleetRequestId}
+ecs:cluster	arn:${Partition}:ecs:${Region}:${Account}:cluster/${ClusterName}
+ecs:daemon	arn:${Partition}:ecs:${Region}:${Account}:daemon/${ClusterName}/${DaemonName}
+ecs:service	arn:${Partition}:ecs:${Region}:${Account}:service/${ClusterName}/${ServiceName}
+ecs:task	arn:${Partition}:ecs:${Region}:${Account}:task/${ClusterName}/${TaskId}
+ecs:task-definition	arn:${Partition}:ecs:${Region}:${Account}:task-definition/${TaskDefinitionFamilyName}:${TaskDefinitionRevisionNumber}
+ecs:task-set	arn:${Partition}:ecs:${Region}:${Account}:task-set/${ClusterName}/${ServiceName}/${TaskSetId}
+eks:access-entry	arn:${Partition}:eks:${Region}:${Account}:access-entry/${ClusterName}/${IamIdentityType}/${IamIdentityAccountID}/${IamIdentityName}/${UUID}
+eks:addon	arn:${Partition}:eks:${Region}:${Account}:addon/${ClusterName}/${AddonName}/${UUID}
+eks:capability	arn:${Partition}:eks:${Region}:${Account}:capability/${ClusterName}/${CapabilityType}/${CapabilityName}/${UUID}
+eks:cluster	arn:${Partition}:eks:${Region}:${Account}:cluster/${ClusterName}
+eks:fargateprofile	arn:${Partition}:eks:${Region}:${Account}:fargateprofile/${ClusterName}/${FargateProfileName}/${UUID}
+eks:nodegroup	arn:${Partition}:eks:${Region}:${Account}:nodegroup/${ClusterName}/${NodegroupName}/${UUID}
+glue:job	arn:${Partition}:glue:${Region}:${Account}:job/${JobName}
+glue:trigger	arn:${Partition}:glue:${Region}:${Account}:trigger/${TriggerName}
+lambda:function	arn:${Partition}:lambda:${Region}:${Account}:function:${FunctionName}
+ssm:automation-execution	arn:${Partition}:ssm:${Region}:${Account}:automation-execution/${AutomationExecutionId}
+ssm:document	arn:${Partition}:ssm:${Region}:${Account}:document/${DocumentName}
+ssm:instance	arn:${Partition}:ec2:${Region}:${Account}:instance/${InstanceId}
+ssm:maintenancewindow	arn:${Partition}:ssm:${Region}:${Account}:maintenancewindow/${ResourceId}
+ssm:parameter	arn:${Partition}:ssm:${Region}:${Account}:parameter/${ParameterNameWithoutLeadingSlash}
+ssm:patchbaseline	arn:${Partition}:ssm:${Region}:${Account}:patchbaseline/${PatchBaselineIdResourceId}
+ssm:session	arn:${Partition}:ssm:${Region}:${Account}:session/${SessionId}
+ssm:task	arn:${Partition}:ecs:${Region}:${Account}:task/${TaskId}
+ssm:windowtask	arn:${Partition}:ssm:${Region}:${Account}:windowtask/${WindowTaskId}
+states:statemachine	arn:${Partition}:states:${Region}:${Account}:stateMachine:${StateMachineName}

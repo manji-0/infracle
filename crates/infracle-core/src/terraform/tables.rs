@@ -2,7 +2,7 @@
 //! SHA-256 of the data lines and each line's own SHA-256 are recomputed, and the GCP projection is
 //! recomputed from the whole map it was made from.
 
-use super::{gcp_roles, iam, iam_gcp};
+use super::{compute_actions, gcp_roles, iam, iam_gcp};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,7 +70,8 @@ fn the_gcp_projection_is_the_whole_map_projected() {
     assert!(header.iter().any(|l| l.contains(&named)));
     // The permissions the projection holds are those the import reads.
     let read: BTreeSet<&str> = gcp_roles::read_permissions().into_iter().collect();
-    let wanted: BTreeSet<&str> = iam_gcp::read_permissions().into_iter().collect();
+    let mut wanted: BTreeSet<&str> = iam_gcp::read_permissions().into_iter().collect();
+    wanted.extend(compute_actions::permissions());
     assert_eq!(
         read,
         wanted,

@@ -10,6 +10,7 @@ mod build;
 mod channels;
 mod cloudflare;
 mod compute;
+mod compute_actions;
 mod datastores;
 mod drift;
 mod gcp;

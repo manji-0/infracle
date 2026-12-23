@@ -7,6 +7,7 @@ use super::build::{camel, Ids, Pass};
 use super::channels::{
     account_label, admits, open_to_anyone, policy_owners, policy_unknown, Admits,
 };
+use super::compute_actions;
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_sets::{identity_base, Doc, Draft, GuardDraft, Item, Outside};
@@ -353,6 +354,13 @@ fn own_sessions(st: &Statement) -> bool {
             && !c.values.is_empty()
             && c.values.iter().all(|v| v == "${aws:userid}")
     })
+}
+
+/// Whether the conditions the rows read leave a statement something to say of `action`: a condition on
+/// `iam:PassedToService` limits it to `iam:PassRole`, and one to the caller's own sessions makes
+/// [`RESUME`] give nothing.
+pub(super) fn gives(st: &Statement, action: &str) -> bool {
+    !(pass_role_only(st) || (action == RESUME && own_sessions(st)))
 }
 
 /// Whether a statement names an action that writes an instance through the resource type `kind`.
@@ -826,6 +834,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
+        self.note_compute_actions(&principals, &policies);
         self.find_created(&principals, &policies);
         self.find_encryption();
         self.unlocks = secrets::unlocks(self.ids);
@@ -975,6 +984,62 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .push(Identity::Resource(d.address.clone()));
         }
         drafts
+    }
+
+    /// What the import does not read of the actions on compute that each set holds
+    /// (docs/compute-roles.md, Implemented (P51a)).
+    fn note_compute_actions(&mut self, principals: &[&'a Resource], policies: &[Vec<Policy>]) {
+        let trusts = principals
+            .iter()
+            .filter(|r| r.tf_type == "aws_iam_role")
+            .map(|r| {
+                let mut services = Vec::new();
+                for st in trust_statements(r) {
+                    if let Principal::Object {
+                        service, federated, ..
+                    } = st.principal
+                    {
+                        services.extend(service);
+                        services.extend(federated);
+                    }
+                }
+                (*r, services)
+            });
+        let compute = compute_actions::Aws::new(self.ids, trusts);
+        for (r, policies) in principals.iter().zip(policies) {
+            let mut allows = Vec::new();
+            let mut denies = Vec::new();
+            for policy in policies {
+                let managed = policy.known_managed.then(|| {
+                    let owner = policy.owner.as_str();
+                    owner.rsplit('/').next().unwrap_or(owner)
+                });
+                for st in &policy.statements {
+                    match st.effect {
+                        Effect::Allow => allows.push((st, managed)),
+                        Effect::Deny if st.condition.iter().flatten().next().is_none() => {
+                            denies.push(st)
+                        }
+                        Effect::Deny => {}
+                    }
+                }
+            }
+            let bound = self.bounds.iter().find(|b| b.set == &r.address);
+            if let Some(b) = bound {
+                denies.extend(b.statements.iter().filter(|st| {
+                    st.effect == Effect::Deny && st.condition.iter().flatten().next().is_none()
+                }));
+            }
+            let boundary = bound.map(|b| b.statements.as_slice());
+            compute
+                .held(
+                    r.arn().and_then(Self::arn_account),
+                    &allows,
+                    &denies,
+                    boundary,
+                )
+                .write(r.address.as_str(), self.ids, self.notes);
+        }
     }
 
     /// The owner and the statements of a boundary document: a customer policy of the state, or

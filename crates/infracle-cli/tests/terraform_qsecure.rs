@@ -665,6 +665,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, shareable: true, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
         added: &[
+            r##"// note: aws_iam_role.app: a NotAction also holds 37 actions that are not read, on an EC2 instance (aws_instance.app["a"], aws_instance.app["c"], aws_instance.bastion and 3 more) and a Lambda function (aws_lambda_function.auditor, aws_lambda_function.intake, aws_lambda_function.notifier and 3 more)"##,
             r##"// note: aws_iam_role.app (send-jobs): NotResource is read over the generated declarations; a hand-written one is not covered"##,
             r##"// note: aws_iam_role.app (send-jobs): iam:PassRole on aws_iam_role.ci, whose trust names no service; read as passing nothing"##,
             r##"// note: aws_iam_role.app (send-jobs): iam:UpdateAssumeRolePolicy on aws_iam_role.app is read as pass"##,
@@ -1025,6 +1026,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const SqsQueuePartnerIn: Component = { label: "aws_sqs_queue.partner_in", type: "queue", in: ApNortheast1, senders: [Account444455556666, InstanceReports], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, shareable: true, terraform: "aws_sqs_queue.partner_in" }"##,
         ],
         added: &[
+            r##"// note: aws_iam_role.worker: the action * also holds 37 actions that are not read, on an EC2 instance (aws_instance.app["a"], aws_instance.app["c"], aws_instance.bastion and 3 more) and a Lambda function (aws_lambda_function.auditor, aws_lambda_function.intake, aws_lambda_function.notifier and 3 more)"##,
             r##"// note: aws_iam_role.worker: the content of arn:aws:iam::aws:policy/AWSLambdaSQSQueueExecutionRole2 is not in the state or in the table of managed policies (fetched 2026-12-21: a deprecated policy, one newer than the table, or a wrong name); read as any("*")"##,
             r##"// note: aws_iam_role.worker: the content of arn:aws:iam::aws:policy/AWSLambdaSQSQueueExecutionRole2 is not in the state; read as allowing every send"##,
             r##"const IamRoleCreated111122223333: PermissionSet = { label: "a role created in 111122223333", allow: [], trusts: [IamRoleWorker], account: AwsAccount111122223333, createdBy: [IamRoleWorker] }"##,

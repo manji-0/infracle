@@ -10,7 +10,7 @@
 <!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-24); nothing is implemented yet.** The rows of [Decision 4](#decision-4-the-rows) on EC2 instances, which the import already declares, land with P51a and not with P51b. "Today" is the release binary of `6bd8de1`.
+Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. P51b to P51g are not.** "Today" is the release binary of `6bd8de1`.
 
 The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
 
@@ -554,6 +554,31 @@ What gets no note, and why:
 | A role the state does not hold, or an attribute that is null | There is nothing to match |
 
 `google_compute_instance_group_manager`, `google_compute_instance_template` and their regional types were ignored in silence. They are listed as not modeled now.
+
+### A note on the actions a set holds
+
+<!-- constrained-by #decision-4-the-rows -->
+
+A set gets one note for each service of which it holds an action of [Decision 4](#decision-4-the-rows), a row or a gap, that no row of the import reads:
+
+```
+// note: aws_iam_role.atk: not read of its ecs actions: on an ECS service or task (aws_ecs_service.app), ecs:ExecuteCommand may run code in it as its role; ecs:UpdateService and ecs:DeleteService may stop or delete it
+// note: aws_iam_role.admin: AdministratorAccess also holds 57 actions that are not read, on an EC2 instance (aws_instance.app), an Auto Scaling group (aws_autoscaling_group.app) and a Lambda function (aws_lambda_function.worker)
+```
+
+- **An action the policy names is always listed.** Of those held by a pattern of the service (`ecs:*`), a predefined role or a managed policy, the note lists three for each effect and counts the rest. What a set holds over every service (`*`, `NotAction`, a basic role, a role the import cannot read) is one note with a count. The longest note of all states here has 905 characters (`roles/container.admin` on a cluster).
+- **Only where there is something to act on.** The state holds a resource of the kind in the account of the set. Or a role of that account trusts the service of the kind, and no resource of the state names it: it runs on something outside the state. For GKE, the sign is a member of a workload identity pool (`p-1.svc.id.goog[web/app]`). An action on a kind that the state shows nothing of has no note, because otherwise every deployer would get one for each of 20 kinds. **What this misses:** a cluster or a group made outside the state whose role is outside it as well.
+- **`ecs:RunTask` and the other ways to the role of a host** are named only where a service, a task definition or a capacity provider of the state may use EC2 capacity. The launch type "Defaults to `EC2`" (the AWS provider).
+- **The statement has to reach it.** An Allow or a Deny is matched against the resource's own ARN where the action is on that type, and against the ARN's form otherwise. A Deny counts when it has no condition. A permissions boundary counts. **Not read here:** a condition of an Allow, an SCP, a deny policy of Google Cloud. A note may name an action that one of them takes away. It changes no verdict.
+- **The table cannot drift.** `compute_actions.tsv` of the crate is generated from `rows.tsv`, `gcp-rows.tsv`, the gaps of `no-row.tsv`, and `gaps.tsv` (the effect of each gap) by `sources.py --table`. Every run of `sources.py` fails when the file differs, and a unit test asks that each row of the memo is read by the import or in the table, and never both. So a later stage that adds a row takes its note away without another edit.
+- **The predefined roles** are projected on 174 permissions. The new ones are read by the notes alone, and the notes of P46 on a role that holds no permission of the action table are as before.
+
+No verdict, set, component or figure changes by the notes. `import --check` turns on a model generated before P51a whose state gets a note, as with every new note. `drift` does not.
+
+### Found on the way, not changed
+
+- **Two accounts with a role of the same name.** `runsAs` of an instance looks up the instance profile and its role by name alone and takes the last one of the state. With `app` in two accounts, an instance of the first runs as the role of the second, so `cannot(IamRoleAtk, "hold", IamRoleApp)` is a wrong `met`. The notes of P51a compare the accounts.
+- `google_cloud_run_v2_job_iam_*`, `google_cloud_run_service_iam_*` and the like are not read as grants. They are listed as not modeled, and a set that holds a role only through them gets no note on its actions.
 
 ## Left out
 

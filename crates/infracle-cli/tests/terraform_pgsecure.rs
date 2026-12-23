@@ -409,17 +409,19 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
     let at = |text: &str| notes.iter().position(|n| n.contains(text)).unwrap();
     assert!(at("google_compute_firewall.allow_batch") < at("google_cloud_run_v2_service.intake"));
     // Then the notes of the permission sets (P45), here the two roles that hold no permission
-    // of the action table (P46), ci's legacy basic role (P48, Decision 9), and the two agents
-    // whose email the state does not give (P48, Decision 12).
+    // of the action table (P46), ci's legacy basic role (P48, Decision 9) and what of it is not
+    // read (docs/compute-roles.md, P51a), and the two agents whose email the state does not give
+    // (P48, Decision 12).
     let sets = notes
         .iter()
         .filter(|n| {
             n.contains("no permission of the action table")
                 || n.contains("is a legacy basic role")
+                || n.contains("actions that are not read, on")
                 || n.contains("its email needs the number of")
         })
         .count();
-    assert_eq!(sets, 5, "{notes:?}");
+    assert_eq!(sets, 6, "{notes:?}");
     assert_eq!(at("PrincipalSyncPartnerProject"), notes.len() - 2 - sets);
     assert_eq!(
         at("google_compute_global_forwarding_rule.app: it forwards to"),
@@ -961,6 +963,7 @@ const REWRITES: &[Rewrite] = &[
             r##"const ServiceAccountCreatedShopSynthetic: PermissionSet = { label: "a service account created in shop-synthetic", allow: [], account: GcpProjectShopSynthetic, createdBy: [ServiceAccountCi] }"##,
         ],
         added: &[
+            r##"// note: google_service_account.app: roles/editor also holds 11 actions that are not read, on a Compute Engine instance (google_compute_instance.app["a"], google_compute_instance.app["b"], google_compute_instance.bastion and 2 more), a managed instance group (google_compute_region_instance_group_manager.batch) and a Cloud Run service (google_cloud_run_v2_service.intake and google_cloud_run_v2_service.worker)"##,
             r##"// note: google_service_account.app: roles/editor is a legacy basic role: its members also get what BigQuery special group membership gives, which the import does not model"##,
             r##"const PubsubTopicAudit: Component = { label: "google_pubsub_topic.audit", type: "topic", scope: "global", senders: [Cloudfunctions2FunctionNotifier, InstanceAppA, InstanceAppB, InstanceReports], deliversTo: [], account: GcpProjectShopSynthetic, terraform: "google_pubsub_topic.audit" }"##,
             r##"const PubsubTopicJobsDead: Component = { label: "google_pubsub_topic.jobs_dead", type: "topic", scope: "global", senders: [InstanceAppA, InstanceAppB], deliversTo: [], fulfils: [PubsubTopicJobsReaders], account: GcpProjectShopSynthetic, terraform: "google_pubsub_topic.jobs_dead" }"##,
@@ -1018,6 +1021,7 @@ const REWRITES: &[Rewrite] = &[
             )
         },
         removed: &[
+            r##"// note: google_service_account.ci: roles/editor also holds 11 actions that are not read, on a Compute Engine instance (google_compute_instance.app["a"], google_compute_instance.app["b"], google_compute_instance.bastion and 2 more), a managed instance group (google_compute_region_instance_group_manager.batch) and a Cloud Run service (google_cloud_run_v2_service.intake and google_cloud_run_v2_service.worker)"##,
             r##"// note: google_service_account.ci: may publish to google_pubsub_topic.audit, google_pubsub_topic.jobs, google_pubsub_topic.jobs_dead, google_pubsub_topic.open, google_pubsub_topic.orders, google_pubsub_topic.orphan, google_pubsub_topic.partner_in, google_pubsub_topic.results; no part of the state runs as serviceAccount:shop-ci@shop-synthetic.iam.gserviceaccount.com"##,
             r##"// note: the Google APIs Service Agent of shop-synthetic: its email needs the number of shop-synthetic, which no google_project of the state gives, so no grant of the state is read as naming it; an authoritative binding of roles/editor on the project leaves it out"##,
             r##"// note: the legacy Cloud Build service account of shop-synthetic: its email needs the number of shop-synthetic, which no google_project of the state gives, so no grant of the state is read as naming it; it is read with roles/cloudbuild.builds.builder, which Google grants it by default"##,

@@ -6,6 +6,7 @@
 //! declarations, nested by `partOf` (docs/grant-scope.md, Scope).
 
 use super::build::{camel, Ids, Pass};
+use super::compute_actions;
 use super::gcp_names::{self, Same, Thing, CRYPTO_KEY, SECRETS};
 use super::gcp_roles;
 use super::iam_sets::{identity_base, Draft, Item, Outside};
@@ -1064,6 +1065,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let projects = self.projects_under(&g.scope);
             self.creates.entry(holder).or_default().extend(projects);
         }
+        self.note_compute_actions(&grants);
         // The roles that hold no permission of the table, by the set they are granted to: the
         // set's address, or an identity's label (P46, the GCP twin of O3).
         let mut silent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -1261,6 +1263,66 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.read_deny_policies(&grants, &mut drafts);
         self.place();
         drafts
+    }
+
+    /// What the import does not read of the permissions on compute that each set holds
+    /// (docs/compute-roles.md, Implemented (P51a)). A condition of the grant is not read.
+    fn note_compute_actions(&mut self, grants: &[Grant<'a>]) {
+        // A cluster the state does not hold, by a member of its workload identity pool.
+        let pools: Vec<(&str, &str)> = grants
+            .iter()
+            .filter_map(|g| {
+                let (_, rest) = g.member.split_once(':')?;
+                let (pool, _) = rest.split_once(".svc.id.goog[")?;
+                Some((pool, g.member.as_str()))
+            })
+            .collect();
+        let permissions = compute_actions::permissions();
+        let mut held: BTreeMap<String, compute_actions::Held<'a>> = BTreeMap::new();
+        for g in grants {
+            let key = match self.holder(&g.member, &g.owner) {
+                Some(Identity::Resource(a)) => a.to_string(),
+                Some(Identity::Credential(label)) => label,
+                _ => continue,
+            };
+            let (has, via) = match role_holds(self.ids, &g.role, &permissions) {
+                RoleContent::Inactive(_) => continue,
+                RoleContent::Unknown(_) => (
+                    permissions.clone(),
+                    compute_actions::Via::Wide(g.role.clone()),
+                ),
+                RoleContent::Held(h) if gcp_roles::LEGACY_BASIC.contains(&g.role.as_str()) => {
+                    (h, compute_actions::Via::Wide(g.role.clone()))
+                }
+                RoleContent::Held(h) if g.role.starts_with("roles/") => {
+                    (h, compute_actions::Via::Pattern(g.role.clone()))
+                }
+                RoleContent::Held(h) => (h, compute_actions::Via::Named),
+            };
+            if has.is_empty() {
+                continue;
+            }
+            let on_resource = g.scope.is_on_resource();
+            let projects = if on_resource {
+                Vec::new()
+            } else {
+                self.projects_under(&g.scope)
+            };
+            let covers = |r: &Resource| match &g.scope {
+                Scope::Resource(a) => **a == r.address,
+                _ if on_resource => false,
+                _ => project_of_resource(r).is_none_or(|p| projects.iter().any(|x| x == p)),
+            };
+            let pool = pools
+                .iter()
+                .find(|(p, _)| projects.iter().any(|x| x == p))
+                .map(|(_, m)| *m);
+            let e = held.entry(key).or_default();
+            compute_actions::add_google(e, self.ids, &has, &via, &covers, pool);
+        }
+        for (set, held) in held {
+            held.write(&set, self.ids, self.notes);
+        }
     }
 
     /// The agents of the projects (Decision 12): one of a kind for each project where a member
@@ -2349,9 +2411,16 @@ fn custom_roles<'a>(ids: &Ids<'a>) -> Vec<&'a Resource> {
 /// generated data. A `roles/` name the data does not list, and a custom role the state does not
 /// give, are unknown: they hold every permission (Decision 7).
 pub(super) fn role_content(ids: &Ids<'_>, role: &str) -> RoleContent {
+    role_holds(ids, role, &read_permissions())
+}
+
+/// Which of the permissions `wanted` a role holds, as [`role_content`]; the projection of the
+/// predefined roles must have them.
+fn role_holds(ids: &Ids<'_>, role: &str, wanted: &[&'static str]) -> RoleContent {
     let read = |held: Vec<&str>| -> Vec<&'static str> {
-        read_permissions()
-            .into_iter()
+        wanted
+            .iter()
+            .copied()
             .filter(|p| held.contains(p))
             .collect()
     };
@@ -2382,12 +2451,7 @@ pub(super) fn role_content(ids: &Ids<'_>, role: &str) -> RoleContent {
         super::iam::read_table(super::iam::Table::GcpPredefinedRoles);
     }
     if let Some(r) = gcp_roles::role(role) {
-        return RoleContent::Held(
-            read_permissions()
-                .into_iter()
-                .filter(|p| r.holds(p))
-                .collect(),
-        );
+        return RoleContent::Held(wanted.iter().copied().filter(|p| r.holds(p)).collect());
     }
     RoleContent::Unknown(if role.starts_with("roles/") {
         format!(

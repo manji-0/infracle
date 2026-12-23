@@ -1,0 +1,37 @@
+# What each gap of no-row.tsv lets a set do, and to which kind (docs/compute-roles.md, Implemented (P51a)). Read by sources.py.
+# Each gap must match exactly one pattern here, and each pattern must match one. The import writes the last column.
+# pattern	kind	resource type (`*`: it has none, or several that do not name the kind; `-`: Google Cloud)	what a caller may do with it
+cloudformation:(CreateStackRefactor|ExecuteStackRefactor)	stack	stack	move resources into or out of it with templates of the caller
+cloudformation:(SetAlias|RemoveAlias)	stack	*	change the version of an extension that it runs
+cloudformation:(SetTypeDefaultVersion|SetTypeConfiguration|DeactivateType|DeregisterType)	stack	*	change the version of an extension that it runs
+codebuild:(CreateWebhook|UpdateWebhook)	codebuild	project	choose whose push starts a build of it
+glue:(CreateConnection|UpdateConnection|DeleteConnection|BatchDeleteConnection|TestConnection|PassConnection|RegisterConnectionType|DeleteConnectionType)	glue	*	change the connection whose driver it loads
+glue:(CreateUserDefinedFunction|UpdateUserDefinedFunction|DeleteUserDefinedFunction)	glue	*	change the code a function of the catalog names
+ssm:(UpdateDocument|UpdateDocumentDefaultVersion)	instance	document	change the document an association runs on it
+ssm:(UpdatePatchBaseline|RegisterDefaultPatchBaseline|RegisterPatchBaselineForPatchGroup|DeregisterPatchBaselineForPatchGroup|DeletePatchBaseline)	instance	patchbaseline	change where it takes packages from
+ssm:CreatePatchBaseline	instance	*	change where it takes packages from
+ssm:(PutParameter|DeleteParameters?|LabelParameterVersion|UnlabelParameterVersion)	parameter	parameter	change a setting that compute may start with
+ssm:StartAccessRequest	instance	instance	ask for access to it
+ssm:SendAutomationSignal	instance	automation-execution	approve a request for access to it
+ec2:ModifyFleet	fleet	fleet	launch its instances from another template, with another role
+ec2:ModifySpotFleetRequest	fleet	spot-fleet-request	launch its instances from another template, with another role
+ec2:(AttachVolume|DetachVolume|StopInstances|StartInstances|RebootInstances)	instance	instance	put another root volume under it, several of them together
+ec2:(CreateImage|CreateSnapshots|CreateInstanceExportTask)	instance	instance	copy its disk
+ec2:BundleInstance	instance	*	copy its disk
+lambda:(PutFunctionConcurrency|DeleteFunctionConcurrency|PutFunctionScalingConfig)	function	function	stop it by a limit of zero
+lambda:PutRuntimeManagementConfig	function	function	change the runtime it takes
+lambda:(?!PutRuntimeManagementConfig)\w*Runtime\w*	function	*	change the runtime it takes
+eks:MutateViaKubernetesApi	eks	cluster	change what runs in it, where its own RBAC lets the caller
+container\.pods\.(portForward|proxy)	gke	-	connect to a port of a pod in it
+container\.services\.proxy	gke	-	connect to a port of a pod in it
+container\.clusters\.connect	gke	-	connect to it, where its own RBAC may give the caller more
+container\.\w+\.(createTagBinding|deleteTagBinding)	gke	-	turn a condition on its tags on or off
+run\.jobs\.(createTagBinding|deleteTagBinding)	run-job	-	turn a condition on its tags on or off
+run\.services\.(createTagBinding|deleteTagBinding)	run	-	turn a condition on its tags on or off
+composer\.environments\.(createTagBinding|deleteTagBinding)	composer	-	turn a condition on its tags on or off
+compute\.instances\.(createTagBinding|deleteTagBinding)	compute-instance	-	turn a condition on its tags on or off
+compute\.instanceGroup(s|Managers)\.(createTagBinding|deleteTagBinding)	mig	-	turn a condition on its tags on or off
+composer\.userworkloads(configmaps|secrets)\.update	composer	-	change the settings of the pods its DAGs start
+compute\.instances\.(attachDisk|detachDisk|start|startWithEncryptionKey|stop|resume|suspend|reset)	compute-instance	-	put another boot disk under it, several of them together
+compute\.instances\.setIamPolicy	compute-instance	-	give itself more rights on it
+cloudfunctions\.functions\.setIamPolicy	cloud-function	-	give itself more rights on it
