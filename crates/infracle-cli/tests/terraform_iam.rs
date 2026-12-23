@@ -4314,12 +4314,29 @@ fn a_service_with_no_resource_policy_gives_another_account_nothing() {
     );
 }
 
+/// The instance, its profile and its role: an instance runs as no role of another account.
+fn move_app_to_another_account(state: &mut Value) {
+    for (address, arn) in [
+        ("aws_iam_role.app", "arn:aws:iam::222222222222:role/app"),
+        (
+            "aws_iam_instance_profile.app",
+            "arn:aws:iam::222222222222:instance-profile/app",
+        ),
+        (
+            "aws_instance.app",
+            "arn:aws:ec2:ap-northeast-1:222222222222:instance/i-00000000000000001",
+        ),
+    ] {
+        values(state, address)["arn"] = json!(arn);
+    }
+}
+
 #[test]
 fn an_instance_whose_role_lives_in_another_account_sends_only_where_the_queue_admits_it() {
-    // S3b reads the same two sides: `app`'s role moved to account 222222222222 may send by its
-    // own policy, but the queue names neither it nor its account.
+    // S3b reads the same two sides: `app` moved to account 222222222222 may send by its role's own
+    // policy, but the queue names neither the role nor its account.
     let mut state = state_at(AWS);
-    values(&mut state, "aws_iam_role.app")["arn"] = json!("arn:aws:iam::222222222222:role/app");
+    move_app_to_another_account(&mut state);
     values(&mut state, "aws_sqs_queue.jobs")["policy"] = json!("");
     let out = import_of(&state);
     assert!(
@@ -4375,9 +4392,9 @@ fn a_queue_whose_policy_is_not_in_the_state_is_read_as_admitting_another_account
     values(&mut state, "aws_sqs_queue.jobs")["policy"] = json!("{not json");
     let out = import_of(&state);
     assert_eq!(verdict(&out, OTHER_SENDS), "unmet", "{out}");
-    // S3b: the instance whose role lives in another account sends to such a queue.
+    // S3b: the instance of another account sends to such a queue.
     let mut state = state_at(AWS);
-    values(&mut state, "aws_iam_role.app")["arn"] = json!("arn:aws:iam::222222222222:role/app");
+    move_app_to_another_account(&mut state);
     values(&mut state, "aws_sqs_queue.jobs")["policy"] = Value::Null;
     let out = import_of(&state);
     assert!(

@@ -22,6 +22,7 @@ pub(crate) mod iam;
 mod iam_actions;
 mod iam_aws;
 mod iam_gcp;
+mod iam_names;
 mod iam_sets;
 mod logins;
 mod messaging;

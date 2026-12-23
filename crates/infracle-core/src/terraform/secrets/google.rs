@@ -343,6 +343,7 @@ pub(super) fn keys<'a>(ids: &Ids<'a>, accounts: &[(&'a str, Login)]) -> Vec<Key<
         }
         let id = k.attrs.text("name").and_then(|n| n.rsplit('/').next());
         out.extend(owners.into_iter().map(|of| Key {
+            unplaced: None,
             of,
             id: id.filter(|i| i.len() >= 16),
             secrets: secrets.clone(),
@@ -355,6 +356,7 @@ pub(super) fn keys<'a>(ids: &Ids<'a>, accounts: &[(&'a str, Login)]) -> Vec<Key<
             .iter()
             .filter(|(e, _)| email.is_none_or(|x| x == *e));
         out.extend(owners.map(|(_, of)| Key {
+            unplaced: None,
             of: signing(of),
             id: k.attrs.text("access_id").filter(|i| i.len() >= 16),
             secrets: k.attrs.text("secret").map(Cow::from).into_iter().collect(),

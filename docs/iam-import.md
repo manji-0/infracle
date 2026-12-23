@@ -477,6 +477,41 @@ The user decided the two questions the follow-ups left ([grant-scope.md, Impleme
 
 Verification: the ten tests in `terraform_iam.rs` for the two rules were written first and failed on `37faafd` (the unknown-policy test on `15c44d4`); one more pins the note on an unread condition of the queue's side. Re-importing the 30 state files under `samples/` and `prototype/`, the composed `qalone`, `palone` and `pgq`, and five states with their IAM removed: 21 change, and every change is an `account` on a component line (an internet gateway, a load balancer, an Aurora instance, a Cloud NAT, a forwarding rule, a part of a database or cache preset); no `Account` declaration is added or removed, and each output equals the `37faafd` output with the account rule applied by an independent script. The cross-account rule changes no state.
 
+## Names and accounts
+
+"Names of users, groups, roles, and instance profiles must be unique within the account" ([IAM and AWS STS quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html), read 2026-12-24). A state may hold several accounts, and most resources that name a role, a user or a group carry none: an `aws_iam_role_policy` has a role name and a policy name. The import looked every such name up in one map and kept the last resource of the name. An instance then ran as the role of another account, a `Deny` was put on both roles of a name, and of two inline policies of one name only one was read. Each gave a wrong `met`. Every lookup by a name of IAM now goes through one file (`iam_names.rs`), which S3b's senders, the logins of [data-policies.md](./data-policies.md) and the notes of [compute-roles.md](./compute-roles.md) use too.
+
+**The rule.**
+
+| The state | The reading |
+|---|---|
+| gives both accounts | The name is matched within the account. With none there, it is a thing the state lacks, also where another account has one of the name: an instance then has no `runsAs`, and there is no note, as before for a role the state lacks |
+| does not, and holds one thing of the name | It is that one, as before |
+| does not, and holds several | The resource may be of each. What it allows is read on each, and an instance or a function runs as each. What it denies closes nothing. A note on the resource names the candidates, once |
+
+A document whose `Deny` closes nothing is no `Policy` declaration: its allows are in the `allow` of each set. So no resource is the `terraform` of two declarations, and `drift` and `import --check` follow the file as they follow any set.
+
+**What decides the account** of a resource that carries none, from a documented limit or, where the table says so, by an inference:
+
+| Evidence | Why it is proof |
+|---|---|
+| The account in the ARN of a customer policy it attaches | "Customer managed policies are standalone policies that you manage in your own AWS account. You can then attach the policies to identities (users, groups, and roles) in your AWS account" ([Define custom IAM permissions with customer managed policies](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_create.html)) |
+| The other roles and users it names | An inference, as no page states it: the resource calls IAM by names alone, with the credentials of one account. So an `aws_iam_policy_attachment` or a membership is of an account that holds all of them: a user the state holds once places the role beside it. This holds as far as that user is the one meant (the assumption below). The group a sure user is in is the one of the user's account |
+| The account of an instance, for its profile, and of the profile, for its role | "You can only use the `PassRole` permission to pass an IAM role to a service that shares the same AWS account" ([Grant a user permissions to pass a role](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_passrole.html)). That the profile is of the account of its role is an inference: it names the role by its name, which means one thing within an account only |
+| Another thing of the same name whose account the state gives | A role whose ARN the state lacks is not of that account, by the rule of unique names |
+| Two inline policies of one name for one name of a role | "Policy names for inline policies must be unique to the user, group, or role they're embedded in" (quotas, above). They are of two accounts, so neither is sure on the one role the state holds, and both are read |
+| The block of a role | `inline_policy` and `managed_policy_arns` of the role itself are on it. A block keeps its `Deny`, unless a resource of its name that may be on the role has another document: it may have taken its place |
+
+The provider alias is not in a state (`provider_name` has none), and a module or an address proves nothing, so neither is read. An access key id is not decoded: no page documents what is in it.
+
+**A group the state lacks.** The import has always read the policies of a group that only a membership names. Where the state holds the group in another account only, a user of this account is in one that the state lacks, and a policy of the name may be of either.
+
+**What stays an assumption.** One thing of a name is taken as the one meant, although a role of the name may exist in an account the state does not show. With no second candidate in the state, nothing would tell the two apart, and every state would lose its denies. The same holds for a group whose ARN the state lacks and a user of one account: they are read as of one account, though the user may be in another group of the name.
+
+**What the rule gives up.** It looks at each resource on its own. The `Deny` of a document that may be on a role is dropped even for what the same document allows, and two roles with two policies of one name and the same `Deny` are not read as each having it: that needs every account to be in the state. Both err toward reachable, and the note says so.
+
+`prototype/permissions/compute/names.py` checks the rule on random states against AWS's evaluation.
+
 ## Implemented in P46
 
 <!-- derived-from ./audit-permissions-2026-12.md#decisions-taken-2026-12-20 -->

@@ -10,6 +10,7 @@ use super::channels::{
 use super::compute_actions;
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
+use super::iam_names::{account_in, may_share_account, Group, Names, On};
 use super::iam_sets::{identity_base, Doc, Draft, GuardDraft, Item, Outside};
 use super::logins;
 use super::messaging::Notes;
@@ -411,6 +412,15 @@ struct Policy {
     known_managed: bool,
 }
 
+impl Policy {
+    /// The policy as it is read when the state shows that the set has it, or does not.
+    fn on(mut self, sure: bool) -> Policy {
+        let allows = |st: &Statement| st.effect == Effect::Allow;
+        self.statements.retain(|st| sure || allows(st));
+        self
+    }
+}
+
 /// A `Policy` declaration: a document of a set that holds a `Deny`, one per attachment
 /// (Decision 2).
 struct DocInfo<'a> {
@@ -496,9 +506,11 @@ pub(super) struct Reading<'p, 'a> {
     /// The roles and users by ARN.
     by_arn: HashMap<&'a str, &'a Resource>,
     customer: HashMap<&'a str, &'a Resource>,
-    /// The groups by name, and the groups of each user, by user name.
-    groups: HashMap<&'a str, &'a Resource>,
-    groups_of: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    names: Names<'a>,
+    /// The groups each user is or may be in, and the customer policies attached to each role and user, its
+    /// groups' included.
+    groups_of: HashMap<&'a Address, Vec<On<Group<'a>>>>,
+    attached: HashMap<&'a Address, Vec<&'a str>>,
     declared: Vec<Declared<'a>>,
     trust: HashMap<&'a Address, Trust>,
     /// The notes that name what a set reaches, gathered per set and written once each.
@@ -598,22 +610,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter_map(|r| r.arn()?.split(':').nth(4))
             .filter(|a| !a.is_empty())
             .collect();
-        let mut groups_of: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for m in ids.of_type("aws_iam_user_group_membership") {
-            if let Some(user) = m.attrs.text("user") {
-                groups_of
-                    .entry(user)
-                    .or_default()
-                    .extend(m.attrs.texts("groups"));
-            }
-        }
-        for m in ids.of_type("aws_iam_group_membership") {
-            if let Some(group) = m.attrs.text("group") {
-                for user in m.attrs.texts("users") {
-                    groups_of.entry(user).or_default().insert(group);
-                }
-            }
-        }
+        let names = Names::new(ids);
+        let users = ids.of_type("aws_iam_user").iter();
+        let groups_of = users.map(|u| (&u.address, names.groups_of(u))).collect();
         let mut reading = Reading {
             p,
             ids,
@@ -622,12 +621,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             own,
             by_arn,
             customer: customer_policies(ids),
-            groups: ids
-                .of_type("aws_iam_group")
-                .iter()
-                .filter_map(|r| Some((r.attrs.text("name")?, *r)))
-                .collect(),
             groups_of,
+            attached: HashMap::new(),
+            names,
             declared: Vec::new(),
             principals,
             trust: HashMap::new(),
@@ -662,6 +658,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .filter_map(|r| r.arn()?.split(':').nth(4))
                 .collect(),
         };
+        for r in &reading.principals {
+            let mut arns: Vec<&str> = reading
+                .names
+                .attached(r)
+                .iter()
+                .map(|a| a.what.arn)
+                .collect();
+            for g in reading.groups_of.get(&r.address).into_iter().flatten() {
+                let of = reading.names.attached_to_group(g.what, r);
+                arns.extend(of.iter().map(|a| a.what.arn));
+            }
+            arns.retain(|a| reading.customer.contains_key(a));
+            reading.attached.insert(&r.address, arns);
+        }
         reading.declared = reading.declared_targets();
         for account in reading.own.clone() {
             reading.account(account);
@@ -687,9 +697,7 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The account of an ARN, when it names one.
     fn arn_account(arn: &str) -> Option<&str> {
-        arn.split(':')
-            .nth(4)
-            .filter(|a| !a.is_empty() && !a.contains(['*', '?']))
+        account_in(Some(arn))
     }
 
     /// The account of the principal at `address`.
@@ -977,6 +985,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let unlocks = std::mem::take(&mut self.unlocks);
         logins::write(self.p, unlocks, self.notes, self.outside, &mut drafts);
         self.unread_parts(false);
+        self.names.note_unplaced(self.notes);
         self.place_components();
         for d in self.declared.iter().filter(|d| d.target.has_policy()) {
             self.outside
@@ -1504,166 +1513,93 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The policies of a role or a user, a user's groups' included: the inline ones by name,
     /// then the attached ones by ARN. Each is one attachment: a document shared by two sets, or
-    /// by the users of a group, is read once for each (Decision 2).
+    /// by the users of a group, is read once for each (Decision 2). One that only may be on it
+    /// ([`Names`]) is read without its Denies, so it is never a declaration of its own.
     fn policies(&mut self, r: &'a Resource) -> Vec<Policy> {
-        let name = r.attrs.text("name").unwrap_or_default();
         let set_base = super::build::base_name(r);
-        // key -> (owner, text, base, label, attached)
-        type Inline<'t> = (
-            String,
-            Option<&'t str>,
-            String,
-            String,
-            Attached,
-            Option<Address>,
-        );
-        let mut inline: BTreeMap<String, Inline<'a>> = BTreeMap::new();
-        let mut attached: Vec<(&'a str, Attached, Option<Address>)> = Vec::new();
-        type Attach<'t> = Vec<(&'t str, Attached, Option<Address>)>;
-        let attach =
-            |arn: &'a str, how: Attached, by: Option<&Address>, list: &mut Attach<'a>| match list
-                .iter_mut()
-                .find(|(a, h, _)| *a == arn && *h == how)
-            {
-                Some((_, _, t)) => {
-                    if t.is_none() {
-                        *t = by.cloned();
-                    }
-                }
-                None => list.push((arn, how, by.cloned())),
+        let is_role = r.tf_type == "aws_iam_role";
+        let groups = self.groups_of.get(&r.address).cloned().unwrap_or_default();
+        // By a key that keeps the order: a user's own, then each group's.
+        let mut inline: Vec<(String, Policy)> = Vec::new();
+        for On { what: p, sure } in self.names.inline(r) {
+            let owner = match p.by {
+                Some(by) if !sure => by.address.to_string(),
+                _ => format!("{} ({})", r.address, p.name),
             };
-        if r.tf_type == "aws_iam_role" {
-            for block in r.attrs.blocks("inline_policy") {
-                if let Some(n) = block.text("name") {
-                    let owner = format!("{} ({n})", r.address);
-                    inline.insert(
-                        n.to_string(),
-                        (
-                            owner.clone(),
-                            block.text("policy"),
-                            format!("{set_base}Policy{}", camel(n)),
-                            owner,
-                            Attached::Inline,
-                            None,
-                        ),
-                    );
-                }
-            }
-            // The resource of an inline policy names the Policy over the role's block of the
-            // same name: it has the address drift tracks the Policy by.
-            for p in self.ids.of_type("aws_iam_role_policy") {
-                if let (Some(n), true) = (p.attrs.text("name"), p.attrs.text("role") == Some(name))
-                {
-                    let block = inline.get(n).and_then(|b| b.1);
-                    inline.insert(
-                        n.to_string(),
-                        (
-                            format!("{} ({n})", r.address),
-                            p.attrs.text("policy").or(block),
-                            super::build::base_name(p),
-                            p.address.to_string(),
-                            Attached::Inline,
-                            Some(p.address.clone()),
-                        ),
-                    );
-                }
-            }
-            for arn in r.attrs.texts("managed_policy_arns") {
-                attach(arn, Attached::Managed(arn.to_string()), None, &mut attached);
-            }
-            for a in self.ids.of_type("aws_iam_role_policy_attachment") {
-                if a.attrs.text("role") == Some(name) {
-                    if let Some(arn) = a.attrs.text("policy_arn") {
-                        let how = Attached::Managed(arn.to_string());
-                        attach(arn, how, Some(&a.address), &mut attached);
-                    }
-                }
-            }
-            for arn in shared_attachments(self.ids, "roles", name) {
-                attach(arn, Attached::Managed(arn.to_string()), None, &mut attached);
-            }
-        } else {
-            for p in self.ids.of_type("aws_iam_user_policy") {
-                if let (Some(n), true) = (p.attrs.text("name"), p.attrs.text("user") == Some(name))
-                {
-                    inline.insert(
-                        format!("user {n}"),
-                        (
-                            format!("{} ({n})", r.address),
-                            p.attrs.text("policy"),
-                            super::build::base_name(p),
-                            p.address.to_string(),
-                            Attached::Inline,
-                            Some(p.address.clone()),
-                        ),
-                    );
-                }
-            }
-            for a in self.ids.of_type("aws_iam_user_policy_attachment") {
-                if a.attrs.text("user") == Some(name) {
-                    if let Some(arn) = a.attrs.text("policy_arn") {
-                        let how = Attached::Managed(arn.to_string());
-                        attach(arn, how, Some(&a.address), &mut attached);
-                    }
-                }
-            }
-            for arn in shared_attachments(self.ids, "users", name) {
-                attach(arn, Attached::Managed(arn.to_string()), None, &mut attached);
-            }
-            for group in self.groups_of.get(name).cloned().unwrap_or_default() {
-                let g = self.groups.get(group).copied();
-                let group_arn = g.and_then(|g| g.arn()).map(str::to_string);
-                let owner = g.map_or_else(|| format!("group {group}"), |g| g.address.to_string());
-                for p in self.ids.of_type("aws_iam_group_policy") {
-                    if let (Some(n), true) =
-                        (p.attrs.text("name"), p.attrs.text("group") == Some(group))
-                    {
-                        inline.insert(
-                            format!("group {group} {n}"),
-                            (
-                                format!("{owner} ({n})"),
-                                p.attrs.text("policy"),
-                                format!("{}On{set_base}", super::build::base_name(p)),
-                                format!("{} on {}", p.address, r.address),
-                                Attached::GroupInline(group_arn.clone()),
-                                None,
-                            ),
-                        );
-                    }
-                }
-                let mut arns: Vec<&'a str> = Vec::new();
-                for a in self.ids.of_type("aws_iam_group_policy_attachment") {
-                    if a.attrs.text("group") == Some(group) {
-                        arns.extend(a.attrs.text("policy_arn"));
-                    }
-                }
-                arns.extend(shared_attachments(self.ids, "groups", group));
-                for arn in arns {
-                    attach(
-                        arn,
-                        Attached::GroupManaged(group_arn.clone(), arn.to_string()),
-                        None,
-                        &mut attached,
-                    );
-                }
-            }
-        }
-        let mut out = Vec::new();
-        for (_, (owner, text, base, _, how, terraform)) in inline {
-            let statements = self.parse(&owner, text);
-            out.push(Policy {
+            let policy = Policy {
+                statements: self.parse(&owner, p.text),
                 owner,
-                base,
-                attached: how,
-                terraform,
-                statements,
+                base: match p.by {
+                    Some(by) => super::build::base_name(by),
+                    None => format!("{set_base}Policy{}", camel(p.name)),
+                },
+                attached: Attached::Inline,
+                terraform: p.by.map(|by| by.address.clone()),
                 known_managed: false,
-            });
+            };
+            let key = if is_role {
+                p.name.to_string()
+            } else {
+                format!("user {}", p.name)
+            };
+            inline.push((key, policy.on(sure)));
         }
-        // A managed policy read once per set: the first attachment, its own before its groups'.
+        let mut attached: Vec<(On<&'a str>, Attached, Option<Address>)> = Vec::new();
+        for a in self.names.attached(r) {
+            let (arn, sure) = (a.what.arn, a.sure);
+            let by = a.what.by.map(|by| by.address.clone());
+            attached.push((
+                On { what: arn, sure },
+                Attached::Managed(arn.to_string()),
+                by,
+            ));
+        }
+        for On {
+            what: g,
+            sure: is_in,
+        } in groups
+        {
+            let group_arn = g.of.and_then(|g| g.arn()).map(str::to_string);
+            let group = match g.of {
+                Some(g) => g.address.to_string(),
+                None => format!("group {}", g.name),
+            };
+            for On { what: p, sure } in self.names.inline_of_group(g, r) {
+                let Some(by) = p.by else {
+                    continue;
+                };
+                let owner = match sure {
+                    true => format!("{group} ({})", p.name),
+                    false => by.address.to_string(),
+                };
+                let policy = Policy {
+                    statements: self.parse(&owner, p.text),
+                    owner,
+                    base: format!("{}On{set_base}", super::build::base_name(by)),
+                    attached: Attached::GroupInline(group_arn.clone()),
+                    terraform: None,
+                    known_managed: false,
+                };
+                let key = format!("group {} {}", g.name, p.name);
+                inline.push((key, policy.on(sure && is_in)));
+            }
+            for a in self.names.attached_to_group(g, r) {
+                let arn = a.what.arn;
+                let how = Attached::GroupManaged(group_arn.clone(), arn.to_string());
+                let on = On {
+                    what: arn,
+                    sure: a.sure && is_in,
+                };
+                attached.push((on, how, None));
+            }
+        }
+        inline.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut out: Vec<Policy> = inline.into_iter().map(|(_, p)| p).collect();
+        // A managed policy read once per set: the first attachment the state shows, its own before its
+        // groups'.
         let mut seen: BTreeSet<&str> = BTreeSet::new();
-        attached.sort_by(|a, b| a.0.cmp(b.0));
-        for (arn, how, terraform) in attached {
+        attached.sort_by_key(|(a, _, _)| (a.what, !a.sure));
+        for (On { what: arn, sure }, how, terraform) in attached {
             if !seen.insert(arn) {
                 continue;
             }
@@ -1679,14 +1615,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let short = arn.rsplit('/').next().unwrap_or(arn);
                 (arn.to_string(), statements, camel(short))
             };
-            out.push(Policy {
+            let policy = Policy {
                 base: format!("{doc_base}On{set_base}"),
                 owner,
                 attached: how,
                 terraform,
                 statements,
                 known_managed,
-            });
+            };
+            out.push(policy.on(sure));
         }
         out
     }
@@ -1881,9 +1818,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                         .groups_of_user(x.address)
                         .iter()
                         .any(|g| g.arn().is_some_and(covers)),
-                    (Target::EveryUser, Target::User) => {
-                        self.groups.values().any(|g| g.arn().is_some_and(covers))
-                    }
+                    (Target::EveryUser, Target::User) => self
+                        .groups_beside(x.arn)
+                        .any(|g| g.arn().is_some_and(covers)),
                     (Target::PolicyHolders, Target::Role | Target::User) => {
                         self.attached_customer(x.address).iter().any(|a| covers(a))
                     }
@@ -2283,12 +2220,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                             .map(|g| g.arn().unwrap_or_default())
                             .collect()),
                         (Target::EveryUser, Target::User) => all(self
-                            .groups
-                            .values()
+                            .groups_beside(x.arn)
                             .map(|g| g.arn().unwrap_or_default())
                             .collect()),
                         (Target::PolicyHolders, Target::Role | Target::User) => {
-                            all(self.attached_customer(x.address))
+                            all(self.attached_customer(x.address).to_vec())
                         }
                         (a, b) if a != b => None,
                         _ if !x.acts(r.action) => None,
@@ -2558,53 +2494,22 @@ impl<'p, 'a> Reading<'p, 'a> {
         out
     }
 
-    /// The ARNs of the groups the user at `address` is in.
+    /// The groups of the state the user at `address` is or may be in.
     fn groups_of_user(&self, address: &Address) -> Vec<&'a Resource> {
-        let Some(user) = self
-            .principals
-            .iter()
-            .find(|r| &r.address == address)
-            .and_then(|r| r.attrs.text("name"))
-        else {
-            return Vec::new();
-        };
-        self.groups_of
-            .get(user)
-            .into_iter()
-            .flatten()
-            .filter_map(|g| self.groups.get(g).copied())
-            .collect()
+        let of = self.groups_of.get(address).into_iter().flatten();
+        of.filter_map(|g| g.what.of).collect()
     }
 
-    /// The ARNs of the customer policies attached to a role or a user, its groups' included.
-    fn attached_customer(&self, address: &Address) -> Vec<&'a str> {
-        let Some(r) = self.principals.iter().find(|r| &r.address == address) else {
-            return Vec::new();
-        };
-        let name = r.attrs.text("name").unwrap_or_default();
-        let mut arns: Vec<&str> = Vec::new();
-        let (ty, key, list) = if r.tf_type == "aws_iam_role" {
-            arns.extend(r.attrs.texts("managed_policy_arns"));
-            ("aws_iam_role_policy_attachment", "role", "roles")
-        } else {
-            ("aws_iam_user_policy_attachment", "user", "users")
-        };
-        for a in self.ids.of_type(ty) {
-            if a.attrs.text(key) == Some(name) {
-                arns.extend(a.attrs.text("policy_arn"));
-            }
-        }
-        arns.extend(shared_attachments(self.ids, list, name));
-        for g in self.groups_of.get(name).into_iter().flatten() {
-            for a in self.ids.of_type("aws_iam_group_policy_attachment") {
-                if a.attrs.text("group") == Some(*g) {
-                    arns.extend(a.attrs.text("policy_arn"));
-                }
-            }
-            arns.extend(shared_attachments(self.ids, "groups", g));
-        }
-        arns.retain(|a| self.customer.contains_key(a));
-        arns
+    /// The groups of the account of the user `arn`, to which it may be added.
+    fn groups_beside<'s>(&'s self, arn: &'s str) -> impl Iterator<Item = &'a Resource> + 's {
+        let every = self.names.every_group().iter().copied();
+        every.filter(|g| may_share_account(account_in(Some(arn)), account_in(g.arn())))
+    }
+
+    /// The ARNs of the customer policies that are or may be attached to a role or a user, its groups'
+    /// included.
+    fn attached_customer(&self, address: &Address) -> &[&'a str] {
+        self.attached.get(address).map_or(&[], Vec::as_slice)
     }
 
     /// Gathers what a statement of the set `set` names that the import does not declare, and the
@@ -2615,7 +2520,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             Match::Not(a) => a.iter().map(|x| format!("NotAction {x}")).collect(),
         };
         let mut arns: Vec<&str> = self.declared.iter().map(|d| d.arn).collect();
-        arns.extend(self.groups.values().filter_map(|g| g.arn()));
+        arns.extend(self.names.every_group().iter().filter_map(|g| g.arn()));
         arns.extend(self.customer.keys().copied());
         if let Some(Match::Is(patterns)) = &st.resource {
             for pattern in patterns {
@@ -3049,52 +2954,19 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// The `runsAs` of the instances and the functions: the role of an instance's profile, the
     /// role whose ARN a function names.
     pub(super) fn runs_as(&mut self) -> Vec<(Address, Vec<Identity>)> {
-        let roles: HashMap<&str, &Resource> = self
-            .ids
-            .of_type("aws_iam_role")
-            .iter()
-            .filter_map(|r| Some((r.attrs.text("name")?, *r)))
-            .collect();
-        let profiles: HashMap<&str, &str> = self
-            .ids
-            .of_type("aws_iam_instance_profile")
-            .iter()
-            .filter_map(|r| Some((r.attrs.text("name")?, r.attrs.text("role")?)))
-            .collect();
         let mut out = Vec::new();
         for i in self.ids.of_types(&["aws_instance", "aws_lambda_function"]) {
             if !self.p.is_declared(&i.address) {
                 continue;
             }
-            let role = if i.tf_type == "aws_instance" {
-                i.attrs
-                    .text("iam_instance_profile")
-                    .and_then(|p| profiles.get(p))
-                    .and_then(|r| roles.get(r))
-            } else {
-                i.attrs
-                    .text("role")
-                    .and_then(|arn| self.by_arn.get(arn))
-                    .filter(|r| r.tf_type == "aws_iam_role")
-            };
-            let sets = role
-                .map(|r| vec![Identity::Resource(r.address.clone())])
-                .unwrap_or_default();
+            let roles = self.names.roles_run_by(i);
+            self.names.note_roles_run_by(i, &roles, self.notes);
+            let sets = roles.iter().map(|r| Identity::Resource(r.address.clone()));
+            let sets: Vec<Identity> = sets.collect();
             out.push((i.address.clone(), sets));
         }
         out
     }
-}
-
-/// The policies `aws_iam_policy_attachment` attaches to the role, user or group `name`:
-/// `list` is `roles`, `users` or `groups` (P46, O7). The resource attaches one policy to
-/// several principals; each is read as if it had its own attachment.
-pub(super) fn shared_attachments<'a>(ids: &'a Ids<'a>, list: &str, name: &str) -> Vec<&'a str> {
-    ids.of_type("aws_iam_policy_attachment")
-        .iter()
-        .filter(|a| a.attrs.texts(list).contains(&name))
-        .filter_map(|a| a.attrs.text("policy_arn"))
-        .collect()
 }
 
 /// The customer policies of the state by ARN: its `aws_iam_policy` resources, not the data

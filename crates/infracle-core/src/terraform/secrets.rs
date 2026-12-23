@@ -14,6 +14,7 @@ use super::iam::{self, Effect, Match, Statement, Template};
 use super::iam_actions::{Target, ROWS};
 use super::iam_aws::{self, managed_doc};
 use super::iam_gcp;
+use super::iam_names::{Names, On};
 use super::skeleton::Deed;
 use super::state::{Address, Attrs, Resource, State};
 use serde_json::Value;
@@ -873,6 +874,8 @@ struct Known<'a> {
 /// A credential in the state of who is no database: an IAM user, a service account.
 struct Key<'a> {
     of: Login,
+    /// The resource of a key whose user is one of several of the name, for all the state shows.
+    unplaced: Option<&'a Address>,
     id: Option<&'a str>,
     /// The texts that are it; none where the state does not give it.
     secrets: Vec<Cow<'a, str>>,
@@ -1172,18 +1175,27 @@ fn targets_of(ids: &Ids<'_>, proxy: &Resource, dbs: &[Database<'_>]) -> (BTreeSe
     (out, whole && some)
 }
 
-fn user_keys<'a>(ids: &Ids<'a>) -> Vec<Key<'a>> {
+fn user_keys<'a>(ids: &'a Ids<'a>) -> Vec<Key<'a>> {
+    let names = Names::new(ids);
     let mut out = Vec::new();
     for (ty, secret, access_key) in [
         ("aws_iam_access_key", "secret", true),
         ("aws_iam_user_login_profile", "password", false),
     ] {
         for k in ids.of_type(ty) {
-            let users = ids.of_type("aws_iam_user").iter().filter(|u| {
-                k.attrs.text("user").is_none() || k.attrs.text("user") == u.attrs.text("name")
-            });
-            out.extend(users.map(|u| Key {
+            let every = ids.of_type("aws_iam_user").iter();
+            let users = match k.attrs.text("user") {
+                None => every
+                    .map(|what| On {
+                        what: *what,
+                        sure: true,
+                    })
+                    .collect(),
+                Some(_) => names.users_of(k),
+            };
+            out.extend(users.into_iter().map(|On { what: u, sure }| Key {
                 of: Login::User(u.address.clone()),
+                unplaced: (!sure).then_some(&k.address),
                 id: k.id().filter(|i| access_key && i.len() >= 16),
                 secrets: k.attrs.text(secret).map(Cow::from).into_iter().collect(),
                 word: access_key.then_some("the access key of"),
@@ -1269,12 +1281,18 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
             .filter(|&i| same.contains(&dbs[i].same))
             .collect();
         held.proven.extend(holds.iter().map(|&i| login(i)));
-        held.proven
-            .extend(f.keys.iter().map(|&k| keys[k].of.clone()));
+        let shown = f.keys.iter().filter(|&&k| keys[k].unplaced.is_none());
+        held.proven.extend(shown.map(|&k| keys[k].of.clone()));
         let any = f.unknown && !f.explained;
         let unknown = f.all || any;
         let mut why = f.why;
         let mut assumed: BTreeSet<Login> = f.likely;
+        for &k in &f.keys {
+            if let Some(of) = keys[k].unplaced {
+                why.insert(format!("the state does not show which user {of} is of"));
+                assumed.insert(keys[k].of.clone());
+            }
+        }
         let open = (0..dbs.len())
             .filter(|&i| (f.all && dbs[i].google == f.google) || (any && !placed.contains(&i)));
         assumed.extend(open.map(login));
@@ -1373,7 +1391,7 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
 }
 
 /// Every credential and every address of the state.
-fn known<'a>(ids: &Ids<'a>) -> Known<'a> {
+fn known<'a>(ids: &'a Ids<'a>) -> Known<'a> {
     let mut dbs = databases(ids);
     let more = google::databases(ids, dbs.len());
     if !more.is_empty() {

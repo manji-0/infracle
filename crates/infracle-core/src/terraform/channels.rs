@@ -6,10 +6,11 @@
 
 use super::build::{require, BuildError, Ids, Pass};
 use super::iam::{self, Effect, Principal, Statement, SOURCE_KEYS};
+use super::iam_names::{Names, On};
 use super::messaging::{self, Notes, Senders};
 use super::skeleton::{Field, Fulfil, Identity, Preset, Target, Ty};
 use super::state::{Address, Resource};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 /// The label of the external component that stands for another AWS account.
 pub(super) fn account_label(id: &str) -> String {
@@ -80,12 +81,13 @@ enum Node<'a> {
 /// The policies of the roles of a state.
 struct Iam<'a> {
     ids: &'a Ids<'a>,
-    /// The roles by name.
-    roles: BTreeMap<&'a str, &'a Resource>,
+    names: Names<'a>,
+    /// The roles, by name and then in state order: a name is of one role in an account only.
+    roles: Vec<&'a Resource>,
     /// The customer managed policies by ARN.
     customer: HashMap<&'a str, &'a Resource>,
     /// The policies of each role already read.
-    read: HashMap<&'a str, Vec<Policy>>,
+    read: HashMap<&'a Address, Vec<Policy>>,
 }
 
 /// One policy of a role: where it comes from, as a note names it, and its statements.
@@ -96,13 +98,14 @@ struct Policy {
 
 impl<'a> Iam<'a> {
     fn new(ids: &'a Ids<'a>) -> Self {
+        let roles = ids.of_type("aws_iam_role").iter().copied();
+        let mut roles: Vec<&'a Resource> =
+            roles.filter(|r| r.attrs.text("name").is_some()).collect();
+        roles.sort_by_key(|r| r.attrs.text("name"));
         Iam {
             ids,
-            roles: ids
-                .of_type("aws_iam_role")
-                .iter()
-                .filter_map(|r| Some((r.attrs.text("name")?, *r)))
-                .collect(),
+            names: Names::new(ids),
+            roles,
             customer: super::iam_aws::customer_policies(ids),
             read: HashMap::new(),
         }
@@ -119,43 +122,27 @@ impl<'a> Iam<'a> {
         })
     }
 
-    /// The policies of the role `role`: the inline ones (the role's own `inline_policy` and the
-    /// `aws_iam_role_policy` that name it, a name once), by name; then the ones attached (its
-    /// `managed_policy_arns`, and the `aws_iam_role_policy_attachment` and
-    /// `aws_iam_policy_attachment` that name it), by ARN.
-    fn load(&mut self, role: &'a str, notes: &mut Notes) {
-        if self.read.contains_key(role) {
+    /// The policies of the role `r`: the inline ones, by name, then the ones attached, by ARN. One that
+    /// only may be on it ([`Names`]) is read without its Denies; the permission sets write the note.
+    fn load(&mut self, r: &'a Resource, notes: &mut Notes) {
+        if self.read.contains_key(&r.address) {
             return;
         }
-        let r = self.roles[role];
-        let mut inline: BTreeMap<&str, Option<&str>> = BTreeMap::new();
-        for block in r.attrs.blocks("inline_policy") {
-            if let Some(name) = block.text("name") {
-                inline.insert(name, block.text("policy"));
-            }
-        }
-        for p in self.ids.of_type("aws_iam_role_policy") {
-            if let (Some(name), true) = (p.attrs.text("name"), p.attrs.text("role") == Some(role)) {
-                inline.entry(name).or_insert(p.attrs.text("policy"));
-            }
-        }
-        let mut attached: BTreeSet<&str> =
-            r.attrs.texts("managed_policy_arns").into_iter().collect();
-        for a in self.ids.of_type("aws_iam_role_policy_attachment") {
-            if a.attrs.text("role") == Some(role) {
-                attached.extend(a.attrs.text("policy_arn"));
-            }
-        }
-        // The same union as the permission sets read (P46, O7).
-        attached.extend(super::iam_aws::shared_attachments(self.ids, "roles", role));
         let mut policies = Vec::new();
-        for (name, policy) in inline {
-            let owner = format!("{} ({name})", r.address);
-            let statements = Self::statements(&owner, policy, notes);
+        for On { what: p, sure } in self.names.inline(r) {
+            let owner = match p.by {
+                Some(by) if !sure => by.address.to_string(),
+                _ => format!("{} ({})", r.address, p.name),
+            };
+            let mut statements = Self::statements(&owner, p.text, notes);
+            statements.retain(|st| sure || st.effect == Effect::Allow);
             policies.push(Policy { owner, statements });
         }
-        for arn in attached {
-            let policy = if let Some(c) = self.customer.get(arn) {
+        let mut attached = self.names.attached(r);
+        attached.sort_by_key(|a| a.what.arn);
+        for On { what, sure } in attached {
+            let arn = what.arn;
+            let mut policy = if let Some(c) = self.customer.get(arn) {
                 let owner = c.address.to_string();
                 let statements = Self::statements(&owner, c.attrs.text("policy"), notes);
                 Policy { owner, statements }
@@ -179,18 +166,20 @@ impl<'a> Iam<'a> {
                     statements: vec![iam::allow_everything()],
                 }
             };
+            let allows = |st: &Statement| st.effect == Effect::Allow;
+            policy.statements.retain(|st| sure || allows(st));
             policies.push(policy);
         }
-        self.read.insert(role, policies);
+        self.read.insert(&r.address, policies);
     }
 
     /// Whether the role `role` may do `action` to `arn`: one of its policies allows it and none
     /// denies it. A statement with a condition is not read for its condition: an `Allow` allows,
     /// a `Deny` does not deny, and a note says so.
-    fn may_send(&mut self, role: &'a str, action: &str, arn: &str, notes: &mut Notes) -> bool {
+    fn may_send(&mut self, role: &'a Resource, action: &str, arn: &str, notes: &mut Notes) -> bool {
         self.load(role, notes);
         let (mut allowed, mut denied) = (false, false);
-        for policy in &self.read[role] {
+        for policy in &self.read[&role.address] {
             for st in policy
                 .statements
                 .iter()
@@ -252,7 +241,7 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     }
     let mut notes = Notes::default();
     let mut iam = Iam::new(ids);
-    let takers = takers(ids, &iam, functions);
+    let takers = takers(ids, &iam);
     find_readers(ids, &mut channels, functions, &mut notes);
     find_senders(ids, &mut channels, &takers, &mut iam, &mut notes);
     note_untaken_roles(&channels, &takers, &mut iam, &mut notes);
@@ -286,39 +275,23 @@ fn channels_of<'a>(ids: &'a Ids<'a>) -> Result<Vec<Channel<'a>>, BuildError> {
     Ok(channels)
 }
 
-/// Who takes each role, by role name: an instance through its profile, a function directly.
-fn takers<'a>(
-    ids: &'a Ids<'a>,
-    iam: &Iam<'a>,
-    functions: &[&'a Resource],
-) -> BTreeMap<&'a str, Vec<&'a Address>> {
-    let profiles: HashMap<&str, &str> = ids
-        .of_type("aws_iam_instance_profile")
-        .iter()
-        .filter_map(|r| Some((r.attrs.text("name")?, r.attrs.text("role")?)))
-        .collect();
-    let mut takers: BTreeMap<&'a str, Vec<&'a Address>> = BTreeMap::new();
-    for i in ids.of_type("aws_instance") {
-        let role = i
-            .attrs
-            .text("iam_instance_profile")
-            .and_then(|profile| profiles.get(profile))
-            .and_then(|role| iam.roles.get_key_value(*role));
-        if let Some((role, _)) = role {
-            takers.entry(*role).or_default().push(&i.address);
+/// The roles some part of the state takes, each with the instances and the functions that do.
+type Takers<'a> = Vec<(&'a Resource, Vec<&'a Address>)>;
+
+/// Who takes each role: an instance through its profile, a function directly. One whose role the state
+/// does not show takes each it may.
+fn takers<'a>(ids: &'a Ids<'a>, iam: &Iam<'a>) -> Takers<'a> {
+    let mut takers: Takers<'a> = iam.roles.iter().map(|r| (*r, Vec::new())).collect();
+    for ty in ["aws_instance", "aws_lambda_function"] {
+        for part in ids.of_type(ty) {
+            for role in iam.names.roles_run_by(part) {
+                if let Some((_, parts)) = takers.iter_mut().find(|t| t.0.address == role.address) {
+                    parts.push(&part.address);
+                }
+            }
         }
     }
-    for f in functions {
-        let role = f.attrs.text("role").and_then(|arn| {
-            iam.roles
-                .iter()
-                .find(|(_, r)| r.arn() == Some(arn))
-                .map(|(name, _)| *name)
-        });
-        if let Some(role) = role {
-            takers.entry(role).or_default().push(&f.address);
-        }
-    }
+    takers.retain(|(_, parts)| !parts.is_empty());
     takers
 }
 
@@ -392,7 +365,7 @@ fn find_readers<'a>(
 fn find_senders<'a>(
     ids: &'a Ids<'a>,
     channels: &mut [Channel<'a>],
-    takers: &BTreeMap<&'a str, Vec<&'a Address>>,
+    takers: &Takers<'a>,
     iam: &mut Iam<'a>,
     notes: &mut Notes,
 ) {
@@ -412,13 +385,13 @@ fn find_senders<'a>(
             }
             // A role of another account sends only where the channel's policy also allows it
             // (docs/grant-scope.md, Scope: a cross-account name needs both sides).
-            let role_arn = iam.roles[role].arn();
+            let role_arn = role.arn();
             let elsewhere = role_arn
                 .and_then(|a| a.split(':').nth(4))
                 .is_some_and(|a| !a.is_empty() && here.is_some_and(|h| h != a));
             if elsewhere && unknown {
                 notes.add(
-                    &iam.roles[role].address,
+                    &role.address,
                     format!(
                         "the resource policy of {} is not in the state; {action} from another \
                          account is read as allowed by it",
@@ -515,7 +488,7 @@ fn read_grant<'a>(
     c: &mut Channel<'a>,
     st: &Statement,
     own: &BTreeSet<&str>,
-    takers: &BTreeMap<&'a str, Vec<&'a Address>>,
+    takers: &Takers<'a>,
     iam: &mut Iam<'a>,
     notes: &mut Notes,
 ) {
@@ -534,7 +507,7 @@ fn read_grant<'a>(
             if own.contains(account) {
                 let here = c.arn.split(':').nth(4);
                 for (role, parts) in takers {
-                    let arn = iam.roles[role].arn();
+                    let arn = role.arn();
                     if !arn.is_some_and(|a| a == principal || is_session_of(principal, a)) {
                         continue;
                     }
@@ -668,25 +641,21 @@ fn writes(st: &Statement, kind: Kind, arn: &str) -> bool {
 /// The roles no part of the state takes, that may send: someone outside the state takes them.
 fn note_untaken_roles<'a>(
     channels: &[Channel<'a>],
-    takers: &BTreeMap<&'a str, Vec<&'a Address>>,
+    takers: &Takers<'a>,
     iam: &mut Iam<'a>,
     notes: &mut Notes,
 ) {
-    let untaken: Vec<&str> = iam
-        .roles
-        .keys()
-        .copied()
-        .filter(|name| !takers.contains_key(name))
-        .collect();
-    for name in untaken {
+    let taken = |r: &Resource| takers.iter().any(|(t, _)| t.address == r.address);
+    let untaken: Vec<&'a Resource> = iam.roles.iter().copied().filter(|r| !taken(r)).collect();
+    for role in untaken {
         let reach: Vec<&str> = channels
             .iter()
-            .filter(|c| iam.may_send(name, c.kind.send(), c.arn, notes))
+            .filter(|c| iam.may_send(role, c.kind.send(), c.arn, notes))
             .map(|c| c.resource.address.as_str())
             .collect();
         if !reach.is_empty() {
             notes.add(
-                &iam.roles[name].address,
+                &role.address,
                 format!(
                     "may send to {}; no part of the state takes the role",
                     reach.join(", ")

@@ -3,11 +3,12 @@
 //! here writes a declaration.
 
 use super::build::Ids;
-use super::compute::{account_in, account_of, listed, may_share_account, placed_roles};
+use super::compute::{listed, placed_roles};
 use super::iam::{self, Effect, Match, Statement, Template};
 use super::iam_actions::{self, Target};
 use super::iam_aws;
 use super::iam_gcp;
+use super::iam_names::{account_in, account_of, may_share_account};
 use super::messaging::Notes;
 use super::skeleton::Deed;
 use super::state::{Address, Resource};

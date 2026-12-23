@@ -578,7 +578,6 @@ No verdict, set, component or figure changes by the notes. `import --check` turn
 
 ### Found on the way, not changed
 
-- **Two accounts with a role of the same name.** `runsAs` of an instance looks up the instance profile and its role by name alone and takes the last one of the state. With `app` in two accounts, an instance of the first runs as the role of the second, so `cannot(IamRoleAtk, "hold", IamRoleApp)` is a wrong `met`. The notes of P51a compare the accounts.
 - `google_cloud_run_v2_job_iam_*`, `google_cloud_run_service_iam_*` and the like are not read as grants. They are listed as not modeled, and a set that holds a role only through them gets no note on its actions.
 
 ## Left out

@@ -3,6 +3,7 @@
 //! change it may act as that role. Nothing here writes a declaration.
 
 use super::build::{path, Ids};
+use super::iam_names::{account_in, account_of, joined, may_share_account, Names};
 use super::messaging::Notes;
 use super::registry;
 use super::state::{Address, Attr, Attrs, Resource};
@@ -148,62 +149,32 @@ struct Named<'a> {
 /// The identities of the state by what a value may call them.
 struct Identities<'a> {
     ids: &'a Ids<'a>,
-    roles: &'a [&'a Resource],
-    profiles: &'a [&'a Resource],
+    names: Names<'a>,
     accounts: &'a [&'a Resource],
-}
-
-/// The account in an ARN.
-pub(super) fn account_in(arn: Option<&str>) -> Option<&str> {
-    arn?.split(':')
-        .nth(4)
-        .filter(|a| !a.is_empty() && !a.contains(['*', '?']))
-}
-
-/// The account a resource of AWS says it lives in.
-pub(super) fn account_of(r: &Resource) -> Option<&str> {
-    account_in(r.arn())
-        .or_else(|| account_in(r.id()))
-        .or_else(|| r.attrs.text("owner_id"))
-}
-
-/// Two resources may be of one account: a name means one thing in an account only.
-pub(super) fn may_share_account(a: Option<&str>, b: Option<&str>) -> bool {
-    a.is_none() || b.is_none() || a == b
 }
 
 impl<'a> Identities<'a> {
     fn new(ids: &'a Ids<'a>) -> Self {
         Identities {
             ids,
-            roles: ids.of_type("aws_iam_role"),
-            profiles: ids.of_type("aws_iam_instance_profile"),
+            names: Names::new(ids),
             accounts: ids.of_type("google_service_account"),
         }
     }
 
-    /// The roles of this name in the account, if it is known. A name may carry the role's path.
     fn roles_named(&self, name: &str, account: Option<&str>) -> Vec<&'a Address> {
-        self.roles
-            .iter()
-            .filter(|r| {
-                let with_path = r.arn().and_then(|a| a.split_once(":role/")).map(|x| x.1);
-                r.attrs.text("name") == Some(name) || with_path == Some(name)
-            })
-            .filter(|r| may_share_account(account, account_in(r.arn())))
-            .map(|r| &r.address)
-            .collect()
+        let roles = self.names.roles(name, account).into_iter();
+        roles.map(|r| &r.address).collect()
     }
 
-    /// The roles of an instance profile, by way of it.
-    fn of_profile(&self, p: &'a Resource) -> Vec<(&'a Address, Option<&'a Address>)> {
-        p.attrs
-            .text("role")
-            .map(|name| self.roles_named(name, account_in(p.arn())))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| (r, Some(&p.address)))
-            .collect()
+    /// The roles of an instance profile that a resource of `account` names, by way of it.
+    fn of_profile(
+        &self,
+        p: &'a Resource,
+        account: Option<&str>,
+    ) -> Vec<(&'a Address, Option<&'a Address>)> {
+        let roles = self.names.roles_of_profile(p, account).into_iter();
+        roles.map(|r| (&r.address, Some(&p.address))).collect()
     }
 
     fn profiles_named(
@@ -211,40 +182,19 @@ impl<'a> Identities<'a> {
         name: &str,
         account: Option<&str>,
     ) -> Vec<(&'a Address, Option<&'a Address>)> {
-        self.profiles
-            .iter()
-            .filter(|p| p.attrs.text("name") == Some(name))
-            .filter(|p| may_share_account(account, account_in(p.arn())))
-            .flat_map(|p| self.of_profile(p))
-            .collect()
+        let profiles = self.names.profiles(name, account).into_iter();
+        profiles.flat_map(|p| self.of_profile(p, account)).collect()
     }
 
     /// What a value names by itself, whatever attribute holds it: an ARN, an email, or the full name of
     /// a service account.
     fn exact(&self, value: &str) -> Vec<(&'a Address, Option<&'a Address>)> {
         if value.starts_with("arn:") {
-            if let Some(p) = self.profiles.iter().find(|p| p.arn() == Some(value)) {
-                return self.of_profile(p);
-            }
-            if let Some(r) = self.roles.iter().find(|r| r.arn() == Some(value)) {
-                return vec![(&r.address, None)];
-            }
-            // One whose ARN the state does not give may be the one of that name, whatever its account.
-            let nameless = |r: &&&'a Resource, kind: &str| {
-                let full = value.split_once(kind).map(|(_, full)| full);
-                let name = full.and_then(|f| f.rsplit('/').next());
-                r.arn().is_none() && name.is_some() && r.attrs.text("name") == name
-            };
-            let profiles = self.profiles.iter();
-            let roles = self.roles.iter();
+            let profiles = self.names.profile_by_arn(value).into_iter();
+            let roles = self.names.role_by_arn(value).into_iter();
             return profiles
-                .filter(|p| nameless(p, ":instance-profile/"))
-                .flat_map(|p| self.of_profile(p))
-                .chain(
-                    roles
-                        .filter(|r| nameless(r, ":role/"))
-                        .map(|r| (&r.address, None)),
-                )
+                .flat_map(|p| self.of_profile(p, account_in(Some(value))))
+                .chain(roles.map(|r| (&r.address, None)))
                 .collect();
         }
         let bare = value
@@ -487,11 +437,7 @@ fn of_json(value: serde_json::Value) -> Attr {
 
 /// `a`, `a and b`, `a, b and c`.
 pub(super) fn listed(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [front @ .., last] => format!("{} and {last}", front.join(", ")),
-    }
+    joined(items, "and")
 }
 
 /// What each role is named by: `aws_iam_role.a (role_arn)`, each role once.
