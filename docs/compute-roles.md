@@ -10,7 +10,7 @@
 <!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **design only. Every Decision below is open; the user takes them.** Nothing under `crates/` changed. "Today" is the release binary of `6bd8de1`.
+Status: **the user took every recommended Decision (2026-12-24); nothing is implemented yet.** The rows of [Decision 4](#decision-4-the-rows) on EC2 instances, which the import already declares, land with P51a and not with P51b. "Today" is the release binary of `6bd8de1`.
 
 The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
 
@@ -102,7 +102,7 @@ What (a) does to the rest:
 
 **With or without the network.** A service in public subnets behind a firewall that admits every address is a foothold. Without `attaches`, `resistsCompromise` answers `met`. With it, `unmet` (`availability.py`, the exposed service). So `attaches` belongs to the design. It can turn a `met` of an existing intent into `unmet`, and it therefore lands in a stage of its own, with every tracked model compared.
 
-**Recommended: (a), attached.** **Strongest argument against:** the model then holds the same service twice, once by hand for availability and once generated for permissions, and nothing but a note ties them.
+**Recommended and taken (2026-12-24): (a), attached.** **Strongest argument against:** the model then holds the same service twice, once by hand for availability and once generated for permissions, and nothing but a note ties them.
 
 ### Decision 2: which kinds are in scope
 
@@ -132,7 +132,7 @@ How likely each kind is, is my judgment. It is not measured: 11 tracked states h
 | (b) A list of known types | Fewer notes | A new type is silent again |
 | (c) As today, a note about the trusted service | none | It appears on the role, and not at all for `ec2.amazonaws.com`, the Auto Scaling case |
 
-**Recommended: the table, and (a).** **Strongest argument against:** 15 kinds are much code for kinds that few states hold, and a reader could take the longer list for a complete one.
+**Recommended and taken (2026-12-24): the table, and (a).** **Strongest argument against:** 15 kinds are much code for kinds that few states hold, and a reader could take the longer list for a complete one.
 
 ### Decision 3: what each one runs as
 
@@ -158,7 +158,7 @@ How likely each kind is, is my judgment. It is not measured: 11 tracked states h
 | **(a) Not in `runsAs`; what it injects is given by [Decision 6](#decision-6-what-the-compute-is-given)** | Follows the page |
 | (b) In `runsAs` | A shared execution role that reads every secret would make each task a reader of all of them. False `unmet` (`c-ecs-02`) |
 
-**Recommended: the table, and (a).** **Strongest argument against:** on EC2 the neighbours' roles join only by a sentence with "potentially" in it. A user who has closed the metadata service gets an `unmet` that only an `override` removes.
+**Recommended and taken (2026-12-24): the table, and (a).** **Strongest argument against:** on EC2 the neighbours' roles join only by a sentence with "potentially" in it. A user who has closed the metadata service gets an `unmet` that only an `override` removes.
 
 ### Decision 4: the rows
 
@@ -282,7 +282,7 @@ One question decides each row: does the call check the right to pass the role? I
 | (b) Only the `page` rows | 94 rows fewer. `CreateAccessEntry` and the `RunTask` route to a host would give a false `met` |
 | (c) `write` for every action the reference marks as a write | No page to read, and `UpdateService` on Fargate becomes a takeover it is not |
 
-**Recommended: (a).** **Strongest argument against:** the `RunTask` rows chain three facts from three pages. No single page says that a caller without `iam:PassRole` reaches the host's role, and I tested nothing against AWS.
+**Recommended and taken (2026-12-24): (a).** **Strongest argument against:** the `RunTask` rows chain three facts from three pages. No single page says that a caller without `iam:PassRole` reaches the host's role, and I tested nothing against AWS.
 
 ### Decision 5: Kubernetes
 
@@ -306,7 +306,7 @@ A state with a cluster rarely holds what runs in it. Three things are known: the
 - The creator of an EKS cluster, and who the bindings inside a cluster admit ([Decision 13](#decision-13-a-clusters-unknown-administrators)).
 - Which pods run, and from which images.
 
-**Recommended: (a).** **Strongest argument against:** a team that gives developers one namespace each gets an `unmet` for all of them.
+**Recommended and taken (2026-12-24): (a).** **Strongest argument against:** a team that gives developers one namespace each gets an `unmet` for all of them.
 
 ### Decision 6: what the compute is given
 
@@ -329,7 +329,7 @@ A state with a cluster rarely holds what runs in it. Three things are known: the
 | **(a) The three edges, as a stage after the components exist** | Closes P50's hole. `c-env-01` and `c-env-02` are `met` today | A derived set per component that injects secrets |
 | (b) Another stage after P51 | P51 is smaller | A task that holds an administrator's key is `met`, and only a note says so |
 
-**Recommended: (a).** **Strongest argument against:** plain values make `read` on compute dangerous. A viewer of the whole account then holds each login found in an environment. That is the truth, and it will be the loudest change of P51.
+**Recommended and taken (2026-12-24): (a).** **Strongest argument against:** plain values make `read` on compute dangerous. A viewer of the whole account then holds each login found in an environment. That is the truth, and it will be the loudest change of P51.
 
 ### Decision 7: code that is pulled
 
@@ -348,7 +348,7 @@ Compute runs what lies somewhere else: an object in a bucket, an image behind a 
 - **A repository host outside the state** gets a note that names it: who may push there runs code as the role.
 - **A function** takes its code when it is updated. `lambda:UpdateFunctionCode` already covers that, so it has no `codeFrom`. I did not find a sentence that says so for images, so this is an inference.
 
-**Recommended: (a).** `oracle.py` holds the rule, and `load.py --core` its hand-derived verdicts and two mutants. **Strongest argument against:** it is a language change for a route that a note could name, and most sources are Git hosts outside any state, where the field says nothing.
+**Recommended and taken (2026-12-24): (a).** `oracle.py` holds the rule, and `load.py --core` its hand-derived verdicts and two mutants. **Strongest argument against:** it is a language change for a route that a note could name, and most sources are Git hosts outside any state, where the field says nothing.
 
 ### Decision 8: guardrails, accounts, messages and networks
 
@@ -366,7 +366,7 @@ Compute runs what lies somewhere else: an object in a bucket, an image behind a 
 | **(a) The existing rules, with the last two in the network stage** | One meaning for old and new compute |
 | (b) New compute only for `cannot` | No verdict of `resistsCompromise` changes, and two parts of the tool disagree about one service |
 
-**Recommended: (a).** **Strongest argument against:** three kinds of verdict change in one stage number, and a user who only upgrades sees them all.
+**Recommended and taken (2026-12-24): (a).** **Strongest argument against:** three kinds of verdict change in one stage number, and a user who only upgrades sees them all.
 
 ### Decision 9: cost
 
@@ -409,7 +409,7 @@ The columns come from two runs on one machine. In the second, `deploy` and Today
 | (b) No new budgets; the slow rows are written down | P51b lands at once | `verify` on a large guarded model goes from 0.02 s to more than 40 s |
 | (c) Fewer edges: a cluster runs as one set that passes the others | Fewer `runsAs` | A guardrail that denies `iam:PassRole` would cut the edge: a false `met` |
 
-**Recommended: (a).** P51a does not wait for it. **Strongest argument against:** the shapes are synthetic, no tracked state has 400 sets, and the fix may cost more than the rest of P51.
+**Recommended and taken (2026-12-24): (a).** P51a does not wait for it. **Strongest argument against:** the shapes are synthetic, no tracked state has 400 sets, and the fix may cost more than the rest of P51.
 
 ### Decision 10: the order
 
@@ -417,7 +417,7 @@ Each stage leaves a note for what the next ones read, so no main in between answ
 
 | Stage | Content |
 |---|---|
-| P51a | Notes only: Decision 2 (a), the four Google types out of `ignored`, and a note on each action of [Decision 4](#decision-4-the-rows) that a set holds, rows and gaps |
+| P51a | Notes only: Decision 2 (a), the four Google types out of `ignored`, and a note on each action of [Decision 4](#decision-4-the-rows) that a set holds, rows and gaps. And the five new rows on EC2 instances (`c-vm-01`), which are a wrong `met` of today on a kind that exists |
 | P51b | First the speed of [Decision 9](#decision-9-cost). Then the AWS kinds but EKS: components without a network, `runsAs`, rows, the groups of Decision 16. The note says that network and environment are not read |
 | P51c | Managed instance groups, Cloud Run jobs, Composer, [Decision 11](#decision-11-googles-default-accounts), [Decision 12](#decision-12-managed-instance-groups-without-actas) |
 | P51d | EKS and GKE |
@@ -431,7 +431,7 @@ Each stage leaves a note for what the next ones read, so no main in between answ
 | (b) One stage | One review of everything. No main in between, and a very large change |
 | (c) Kinds first, notes last | Silence stays until the end |
 
-**Recommended: (a).** **Strongest argument against:** the output of `import` changes seven times, and each time the user regenerates files.
+**Recommended and taken (2026-12-24): (a).** **Strongest argument against:** the output of `import` changes seven times, and each time the user regenerates files.
 
 ### Decision 11: Google's default accounts
 
@@ -443,7 +443,7 @@ Each stage leaves a note for what the next ones read, so no main in between answ
 | (b) The narrower default role | A false `met` for each project from before April 2026 |
 | (c) Editor only when the state shows the grant | The same, for the Compute Engine default account |
 
-**Recommended: (a).** It keeps the agent's reading of P48 and changes only its note; the identity of the Compute Engine default account is new. **Strongest argument against:** a new organization enforces the policy that removes the grant, so each group and each node pool without an account of its own reads as an Editor there.
+**Recommended and taken (2026-12-24): (a).** It keeps the agent's reading of P48 and changes only its note; the identity of the Compute Engine default account is new. **Strongest argument against:** a new organization enforces the policy that removes the grant, so each group and each node pool without an account of its own reads as an Editor there.
 
 ### Decision 12: managed instance groups without `actAs`
 
@@ -459,7 +459,7 @@ I found no page that settles it, and I did not test it.
 | **(a) `write` without `actAs`, with a note that names the open question** | `c-mig-01` becomes `unmet`. If Google checks, it is a false alarm with its reason beside it |
 | (b) `actAs` needed, as P47 Decision 9 has it for an instance | If Google does not check, a false `met` |
 
-**Recommended: (a), and a live test before P51c lands.** One project, one member with the role, one group. **Strongest argument against:** P47 already chose the other reading for instances on the strength of a page, and the role's description leans the same way here.
+**Recommended and taken (2026-12-24): (a), and a live test before P51c lands.** One project, one member with the role, one group. **Strongest argument against:** P47 already chose the other reading for instances on the strength of a page, and the role's description leans the same way here.
 
 ### Decision 13: a cluster's unknown administrators
 
@@ -476,7 +476,7 @@ The house rule resolves what the state does not say toward reachable, with a not
 | **(a) A set that can only connect (`container.clusters.connect`, `eks:AccessKubernetesApi`) gets nothing, with a note** | A viewer is a viewer | **A false `met` when RBAC gives it more** (`c-gke-03`) |
 | (b) Such a set gets `write` | Follows the rule | Each cluster viewer is an administrator. And connecting by IP address needs no such permission, so the rule would have to reach every set |
 
-**Recommended: (a) for both.** The three cases named above are expected values of this recommendation: another choice changes them. **Strongest argument against:** the creator is the one principal certain to be an administrator, and this is the one place where the design leaves a known false `met` to a note.
+**Recommended and taken (2026-12-24): (a) for both.** The three cases named above are expected values of this recommendation: another choice changes them. **Strongest argument against:** the creator is the one principal certain to be an administrator, and this is the one place where the design leaves a known false `met` to a note.
 
 ## Checks
 
