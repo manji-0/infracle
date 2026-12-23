@@ -15,6 +15,7 @@
 //! up; each round turns on a bit or the closure is fixed, so the number of bits bounds them.
 
 pub mod formula;
+mod table;
 
 use crate::ids::*;
 use crate::model::*;
@@ -22,6 +23,8 @@ use crate::stop::{Stop, Stopped};
 use crate::terraform::iam::glob;
 use formula::{Batsat, Formula, FxMap, Lit};
 use std::collections::{BTreeSet, HashSet};
+use std::rc::Rc;
+use table::{Admission, Assume, Picked, Request, Requests, Table};
 
 /// Where the attacker sends a request from: a network of the model, or one it does not declare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,10 +96,11 @@ pub struct Report {
 /// (docs/lsp.md, stage 3); what it stops is not decided. The CLI passes [`Stop::never`].
 pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
     let mut report = Report::default();
+    let table = Table::new(model, formula::TRUTH);
     if blocks {
         for i in 0..model.permission_sets.len() {
             let s = PermissionSetId(i as u32);
-            let reach = stop.check().and_then(|()| set_block(model, s, smt, stop));
+            let reach = stop.check().and_then(|()| set_block(&table, s, smt, stop));
             let reach = reach.map(|(reach, text)| {
                 if let Some(text) = text {
                     let name = format!("{}.smt2", model.permission_set(s).name);
@@ -112,7 +116,7 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
             // Its formula, numbering and query stay as before P49: the chain is read from the
             // model batsat finds for them (docs/sat-performance.md, Decision 1).
             let mut b = Build::new(
-                model,
+                &table,
                 check.subject,
                 check.origin,
                 smt,
@@ -141,13 +145,14 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
 /// ([`answer_together`], Decision 2): only answers are printed, so any SAT-sound encoding gives
 /// the same block (docs/sat-performance.md).
 fn set_block(
-    model: &Model,
+    table: &Table,
     s: PermissionSetId,
     smt: bool,
     stop: &Stop,
 ) -> Result<(Reach, Option<String>), Stopped> {
-    let mut b = Build::new(model, Holder::Set(s), None, smt, stop, Fixpoint::Function)?;
-    let (sets, comps) = (b.sets.clone(), b.comps.clone());
+    let model = table.m;
+    let mut b = Build::new(table, Holder::Set(s), None, smt, stop, Fixpoint::Function)?;
+    let (sets, comps) = (&table.sets, &table.comps);
     let top = b.top();
     // The goals in the order the block prints them: the sets held, then each deed on each
     // component.
@@ -159,7 +164,7 @@ fn set_block(
         })
         .collect();
     for a in Action::DATA {
-        for &c in &comps {
+        for &c in comps {
             let c = ComponentId(c as u32);
             let goal = b.goal(a, c);
             goals.push((goal, format!("{} {}", a.word(), model.component(c).name)));
@@ -184,13 +189,13 @@ fn set_block(
     let (ns, nc) = (sets.len(), comps.len());
     let components = |v: Vec<usize>| v.into_iter().map(|x| ComponentId(x as u32)).collect();
     let reach = Reach {
-        holds: pick(0..ns, &sets)
+        holds: pick(0..ns, sets)
             .into_iter()
             .map(|x| PermissionSetId(x as u32))
             .collect(),
-        read: components(pick(ns..ns + nc, &comps)),
-        write: components(pick(ns + nc..ns + 2 * nc, &comps)),
-        delete: components(pick(ns + 2 * nc..ns + 3 * nc, &comps)),
+        read: components(pick(ns..ns + nc, comps)),
+        write: components(pick(ns + nc..ns + 2 * nc, comps)),
+        delete: components(pick(ns + 2 * nc..ns + 3 * nc, comps)),
     };
     Ok((reach, b.f.smt().map(str::to_string)))
 }
@@ -263,73 +268,66 @@ pub fn policy_account(m: &Model, p: PolicyId) -> Option<AccountId> {
     })
 }
 
-/// The statements of one document that cover a request.
-type Picked<'m> = Vec<&'m Statement>;
-
-/// One request's parts (docs/grant-scope.md, Adds and removes): what some document allows with no
-/// deny of the same document (`own`), the scopes whose granted `any("*")` covers it, the layers
-/// that block it unless revoked, and the position chosen for it when a condition covers it.
-#[derive(Clone)]
-struct Request {
-    own: Lit,
-    granted: Vec<usize>,
-    /// The bit of `o` that allows it: the target's, when it is `shareable` and the holder is let
-    /// in by a policy the attacker writes there.
-    opened: Option<usize>,
-    /// What the target's own policy says of the holder, for a component with `admits`.
-    admission: Option<Admission>,
-    /// `(layer, covered)`: the set's own deny, a `Policy`'s deny, a guardrail's deny or ceiling.
-    layers: Vec<(usize, Lit)>,
-    context: Option<Vec<(Position, Lit)>>,
-}
-
-/// Whom the `admits` of a component lets in (docs/data-policies.md, Decision 6). In one account an
-/// entry that names the set is enough, and one that names the account lets the set's own allow
-/// count. Across accounts the set's own allow is needed beside either.
-#[derive(Clone, Copy)]
-struct Admission {
-    /// An entry names the set.
-    named: Lit,
-    /// An entry names an account that holds the set.
-    account: Lit,
-    same: bool,
-    /// Across accounts: the bit of `o` by which a policy the attacker wrote admits the set.
-    opened: Option<usize>,
-}
-
 /// The formula of one subject.
 struct Build<'m> {
     m: &'m Model,
     f: Formula<Batsat>,
     positions: Vec<Position>,
     start: Vec<bool>,
-    /// The account of each `Policy` ([`policy_account`]).
-    policy_accounts: Vec<Option<AccountId>>,
-    /// The guardrails that bound each set, then those that bound the outsider.
-    bounding: Vec<Vec<usize>>,
-    requests: FxMap<(usize, Action, Object), Request>,
+    /// What the documents say, shared with the formulas of the other subjects.
+    t: &'m Table<'m>,
+    /// The requests that are not in [`Table::requests`].
+    requests: FxMap<(usize, Action, Object), Rc<Request>>,
+    /// Per set held in some round, its requests and their literals.
+    holders: Vec<Option<Held>>,
+    /// The round the literals of `holders` are of ([`Build::enter`]).
+    round: usize,
     /// Per request, the literals its last [`Build::perm`] read (the grants of its scopes and its
     /// layers' revokes) and the literal it gave. The same inputs give the same gates, which exist
     /// already, so reusing the literal adds no variable, no clause and no SMT-LIB line.
     perms: FxMap<(usize, Action, Object), (Vec<Lit>, Lit)>,
-    /// The compromisable compute components that run as each set, in name order.
-    running: Vec<Vec<ComponentId>>,
-    /// The components with `unlocks`, in name order.
-    unlocking: Vec<ComponentId>,
     /// `h[k][s]`, `g[k][s][scope]` (scope: an account's index, or the number of accounts for
-    /// none) and `r[k][layer]` (a set, then the policies, then the guardrails), per round.
-    h: Vec<Vec<Lit>>,
-    g: Vec<Vec<Vec<Lit>>>,
-    r: Vec<Vec<Lit>>,
+    /// none; the sets' rows after one another) and `r[k][layer]` (a set, then the policies, then
+    /// the guardrails), per round. Rounds with the same literals share them.
+    h: Vec<Row>,
+    g: Vec<Row>,
+    r: Vec<Row>,
     /// `o[k][i]`: the policy of `shareable[i]` is rewritten.
-    o: Vec<Vec<Lit>>,
-    /// The components with a policy to rewrite.
-    shareable: Vec<ComponentId>,
-    sets: Vec<usize>,
-    comps: Vec<usize>,
+    o: Vec<Row>,
     /// Checked before each round; the solver checks it during each solve.
     stop: Stop,
     fixpoint: Fixpoint,
+}
+
+/// The literals of one kind of bit in one round.
+type Row = Rc<Vec<Lit>>;
+
+/// A set the attacker holds in some round: its plain requests, and what each gives in the round
+/// the formula is at. The same inputs give the same gates, which exist already, so a literal read
+/// here instead of built again adds no variable, no clause and no SMT-LIB line.
+struct Held {
+    requests: Rc<Requests>,
+    /// Counts the changes of what the requests read: the grants of the set and the revokes of its
+    /// layers. A literal below is good for the version it was built at.
+    version: u32,
+    /// Per plain request: whether the set may do it, and whether a layer blocks it.
+    may: Vec<(u32, Lit)>,
+    blocked: Vec<(u32, Lit)>,
+}
+
+/// What differs in a round from the one before, for the held sets.
+struct Changes {
+    /// The sets that were not held, or for which something a request of theirs reads is another
+    /// literal: what they may do is asked again. In order.
+    asked: Vec<usize>,
+    /// Per set, whether it was held by another literal.
+    moved: Vec<bool>,
+}
+
+impl Changes {
+    fn has(&self, s: usize) -> bool {
+        self.moved[s] || self.asked.binary_search(&s).is_ok()
+    }
 }
 
 /// Where the rounds stop: both at a round equal to the one before, which is the fixpoint (each
@@ -345,13 +343,14 @@ enum Fixpoint {
 
 impl<'m> Build<'m> {
     fn new(
-        m: &'m Model,
+        t: &'m Table<'m>,
         subject: Holder,
         origin: Option<NetworkId>,
         smt: bool,
         stop: &Stop,
         fixpoint: Fixpoint,
     ) -> Result<Self, Stopped> {
+        let m = t.m;
         let n = m.permission_sets.len();
         let positions = match origin {
             Some(o) => (0..m.networks.len() as u32)
@@ -368,258 +367,29 @@ impl<'m> Build<'m> {
         for s in start_sets(m, subject) {
             start[s.index()] = true;
         }
-        let policy_accounts = (0..m.policies.len() as u32)
-            .map(|p| policy_account(m, PolicyId(p)))
-            .collect();
-        let mut bounding: Vec<Vec<usize>> = (0..n)
-            .map(|s| {
-                let set = &m.permission_sets[s];
-                (0..m.guardrails.len())
-                    .filter(|&g| {
-                        m.guardrails[g].bounds.iter().any(|b| match b {
-                            Grantee::Pattern(p, _) => glob(p, &set.name, true),
-                            Grantee::Set(x) => x.index() == s,
-                            Grantee::Account(a) => set.account.is_some_and(|sa| m.within(sa, *a)),
-                            _ => false,
-                        })
-                    })
-                    .collect()
-            })
-            .collect();
-        // The outsider is any principal at all: what binds every set or an `anyone` set binds it.
-        let outsider = (0..m.guardrails.len())
-            .filter(|g| {
-                let everyone = m.guardrails[*g]
-                    .bounds
-                    .iter()
-                    .any(|b| matches!(b, Grantee::Pattern(p, _) if p == "*"));
-                everyone || (0..n).any(|s| m.permission_sets[s].anyone && bounding[s].contains(g))
-            })
-            .collect();
-        bounding.push(outsider);
         let mut b = Build {
             m,
             f: Formula::new(Batsat::new(stop), smt),
             positions,
             start,
-            policy_accounts,
-            bounding,
+            t,
             requests: Default::default(),
+            holders: (0..n).map(|_| None).collect(),
+            round: 0,
             perms: Default::default(),
-            running: Vec::new(),
-            unlocking: Vec::new(),
             h: Vec::new(),
             g: Vec::new(),
             r: Vec::new(),
             o: Vec::new(),
-            shareable: (0..m.components.len() as u32)
-                .map(ComponentId)
-                .filter(|&c| m.component(c).shareable)
-                .collect(),
-            sets: names_order(m.permission_sets.iter().map(|s| s.name.as_str())),
-            comps: names_order(m.components.iter().map(|c| c.name.as_str())),
             stop: stop.clone(),
             fixpoint,
         };
-        b.running = (0..n).map(|t| b.compute_running(t)).collect();
-        b.unlocking = b
-            .comps
-            .iter()
-            .map(|&c| ComponentId(c as u32))
-            .filter(|&c| !m.component(c).unlocks.is_empty())
-            .collect();
         b.rounds()?;
         Ok(b)
     }
 
-    /// The holder index of the outsider, after every set.
-    fn outsider(&self) -> usize {
-        self.m.permission_sets.len()
-    }
-
-    fn holder_name(&self, s: usize) -> &str {
-        match self.m.permission_sets.get(s) {
-            Some(set) => &set.name,
-            None => "a principal outside",
-        }
-    }
-
-    /// The bit of `o` for `obj`, when it is a component with a policy to rewrite.
-    fn slot(&self, obj: Object) -> Option<usize> {
-        let Object::Component(c) = obj else {
-            return None;
-        };
-        self.shareable.iter().position(|&x| x == c)
-    }
-
     fn top(&self) -> usize {
         self.h.len() - 1
-    }
-
-    fn none_scope(&self) -> usize {
-        self.m.accounts.len()
-    }
-
-    fn scope_index(&self, a: Option<AccountId>) -> usize {
-        a.map_or(self.none_scope(), |a| a.index())
-    }
-
-    fn layer_of_set(&self, s: usize) -> usize {
-        s
-    }
-
-    fn layer_of_policy(&self, p: usize) -> usize {
-        self.m.permission_sets.len() + p
-    }
-
-    fn layer_of_guardrail(&self, g: usize) -> usize {
-        self.m.permission_sets.len() + self.m.policies.len() + g
-    }
-
-    fn layer_object(&self, l: usize) -> Object {
-        let n = self.m.permission_sets.len();
-        let p = self.m.policies.len();
-        if l < n {
-            Object::Set(PermissionSetId(l as u32))
-        } else if l < n + p {
-            Object::Policy(PolicyId((l - n) as u32))
-        } else {
-            Object::Guardrail(GuardrailId((l - n - p) as u32))
-        }
-    }
-
-    fn layers(&self) -> usize {
-        self.m.permission_sets.len() + self.m.policies.len() + self.m.guardrails.len()
-    }
-
-    /// Where `obj` lives; an account lies in itself.
-    fn account_of(&self, obj: Object) -> Option<AccountId> {
-        match obj {
-            Object::Component(c) => self.m.component(c).account,
-            Object::Set(s) => self.m.permission_set(s).account,
-            Object::Account(a) => Some(a),
-            Object::Policy(p) => self.policy_accounts[p.index()],
-            Object::Guardrail(g) => self.m.guardrail(g).account,
-        }
-    }
-
-    /// A pattern of a holder whose scope is `scope` matches `obj` (docs/grant-scope.md, Scope):
-    /// no `anyone` or created set and no guardrail without an account; otherwise the target has
-    /// no account, the holder has none, or the target's lies within the holder's. A guardrail
-    /// with `managedFrom` is matched when the holder has no scope or one of those accounts lies
-    /// within it (docs/guardrail-import.md, Decision 4).
-    fn in_scope(&self, scope: Option<AccountId>, obj: Object) -> bool {
-        if let Object::Set(s) = obj {
-            let set = self.m.permission_set(s);
-            if set.anyone || !set.created_by.is_empty() {
-                return false;
-            }
-        }
-        if let Object::Guardrail(g) = obj {
-            let from = &self.m.guardrail(g).managed_from;
-            if !from.is_empty() {
-                return scope.is_none_or(|a| from.iter().any(|&x| self.m.within(x, a)));
-            }
-        }
-        let xa = self.account_of(obj);
-        if matches!(obj, Object::Guardrail(_)) && xa.is_none() {
-            return false;
-        }
-        match (xa, scope) {
-            (None, _) | (_, None) => true,
-            (Some(x), Some(a)) => self.m.within(x, a),
-        }
-    }
-
-    /// The trust of `t` names `s`, or an account that holds `s`.
-    fn trust_names(&self, s: usize, t: usize) -> bool {
-        let target = &self.m.permission_sets[t];
-        let Some(list) = &target.trusts else {
-            return false;
-        };
-        if list.contains(&PermissionSetId(s as u32)) {
-            return true;
-        }
-        let sa = self.m.permission_sets[s].account;
-        sa.is_some_and(|sa| target.trust_accounts.iter().any(|&a| self.m.within(sa, a)))
-    }
-
-    /// The target admits the holder across scope: only a trust, only for an assume.
-    fn admitted(&self, holder: Option<usize>, assume: bool, obj: Object) -> bool {
-        match (holder, obj) {
-            (Some(s), Object::Set(t)) if assume => self.trust_names(s, t.index()),
-            _ => false,
-        }
-    }
-
-    /// Whether a deed applies to the kind of `obj`: what `any` stands for there.
-    fn applies(&self, a: Action, obj: Object) -> bool {
-        match obj {
-            Object::Component(c) => match a {
-                Action::Read | Action::Write | Action::Delete => true,
-                Action::Grant => self.m.component(c).shareable,
-                _ => false,
-            },
-            Object::Set(_) => matches!(
-                a,
-                Action::Assume | Action::Pass | Action::Grant | Action::Revoke
-            ),
-            Object::Policy(_) | Object::Guardrail(_) => a == Action::Revoke,
-            Object::Account(_) => a == Action::Grant,
-        }
-    }
-
-    fn object_name(&self, obj: Object) -> &str {
-        match obj {
-            Object::Component(c) => &self.m.component(c).name,
-            Object::Set(s) => &self.m.permission_set(s).name,
-            Object::Account(a) => &self.m.account(a).name,
-            Object::Policy(p) => &self.m.policy(p).name,
-            Object::Guardrail(g) => &self.m.guardrail(g).name,
-        }
-    }
-
-    /// Whether the statement names `obj`: by name, through a role, or by a pattern over the
-    /// kinds its action is done to, in the holder's scope or admitted by the target.
-    fn covers_object(
-        &self,
-        st: &Statement,
-        obj: Object,
-        holder: Option<usize>,
-        scope: Option<AccountId>,
-    ) -> bool {
-        st.targets.iter().any(|t| match (t, obj) {
-            (Grantee::Component(c), Object::Component(x)) => *c == x,
-            (Grantee::Role(r), Object::Component(x)) => self.m.flat_members(*r).contains(&x),
-            (Grantee::Set(s), Object::Set(x)) => *s == x,
-            (Grantee::Account(a), Object::Account(x)) => *a == x,
-            (Grantee::Policy(p), Object::Policy(x)) => *p == x,
-            (Grantee::Guardrail(g), Object::Guardrail(x)) => *g == x,
-            (Grantee::Pattern(p, _), _) => {
-                let kind = match obj {
-                    Object::Component(_) => st.action.on_components(),
-                    Object::Set(_) => st.action.on_sets(),
-                    Object::Policy(_) | Object::Guardrail(_) => st.action.on_layers(),
-                    Object::Account(_) => st.action.on_accounts(),
-                };
-                kind && glob(p, self.object_name(obj), true)
-                    && (self.in_scope(scope, obj)
-                        || self.admitted(holder, st.action == Action::Assume, obj))
-            }
-            _ => false,
-        })
-    }
-
-    fn covers(
-        &self,
-        st: &Statement,
-        a: Action,
-        obj: Object,
-        holder: Option<usize>,
-        scope: Option<AccountId>,
-    ) -> bool {
-        let deed = st.action == Action::Any || st.action == a;
-        deed && self.applies(a, obj) && self.covers_object(st, obj, holder, scope)
     }
 
     fn position_name(&self, p: Position) -> &str {
@@ -629,32 +399,22 @@ impl<'m> Build<'m> {
         }
     }
 
-    /// Whether guardrail `g` applies to targets like `obj` (`over`, Decision 12).
-    fn over(&self, g: usize, obj: Object) -> bool {
-        match &self.m.guardrails[g].over {
-            None => true,
-            Some(list) => self
-                .account_of(obj)
-                .is_some_and(|xa| list.iter().any(|&o| self.m.within(xa, o))),
-        }
-    }
-
-    fn request(&mut self, s: usize, a: Action, obj: Object) -> Request {
+    /// The request a condition covers or whose target has a policy of its own, built once.
+    fn request(&mut self, s: usize, a: Action, obj: Object) -> Rc<Request> {
         if let Some(r) = self.requests.get(&(s, a, obj)) {
-            return r.clone();
+            return Rc::clone(r);
         }
         let m = self.m;
         // The outsider holds no document: only an opened policy lets it in.
         let set = m.permission_sets.get(s);
         let scope = set.and_then(|x| x.account);
-        let slot = self.slot(obj).filter(|_| {
-            let xa = self.account_of(obj);
+        let slot = self.t.slot(obj).filter(|_| {
+            let xa = self.t.account_of(obj);
             set.is_none() || scope.is_none() || xa.is_none() || scope == xa
         });
-        let none: &'m [Statement] = &[];
         // The entries of the target's own policy: whether each names the set, or its account.
         let entries: Option<(Picked, Picked)> = match (obj, set) {
-            (Object::Component(c), Some(_)) if self.applies(a, obj) => {
+            (Object::Component(c), Some(_)) if self.t.applies(a, obj) => {
                 m.component(c).admits.as_deref().map(|list| {
                     let who = |hit: &dyn Fn(&Grantee) -> bool| {
                         list.iter()
@@ -672,63 +432,12 @@ impl<'m> Build<'m> {
             }
             _ => None,
         };
-        let pick = |b: &Self, list: &'m [Statement], holder: Option<usize>, scope| {
-            list.iter()
-                .filter(|st| b.covers(st, a, obj, holder, scope))
-                .collect::<Vec<&'m Statement>>()
-        };
-        let own_allow = pick(self, set.map_or(none, |x| &x.allow), Some(s), scope);
-        let own_deny = pick(self, set.map_or(none, |x| &x.deny), Some(s), scope);
-        let policies: Vec<(usize, Picked, Picked)> = set
-            .into_iter()
-            .flat_map(|x| &x.policies)
-            .map(|p| {
-                let pa = self.policy_accounts[p.index()];
-                let doc = m.policy(*p);
-                (
-                    p.index(),
-                    pick(self, &doc.allow, Some(s), pa),
-                    pick(self, &doc.deny, Some(s), pa),
-                )
-            })
-            .collect();
-        let guards: Vec<(usize, Picked, Option<Picked>)> = self.bounding[s]
-            .clone()
-            .into_iter()
-            .filter(|&g| self.over(g, obj))
-            .map(|g| {
-                let gr = &m.guardrails[g];
-                (
-                    g,
-                    pick(self, &gr.deny, None, gr.account),
-                    gr.ceiling.as_ref().map(|c| pick(self, c, None, gr.account)),
-                )
-            })
-            .collect();
-        let granted: Vec<usize> = if set.is_some() && self.applies(a, obj) {
-            let assume = self.admitted(Some(s), a == Action::Assume, obj);
-            (0..=self.none_scope())
-                .filter(|&x| {
-                    let sc = (x < self.none_scope()).then_some(AccountId(x as u32));
-                    assume || self.in_scope(sc, obj)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let all: Vec<&Statement> = own_allow
-            .iter()
-            .chain(&own_deny)
-            .chain(policies.iter().flat_map(|(_, x, y)| x.iter().chain(y)))
-            .chain(
-                guards
-                    .iter()
-                    .flat_map(|(_, x, y)| x.iter().chain(y.iter().flatten())),
-            )
-            .chain(entries.iter().flat_map(|(x, y)| x.iter().chain(y)))
-            .copied()
-            .collect();
-        let conditional = all.iter().any(|st| !st.conditions.is_empty());
+        let parts = self.t.parts(s, a, obj);
+        let conditional = parts.conditional()
+            || entries
+                .iter()
+                .flat_map(|(x, y)| x.iter().chain(y))
+                .any(|st| !st.conditions.is_empty());
         let context = conditional.then(|| {
             let lits: Vec<(Position, Lit)> = self
                 .positions
@@ -737,9 +446,9 @@ impl<'m> Build<'m> {
                 .map(|p| {
                     let note = format!(
                         "{} {} {} from {}",
-                        self.holder_name(s),
+                        self.t.holder_name(s),
                         a.word(),
-                        self.object_name(obj),
+                        self.t.object_name(obj),
                         self.position_name(p)
                     );
                     (p, self.f.input(&note))
@@ -754,18 +463,18 @@ impl<'m> Build<'m> {
             let lits = list.iter().map(|st| b.condition(st, ctx)).collect();
             b.f.or(lits)
         };
-        let mut own = vec![any(self, &own_allow)];
+        let mut own = vec![any(self, &parts.own_allow)];
         let mut layers = Vec::new();
         if set.is_some() {
-            layers.push((self.layer_of_set(s), any(self, &own_deny)));
+            layers.push((self.t.layer_of_set(s), any(self, &parts.own_deny)));
         }
-        for (p, allows, denies) in &policies {
+        for (p, allows, denies) in &parts.policies {
             let allowed = any(self, allows);
             let denied = any(self, denies);
             own.push(self.f.and(vec![allowed, -denied]));
-            layers.push((self.layer_of_policy(*p), denied));
+            layers.push((self.t.layer_of_policy(*p), denied));
         }
-        for (g, denies, ceiling) in &guards {
+        for (g, denies, ceiling) in &parts.guards {
             let denied = any(self, denies);
             let outside = match ceiling {
                 Some(c) => {
@@ -775,7 +484,7 @@ impl<'m> Build<'m> {
                 None => self.f.falsity(),
             };
             let blocks = self.f.or(vec![denied, outside]);
-            layers.push((self.layer_of_guardrail(*g), blocks));
+            layers.push((self.t.layer_of_guardrail(*g), blocks));
         }
         let falsity = self.f.falsity();
         layers.retain(|&(_, l)| l != falsity);
@@ -783,28 +492,28 @@ impl<'m> Build<'m> {
         // disjunction has already: a `cannot` keeps it, for the chain that names the set.
         let known = self.fixpoint == Fixpoint::Function
             && set.is_some()
-            && self.slot(obj).is_some()
-            && !self.by_one_identity(a, obj)
+            && self.t.slot(obj).is_some()
+            && !self.t.by_one_identity(a, obj)
             && self.outsider_as_well(a, obj, &layers);
         let opened = slot.filter(|_| !known);
         let admission = entries.map(|(named, account)| {
-            let same = scope.is_none() || self.account_of(obj).is_none_or(|x| Some(x) == scope);
+            let same = scope.is_none() || self.t.account_of(obj).is_none_or(|x| Some(x) == scope);
             Admission {
                 named: any(self, &named),
                 account: any(self, &account),
                 same,
-                opened: self.slot(obj).filter(|_| !same && !known),
+                opened: self.t.slot(obj).filter(|_| !same && !known),
             }
         });
-        let r = Request {
+        let r = Rc::new(Request {
             own: self.f.or(own),
-            granted,
+            granted: parts.granted,
             opened,
             admission,
             layers,
             context,
-        };
-        self.requests.insert((s, a, obj), r.clone());
+        });
+        self.requests.insert((s, a, obj), Rc::clone(&r));
         r
     }
 
@@ -817,28 +526,12 @@ impl<'m> Build<'m> {
             return true;
         }
         let truth = self.f.truth();
-        let outsider = self.request(self.outsider(), a, obj);
+        let outsider = self.request(self.t.outsider(), a, obj);
         outsider.layers.iter().all(|&(l, covered)| {
             layers
                 .iter()
                 .any(|&(x, by)| x == l && (by == truth || by == covered))
         })
-    }
-
-    /// Whether the request may be one of the two a reader needs together, the data and its key
-    /// (Decision 7): then who makes it matters, and the outsider's own request does not stand for
-    /// the set's.
-    fn by_one_identity(&self, a: Action, obj: Object) -> bool {
-        let Object::Component(c) = obj else {
-            return false;
-        };
-        a == Action::Read
-            && (self.m.component(c).caller_keys().next().is_some()
-                || self
-                    .m
-                    .components
-                    .iter()
-                    .any(|x| x.caller_keys().any(|k| k == c)))
     }
 
     /// The statement's conditions, all true at the request's position.
@@ -879,14 +572,82 @@ impl<'m> Build<'m> {
         self.f.or(lits)
     }
 
+    /// The bit of the grant to set `s` with scope `x` after `k` rounds.
+    fn grant_bit(&self, k: usize, s: usize, x: usize) -> Lit {
+        self.g[k][s * (self.t.none_scope() + 1) + x]
+    }
+
+    /// Moves to round `k`, the next one or the same: gives each set held in it its requests, and
+    /// returns what differs from the round before for the held sets.
+    fn enter(&mut self, k: usize) -> Changes {
+        self.round = k;
+        let scopes = self.t.none_scope() + 1;
+        let f = self.f.falsity();
+        let other = |rows: &[Row]| k > 0 && !Rc::ptr_eq(&rows[k], &rows[k - 1]);
+        let (granted, revoked) = (other(&self.g), other(&self.r));
+        let mut asked = Vec::new();
+        let mut moved = vec![false; self.holders.len()];
+        for (s, moved) in moved.iter_mut().enumerate() {
+            let held = self.h[k][s];
+            if held == f {
+                continue;
+            }
+            let Some(holder) = &mut self.holders[s] else {
+                let requests = self.t.requests(s);
+                let none = vec![(0, f); requests.plain.len()];
+                self.holders[s] = Some(Held {
+                    requests,
+                    version: 1,
+                    may: none.clone(),
+                    blocked: none,
+                });
+                asked.push(s);
+                continue;
+            };
+            let row = s * scopes..(s + 1) * scopes;
+            let reads_other = granted && self.g[k][row.clone()] != self.g[k - 1][row]
+                || revoked
+                    && holder
+                        .requests
+                        .layers
+                        .iter()
+                        .any(|&l| self.r[k][l] != self.r[k - 1][l]);
+            if reads_other {
+                holder.version += 1;
+                asked.push(s);
+            }
+            *moved = k > 0 && held != self.h[k - 1][s];
+        }
+        Changes { asked, moved }
+    }
+
+    /// The plain request of `a` on `obj` by `s`, when it is one.
+    fn plain(&self, s: usize, a: Action, obj: Object) -> Option<usize> {
+        let holder = self.holders.get(s)?.as_ref()?;
+        holder.requests.plain_at(self.t.place(a, obj)?)
+    }
+
     /// `s` may do `a` to `obj` after `k` rounds: some document allows it and does not deny it,
     /// and no layer that still holds blocks it.
     fn perm(&mut self, k: usize, s: usize, a: Action, obj: Object) -> Lit {
+        if let Some(i) = self.plain(s, a, obj) {
+            debug_assert_eq!(k, self.round);
+            let holder = self.holders[s].as_ref().expect("it has the request");
+            let version = holder.version;
+            let (at, l) = holder.may[i];
+            if at == version {
+                return l;
+            }
+            let r = Rc::clone(&holder.requests.plain[i]);
+            let l = self.may(k, s, &r);
+            self.holders[s].as_mut().expect("as above").may[i] = (version, l);
+            return l;
+        }
         let r = self.request(s, a, obj);
         let read: Vec<Lit> = r
             .granted
             .iter()
-            .map(|&x| self.g[k][s][x])
+            .map(|&x| self.grant_bit(k, s, x))
             .chain(r.opened.map(|i| self.o[k][i]))
             .chain(r.admission.and_then(|x| x.opened).map(|i| self.o[k][i]))
             .chain(r.layers.iter().map(|&(l, _)| self.r[k][l]))
@@ -896,8 +657,15 @@ impl<'m> Build<'m> {
                 return *l;
             }
         }
+        let l = self.may(k, s, &r);
+        self.perms.insert((s, a, obj), (read, l));
+        l
+    }
+
+    /// The literal of request `r` of `s` after `k` rounds.
+    fn may(&mut self, k: usize, s: usize, r: &Request) -> Lit {
         let mut allowed = vec![r.own];
-        allowed.extend(r.granted.iter().map(|&x| self.g[k][s][x]));
+        allowed.extend(r.granted.iter().map(|&x| self.grant_bit(k, s, x)));
         let opened = r.opened.map(|i| self.o[k][i]);
         let allowed = match r.admission {
             None => {
@@ -918,222 +686,227 @@ impl<'m> Build<'m> {
                 }
             }
         };
-        let blocked = self.blocked(k, &r);
-        let l = self.f.and(vec![allowed, -blocked]);
-        self.perms.insert((s, a, obj), (read, l));
-        l
+        // Asked also when nothing allows the request: the gates of a formula and their order are
+        // part of what a `cannot` prints (docs/sat-performance.md, Decision 1).
+        let blocked = self.blocked(k, r);
+        self.f.and(vec![allowed, -blocked])
     }
 
     /// `s` assumes `t` after `k` rounds (docs/grant-scope.md, Trust).
     fn assumes(&mut self, k: usize, s: usize, t: usize) -> Lit {
         let ts = Object::Set(PermissionSetId(t as u32));
-        let (sa, ta) = (
-            self.m.permission_sets[s].account,
-            self.m.permission_sets[t].account,
-        );
-        let same = sa.is_none() || ta.is_none() || sa == ta;
-        let trusts = &self.m.permission_sets[t].trusts;
-        let named = trusts
-            .as_ref()
-            .is_some_and(|l| l.contains(&PermissionSetId(s as u32)));
-        if same && named {
-            // A same-account trust that names the caller is enough on its own (Decision 6).
-            let r = self.request(s, Action::Assume, ts);
-            let blocked = self.blocked(k, &r);
-            return -blocked;
+        let holder = self.holders[s].as_ref().expect("a held set");
+        match holder.requests.assume[t] {
+            Assume::Never => self.f.falsity(),
+            Assume::Asked => self.perm(k, s, Action::Assume, ts),
+            Assume::Trusted => {
+                let Some(i) = self.plain(s, Action::Assume, ts) else {
+                    let r = self.request(s, Action::Assume, ts);
+                    return -self.blocked(k, &r);
+                };
+                let holder = self.holders[s].as_ref().expect("as above");
+                let version = holder.version;
+                let (at, l) = holder.blocked[i];
+                if at == version {
+                    return -l;
+                }
+                let r = Rc::clone(&holder.requests.plain[i]);
+                let l = self.blocked(k, &r);
+                self.holders[s].as_mut().expect("as above").blocked[i] = (version, l);
+                -l
+            }
         }
-        // Otherwise the caller's allow is needed, and a trust that is written must name the caller
-        // or its account; across accounts a pattern reaches `t` only if the trust admits it.
-        if trusts.is_none() || self.trust_names(s, t) {
-            self.perm(k, s, Action::Assume, ts)
-        } else {
-            self.f.falsity()
-        }
-    }
-
-    /// The compute components that run as `t`, in name order: a write takes them over. Read
-    /// once per set into `running`.
-    fn compute_running(&self, t: usize) -> Vec<ComponentId> {
-        self.comps
-            .iter()
-            .map(|&c| ComponentId(c as u32))
-            .filter(|&c| {
-                let comp = self.m.component(c);
-                comp.compromisable && comp.runs_as.contains(&PermissionSetId(t as u32))
-            })
-            .collect()
     }
 
     /// The escalation from `s` to `t` in round `k`.
     fn escalation(&mut self, k: usize, s: usize, t: usize) -> Lit {
+        let table = self.t;
+        let f = self.f.falsity();
         let ts = Object::Set(PermissionSetId(t as u32));
-        let mut ways = vec![self.assumes(k, s, t)];
-        ways.push(self.perm(k, s, Action::Pass, ts));
-        for i in 0..self.running[t].len() {
-            let c = self.running[t][i];
-            ways.push(self.perm(k, s, Action::Write, Object::Component(c)));
+        let assumes = self.assumes(k, s, t);
+        let passes = self.perm(k, s, Action::Pass, ts);
+        let mut ways = Vec::new();
+        ways.extend([assumes, passes].into_iter().filter(|&l| l != f));
+        for &c in &table.running[t] {
+            let writes = self.perm(k, s, Action::Write, Object::Component(c));
+            if writes != f {
+                ways.push(writes);
+            }
+        }
+        if ways.is_empty() {
+            return f;
         }
         self.f.or(ways)
     }
 
+    /// `s`, held after `k` rounds, does what `can` says.
+    fn holds_and(&mut self, k: usize, s: usize, can: Lit) -> Lit {
+        if can == self.f.falsity() {
+            return can;
+        }
+        self.f.and(vec![self.h[k][s], can])
+    }
+
+    /// The terms of `bit` for round `k`: a held set, and what `can` says it does. `can` is asked of
+    /// the sets of `asked`; for any other its answer is the literal it was, so a set that is held by
+    /// another literal needs only the gate of the two.
+    fn refresh(
+        &mut self,
+        k: usize,
+        terms: &mut Terms,
+        bit: usize,
+        changes: &Changes,
+        asked: &[usize],
+        mut can: impl FnMut(&mut Self, usize) -> Lit,
+    ) {
+        let mut sets: Vec<usize> = terms.sets(bit).filter(|&s| changes.moved[s]).collect();
+        if !asked.is_empty() {
+            sets.extend(asked);
+            sets.sort_unstable();
+            sets.dedup();
+        }
+        for s in sets {
+            let can = match terms.can(bit, s) {
+                Some(can) if asked.binary_search(&s).is_err() => can,
+                _ => can(self, s),
+            };
+            if can != self.f.falsity() {
+                let term = self.f.and(vec![self.h[k][s], can]);
+                terms.set(bit, s, can, term);
+            }
+        }
+    }
+
     /// The rounds from the start to the fixpoint, or [`Stopped`] before one of them.
+    ///
+    /// Each bit of a round is the disjunction of the bit before and of one term per held set. The
+    /// order of the gates is that of the bits, and for each bit of the sets. A term is built again
+    /// only for a set [`Build::enter`] names, and a disjunction only when something in it
+    /// changed: any other would only find gates that exist, so the formula is the one that builds
+    /// them all (docs/sat-performance.md, (H) and Implemented (P51)).
     fn rounds(&mut self) -> Result<(), Stopped> {
+        let table = self.t;
         let n = self.m.permission_sets.len();
-        let scopes = self.none_scope() + 1;
-        let layers = self.layers();
+        let scopes = table.none_scope() + 1;
+        let layers = table.layers();
         let (t, f) = (self.f.truth(), self.f.falsity());
-        self.h
-            .push(self.start.iter().map(|&b| if b { t } else { f }).collect());
-        self.g.push(vec![vec![f; scopes]; n]);
-        self.r.push(vec![f; layers]);
-        let slots = self.shareable.len();
-        self.o.push(vec![f; slots]);
+        let start = self.start.iter().map(|&b| if b { t } else { f }).collect();
+        self.h.push(Rc::new(start));
+        self.g.push(Rc::new(vec![f; n * scopes]));
+        self.r.push(Rc::new(vec![f; layers]));
+        let slots = table.shareable.len();
+        self.o.push(Rc::new(vec![f; slots]));
         // Every bit is monotone, and a round that turns none on is the fixpoint.
         let bound = n + n * scopes + layers + slots;
-        // Host work only: the formula is the one the rounds below would build without it. A set
-        // `s` is clean in round `k` when it is held by the same literal, granted the same
-        // literals, and every layer is lifted by the same literals as in round `k - 1`; then each
-        // term `held ∧ ...` of `s` reads only literals of round `k - 1`'s term, and is that
-        // literal, unless it asks for a component whose policy another literal opens now. A
-        // disjunction of the same literals as in the round before is the gate it was.
-        // Rebuilding either would only find gates that exist, so skipping it adds no variable, no
-        // clause and no SMT-LIB line (docs/sat-performance.md, (H)).
-        let mut escalates = vec![vec![f; n]; n];
-        let mut grants_set = vec![vec![f; n]; n];
-        let mut revokes = vec![vec![f; n]; layers];
-        let mut opens = vec![vec![f; n]; slots];
-        let mut held_by = vec![Last::default(); n];
-        let mut granted_by = vec![Last::default(); n];
-        let mut lifted_by = vec![Last::default(); layers];
-        let mut opened_by = vec![Last::default(); slots];
-        let mut reads = vec![vec![f; n]; self.unlocking.len()];
-        let mut read_by = vec![Last::default(); self.unlocking.len()];
+        let mut escalates = Terms::new(n);
+        let mut grants = Terms::new(n);
+        let mut revokes = Terms::new(layers);
+        let mut opens = Terms::new(slots);
+        let mut reads = Terms::new(table.unlocking.len());
+        // Per set, its `grant` of each account.
+        let mut grants_account: Vec<Vec<Lit>> = vec![Vec::new(); n];
         for k in 0..bound {
             self.stop.check()?;
-            let same_layers = k > 0 && self.r[k] == self.r[k - 1];
+            let changes = self.enter(k);
+            let asked = &changes.asked;
+            // Every held set: asked again where a policy that decides the bit was rewritten.
+            let held: Vec<usize> = (0..n).filter(|&s| self.h[k][s] != f).collect();
             let opened: Vec<bool> = (0..slots)
                 .map(|i| k > 0 && self.o[k][i] != self.o[k - 1][i])
                 .collect();
-            let clean: Vec<bool> = (0..n)
-                .map(|s| {
-                    same_layers
-                        && self.h[k][s] == self.h[k - 1][s]
-                        && self.g[k][s] == self.g[k - 1][s]
-                })
-                .collect();
+            let reopened = |c: ComponentId| {
+                table
+                    .slot(Object::Component(c))
+                    .is_some_and(|slot| opened[slot])
+            };
             // Who reads each component with `unlocks`: as for the escalations, but the policy of a
             // key is asked as well.
             let mut unlocked = vec![Vec::new(); n];
-            for i in 0..self.unlocking.len() {
-                let c = self.unlocking[i];
+            for (i, &c) in table.unlocking.iter().enumerate() {
                 let keys: Vec<ComponentId> = self.m.component(c).caller_keys().collect();
-                let reopened = [c]
-                    .iter()
-                    .chain(&keys)
-                    .any(|&x| self.slot(Object::Component(x)).is_some_and(|i| opened[i]));
-                let mut ways = Vec::new();
-                for s in 0..n {
-                    let held = self.h[k][s];
-                    if held == f {
-                        continue;
+                let again = reopened(c) || keys.iter().any(|&key| reopened(key));
+                for &s in &held {
+                    if again || changes.has(s) {
+                        let term = self.does(k, s, Action::Read, c, &keys);
+                        if term != f {
+                            reads.set(i, s, term, term);
+                        }
                     }
-                    if !clean[s] || reopened {
-                        reads[i][s] = self.does(k, s, Action::Read, c, &keys);
-                    }
-                    ways.push(reads[i][s]);
                 }
-                ways.extend(self.outside_does(k, Action::Read, c, &keys));
-                let read = read_by[i].or(&mut self.f, ways);
+                let outside = self.outside_does(k, Action::Read, c, &keys);
+                let read = reads.or(&mut self.f, i, f, outside);
                 for set in &self.m.component(c).unlocks {
                     unlocked[set.index()].push(read);
                 }
             }
-            let mut h = Vec::with_capacity(n);
-            for (tt, unlocked) in unlocked.into_iter().enumerate() {
-                let reopened = self.running[tt]
-                    .iter()
-                    .any(|&c| self.slot(Object::Component(c)).is_some_and(|i| opened[i]));
-                let mut ways = vec![self.h[k][tt]];
-                for s in 0..n {
-                    let held = self.h[k][s];
-                    if held == f {
-                        continue;
-                    }
-                    if !clean[s] || reopened {
-                        let esc = self.escalation(k, s, tt);
-                        escalates[tt][s] = self.f.and(vec![held, esc]);
-                    }
-                    ways.push(escalates[tt][s]);
+            let mut h = Rc::clone(&self.h[k]);
+            for (tt, mut also) in unlocked.into_iter().enumerate() {
+                let again = table.running[tt].iter().any(|&c| reopened(c));
+                let asked = if again { &held } else { asked };
+                self.refresh(k, &mut escalates, tt, &changes, asked, |b, s| {
+                    b.escalation(k, s, tt)
+                });
+                for &c in &table.running[tt] {
+                    also.extend(self.outside(k, Action::Write, c));
                 }
-                for i in 0..self.running[tt].len() {
-                    ways.extend(self.outside(k, Action::Write, self.running[tt][i]));
-                }
-                ways.extend(unlocked);
-                h.push(held_by[tt].or(&mut self.f, ways));
+                let bit = escalates.or(&mut self.f, tt, self.h[k][tt], also);
+                set_bit(&mut h, tt, bit);
             }
-            let mut g = self.g[k].clone();
-            for (tt, row) in g.iter_mut().enumerate() {
+            let mut g = Rc::clone(&self.g[k]);
+            for tt in 0..n {
                 let ts = Object::Set(PermissionSetId(tt as u32));
-                let x = self.scope_index(self.m.permission_sets[tt].account);
-                let mut grants = vec![row[x]];
-                for s in 0..n {
-                    let held = self.h[k][s];
-                    if held == f {
-                        continue;
-                    }
-                    if !clean[s] {
-                        let p = self.perm(k, s, Action::Grant, ts);
-                        grants_set[tt][s] = self.f.and(vec![held, p]);
-                    }
-                    grants.push(grants_set[tt][s]);
-                }
-                row[x] = granted_by[tt].or(&mut self.f, grants);
-                let held = self.h[k][tt];
-                if held != f {
-                    for (a, slot) in row.iter_mut().take(self.m.accounts.len()).enumerate() {
-                        let p =
-                            self.perm(k, tt, Action::Grant, Object::Account(AccountId(a as u32)));
-                        let got = self.f.and(vec![held, p]);
-                        *slot = self.f.or(vec![*slot, got]);
+                let x = table.scope_index(self.m.permission_sets[tt].account);
+                self.refresh(k, &mut grants, tt, &changes, asked, |b, s| {
+                    b.perm(k, s, Action::Grant, ts)
+                });
+                let before = self.grant_bit(k, tt, x);
+                let bit = grants.or(&mut self.f, tt, before, None);
+                set_bit(&mut g, tt * scopes + x, bit);
+                if self.h[k][tt] != f && changes.has(tt) {
+                    grants_account[tt] = (0..self.m.accounts.len() as u32)
+                        .map(|a| {
+                            let obj = Object::Account(AccountId(a));
+                            let can = self.perm(k, tt, Action::Grant, obj);
+                            let got = self.holds_and(k, tt, can);
+                            // The gate of each account comes before the request of the next.
+                            let at = tt * scopes + a as usize;
+                            let bit = self.f.or(vec![g[at], got]);
+                            set_bit(&mut g, at, bit);
+                            got
+                        })
+                        .collect();
+                } else {
+                    for (a, &got) in grants_account[tt].iter().enumerate() {
+                        if got != f {
+                            let bit = self.f.or(vec![g[tt * scopes + a], got]);
+                            set_bit(&mut g, tt * scopes + a, bit);
+                        }
                     }
                 }
             }
-            let mut r = self.r[k].clone();
-            for (l, slot) in r.iter_mut().enumerate() {
-                let obj = self.layer_object(l);
-                let mut lifts = vec![*slot];
-                for s in 0..n {
-                    let held = self.h[k][s];
-                    if held == f {
-                        continue;
-                    }
-                    if !clean[s] {
-                        let p = self.perm(k, s, Action::Revoke, obj);
-                        revokes[l][s] = self.f.and(vec![held, p]);
-                    }
-                    lifts.push(revokes[l][s]);
-                }
-                *slot = lifted_by[l].or(&mut self.f, lifts);
+            let mut r = Rc::clone(&self.r[k]);
+            for l in 0..layers {
+                let obj = table.layer_object(l);
+                self.refresh(k, &mut revokes, l, &changes, asked, |b, s| {
+                    b.perm(k, s, Action::Revoke, obj)
+                });
+                let bit = revokes.or(&mut self.f, l, self.r[k][l], None);
+                set_bit(&mut r, l, bit);
             }
             // The outsider's own `grant` needs the policy opened already, so it opens none.
-            let mut o = self.o[k].clone();
-            for (i, slot) in o.iter_mut().enumerate() {
-                let obj = Object::Component(self.shareable[i]);
-                let mut ways = vec![*slot];
-                for s in 0..n {
-                    let held = self.h[k][s];
-                    if held == f {
-                        continue;
-                    }
-                    if !clean[s] || opened[i] {
-                        let p = self.perm(k, s, Action::Grant, obj);
-                        opens[i][s] = self.f.and(vec![held, p]);
-                    }
-                    ways.push(opens[i][s]);
-                }
-                *slot = opened_by[i].or(&mut self.f, ways);
+            let mut o = Rc::clone(&self.o[k]);
+            for (i, &c) in table.shareable.iter().enumerate() {
+                let asked = if opened[i] { &held } else { asked };
+                self.refresh(k, &mut opens, i, &changes, asked, |b, s| {
+                    b.perm(k, s, Action::Grant, Object::Component(c))
+                });
+                let bit = opens.or(&mut self.f, i, self.o[k][i], None);
+                set_bit(&mut o, i, bit);
             }
-            let fixed = h == self.h[k] && g == self.g[k] && r == self.r[k] && o == self.o[k];
+            // A row is copied only when a bit of it changes.
+            let same = |new: &Row, old: &[Row]| Rc::ptr_eq(new, &old[k]);
+            let fixed =
+                same(&h, &self.h) && same(&g, &self.g) && same(&r, &self.r) && same(&o, &self.o);
             self.h.push(h);
             self.g.push(g);
             self.r.push(r);
@@ -1148,6 +921,8 @@ impl<'m> Build<'m> {
                 break;
             }
         }
+        // The goals and the chain ask what is held at the end.
+        self.enter(self.top());
         Ok(())
     }
 
@@ -1155,20 +930,16 @@ impl<'m> Build<'m> {
     /// the inputs (one solve; a constant needs none). Every bit is monotone, so when none can,
     /// the two rounds are equal as functions.
     fn turns_a_bit_on(&mut self, k: usize) -> Result<bool, Stopped> {
-        let mut pairs: Vec<(Lit, Lit)> = self.h[k + 1]
-            .iter()
-            .copied()
-            .zip(self.h[k].clone())
-            .collect();
-        for (new, old) in self.g[k + 1].iter().zip(&self.g[k]) {
-            pairs.extend(new.iter().copied().zip(old.iter().copied()));
-        }
-        pairs.extend(self.r[k + 1].iter().copied().zip(self.r[k].iter().copied()));
-        pairs.extend(self.o[k + 1].iter().copied().zip(self.o[k].iter().copied()));
         let mut on = Vec::new();
-        for (new, old) in pairs {
-            if new != old {
-                on.push(self.f.and(vec![new, -old]));
+        for rows in [&self.h, &self.g, &self.r, &self.o] {
+            let (new, old) = (Rc::clone(&rows[k + 1]), Rc::clone(&rows[k]));
+            if Rc::ptr_eq(&new, &old) {
+                continue;
+            }
+            for (&new, &old) in new.iter().zip(old.iter()) {
+                if new != old {
+                    on.push(self.f.and(vec![new, -old]));
+                }
             }
         }
         let any = self.f.or(on);
@@ -1180,8 +951,8 @@ impl<'m> Build<'m> {
     /// rewrite.
     fn outside(&mut self, k: usize, a: Action, c: ComponentId) -> Option<Lit> {
         let obj = Object::Component(c);
-        self.slot(obj)?;
-        Some(self.perm(k, self.outsider(), a, obj))
+        self.t.slot(obj)?;
+        Some(self.perm(k, self.t.outsider(), a, obj))
     }
 
     /// Some held set, or the outsider, does `a` to `c` at the end. A delete is also one of a key
@@ -1200,7 +971,10 @@ impl<'m> Build<'m> {
                 if self.h[k][s] == self.f.falsity() {
                     continue;
                 }
-                any.push(self.does(k, s, a, on, &keys));
+                let does = self.does(k, s, a, on, &keys);
+                if does != self.f.falsity() {
+                    any.push(does);
+                }
             }
             any.extend(self.outside_does(k, a, on, &keys));
         }
@@ -1218,8 +992,11 @@ impl<'m> Build<'m> {
         keys: &[ComponentId],
     ) -> Lit {
         let p = self.perm(k, s, a, Object::Component(on));
+        if keys.is_empty() {
+            return self.holds_and(k, s, p);
+        }
         let mut all = vec![self.h[k][s], p];
-        if !keys.is_empty() {
+        {
             let uses = keys
                 .iter()
                 .map(|&key| self.perm(k, s, Action::Read, Object::Component(key)))
@@ -1300,17 +1077,17 @@ impl<'m> Build<'m> {
             for &a in check.deed.actions() {
                 for &c in &targets {
                     for on in self.lost_with(a, c) {
-                        for s in self.sets.iter().copied().chain([self.outsider()]) {
+                        for s in self.t.sets.iter().copied().chain([self.t.outsider()]) {
                             let obj = Object::Component(on);
-                            let at = (0..=k).find(|&j| {
+                            let done = |j: usize| {
                                 self.held(j, s)
                                     && self.can(j, s, a, obj)
                                     && (!needs_key(m, a, c) || self.key_used(j, s, c).is_some())
-                            });
-                            if let Some(j) = at {
-                                if found.is_none_or(|(best, ..)| j < best) {
-                                    found = Some((j, s, a, c, on));
-                                }
+                            };
+                            // What is done in a round is done in every later one.
+                            let j = first_of(k, done);
+                            if j <= k && found.is_none_or(|(best, ..)| j < best) {
+                                found = Some((j, s, a, c, on));
                             }
                         }
                     }
@@ -1369,7 +1146,7 @@ impl<'m> Build<'m> {
         self.explain_request(k, s, a, obj, chain);
         let mut line = format!(
             "{} {} {}{}",
-            self.holder_name(s),
+            self.t.holder_name(s),
             a.verb(),
             m.component(on).name,
             self.from(s, a, obj)
@@ -1428,6 +1205,7 @@ impl<'m> Build<'m> {
         match &check.target {
             Grantee::Set(s) => vec![*s],
             Grantee::Pattern(p, _) => self
+                .t
                 .sets
                 .iter()
                 .filter(|&&s| !self.start[s])
@@ -1468,6 +1246,17 @@ impl<'m> Build<'m> {
         }
     }
 
+    /// The request of `s`, when the formula asked it.
+    fn asked(&self, s: usize, a: Action, obj: Object) -> Option<Rc<Request>> {
+        match self.plain(s, a, obj) {
+            Some(i) => {
+                let holder = self.holders[s].as_ref()?;
+                Some(Rc::clone(&holder.requests.plain[i]))
+            }
+            None => self.requests.get(&(s, a, obj)).cloned(),
+        }
+    }
+
     /// Whether a layer that still holds in round `k` blocks the request, read from the model.
     fn is_blocked(&self, k: usize, r: &Request) -> bool {
         r.layers
@@ -1477,17 +1266,19 @@ impl<'m> Build<'m> {
 
     /// Whether the attacker acts as `s` in round `k`, read from the model: always as the outsider.
     fn held(&self, k: usize, s: usize) -> bool {
-        s == self.outsider() || self.f.value(self.h[k][s])
+        s == self.t.outsider() || self.f.value(self.h[k][s])
     }
 
     /// Whether `s` may do the request in round `k`, read from the model: no gate is built after
     /// the solve, so every literal read here was part of it.
     fn can(&self, k: usize, s: usize, a: Action, obj: Object) -> bool {
-        let Some(r) = self.requests.get(&(s, a, obj)) else {
+        let Some(r) = self.asked(s, a, obj) else {
             return false;
         };
-        let allowed =
-            self.f.value(r.own) || r.granted.iter().any(|&x| self.f.value(self.g[k][s][x]));
+        let allowed = self.f.value(r.own)
+            || r.granted
+                .iter()
+                .any(|&x| self.f.value(self.grant_bit(k, s, x)));
         let opened = |o: Option<usize>| o.is_some_and(|i| self.f.value(self.o[k][i]));
         let allowed = match r.admission {
             None => allowed || opened(r.opened),
@@ -1498,7 +1289,7 @@ impl<'m> Build<'m> {
                 allowed && (self.f.value(x.named) || self.f.value(x.account) || opened(x.opened))
             }
         };
-        allowed && !self.is_blocked(k, r)
+        allowed && !self.is_blocked(k, &r)
     }
 
     /// The key of `c` that `s` itself may use in round `k`, for data every key of which is
@@ -1512,11 +1303,19 @@ impl<'m> Build<'m> {
 
     /// `K admits S`, when that alone lets `s` in: no allow of its own says it may.
     fn let_in(&self, k: usize, s: usize, a: Action, obj: Object) -> Option<String> {
-        let r = self.requests.get(&(s, a, obj))?;
+        let r = self.asked(s, a, obj)?;
         let x = r.admission.filter(|x| x.same && self.f.value(x.named))?;
-        let own = self.f.value(r.own) || r.granted.iter().any(|&g| self.f.value(self.g[k][s][g]));
-        (!own || !self.f.value(x.account))
-            .then(|| format!("{} admits {}", self.object_name(obj), self.holder_name(s)))
+        let own = self.f.value(r.own)
+            || r.granted
+                .iter()
+                .any(|&g| self.f.value(self.grant_bit(k, s, g)));
+        (!own || !self.f.value(x.account)).then(|| {
+            format!(
+                "{} admits {}",
+                self.t.object_name(obj),
+                self.t.holder_name(s)
+            )
+        })
     }
 
     /// Whether `s` assumes `t` in round `k`, read from the model.
@@ -1533,24 +1332,25 @@ impl<'m> Build<'m> {
             .is_some_and(|l| l.contains(&PermissionSetId(s as u32)));
         if same && named {
             return self
-                .requests
-                .get(&(s, Action::Assume, ts))
-                .is_some_and(|r| !self.is_blocked(k, r));
+                .asked(s, Action::Assume, ts)
+                .is_some_and(|r| !self.is_blocked(k, &r));
         }
-        (trusts.is_none() || self.trust_names(s, t)) && self.can(k, s, Action::Assume, ts)
+        (trusts.is_none() || self.t.trust_names(s, t)) && self.can(k, s, Action::Assume, ts)
     }
 
-    fn first(&self, rows: &[Vec<Lit>], s: usize) -> Option<usize> {
-        (0..rows.len()).find(|&k| self.f.value(rows[k][s]))
+    /// The first round whose bit `i` is on in the model. A bit that is on stays on.
+    fn first(&self, rows: &[Row], i: usize) -> Option<usize> {
+        let k = rows.partition_point(|row| !self.f.value(row[i]));
+        (k < rows.len()).then_some(k)
     }
 
     /// Why `s` may do the request in round `k`: it is held, granted when only a grant allows
     /// it, let in by a rewritten policy when only that does, and every layer that would block it is revoked.
     fn explain_request(&mut self, k: usize, s: usize, a: Action, obj: Object, chain: &mut Chain) {
-        if s != self.outsider() {
+        if s != self.t.outsider() {
             self.explain_held(s, chain);
         }
-        let Some(r) = self.requests.get(&(s, a, obj)).cloned() else {
+        let Some(r) = self.asked(s, a, obj) else {
             return;
         };
         let own = self.f.value(r.own);
@@ -1558,7 +1358,7 @@ impl<'m> Build<'m> {
             .granted
             .iter()
             .copied()
-            .find(|&x| self.f.value(self.g[k][s][x]));
+            .find(|&x| self.f.value(self.grant_bit(k, s, x)));
         // Which of the ways in it is: a grant that gives the allow, a policy that was rewritten.
         let (by_grant, by_policy) = match r.admission {
             None => (!own, r.opened.filter(|_| !own && granted.is_none())),
@@ -1589,7 +1389,7 @@ impl<'m> Build<'m> {
         if !chain.held.insert(t) {
             return;
         }
-        let Some(k0) = self.first(&self.h.clone(), t) else {
+        let Some(k0) = self.first(&self.h, t) else {
             return;
         };
         if k0 == 0 {
@@ -1600,12 +1400,12 @@ impl<'m> Build<'m> {
         let m = self.m;
         let tname = &m.permission_sets[t].name;
         let ts = Object::Set(PermissionSetId(t as u32));
-        let outsider = self.outsider();
-        for s in self.sets.clone().into_iter().chain([outsider]) {
+        let outsider = self.t.outsider();
+        for s in self.t.sets.iter().copied().chain([outsider]) {
             if !self.held(k, s) {
                 continue;
             }
-            let sname = self.holder_name(s).to_string();
+            let sname = self.t.holder_name(s).to_string();
             let (a, obj, lines) = if s != outsider && self.can_assume(k, s, t) {
                 let lines = vec![format!(
                     "{sname} assumes {tname}{}",
@@ -1620,7 +1420,7 @@ impl<'m> Build<'m> {
                 (Action::Pass, ts, lines)
             } else {
                 let mut found = None;
-                for &c in &self.running[t] {
+                for &c in &self.t.running[t] {
                     let obj = Object::Component(c);
                     if self.can(k, s, Action::Write, obj) {
                         let comp = m.component(c);
@@ -1669,7 +1469,7 @@ impl<'m> Build<'m> {
     ) -> Option<Vec<String>> {
         let m = self.m;
         let set = PermissionSetId(t as u32);
-        for c in self.unlocking.clone() {
+        for &c in &self.t.unlocking {
             let sealed = needs_key(m, Action::Read, c);
             let key = self.key_used(k, s, c).filter(|_| sealed);
             if m.component(c).unlocks.contains(&set)
@@ -1700,21 +1500,21 @@ impl<'m> Build<'m> {
         if !chain.granted.insert((t, x)) {
             return;
         }
-        let rows: Vec<Vec<Lit>> = self.g.iter().map(|row| row[t].clone()).collect();
-        let Some(k1) = self.first(&rows, x) else {
+        let bit = t * (self.t.none_scope() + 1) + x;
+        let Some(k1) = self.first(&self.g, bit) else {
             return;
         };
         if k1 == 0 {
             return;
         }
         let k = k1 - 1;
-        if x < self.none_scope() {
+        if x < self.t.none_scope() {
             let obj = Object::Account(AccountId(x as u32));
             if self.f.value(self.h[k][t]) && self.can(k, t, Action::Grant, obj) {
                 let line = format!(
                     "{} grants {}{}",
                     self.m.permission_sets[t].name,
-                    self.object_name(obj),
+                    self.t.object_name(obj),
                     self.from(t, Action::Grant, obj)
                 );
                 chain.steps.insert((k, vec![line]));
@@ -1723,7 +1523,7 @@ impl<'m> Build<'m> {
             }
         }
         let ts = Object::Set(PermissionSetId(t as u32));
-        for &s in &self.sets.clone() {
+        for &s in &self.t.sets {
             if self.f.value(self.h[k][s]) && self.can(k, s, Action::Grant, ts) {
                 let line = format!(
                     "{} grants {}{}",
@@ -1743,20 +1543,20 @@ impl<'m> Build<'m> {
         if !chain.opened.insert(i) {
             return;
         }
-        let Some(k1) = self.first(&self.o.clone(), i) else {
+        let Some(k1) = self.first(&self.o, i) else {
             return;
         };
         if k1 == 0 {
             return;
         }
         let k = k1 - 1;
-        let obj = Object::Component(self.shareable[i]);
-        for &s in &self.sets.clone() {
+        let obj = Object::Component(self.t.shareable[i]);
+        for &s in &self.t.sets {
             if self.f.value(self.h[k][s]) && self.can(k, s, Action::Grant, obj) {
                 let line = format!(
                     "{} grants {}{}",
                     self.m.permission_sets[s].name,
-                    self.object_name(obj),
+                    self.t.object_name(obj),
                     self.from(s, Action::Grant, obj)
                 );
                 let mut lines: Vec<String> =
@@ -1774,20 +1574,20 @@ impl<'m> Build<'m> {
         if !chain.revoked.insert(l) {
             return;
         }
-        let Some(k1) = self.first(&self.r.clone(), l) else {
+        let Some(k1) = self.first(&self.r, l) else {
             return;
         };
         if k1 == 0 {
             return;
         }
         let k = k1 - 1;
-        let obj = self.layer_object(l);
-        for &s in &self.sets.clone() {
+        let obj = self.t.layer_object(l);
+        for &s in &self.t.sets {
             if self.f.value(self.h[k][s]) && self.can(k, s, Action::Revoke, obj) {
                 let line = format!(
                     "{} revokes {}{}",
                     self.m.permission_sets[s].name,
-                    self.object_name(obj),
+                    self.t.object_name(obj),
                     self.from(s, Action::Revoke, obj)
                 );
                 chain.steps.insert((k, vec![line]));
@@ -1796,6 +1596,24 @@ impl<'m> Build<'m> {
             }
         }
     }
+}
+
+/// The first of `0..=top` for which `on` holds, `top + 1` when it holds for none; `on` keeps
+/// holding once it does.
+fn first_of(top: usize, on: impl Fn(usize) -> bool) -> usize {
+    if !on(top) {
+        return top + 1;
+    }
+    let (mut off, mut at) = (0, top);
+    while off < at {
+        let mid = (off + at) / 2;
+        if on(mid) {
+            at = mid;
+        } else {
+            off = mid + 1;
+        }
+    }
+    at
 }
 
 /// Whether `a` on `c` asks the one who does it for a key as well (docs/data-policies.md, Decision 7).
@@ -1827,22 +1645,85 @@ fn lost_through(m: &Model, c: ComponentId, on: ComponentId) -> Vec<String> {
     lines
 }
 
-/// The last disjunction built for one bit of the rounds: its inputs and its literal.
-#[derive(Clone, Default)]
-struct Last {
-    inputs: Vec<Lit>,
-    lit: Lit,
+/// Sets a bit of a round's row, copied from the round before when the first one changes.
+fn set_bit(row: &mut Row, i: usize, bit: Lit) {
+    if row[i] != bit {
+        Rc::make_mut(row)[i] = bit;
+    }
 }
 
-impl Last {
-    /// `or(inputs)`, built only when the inputs differ from the last ones: the same inputs give
-    /// the gate that exists.
-    fn or(&mut self, f: &mut Formula<Batsat>, inputs: Vec<Lit>) -> Lit {
-        if inputs != self.inputs || self.inputs.is_empty() {
-            self.lit = f.or(inputs.clone());
-            self.inputs = inputs;
+/// The disjunctions of one kind of bit over the rounds: per bit, the terms of the held sets, the
+/// false ones left out, and the gate they last gave.
+struct Terms {
+    bits: Vec<Disjunction>,
+}
+
+#[derive(Clone, Default)]
+struct Disjunction {
+    /// `(set, what it may do, the term)`, by set.
+    terms: Vec<(usize, Lit, Lit)>,
+    /// Some term is not what it was when the gate was built.
+    changed: bool,
+    /// What else was in the disjunction, and its literal; none before the first round.
+    last: Option<(Vec<Lit>, Lit)>,
+}
+
+impl Terms {
+    fn new(bits: usize) -> Self {
+        Terms {
+            bits: vec![Disjunction::default(); bits],
         }
-        self.lit
+    }
+
+    /// The sets with a term for `bit`.
+    fn sets(&self, bit: usize) -> impl Iterator<Item = usize> + '_ {
+        self.bits[bit].terms.iter().map(|&(s, ..)| s)
+    }
+
+    /// What `s` may do in its term for `bit`, when it has one.
+    fn can(&self, bit: usize, s: usize) -> Option<Lit> {
+        let terms = &self.bits[bit].terms;
+        let i = terms.binary_search_by_key(&s, |&(s, ..)| s).ok()?;
+        Some(terms[i].1)
+    }
+
+    /// The term of set `s` for `bit` is `term` from this round on, which is not false. Bits are
+    /// monotone, so it does not become false later.
+    fn set(&mut self, bit: usize, s: usize, can: Lit, term: Lit) {
+        let d = &mut self.bits[bit];
+        match d.terms.binary_search_by_key(&s, |&(s, ..)| s) {
+            Ok(i) => {
+                d.changed |= d.terms[i].2 != term;
+                d.terms[i] = (s, can, term);
+            }
+            Err(i) => {
+                d.terms.insert(i, (s, can, term));
+                d.changed = true;
+            }
+        }
+    }
+
+    /// The disjunction of `before`, the terms of `bit` and `also`. The same inputs as in the round
+    /// before give the gate that exists.
+    fn or(
+        &mut self,
+        f: &mut Formula<Batsat>,
+        bit: usize,
+        before: Lit,
+        also: impl IntoIterator<Item = Lit>,
+    ) -> Lit {
+        let d = &mut self.bits[bit];
+        let rest: Vec<Lit> = std::iter::once(before).chain(also).collect();
+        if let Some((last, l)) = &d.last {
+            if !d.changed && *last == rest {
+                return *l;
+            }
+        }
+        d.changed = false;
+        let terms = d.terms.iter().map(|&(.., term)| term);
+        let l = f.or(rest.iter().copied().chain(terms).collect());
+        d.last = Some((rest, l));
+        l
     }
 }
 
@@ -2150,7 +2031,8 @@ mod tests {
     fn a_formula_is_given_up_before_a_round_once_the_stop_holds() {
         let model = chain(5);
         let s0 = Holder::Set(PermissionSetId(0));
-        let free = Build::new(&model, s0, None, false, &Stop::never(), Fixpoint::Literal).unwrap();
+        let table = Table::new(&model, formula::TRUTH);
+        let free = Build::new(&table, s0, None, false, &Stop::never(), Fixpoint::Literal).unwrap();
         assert_eq!(
             free.top(),
             5,
@@ -2159,7 +2041,7 @@ mod tests {
         let raised = Stop::new(None, Arc::new(AtomicBool::new(true)));
         // No solve is asked while the rounds are built: only the check before a round stops it.
         assert!(matches!(
-            Build::new(&model, s0, None, false, &raised, Fixpoint::Literal),
+            Build::new(&table, s0, None, false, &raised, Fixpoint::Literal),
             Err(Stopped)
         ));
     }

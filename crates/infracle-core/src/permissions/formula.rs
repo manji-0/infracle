@@ -11,6 +11,9 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write;
 
+/// The literal that is true in every [`Formula`]: its first variable.
+pub const TRUTH: Lit = 1;
+
 /// A literal in DIMACS form: variable `v` (from 1) is `v`, its negation `-v`.
 pub type Lit = i32;
 
@@ -157,6 +160,7 @@ impl<S: Sat> Formula<S> {
     pub fn new(mut sat: S, smt: bool) -> Self {
         let truth = sat.var();
         sat.clause(&[truth]);
+        assert_eq!(truth, TRUTH, "the first variable of the solver");
         let smt = smt.then(|| format!("(set-logic QF_UF)\n(define-fun x{truth} () Bool true)\n"));
         Formula {
             sat,
@@ -225,7 +229,9 @@ impl<S: Sat> Formula<S> {
         }
         xs.sort_unstable();
         xs.dedup();
-        if xs.iter().any(|x| xs.contains(&-x)) {
+        // Sorted, the negated literals come first.
+        let (negated, plain) = xs.split_at(xs.partition_point(|&x| x < 0));
+        if negated.iter().any(|x| plain.binary_search(&-x).is_ok()) {
             return zero;
         }
         match xs.len() {
