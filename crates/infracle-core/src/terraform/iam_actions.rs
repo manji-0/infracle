@@ -312,6 +312,8 @@ pub(super) const ROWS: &[Row] = &[
     row("rds:StartExportTask", Read, Database, Page),
     row("rds:DeleteDBInstance", Delete, Database, Page),
     row("rds:DeleteDBCluster", Delete, Database, Page),
+    // The data of one tenant of the instance.
+    row("rds:DeleteTenantDatabase", Delete, Database, Inference),
     // A restored copy holds the data and keeps the logins, so a restore creates the set of who logs in
     // to it, and gives nothing on its own (docs/data-policies.md, Decision 10).
     Row {
@@ -598,7 +600,10 @@ pub(super) fn cluster_only(action: &str) -> bool {
 /// A row that acts on a tenant database of an instance: "supported only for RDS for Oracle CDB
 /// instances using the multi-tenant configuration" (the RDS API reference, `ModifyTenantDatabase`).
 pub(super) fn needs_tenants(action: &str) -> bool {
-    matches!(action, "rds:ModifyTenantDatabase")
+    matches!(
+        action,
+        "rds:ModifyTenantDatabase" | "rds:DeleteTenantDatabase"
+    )
 }
 
 /// The actions that write an access control list: they give nothing on a bucket whose lists the state

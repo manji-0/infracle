@@ -517,6 +517,7 @@ Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([langua
 **Tenant databases (2026-12-23).** An RDS for Oracle CDB in the multi-tenant configuration holds its data in tenant databases, each with a master user of its own. [`ModifyTenantDatabase`](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_ModifyTenantDatabase.html) sets that user's password, so it reads and writes the instance, and opens a restored copy as `ModifyDBInstance` does. The import had no row for it and read `met`.
 
 - The row acts on an `aws_db_instance` whose engine starts with `oracle` and ends with `-cdb`, unless the state says `multi_tenant = false`. An engine the state does not give counts too. A deny on any other instance need not cover the action.
+- [`DeleteTenantDatabase`](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_DeleteTenantDatabase.html) is `delete` of the same instances. RDS keeps the last tenant, so an instance with one tenant is read wider than AWS.
 - The conversion of a single-tenant instance takes `rds:ModifyDBInstance`, which gives the database on its own.
 - The action needs the instance and the tenant database as resources. The import asks for the instance alone, since it does not read tenant databases from the state. Who may name only the instance is thus read as reaching it, which is wider than AWS.
 

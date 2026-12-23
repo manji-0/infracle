@@ -1235,6 +1235,23 @@ fn a_copy_with_tenant_databases_is_opened_by_modifying_one() {
 }
 
 #[test]
+fn who_deletes_a_tenant_database_deletes_data_of_the_instance() {
+    for (engine, tenants, holds) in tenancy() {
+        let out = tenant_run(
+            &engine,
+            &tenants,
+            json!([allow(json!("rds:DeleteTenantDatabase"), "*")]),
+        );
+        assert_eq!(
+            reaches(&out, "IamRoleAtk", "delete", DB),
+            holds,
+            "{engine} {tenants}\n{out}"
+        );
+        assert!(!reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    }
+}
+
+#[test]
 fn a_copy_is_read_and_never_written_or_deleted_as_the_database() {
     let out = copy_run(
         json!({}),

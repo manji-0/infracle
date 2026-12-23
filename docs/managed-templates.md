@@ -441,6 +441,7 @@ Each row of `iam_actions.rs` and of `iam_gcp.rs` `ROWS`, with what the pages say
 | `rds:StartExportTask` → `read` | yes (`snapshot`, `cluster`) | "Starts an export of DB snapshot or DB cluster data to Amazon S3." The data lands in a bucket the caller names | inference | **page** |
 | `rds:DeleteDBInstance` → `delete` | yes (`db`) | "Deletes a previously provisioned DB instance." | inference | **page** |
 | `rds:DeleteDBCluster` → `delete` | yes (`cluster`) | "The DeleteDBCluster action deletes a previously provisioned DB cluster." | inference | **page** |
+| `rds:DeleteTenantDatabase` → `delete` (added 2026-12-23) | yes (`db`, `tenant-database`) | "Deletes a tenant database from your DB instance." "You can't delete a tenant database when it is the only tenant in the DB instance." | no row | inference: the data of one tenant is data of the instance |
 | `elasticache:Connect` → `read`, `write` | yes (`replicationgroup`, `user`) | no API page | inference | inference |
 | `elasticache:ModifyReplicationGroup` → `read`, `write` | yes | `AuthToken`: "Reserved parameter. The password used to access a password protected server." | inference | inference: a new AUTH token, then a connection |
 | `elasticache:DeleteReplicationGroup` → `delete` | yes | "Deletes an existing replication group." | inference | **page** |
