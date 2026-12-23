@@ -17,3 +17,5 @@ run.jobs.delete	delete	run-job	page	https://docs.cloud.google.com/run/docs/refer
 composer.environments.executeAirflowCommand	write	composer	page	https://docs.cloud.google.com/composer/docs/composer-3/access-control	permission can be used to execute Python code available to Airflow components on behalf of environment's service account.
 composer.environments.update	write	composer	inference	https://docs.cloud.google.com/composer/docs/composer-3/access-control	Make sure to allow only trusted users to update environments in your project.
 composer.environments.delete	delete	composer	inference	https://docs.cloud.google.com/composer/docs/composer-3/access-control	composer.environments.delete
+run.jobs.get	read	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	View jobs, excluding IAM policies.
+run.services.get	read	run	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	View services, excluding IAM policies.

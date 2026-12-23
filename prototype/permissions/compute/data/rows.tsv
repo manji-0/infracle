@@ -38,3 +38,10 @@ eks:CreateAccessEntry	write	eks	cluster	inference	https://docs.aws.amazon.com/ek
 eks:UpdateNodegroupVersion	write	eks	nodegroup	inference	https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupVersion	You can update a node group using a launch template only if the node group was originally deployed with a launch template.
 eks:DeleteCluster	delete	eks	cluster	page	https://docs.aws.amazon.com/eks/latest/APIReference/API_DeleteCluster	Deletes an Amazon EKS cluster control plane.
 eks:DeleteNodegroup	delete	nodegroup	nodegroup	page	https://docs.aws.amazon.com/eks/latest/APIReference/API_DeleteNodegroup	Deletes a managed node group.
+ecs:DescribeTaskDefinition	read	ecs	*	inference	https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_DescribeTaskDefinition	Describes a task definition.
+lambda:GetFunctionConfiguration	read	function	function	inference	https://docs.aws.amazon.com/lambda/latest/api/API_GetFunctionConfiguration	Returns the version-specific settings of a Lambda Event Function or version.
+codebuild:BatchGetProjects	read	codebuild	project	inference	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_BatchGetProjects	Gets information about one or more build projects.
+batch:DescribeJobDefinitions	read	batch	*	inference	https://docs.aws.amazon.com/batch/latest/APIReference/API_DescribeJobDefinitions	Describes a list of job definitions.
+glue:GetJob	read	glue	job	inference	https://docs.aws.amazon.com/glue/latest/webapi/API_GetJob	Retrieves an existing job definition.
+ec2:DescribeLaunchTemplateVersions	read	asg	*	inference	https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeLaunchTemplateVersions	Describes one or more versions of a specified launch template.
+ec2:DescribeInstanceAttribute	read	instance	instance	inference	https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeInstanceAttribute	Describes the specified attribute of the specified instance.

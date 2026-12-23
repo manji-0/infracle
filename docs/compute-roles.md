@@ -1,0 +1,407 @@
+# Compute that runs as a role (P51)
+
+<!-- derived-from ./audit-permissions-2026-12.md#o4-compute-that-runs-as-a-role-but-is-not-a-component -->
+<!-- constrained-by ./permissions.md#escalation -->
+<!-- constrained-by ./iam-import.md#the-action-table -->
+<!-- constrained-by ./iam-import.md#decision-d-pass-pass-and-takeover-preconditions -->
+<!-- constrained-by ./grant-scope.md#preconditions-of-a-takeover-p4 -->
+<!-- constrained-by ./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers -->
+<!-- constrained-by ./managed-templates.md#decision-10-page-or-inference -->
+<!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
+<!-- constrained-by ./sat-performance.md#targets -->
+
+Status: **design only. Every Decision below is open; the user takes them.** Nothing under `crates/` changed. "Today" is the release binary of `6bd8de1`.
+
+The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
+
+## Overview
+
+| # | Question | Recommended | Changes an earlier Decision |
+|---|---|---|---|
+| 1 | What it is in the model | A plain `Component` with `runsAs`, attached to its network, never a member of a target group | **the `ignored` rows of T1 and T3; the `runsAs` table of P45** |
+| 2 | Which kinds | 15 resource kinds as components; every other resource that names a role gets a note | **P45: a service with no row is a note about the service** |
+| 3 | What each one runs as | The task role, plus the host's role where there is a host; an execution role only through what it injects | no |
+| 4 | The rows | 45 AWS rows and 19 Google rows, 36 with a page and 28 inferences | adds rows to P45; **widens Decision 16's groups** |
+| 5 | Kubernetes | One component per cluster, which runs as its nodes and its workload identities; `write` is its administration | **P45: a `sub` condition is a note** |
+| 6 | What compute is given | Injected secrets and login values are read, in a sub-stage of their own | **P50: environment secrets were left out** |
+| 7 | Code that is pulled | A new field `codeFrom` | no |
+| 8 | Guardrails, accounts, messages, networks | The existing rules, applied to the new components | S3b and S3c gain senders |
+| 9 | Cost | The P49 budgets for today's models; new rows for grown ones | no |
+| 10 | Order | A first stage of notes, then six stages | the audit's single P51 |
+| 11 | Google's default accounts | The conditional Editor role of the two default accounts is read as granted, with a note | **P48 Decision 12: its quoted sentence is no longer the whole of the documentation** |
+| 12 | Managed instance groups without `actAs` | Read as a takeover, with a note, until a live test says otherwise | **P47 Decision 9, for this one route** |
+
+The language gains one field, `codeFrom` (Decision 7). It is monotone: a larger attacker never reaches less. Everything else is the syntax of today.
+
+## What the providers document
+
+Pages read on 2026-12-23. Every quote is verbatim, and `sources.py` searches for each one ([Checks](#checks)).
+
+| Subject | Statement | Page |
+|---|---|---|
+| ECS, hosts | "containers can potentially access credentials for other tasks on the same container instance. They can also access permissions assigned to the ECS container instance role" | [Task IAM role](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html) |
+| ECS, Fargate | "Each task running on Fargate has its own isolation boundary" | [Security](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security-tasks-containers.html) |
+| ECS, execution role | its credentials "aren't directly accessible by the containers in the task" | [Execution role](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_execution_IAM_role.html) |
+| ECS, injected values | "container logs and debugging tools have access to the environment variables" | [Secrets](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html) |
+| ECS, running a task | "you must add iam:PassRole permissions for each task execution role, task role, or task role override" | [EventBridge role](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/CWE_IAM_role.html) |
+| Auto Scaling | "whenever instances launch, Amazon EC2 Auto Scaling launches them with the latest or default version, even if it has changed" | [Launch template permissions](https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-launch-template-permissions.html) |
+| | "a user who is using the launch template could potentially update it to pass an IAM role to an instance even if they don't have the iam:PassRole permission" | same |
+| CloudFormation | "Provided that users have permission to operate on the stack, CloudFormation uses this role even if the users don't have permission to pass it." | [UpdateStack](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_UpdateStack.html) |
+| | "If no role is available, CloudFormation uses a temporary session that is generated from your user credentials." | same |
+| CodeBuild | "A buildspec file declaration that overrides the latest one defined in the build project, for this build only." | [StartBuild](https://docs.aws.amazon.com/codebuild/latest/APIReference/API_StartBuild.html) |
+| Glue | "This parameter overrides a script location set in the JobCommand object." | [Job parameters](https://docs.aws.amazon.com/glue/latest/dg/aws-glue-programming-etl-glue-arguments.html) |
+| Batch | "The command to send to the container that overrides the default command from the Docker image or the job definition." | [ContainerOverrides](https://docs.aws.amazon.com/batch/latest/APIReference/API_ContainerOverrides.html) |
+| EKS, nodes | "If IMDS is not restricted, the Pod's containers also have access to the Amazon EKS node IAM role" | [IRSA](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html) |
+| | "Pods configured with hostNetwork: true will always have IMDS access" | same |
+| EKS, creator | "This principal doesn't appear in any visible configuration, so make sure to keep track of which principal originally created the cluster." | [aws-auth](https://docs.aws.amazon.com/eks/latest/userguide/auth-configmap.html) |
+| EKS, Pod Identity | "The IAM principal that is creating the association must have iam:PassRole" | [Association](https://docs.aws.amazon.com/eks/latest/userguide/pod-id-association.html) |
+| Kubernetes | "granting permission to create workloads also implicitly grants the API access levels of any service account" | [RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) |
+| GKE, authorization | "IAM and Kubernetes RBAC are integrated to authorize users to perform actions if they have sufficient permissions according to either tool" | [GKE RBAC](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/role-based-access-control) |
+| GKE, nodes | "Each node's service account credentials continue to be exposed to workloads." | [Cluster metadata](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/protecting-cluster-metadata) |
+| GKE, workload identity | "IAM identifies those workloads as the same" for clusters of one project | [Workload identity](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/workload-identity) |
+| Managed instance groups | "All of the operations performed by Compute Engine as part of the MIG are performed by the Google APIs Service Agent for your project" | [Compute Engine IAM](https://docs.cloud.google.com/compute/docs/access/iam) |
+| Cloud Run jobs | "Override job configuration for a job execution." | [Permissions](https://docs.cloud.google.com/run/docs/reference/iam/permissions) |
+| Composer | "users who can add and modify DAGs and other files in your environment's bucket can run their code on behalf of the environment's service account" | [Access control](https://docs.cloud.google.com/composer/docs/composer-3/access-control) |
+| Cloud Build | "with write access to the repository associated with build triggers in the project will have permissions to change the code being built" | [Service accounts](https://docs.cloud.google.com/build/docs/cloud-build-service-account) |
+
+**The machine-readable reference.** AWS now lists, for each API operation, the IAM actions it may check. `data/service-reference.tsv` records it. It is the best evidence on whether a call needs `iam:PassRole`, and it has a limit: it says what some use of the call checks, and not when. `UpdateStack` lists `iam:PassRole`, and the page says the stack's own role needs none. So a listed `iam:PassRole` does not prove a precondition, and a missing one is good evidence that there is none (`StartJobRun`, `SubmitJob`, `ExecuteCommand`, `StartSandbox`, `UpdateNodegroupVersion`).
+
+## Decisions
+
+### Decision 1: what such compute is in the model
+
+<!-- constrained-by ./terraform.md -->
+
+**This changes the import table: `google_compute_instance_group_manager`, its regional form and both templates are `ignored` today, with no line.**
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) A plain `Component`: `type` `vm`, `container`, `kubernetes`, `job`, `workflow` or `stack`, `in` its region, `runsAs`, `account`, `terraform`, and `attaches` and `guardedBy` where the state gives subnets and security groups. No figures. Where the type is not compute for the evaluator, `compromisable: true`. It never `fulfils` a role** | `write(C)` holds what it runs as, by today's rule. No availability figure changes | The effects below |
+| (b) The same, and a member of the target group it serves | The generated file checks without hand-written members | A false `met`, measured below |
+| (c) One member per zone, from `desired_count` and the subnets | Closest to the machines | The state does not say where tasks run. It guesses a number and a place, and doubles what an intent already declares |
+| (d) No component: `pass(Role)` on whoever may take the compute over | No new declaration | `cannot(X, "write", EcsServiceApp)` has no subject. A Deny on the action and a Deny on `iam:PassRole` become one. Nothing for `resistsCompromise` |
+
+**Measured** (`availability.py`, on 614 tracked models and on the state of `aws-ecs-aurora-redis`):
+
+| What | (a) | (b) |
+|---|---|---|
+| Generated file alone, whose target group has no member | the error `RoleUnderfilled`, as today | **`survives` a zone loss: `met`. Nothing in the state shows it** |
+| One task by hand in the lost zone | `unmet`, as today | **`met`** |
+| Two tasks by hand | `met`, as today | `met`, with one member too many in every cut |
+| Exit codes on the 614 models, cost aside | 0 differ | not run |
+| Lines that differ | each names the compute, or is the cost | not run |
+
+What (a) does to the rest:
+
+- **Cost:** a component with no price makes the total `not decided`. That happened to 30 of the 614 models, each with a decided total before. It is loud, and right: the state shows compute that the model has no price for.
+- **Diagrams:** one box per compute in its region.
+- **`drift`:** it compares what it compares today. It does not compare `runsAs`, so a changed task role is not reported. The implementation has to add that, or say so in the `bounds:` line.
+- **Hand-written stand-ins:** no tracked model outside this directory gives one of these addresses, so none collides. An intent that does write `terraform: "aws_ecs_service.app"` gets the error `InvalidClause`, which is loud. A stand-in with no address stays beside the generated component, and it has no `runsAs`. A note names the target group and asks for `runsAs` on the members.
+- **No role in the state:** the component is written all the same, without `runsAs`. Its name then exists for `cannot`, and its network position counts.
+
+**With or without the network.** A service in public subnets behind a firewall that admits every address is a foothold. Without `attaches`, `resistsCompromise` answers `met`. With it, `unmet` (`availability.py`, the exposed service). So `attaches` belongs to the design. It can turn a `met` of an existing intent into `unmet`, and it therefore lands in a stage of its own, with every tracked model compared.
+
+**Recommended: (a), attached.** **Strongest argument against:** the model then holds the same service twice, once by hand for availability and once generated for permissions, and nothing but a note ties them.
+
+### Decision 2: which kinds are in scope
+
+How likely each kind is, is my judgment. It is not measured: 11 tracked states hold any of them, all synthetic (`sweep.py`).
+
+| Kind | Terraform | In P51 |
+|---|---|---|
+| ECS service | `aws_ecs_service` with its `aws_ecs_task_definition` | component |
+| ECS task definition that no service names | `aws_ecs_task_definition` | component: a schedule, a pipeline or a person runs it |
+| Auto Scaling group | `aws_autoscaling_group` with its launch template or configuration | component |
+| EKS cluster and node group | `aws_eks_cluster`, `aws_eks_node_group`, access entries, Pod Identity associations | components ([Decision 5](#decision-5-kubernetes)) |
+| CodeBuild project | `aws_codebuild_project` | component |
+| CloudFormation stack | `aws_cloudformation_stack` | component |
+| Glue job | `aws_glue_job` | component |
+| Batch job definition | `aws_batch_job_definition` | component |
+| Step Functions | `aws_sfn_state_machine` | component |
+| Managed instance group | both managers with both templates | component |
+| GKE cluster and node pool | `google_container_cluster`, `google_container_node_pool` | components |
+| Cloud Run job | `google_cloud_run_v2_job`, `google_cloud_run_job` | component |
+| Composer | `google_composer_environment` | component |
+
+**Not in P51, each with a note:** CodePipeline, App Runner (closed to new customers, by its documentation), SageMaker, EMR, MWAA, SSM Automation, EventBridge Scheduler and rules, StackSets, Elastic Beanstalk, Dataproc, Dataflow, Workflows, Cloud Scheduler, Cloud Tasks, Cloud Build triggers. Several of them have a documented way in without `iam:PassRole` (`sagemaker:CreatePresignedNotebookInstanceUrl`, `elasticmapreduce:AddJobFlowSteps`). Those are false `met`s that remain, and the note has to say so. For the Google ones the documentation asks for `actAs` to create or update, which is `pass` today.
+
+| Option for the rest | Effect | Cost |
+|---|---|---|
+| **(a) A note on every resource the import does not model whose values name a role, an instance profile or a service account of the state: which resource, which role, and that whoever changes the resource may act as the role** | Closes the silence for kinds nobody listed | One more pass over the values, and more notes. It matches ARNs and emails exactly, never names |
+| (b) A list of known types | Fewer notes | A new type is silent again |
+| (c) As today, a note about the trusted service | none | It appears on the role, and not at all for `ec2.amazonaws.com`, the Auto Scaling case |
+
+**Recommended: the table, and (a).** **Strongest argument against:** 15 kinds are much code for kinds that few states hold, and a reader could take the longer list for a complete one.
+
+### Decision 3: what each one runs as
+
+| Compute | `runsAs` | Not in `runsAs` |
+|---|---|---|
+| ECS on Fargate | the task role | the execution role |
+| ECS on EC2, on managed instances or on external hosts | the task role, the role of the hosts, and the task roles of the other services of that cluster | the execution role |
+| Auto Scaling group | the role of the instance profile in the version the group uses; with ECS tasks on it, also their task roles | |
+| CodeBuild, Glue, Step Functions, CloudFormation | the service role | a stack without a role runs as nobody: it uses the caller's session |
+| Batch | the job role; on EC2 also the instance role | the execution role |
+| EKS and GKE | [Decision 5](#decision-5-kubernetes) | the cluster role |
+| Managed instance group | the account of the template | the Google APIs Service Agent |
+| Cloud Run job, Composer | their account | |
+
+- **Hosts.** The hosts of a service are those of its capacity provider. When the state does not tie the cluster to hosts, every role of an instance profile in the same account is taken, with a note and the `override` that narrows it.
+- **Metadata restrictions are not read.** AWS documents ways to close the metadata service to containers. The setting is in user data, in a launch template or in an agent configuration, and it changes per network mode. A note says it is not read.
+- **Several revisions.** A service names one revision. An older one can hold another role, and using it needs `iam:PassRole`, which gives `pass` already.
+- **A role that is not in the state.** `runsAs` stays without it, and a note gives the ARN. This is what an instance does today. Taking every role instead would make each such service an administrator (`c-ecs-12`).
+- **No account named.** A template or a node pool that names no account uses the default account of the project ([Decision 11](#decision-11-googles-default-accounts)).
+
+| Option for the execution role | Effect |
+|---|---|
+| **(a) Not in `runsAs`; what it injects is given by [Decision 6](#decision-6-what-the-compute-is-given)** | Follows the page |
+| (b) In `runsAs` | A shared execution role that reads every secret would make each task a reader of all of them. False `unmet` (`c-ecs-02`) |
+
+**Recommended: the table, and (a).** **Strongest argument against:** on EC2 the neighbours' roles join only by a sentence with "potentially" in it. A user who has closed the metadata service gets an `unmet` that only an `override` removes.
+
+### Decision 4: the rows
+
+One question decides each row: does the call check the right to pass the role? If it does, the caller holds the role by `pass` already and no row is needed for the takeover. If it does not, the row is `write` on the compute. The tag follows P48 Decision 10. Where a row needs a second action, both must be allowed.
+
+| Action | Deed on | Tag | Condition of the row |
+|---|---|---|---|
+| `ecs:ExecuteCommand` | `write` service | page | |
+| `ssm:StartSession` | `write` service | page | on an ECS task ARN |
+| `ecs:RunTask`, `ecs:StartTask` | `write` of the hosts | inference | EC2 capacity. A task definition without a role passes none |
+| `ecs:UpdateService`, `ecs:CreateService` | `write` of the hosts | inference | with `ecs:RegisterTaskDefinition`, on EC2 capacity |
+| `ecs:UpdateService` | `delete` service | inference | it can set the count to zero |
+| `ecs:DeleteService` | `delete` service | page | |
+| `ssm:SendCommand`, `ssm:StartSession`, and P45's other rows on an instance | `write` group | page | on some instance ARN |
+| `ec2:CreateLaunchTemplateVersion` | `write` group, and `pass` of each EC2 role with an instance profile | page | the group uses `$Latest` |
+| `ec2:ModifyLaunchTemplate` | the same | page | with `CreateLaunchTemplateVersion`, the group uses `$Default` |
+| `autoscaling:UpdateAutoScalingGroup`, `autoscaling:DeleteAutoScalingGroup` | `delete` group | page | |
+| `codebuild:StartBuild`, `codebuild:StartBuildBatch` | `write` project | page | |
+| `codebuild:StartCommandExecution` | `write` project | page | |
+| `codebuild:StartSandbox`, `codebuild:StartSandboxConnection`, `codebuild:UpdateProject` | `write` project | inference | |
+| `codebuild:DeleteProject` | `delete` project | page | |
+| `cloudformation:UpdateStack` | `write` stack | page | |
+| `cloudformation:ExecuteChangeSet` | `write` stack | page | with `cloudformation:CreateChangeSet` |
+| `cloudformation:DeleteStack` | `delete` stack | page | |
+| `glue:StartJobRun`, `glue:UpdateJobFromSourceControl` | `write` job | page | |
+| `glue:UpdateJob` | `write` job | inference | the role is a required field, so it may check `iam:PassRole` |
+| `glue:DeleteJob` | `delete` job | page | |
+| `batch:SubmitJob` | `write` definition | page | |
+| `batch:DeregisterJobDefinition` | `delete` definition | page | |
+| `states:UpdateStateMachine` | `write` machine | page | |
+| `states:DeleteStateMachine` | `delete` machine | page | |
+| `eks:AssociateAccessPolicy` | `write` cluster | page | |
+| `eks:CreateAccessEntry`, `eks:UpdateAccessEntry` | `write` cluster | inference | a group of the entry may be bound to anything |
+| `eks:UpdateNodegroupVersion` | `write` cluster | inference | with `ec2:CreateLaunchTemplateVersion` |
+| `eks:DeleteCluster`, `eks:DeleteNodegroup` | `delete` cluster, node group | page | |
+| `ecs:DescribeTaskDefinition`, `lambda:GetFunctionConfiguration`, `codebuild:BatchGetProjects`, `batch:DescribeJobDefinitions`, `glue:GetJob`, `ec2:DescribeLaunchTemplateVersions`, `ec2:DescribeInstanceAttribute` | `read` | inference | [Decision 6](#decision-6-what-the-compute-is-given) |
+
+| Google permission | Deed on | Tag | Condition |
+|---|---|---|---|
+| `compute.instanceGroupManagers.update` | `write` group | inference | [Decision 12](#decision-12-managed-instance-groups-without-actas) |
+| `compute.instanceGroupManagers.delete` | `delete` group | inference | |
+| `container.pods.create`, `container.deployments.create`, `container.daemonSets.create`, `container.statefulSets.create`, `container.jobs.create`, `container.cronJobs.create` | `write` cluster | page | |
+| `container.deployments.update`, `container.pods.exec` | `write` cluster | inference | |
+| `container.clusters.delete` | `delete` cluster | inference | |
+| `run.jobs.runWithOverrides` | `write` job | page | |
+| `run.jobs.update` | `write` job | page | with `actAs` on the account, by the same member (P47) |
+| `run.jobs.delete` | `delete` job | page | |
+| `composer.environments.executeAirflowCommand` | `write` environment | page | |
+| `composer.environments.update` | `write` environment | inference | |
+| `composer.environments.delete` | `delete` environment | inference | |
+| `run.jobs.get`, `run.services.get` | `read` | inference | [Decision 6](#decision-6-what-the-compute-is-given) |
+
+**Calls that need no new row**, each a control in `checks.py`:
+
+- `ecs:RunTask` and `ecs:UpdateService` on Fargate, and `autoscaling:StartInstanceRefresh`: the caller needs `iam:PassRole`, or runs only what is configured already.
+- `states:StartExecution`, `run.jobs.run`, `cloudformation:CreateChangeSet` alone: they start, or prepare, what somebody else wrote.
+- Every Create call that names a role, and `iam:PassRole` with it: P45 D-pass gives `pass` whatever the service.
+
+**`iam:PassRole` through a launch template.** The page says that a user without `iam:PassRole` can change the role by way of the template. The service reference lists `iam:PassRole` among the actions of `CreateLaunchTemplateVersion`. The two disagree, or the check covers only some uses. The page describes this very case, so the row follows it.
+
+**`ecs:StopTask` and `ec2:TerminateInstances` on a member** are not `delete`: the service or the group replaces what is stopped.
+
+| Option | Effect |
+|---|---|
+| **(a) The tables** | |
+| (b) Only the `page` rows | 28 rows fewer. `CreateAccessEntry` and the `RunTask` route to a host would give a false `met` |
+| (c) `write` for every action the reference marks as a write | No page to read, and `UpdateService` on Fargate becomes a takeover it is not |
+
+**Recommended: (a).** **Strongest argument against:** the `RunTask` rows chain three facts from three pages. No single page says that a caller without `iam:PassRole` reaches the host's role, and I tested nothing against AWS.
+
+### Decision 5: Kubernetes
+
+A state with a cluster rarely holds what runs in it. Three things are known: the roles of the nodes, the roles that trust the cluster, and part of who administers it.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) One component per cluster. `write` on it is the right to run a pod of one's choice in it. It `runsAs` the node roles, the roles of its Pod Identity associations, and the identity of its OIDC issuer or workload pool, which already assumes each role that trusts it. One component per node group, which runs as the same** | Whoever administers the cluster reaches all of them | No namespaces: rights in one namespace count as rights in the cluster |
+| (b) One component per service account named by a trust policy | Precise where a role names its service account | A pod can use any service account of its namespace, and a node holds the credentials of every pod on it. The precision would be false |
+| (c) A note only | none | The audit's finding stays open |
+
+**What is read:**
+
+- **Access entries.** The policies `AmazonEKSClusterAdminPolicy`, `AmazonEKSAdminPolicy` and `AmazonEKSEditPolicy` give `write`. `AmazonEKSViewPolicy` gives nothing. An unknown policy, or a Kubernetes group on an entry, gives `write` with a note.
+- **`aws-auth`**, when the state holds the `kubernetes_config_map`: `system:masters` gives `write`; another group gives `write` with a note.
+- **The issuer.** A role is of this cluster when its trust names the cluster's issuer (`c-eks-01`, `c-eks-02`). The `sub` condition is then not needed: an administrator can be any service account. The note about the unread `sub` remains for a trust whose cluster is not in the state.
+- **GKE.** `container.*` permissions act through IAM alone, whatever RBAC says. The pool is one per project, so each cluster of the project runs as every identity of the pool. A grant limited to one cluster by a condition is read as every cluster, with a note.
+
+**What cannot be known, each with a note on the cluster:**
+
+- The creator of an EKS cluster. No state names it. The note says so unless `bootstrap_cluster_creator_admin_permissions` is false. Reading it as every set of the account would make every check on a cluster `unmet`. Reading it as every set that holds `eks:CreateCluster` would blame people who created nothing.
+- RBAC bindings inside the cluster. `container.clusters.connect` and `eks:AccessKubernetesApi` give nothing by themselves.
+- Which pods run, and from which images.
+
+**Recommended: (a).** **Strongest argument against:** the unknown creator resolves toward unreachable, against the house rule, and only a note shows it. A team that gives developers one namespace each gets an `unmet` for all of them.
+
+### Decision 6: what the compute is given
+
+<!-- constrained-by ./data-policies.md#decision-9-what-a-secret-unlocks -->
+
+**P50 left the environment of functions and machines out. This Decision takes it in, for old kinds and new.** It belongs here because the task definition, the job and the build project carry it, and none of them exists in the model before P51. There are three edges:
+
+| Edge | Reading |
+|---|---|
+| Code in the container has the injected secret | A derived set `<Component>Environment` with `read` of each secret named by `valueFrom`, in the component's `runsAs`. The secret's own policy and key apply to the execution role, so the derived set needs neither |
+| Code in the container has a plain value | P50's matching of values against the logins of the state. A match puts the login in `runsAs` |
+| Whoever may describe the resource reads the plain value | The same match gives `unlocks: [Login]` on the component, and the `read` rows of [Decision 4](#decision-4-the-rows) |
+
+- User data and instance metadata are read the same way: they are an environment that anyone on the machine reads.
+- No value is printed, nor its length or its hash (P50).
+- A value that matches nothing gives nothing. A sensitive value the state marks unknown gives P50's note.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) The three edges, as a stage after the components exist** | Closes P50's hole. `c-env-01` and `c-env-02` are `met` today | A derived set per component that injects secrets |
+| (b) Another stage after P51 | P51 is smaller | A task that holds an administrator's key is `met`, and only a note says so |
+
+**Recommended: (a).** **Strongest argument against:** plain values make `read` on compute dangerous. A viewer of the whole account then holds each login found in an environment. That is the truth, and it will be the loudest change of P51.
+
+### Decision 7: code that is pulled
+
+Compute runs what lies somewhere else: an object in a bucket, an image behind a tag, a branch of a repository. Whoever writes it runs code as the role.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) A field `codeFrom: [C, ...]`: whoever reaches the damage `write` on one of them reaches it on this component** | The source and the compute both keep their meaning, and chains work | One field in the grammar, the evaluator, the encoder and the Lean model; one rule in the oracle |
+| (b) `runsAs` on the source, with `compromisable: true` | No new field: writing the bucket holds the role | It says that a bucket runs as a role. `cannot(X, "write", Project)` stays `met`, which is false. What the compute is given ([Decision 6](#decision-6-what-the-compute-is-given)) has to be written twice |
+| (c) A note | none | The Composer page states this takeover, and a writer of the bucket gives `met` (`c-pull-01`) |
+
+**What is read:**
+
+- **A bucket the state holds:** the source of CodeBuild, the script of a Glue job, the DAGs of Composer, user data that is an object.
+- **An image in a repository the state holds**, when the image is named by a tag. Not when it is named by a digest, and not when the repository's tags are immutable. This needs the repository as a component: `aws_ecr_repository` with `ecr:PutImage`, and `google_artifact_registry_repository`. ECS resolves a tag to a digest at deployment, so the new image runs from the next deployment. That is a delay, and no protection.
+- **A repository host outside the state** gets a note that names it: who may push there runs code as the role.
+- **A function** takes its code when it is updated. `lambda:UpdateFunctionCode` already covers that, so it has no `codeFrom`. I did not find a sentence that says so for images, so this is an inference.
+
+**Recommended: (a).** `oracle.py` holds the rule, and `load.py --core` its hand-derived verdicts and two mutants. **Strongest argument against:** it is a language change for a route that a note could name, and most sources are Git hosts outside any state, where the field says nothing.
+
+### Decision 8: guardrails, accounts, messages and networks
+
+- **Decision 16 of P53.** A deny covers `write` on a service only when it covers every row that gives it: `ecs:ExecuteCommand` and `ssm:StartSession` together (`c-gr-01`, `c-gr-02`). A group that uses `$Latest` adds `ec2:CreateLaunchTemplateVersion` to the routes of `pass` on an EC2 role. An SCP that denies `iam:PassRole` alone then no longer covers that `pass`. **Some `met` verdicts of today become `unmet`.** They are right: the page describes the route.
+- **`iam:PassedToService`** stays as P47 Decision 11 reads it. The launch-template route passes to EC2.
+- **Accounts.** A component takes the account of its ARN, or of its project. `aws_ecs_task_definition`, `aws_autoscaling_group` and the others all have an ARN.
+- **Created principals.** A created role can be put on new compute, which `pass` on it covers. No change.
+- **Unknown ARNs.** The instances of a group and the tasks of a service are not in the state. An Allow covers them when it matches some such ARN, a Deny only when it matches all. This is P48's reading of copies.
+- **Google deny policies.** Google's list of deniable permissions has no `container.pods.*` or other in-cluster permission (`sources.py`), so no deny policy covers `write` on a GKE cluster.
+- **`resistsCompromise`.** An attached component is a foothold and a relay as an instance is, and reaches what its firewall is admitted to.
+- **S3b and S3c.** They ask which components run as a role that may send. The new components become `senders`. Today such a role gets the note that no part of the state takes it. A `resistsCompromise` over a queue can become `unmet`.
+
+| Option | Effect |
+|---|---|
+| **(a) The existing rules, with the last two in the network stage** | One meaning for old and new compute |
+| (b) New compute only for `cannot` | No verdict of `resistsCompromise` changes, and two parts of the tool disagree about one service |
+
+**Recommended: (a).** **Strongest argument against:** three kinds of verdict change in one stage number, and a user who only upgrades sees them all.
+
+### Decision 9: cost
+
+<!-- constrained-by ./sat-performance.md#targets -->
+
+PERFTABLE
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) The P49 budgets hold for the models of today. `idle` and `deploy` become rows with the same budgets. `written` and `shared` are recorded without a budget** | A slow case is known and not hidden | The user may meet it before a fix exists |
+| (b) Budgets for all four | The stage cannot land before the closure is faster | Work of the size of P49, of unknown success |
+| (c) Fewer edges: a cluster runs as one set that passes the others | Fewer `runsAs` | A guardrail that denies `iam:PassRole` would cut the edge: a false `met` |
+
+**Recommended: (a).** **Strongest argument against:** the slow shapes are only unlikely, and I have no large real state to show it. A platform account with a hundred roles and a cluster is the very place this tool is for.
+
+### Decision 10: the order
+
+Each stage leaves a note for what the next ones read, so no main in between answers `met` in silence.
+
+| Stage | Content |
+|---|---|
+| P51a | Notes only: Decision 2 (a), the four Google types out of `ignored`, and a note on each action of [Decision 4](#decision-4-the-rows) that a set holds |
+| P51b | The AWS kinds but EKS: components without a network, `runsAs`, rows, the groups of Decision 16. The note says that network and environment are not read |
+| P51c | Managed instance groups, Cloud Run jobs, Composer, [Decision 11](#decision-11-googles-default-accounts), [Decision 12](#decision-12-managed-instance-groups-without-actas) |
+| P51d | EKS and GKE |
+| P51e | What the compute is given |
+| P51f | `attaches`, `guardedBy`, `senders`, and `drift` of `runsAs` |
+| P51g | `codeFrom`, and image repositories |
+
+| Option | Effect |
+|---|---|
+| **(a) These seven** | The silence ends first |
+| (b) One stage | One review of everything. No main in between, and a very large change |
+| (c) Kinds first, notes last | Silence stays until the end |
+
+**Recommended: (a).** **Strongest argument against:** the output of `import` changes seven times, and each time the user regenerates files.
+
+### Decision 11: Google's default accounts
+
+**P48 Decision 12 quotes that the Google APIs Service Agent "is automatically granted the Editor role at the project level". A page now says when.** By default the agent holds `roles/compute.instanceGroupManagerServiceAgent`. It holds Editor "if your project was created before April 2026 or if you enable the Cloud Deployment Manager API" ([Service account types](https://docs.cloud.google.com/iam/docs/service-account-types)). Other pages still state Editor without a condition. The Compute Engine default account "might automatically be granted the Editor role on your project", depending on an organization policy.
+
+| Option | Effect |
+|---|---|
+| **(a) Editor for both, unless the state shows an authoritative binding without them; the note gives the two conditions** | The state does not say when a project was created. A caller of Deployment Manager has the API enabled, which is the second condition |
+| (b) The narrower default role | A false `met` for each project from before April 2026 |
+| (c) Editor only when the state shows the grant | The same, for the Compute Engine default account |
+
+**Recommended: (a).** It keeps the agent's reading of P48 and changes only its note; the identity of the Compute Engine default account is new. **Strongest argument against:** a new organization enforces the policy that removes the grant, so each group and each node pool without an account of its own reads as an Editor there.
+
+### Decision 12: managed instance groups without `actAs`
+
+A member with `roles/compute.instanceAdmin.v1` and no right on any account can write a new template and set it on the group. Compute Engine then creates the machines as the Google APIs Service Agent. Does it check that the member may use the account of the template?
+
+- **For a check:** the role's description says that a user who manages instances that run as an account must also have Service Account User.
+- **Against a check:** the pages of `instanceTemplates.insert`, `instanceGroupManagers.patch` and `setInstanceTemplate` list the permissions they need, and `actAs` is not among them. The page of `instances.insert` lists it. The page on groups says who is validated: "Compute Engine validates that the Google APIs Service Agent has the following role and permissions".
+
+I found no page that settles it, and I did not test it.
+
+| Option | Effect |
+|---|---|
+| **(a) `write` without `actAs`, with a note that names the open question** | `c-mig-01` becomes `unmet`. If Google checks, it is a false alarm with its reason beside it |
+| (b) `actAs` needed, as P47 Decision 9 has it for an instance | If Google does not check, a false `met` |
+
+**Recommended: (a), and a live test before P51c lands.** One project, one member with the role, one group. **Strongest argument against:** P47 already chose the other reading for instances on the strength of a page, and the role's description leans the same way here.
+
+## Checks
+
+`prototype/permissions/compute/`. The [README](../prototype/permissions/compute/README.md) has the results. `B` is the binary.
+
+| Command | What it shows |
+|---|---|
+| `python3 prototype/permissions/compute/checks.py --today B` | Each verdict of today, and the lines of the import that explain it |
+| `python3 prototype/permissions/compute/checks.py --selfcheck B` | The declarations P51 must write give the verdicts of this memo, by the oracle and by today's binary; each rejected reading changes one |
+| `python3 prototype/permissions/compute/checks.py B` | For the implementation |
+| `python3 prototype/permissions/compute/load.py --core` | `codeFrom` and its mutants |
+| `python3 prototype/permissions/compute/availability.py B` | Decision 1 |
+| `python3 prototype/permissions/compute/perf.py B` | Decision 9 |
+| `python3 -I prototype/permissions/compute/sources.py --pages DIR` | Rows against the service reference and the role data, quotes against the pages |
+
+## Left out
+
+- Metadata restrictions, permissions boundaries of a pod, network policies, and admission control inside a cluster.
+- Cloud Run SSH, in preview since 2026-10-07. It needs Service Account User on the account, so `pass` covers the role. Its `write` on the service is not read.
+- Service-linked roles.
+- Windows and external ECS hosts beyond the reading of [Decision 3](#decision-3-what-each-one-runs-as).
+- The kinds listed as notes in [Decision 2](#decision-2-which-kinds-are-in-scope).
+
+## Open questions
+
+1. Does Compute Engine check `actAs` when a template is written or set on a group ([Decision 12](#decision-12-managed-instance-groups-without-actas))? Only a live test answers.
+2. Does `ecs:RunTask` with a task definition that has no role succeed without `iam:PassRole`? The pages imply it.
+3. Does `codebuild:UpdateProject` check `iam:PassRole` when the role does not change? The same for `glue:UpdateJob`. Both are read as `write`.
+4. Should a hand-written member of a target group take the `runsAs` of the generated service, by a rule and not by a note?

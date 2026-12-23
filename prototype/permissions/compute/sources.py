@@ -6,7 +6,9 @@ usage: python3 -I sources.py                                 the rows against da
        python3 -I sources.py --regenerate SREF_DIR           write data/service-reference.tsv from the
                                                              service reference JSON of AWS
 
-Every action of data/rows.tsv must exist in the service reference with the resource type of its row.
+Every action of data/rows.tsv must exist in the service reference with the resource type of its row
+(`*` for an action without one). The third column of the reference is what the operation of the same
+name authorizes besides: where it names iam:PassRole, some use of the call checks it.
 Every permission of data/gcp-rows.tsv must be held by a predefined role of P48's data, and must be one
 that a deny policy can name, but for those of NOT_DENIABLE, which must not be.
 With --pages, the quote of each row must stand on the page the row cites (a file whose name is the URL
@@ -57,7 +59,7 @@ def regenerate(directory):
             if a["Name"] in want[service]:
                 calls = sorted(f"{x['Service']}:{x['Name']}" for x in operations.get(a["Name"], {}).get("AuthorizedActions", [])
                                if "Tag" not in x["Name"])
-                lines.append(f"{service}:{a['Name']}\t{','.join(r['Name'] for r in a.get('Resources', []))}\t{','.join(calls)}")
+                lines.append(f"{service}:{a['Name']}\t{','.join(r['Name'] for r in a.get('Resources', [])) or '*'}\t{','.join(calls)}")
     open(REF, "w").write("\n".join(lines) + "\n")
 
 
