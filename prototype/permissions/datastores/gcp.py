@@ -27,6 +27,9 @@ reaches it too: the same rules with the state's silence read as "may". There a c
 one of a rule does not; a rule closes a deed only when it alone denies every permission that gives it; an
 unknown project may be any; each half of a backup is enough; and a secret whose value shows a credential the
 state does not explain, or is not shown, may hold every one.
+Also there: a rule closes nothing in a project the state does not prove to lie under it; one with exceptions
+binds only the principals the state names; who updates a custom role gives its members every deed in their
+own accounts; and who owns the organization sets its policy.
 
 Counted apart: a login whose own place another secret proves is not read into a secret of unknown value
 (Decision 9).
