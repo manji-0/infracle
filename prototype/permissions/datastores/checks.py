@@ -351,9 +351,7 @@ case("d-gr-04", A.standard(A.allow("s3:*"), extra=scp("s3:*") + bucket()),
 
 # The flips a later stage of the memo's plan answers (docs/data-policies.md, Stages), by case and
 # checked deed: until it lands they are listed and do not fail the run. A stage removes its lines.
-LATER = {
-    ("g-sm-01", 'cannot(ServiceAccountAtk, "read", SqlDatabaseInstanceOrders)'): "P50e",
-}
+LATER = {}
 
 
 # ---- running --------------------------------------------------------------------------------------

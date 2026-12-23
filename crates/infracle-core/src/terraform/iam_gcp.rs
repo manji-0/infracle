@@ -570,7 +570,7 @@ pub(super) fn read_permissions() -> Vec<&'static str> {
 }
 
 /// The grant resource types the sets are read from.
-const GRANTS: [&str; 45] = [
+pub(super) const GRANTS: [&str; 45] = [
     "google_project_iam_member",
     "google_project_iam_binding",
     "google_project_iam_policy",

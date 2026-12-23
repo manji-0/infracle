@@ -1036,6 +1036,1069 @@ fn the_keys_are_read_in_a_state_with_no_iam() {
     assert_eq!(keys.as_deref(), Some("[KmsCryptoKeyK]"), "{out}");
 }
 
+// ---- Decision 9: what a secret unlocks ------------------------------------------------------------
+
+const DB: &str = "SqlDatabaseInstanceOrders";
+const LOGIN: &str = "[SqlDatabaseInstanceOrdersLogin]";
+const PASSWORD: &str = "fake-word-of-app";
+const ADDRESS: &str = "10.20.30.40";
+const CONNECTION: &str = "shop-prod:asia-northeast1:orders";
+const WAY_OUT: &str = "write `override SecretManagerSecretDb { unlocks: [] }`";
+
+fn sql(more: Value) -> Value {
+    let base = json!({"connection_name": CONNECTION, "ip_address": [{"ip_address": ADDRESS}]});
+    sql_with("orders", over(base, more))
+}
+
+fn user(name: &str, more: Value) -> Value {
+    let base = json!({"id": format!("{name}//orders"), "name": name, "instance": "orders", "project": P,
+        "password": null, "type": ""});
+    res(&format!("google_sql_user.{name}"), over(base, more))
+}
+
+/// The database with one user, whose password the state gives.
+fn known() -> Vec<Value> {
+    vec![sql(json!({})), user("app", json!({"password": PASSWORD}))]
+}
+
+fn version(name: &str, more: Value) -> Value {
+    let base = json!({"id": format!("projects/{NUMBER}/secrets/db/versions/1"),
+        "secret": "projects/shop-prod/secrets/db", "enabled": true, "is_secret_data_base64": false});
+    res(
+        &format!("google_secret_manager_secret_version.{name}"),
+        over(base, more),
+    )
+}
+
+fn value(text: &str) -> Value {
+    version("v", json!({"secret_data": text}))
+}
+
+/// The attacker reads the secret, which has this value.
+fn with_value(text: &str, more: Vec<Value>) -> String {
+    with([vec![on_secret(ACCESSOR), secret(), value(text)], more].concat())
+}
+
+fn unlocks(out: &str) -> String {
+    field(out, SECRET, "unlocks").unwrap_or_default()
+}
+
+fn encoded(text: &str) -> String {
+    const SET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in text.as_bytes().chunks(3) {
+        let n = c.iter().fold(0u32, |n, b| (n << 8) | u32::from(*b)) << (8 * (3 - c.len()));
+        for i in 0..4 {
+            out.push(if i <= c.len() {
+                SET[(n >> (18 - 6 * i)) as usize & 63] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+#[test]
+fn a_value_that_is_or_holds_a_password_unlocks_the_database() {
+    let json = json!({"username": "app", "password": PASSWORD}).to_string();
+    for text in [
+        PASSWORD.to_string(),
+        json.clone(),
+        json!({"db": {"url": format!("postgres://app:{PASSWORD}@db/app")}}).to_string(),
+        format!("DB_USER=app\nDB_PASSWORD={PASSWORD}\n"),
+        encoded(PASSWORD),
+        encoded(&json),
+    ] {
+        let out = with_value(&text, known());
+        assert_eq!(unlocks(&out), LOGIN, "{text}\n{out}");
+        assert!(
+            reaches(&out, ATK, "read", DB) && reaches(&out, ATK, "write", DB),
+            "{out}"
+        );
+        assert!(!reaches(&out, ATK, "delete", DB), "{out}");
+        assert!(!noted(&out, WAY_OUT), "{out}");
+    }
+    let out = with_value("another-fake-value", known());
+    assert_eq!(unlocks(&out), "", "{out}");
+    assert!(!reaches(&out, ATK, "read", DB), "{out}");
+}
+
+#[test]
+fn a_password_of_any_length_is_compared() {
+    // Cloud SQL asks for no length unless a policy is on.
+    let db = |p: &str| vec![sql(json!({})), user("app", json!({"password": p}))];
+    for (text, sure) in [
+        ("pw1".to_string(), true),
+        (json!({"p": "pw1"}).to_string(), true),
+        ("postgres://app:pw1@db/app".to_string(), true),
+        (encoded("pw1"), true),
+        ("token-xpw1x".to_string(), false),
+    ] {
+        let out = with_value(&text, db("pw1"));
+        assert_eq!(unlocks(&out), LOGIN, "{text}\n{out}");
+        assert_eq!(noted(&out, WAY_OUT), !sure, "{text}\n{out}");
+    }
+    // The same words for a long one, so that no note says how long a password is.
+    let short = with_value("token-xpw1x", db("pw1"));
+    let word = "fake-and-much-longer";
+    let long = with_value(&format!("token-x{word}x"), db(word));
+    assert_eq!(short, long);
+    note(
+        &short,
+        "may hold a password of google_sql_database_instance.orders",
+    );
+}
+
+#[test]
+fn a_payload_given_in_base64_is_decoded() {
+    let of = |data: &str| {
+        let v = version(
+            "v",
+            json!({"secret_data": data, "is_secret_data_base64": true}),
+        );
+        with([vec![on_secret(ACCESSOR), secret(), v], known()].concat())
+    };
+    let out = of(&encoded(PASSWORD));
+    assert_eq!(unlocks(&out), LOGIN, "{out}");
+    let out = of(&encoded("x-fake"));
+    assert_eq!(unlocks(&out), "", "{out}");
+    // Bytes that are no text, and a text that is no base64.
+    for data in ["/////w==", "%%%%"] {
+        let out = of(data);
+        assert_eq!(unlocks(&out), LOGIN, "{data}\n{out}");
+        note(&out, "its value is binary");
+        note(&out, WAY_OUT);
+    }
+}
+
+#[test]
+fn a_value_that_names_an_address_of_the_database_unlocks_it() {
+    let at = |address: &str| {
+        let text = json!({"host": address, "password": "fake-unknown-one"}).to_string();
+        let db = sql(json!({"dns_name": "abc.fake00.asia-northeast1.sql.goog.",
+            "dns_names": [{"name": "orders.corp.example."}], "private_ip_address": "10.9.9.9",
+            "psc_service_attachment_link": "projects/x/regions/asia-northeast1/serviceAttachments/a",
+            "replication_cluster": [{"psa_write_endpoint": "write.fake00.sql-psa.goog."}],
+            "blue_green_deployment": [{"target_instance_connection_name": "shop-prod:asia-northeast1:green",
+                "target_instance_ip_addresses": [{"ip_address": "10.7.7.7"}]}],
+            "settings": [{"availability_type": "ZONAL",
+                "location_preference": [{"zone": "asia-northeast1-a"}],
+                "ip_configuration": [{"psc_config": [{"psc_auto_connections": [{"ip_address": "10.8.8.8"}]}]}]}]}));
+        let record = res(
+            "google_dns_record_set.db",
+            json!({"name": "db.shop.internal.", "type": "A",
+            "rrdatas": [ADDRESS]}),
+        );
+        let alias = res(
+            "google_dns_record_set.alias",
+            json!({"name": "alias.shop.internal.", "type": "CNAME",
+            "rrdatas": ["db.shop.internal."]}),
+        );
+        let rule = res(
+            "google_compute_forwarding_rule.psc",
+            json!({"name": "psc", "project": P,
+            "region": "asia-northeast1", "ip_address": "10.6.6.6", "load_balancing_scheme": "",
+            "target": "https://www.googleapis.com/compute/v1/projects/x/regions/asia-northeast1/serviceAttachments/a"}),
+        );
+        let user = user("app", json!({"password": PASSWORD}));
+        with_value(&text, vec![db, user, record, alias, rule])
+    };
+    for address in [
+        ADDRESS,
+        "10.20.30.40:5432",
+        CONNECTION,
+        "/cloudsql/shop-prod:asia-northeast1:orders",
+        "abc.fake00.asia-northeast1.sql.goog",
+        "orders.corp.example",
+        "10.9.9.9",
+        "10.8.8.8",
+        "write.fake00.sql-psa.goog",
+        "shop-prod:asia-northeast1:green",
+        "10.7.7.7",
+        "db.shop.internal",
+        "alias.shop.internal",
+        "10.6.6.6",
+    ] {
+        let out = at(address);
+        assert_eq!(unlocks(&out), LOGIN, "{address}\n{out}");
+        assert!(!noted(&out, WAY_OUT), "{address}\n{out}");
+    }
+    for address in [
+        "10.20.30.4",
+        "110.20.30.40",
+        "10.20.30.401",
+        "shop-prod:asia-northeast1:orders2",
+    ] {
+        // The password beside it is nobody's of the state, so it may be this one's.
+        note(&at(address), WAY_OUT);
+    }
+}
+
+#[test]
+fn an_instance_with_no_address_is_named_by_its_connection_name() {
+    let db = |more: Value| {
+        let base = json!({"connection_name": null, "ip_address": []});
+        vec![
+            sql(over(base, more)),
+            user("app", json!({"password": PASSWORD})),
+        ]
+    };
+    let text = json!({"socket": format!("/cloudsql/{CONNECTION}")}).to_string();
+    assert_eq!(unlocks(&with_value(&text, db(json!({})))), LOGIN);
+    // The project is not known.
+    assert_eq!(
+        unlocks(&with_value(&text, db(json!({"project": null})))),
+        LOGIN
+    );
+    let other = text.replace("orders", "orders-2");
+    assert_eq!(
+        unlocks(&with_value(&other, db(json!({"project": null})))),
+        ""
+    );
+}
+
+#[test]
+fn what_the_state_does_not_show_of_a_secret_is_read_as_every_open_login() {
+    let of = |more: Vec<Value>, secret: Value| {
+        with([vec![on_secret(ACCESSOR), secret], more, known()].concat())
+    };
+    let rotated = json!({"rotation": [{"rotation_period": "3600s"}]});
+    for (versions, secret, why) in [
+        (vec![], secret(), "the state has no version of it"),
+        (
+            vec![version("v", json!({"secret_data": null}))],
+            secret(),
+            "the state does not give its value",
+        ),
+        (
+            vec![version(
+                "v",
+                json!({"secret_data": null, "secret_data_wo_version": 1}),
+            )],
+            secret(),
+            "the state does not give its value",
+        ),
+        (
+            vec![value("{\"password\": \"x")],
+            secret(),
+            "its value looks like JSON and is not",
+        ),
+        (
+            vec![value("nothing-here")],
+            secret_with(rotated),
+            "it is rotated",
+        ),
+        (
+            vec![value("password=fake-elsewhere")],
+            secret(),
+            "a password in it is none the state gives",
+        ),
+        (
+            vec![version(
+                "v",
+                json!({"secret_data": "nothing-here", "destroy_time": "2026-01-01T00:00:00Z"}),
+            )],
+            secret(),
+            "the state has no version of it",
+        ),
+    ] {
+        let out = of(versions, secret);
+        assert_eq!(unlocks(&out), LOGIN, "{why}\n{out}");
+        assert!(reaches(&out, ATK, "read", DB), "{why}\n{out}");
+        note(&out, why);
+        note(&out, WAY_OUT);
+    }
+}
+
+#[test]
+fn a_version_that_names_no_secret_may_be_of_each() {
+    let v = version(
+        "v",
+        json!({"id": "v", "secret": null, "secret_data": PASSWORD}),
+    );
+    let out = with([vec![on_secret(ACCESSOR), secret(), v], known()].concat());
+    assert!(reaches(&out, ATK, "read", DB), "{out}");
+    // A disabled version is one that may be enabled again.
+    let v = version("v", json!({"secret_data": PASSWORD, "enabled": false}));
+    let out = with([vec![on_secret(ACCESSOR), secret(), v], known()].concat());
+    assert_eq!(unlocks(&out), LOGIN, "{out}");
+}
+
+#[test]
+fn a_password_the_state_does_not_give_may_be_any_text() {
+    let open = |users: Vec<Value>, more: Value| with_value("x1", [vec![sql(more)], users].concat());
+    for (what, users, more) in [
+        (
+            "write-only",
+            vec![user("app", json!({"password_wo_version": 1}))],
+            json!({}),
+        ),
+        ("no user", vec![], json!({})),
+        (
+            "one of two",
+            vec![
+                user("app", json!({"password": PASSWORD})),
+                user("adm", json!({})),
+            ],
+            json!({}),
+        ),
+        (
+            "two passwords",
+            vec![user(
+                "app",
+                json!({"password": PASSWORD,
+            "password_policy": [{"status": [{"locked": false}]}], "dual_password_type": "DUAL_PASSWORD"}),
+            )],
+            json!({}),
+        ),
+        (
+            "write-only root",
+            vec![user("app", json!({"password": PASSWORD}))],
+            json!({"root_password_wo_version": 1}),
+        ),
+        (
+            "root of SQL Server",
+            vec![user("app", json!({"password": PASSWORD}))],
+            json!({"database_version": "SQLSERVER_2022_STANDARD"}),
+        ),
+        (
+            "only IAM users",
+            vec![user("iam", json!({"type": "CLOUD_IAM_USER"}))],
+            json!({}),
+        ),
+    ] {
+        let out = open(users, more);
+        assert_eq!(unlocks(&out), LOGIN, "{what}\n{out}");
+        note(
+            &out,
+            "a password of google_sql_database_instance.orders is not in the state",
+        );
+    }
+    let iam = user("iam", json!({"type": "CLOUD_IAM_SERVICE_ACCOUNT"}));
+    let out = open(
+        vec![user("app", json!({"password": PASSWORD})), iam],
+        json!({}),
+    );
+    assert_eq!(unlocks(&out), "", "{out}");
+}
+
+#[test]
+fn the_root_password_and_each_users_open_the_instance() {
+    let db = || {
+        vec![
+            sql(json!({"root_password": "fake-root-one"})),
+            user("app", json!({"password": PASSWORD})),
+            user("adm", json!({"password": "fake-adm-one"})),
+        ]
+    };
+    for text in ["fake-root-one", "fake-adm-one", PASSWORD] {
+        assert_eq!(unlocks(&with_value(text, db())), LOGIN, "{text}");
+    }
+    // One user's place says nothing of the other's: a second secret may hold it.
+    let second = |values: &[&str]| {
+        let mut all = vec![on_secret(ACCESSOR), secret()];
+        for (n, text) in values.iter().enumerate() {
+            let name = format!("s{n}");
+            let id = format!("projects/shop-prod/secrets/{name}");
+            all.push(res(
+                &format!("google_secret_manager_secret.{name}"),
+                json!({"id": id, "secret_id": name, "project": P}),
+            ));
+            all.push(res(
+                &format!("google_secret_manager_secret_version.{name}"),
+                json!({"secret": id, "secret_data": text}),
+            ));
+        }
+        all.extend(db());
+        with(all)
+    };
+    assert_eq!(unlocks(&second(&[PASSWORD])), LOGIN);
+    assert_eq!(
+        unlocks(&second(&[PASSWORD, "fake-root-one", "fake-adm-one"])),
+        ""
+    );
+}
+
+#[test]
+fn a_replica_and_a_copy_have_the_logins_of_their_source() {
+    let replica = |master: &str| {
+        sql_with(
+            "replica",
+            json!({"master_instance_name": master, "ip_address": [{"ip_address": "10.1.1.1"}]}),
+        )
+    };
+    let text = json!({"host": "10.1.1.1", "password": "fake-unknown-one"}).to_string();
+    for master in ["orders", "shop-prod:orders"] {
+        let out = with_value(&text, [known(), vec![replica(master)]].concat());
+        assert_eq!(unlocks(&out), LOGIN, "{out}");
+    }
+    let copies = [
+        json!({"clone": [{"source_instance_name": "orders"}]}),
+        json!({"restore_backup_context": [{"instance_id": "orders", "project": P}]}),
+    ];
+    for more in copies {
+        let copy = sql_with("copy", more);
+        let own = res(
+            "google_sql_user.copy",
+            json!({"name": "own", "instance": "copy", "project": P,
+            "password": "fake-own-one"}),
+        );
+        let out = with_value(PASSWORD, [known(), vec![copy, own]].concat());
+        assert!(reaches(&out, ATK, "read", DB), "{out}");
+        assert!(
+            reaches(&out, ATK, "read", "SqlDatabaseInstanceCopy"),
+            "{out}"
+        );
+        note(
+            &out,
+            "google_sql_database_instance.copy was restored or replicated from",
+        );
+    }
+}
+
+#[test]
+fn a_user_of_an_instance_of_that_name_in_another_project_is_not_its_user() {
+    let other = user("app", json!({"password": PASSWORD, "project": "shop-dev"}));
+    let mine = user("own", json!({"password": "fake-own-one"}));
+    let out = with_value(PASSWORD, vec![sql(json!({})), other, mine]);
+    assert_eq!(unlocks(&out), "", "{out}");
+    let nobody = user("app", json!({"password": PASSWORD, "project": null}));
+    let out = with_value(PASSWORD, vec![sql(json!({})), nobody]);
+    assert_eq!(unlocks(&out), LOGIN, "{out}");
+    let nowhere = user("app", json!({"password": PASSWORD, "instance": null}));
+    let out = with_value(PASSWORD, vec![sql(json!({})), nowhere]);
+    assert!(reaches(&out, ATK, "read", DB), "{out}");
+}
+
+fn rotation(more: Value) -> Value {
+    let base = json!({"secret_id": "db", "location": "asia-northeast1", "project": P,
+        "cloud_sql_single_user_credentials": [{"instance_id": "orders", "username": "app"}]});
+    res(
+        "google_secret_manager_regional_secret_managed_rotation.r",
+        over(base, more),
+    )
+}
+
+#[test]
+fn a_regional_secret_is_read_as_a_global_one() {
+    let on = json!({"project": P, "secret_id": "db", "location": "asia-northeast1"});
+    let regional_grant = grant("secret_manager_regional_secret", "a", ACCESSOR, on.clone());
+    let v = res(
+        "google_secret_manager_regional_secret_version.v",
+        json!({"secret": "projects/shop-prod/locations/asia-northeast1/secrets/db", "secret_data": PASSWORD}),
+    );
+    let base = [vec![regional(json!({})), v], known()].concat();
+    let name = "SecretManagerRegionalSecretDb";
+    for g in [regional_grant, on_project(ACCESSOR)] {
+        let out = with([base.clone(), vec![g]].concat());
+        assert_eq!(deeds(&out, name), "r", "{out}");
+        assert!(decl(&out, name).contains("in: AsiaNortheast1"), "{out}");
+        assert!(reaches(&out, ATK, "read", DB), "{out}");
+    }
+    // Another location, and the global secret of that name.
+    let far = grant(
+        "secret_manager_regional_secret",
+        "a",
+        ACCESSOR,
+        over(on, json!({"location": "us-east1"})),
+    );
+    for g in [far, on_secret(ACCESSOR)] {
+        let out = with([base.clone(), vec![g]].concat());
+        assert_eq!(deeds(&out, name), "", "{out}");
+    }
+}
+
+#[test]
+fn a_secret_that_google_rotates_holds_a_login_of_its_instance() {
+    let typed = || regional(json!({"secret_type": "CLOUD_SQL_DB_CREDENTIALS"}));
+    let name = "SecretManagerRegionalSecretDb";
+    let two = || {
+        let other = sql_with("other", json!({}));
+        let u = res(
+            "google_sql_user.other",
+            json!({"name": "o", "instance": "other", "project": P,
+            "password": "fake-other-one"}),
+        );
+        [known(), vec![other, u, on_project(ACCESSOR)]].concat()
+    };
+    let out = with([vec![typed(), rotation(json!({}))], two()].concat());
+    assert_eq!(
+        field(&out, name, "unlocks").as_deref(),
+        Some(LOGIN),
+        "{out}"
+    );
+    assert!(!noted(&out, "what it unlocks is not proved"), "{out}");
+    // Nothing says of which instance.
+    let out = with([vec![typed()], two()].concat());
+    for db in [DB, "SqlDatabaseInstanceOther"] {
+        assert!(reaches(&out, ATK, "read", db), "{db}\n{out}");
+    }
+    note(&out, "it holds a login of some Cloud SQL instance");
+}
+
+fn key_file(of: &str, id: &str, pem: &str) -> String {
+    json!({"type": "service_account", "project_id": P, "private_key_id": id, "private_key": pem,
+           "client_email": email(of), "client_id": "1"})
+    .to_string()
+}
+
+const PEM: &str = "-----BEGIN PRIVATE KEY-----\nZmFrZS1rZXktb2YtYWRtaW4tZm9yLXRlc3Rz\n-----END PRIVATE KEY-----\n";
+
+fn sa_key(name: &str, file: Option<&str>, more: Value) -> Value {
+    let base = json!({"service_account_id": format!("projects/{P}/serviceAccounts/{}", email(name)),
+        "private_key": file.map(encoded)});
+    res(
+        &format!("google_service_account_key.{name}"),
+        over(base, more),
+    )
+}
+
+/// An account that may delete the database.
+fn admin() -> Vec<Value> {
+    vec![
+        sa("admin"),
+        grant(
+            "project",
+            "admin",
+            "roles/cloudsql.admin",
+            json!({"project": P, "member": member("admin")}),
+        ),
+        sql(json!({})),
+        user("app", json!({"password": PASSWORD})),
+    ]
+}
+
+#[test]
+fn a_key_of_a_service_account_in_a_secret_is_the_account() {
+    let file = key_file("admin", "0123", PEM);
+    for id in [
+        json!({}),
+        json!({"service_account_id": email("admin")}),
+        json!({"service_account_id": format!("projects/-/serviceAccounts/{}", email("admin"))}),
+    ] {
+        let k = sa_key("admin", Some(&file), id);
+        for text in [
+            file.clone(),
+            encoded(&file),
+            PEM.to_string(),
+            json!({"k": encoded(&file)}).to_string(),
+        ] {
+            let out = with_value(&text, [admin(), vec![k.clone()]].concat());
+            assert_eq!(unlocks(&out), "[ServiceAccountAdmin]", "{text}\n{out}");
+            assert!(reaches(&out, ATK, "delete", DB), "{text}\n{out}");
+            assert!(!noted(&out, WAY_OUT), "{text}\n{out}");
+        }
+    }
+    let out = with_value(
+        "nothing-here",
+        [admin(), vec![sa_key("admin", Some(&file), json!({}))]].concat(),
+    );
+    assert_eq!(unlocks(&out), "", "{out}");
+}
+
+#[test]
+fn a_key_the_state_does_not_give_is_read_as_the_account_it_names() {
+    // Made elsewhere: the file says whose it is.
+    let out = with_value(&key_file("admin", "0123", PEM), admin());
+    assert_eq!(unlocks(&out), "[ServiceAccountAdmin]", "{out}");
+    note(
+        &out,
+        "it holds a key of google_service_account.admin that is no google_service_account_key",
+    );
+    // The state does not give the key, or the secret.
+    let out = with_value(
+        &"x".repeat(60),
+        [admin(), vec![sa_key("admin", None, json!({}))]].concat(),
+    );
+    assert_eq!(unlocks(&out), "[ServiceAccountAdmin]", "{out}");
+    note(
+        &out,
+        "a key of google_service_account.admin is not in the state",
+    );
+    let k = sa_key("admin", Some(&key_file("admin", "0123", PEM)), json!({}));
+    let out = with([vec![on_secret(ACCESSOR), secret(), k], admin()].concat());
+    assert!(unlocks(&out).contains("ServiceAccountAdmin"), "{out}");
+    // An account of no resource of the state, which a grant names.
+    let out = with_value(
+        &key_file("ops", "0123", PEM),
+        vec![
+            sql(json!({})),
+            user("app", json!({"password": PASSWORD})),
+            grant(
+                "project",
+                "ops",
+                "roles/cloudsql.admin",
+                json!({"project": P, "member": member("ops")}),
+            ),
+        ],
+    );
+    assert!(reaches(&out, ATK, "delete", DB), "{out}");
+    note(
+        &out,
+        "it holds a key of serviceAccount:ops@shop-prod.iam.gserviceaccount.com",
+    );
+    // One that the state gives nothing.
+    let out = with_value(&key_file("stranger", "0123", PEM), known());
+    assert_eq!(unlocks(&out), "", "{out}");
+    assert!(!out.contains("stranger"), "{out}");
+}
+
+fn hmac(more: Value) -> Value {
+    let base = json!({"id": "projects/shop-prod/hmacKeys/GOOG1EFAKEFAKEFAKEFAKE", "project": P,
+        "service_account_email": email("admin"), "access_id": "GOOG1EFAKEFAKEFAKEFAKE",
+        "secret": "ZmFrZS1obWFjLXNlY3JldC1mb3ItdGVzdHMhISEh", "state": "ACTIVE"});
+    res("google_storage_hmac_key.k", over(base, more))
+}
+
+#[test]
+fn a_signing_key_in_a_secret_acts_on_buckets_only() {
+    let base = || {
+        let on = json!({"project": P, "member": member("admin")});
+        [
+            admin(),
+            vec![
+                bucket(json!({})),
+                grant("project", "s", "roles/storage.objectAdmin", on),
+            ],
+        ]
+        .concat()
+    };
+    let secret = "ZmFrZS1obWFjLXNlY3JldC1mb3ItdGVzdHMhISEh";
+    for text in [
+        secret.to_string(),
+        json!({"access_id": "GOOG1EFAKEFAKEFAKEFAKE", "secret": secret}).to_string(),
+    ] {
+        let out = with_value(&text, [base(), vec![hmac(json!({}))]].concat());
+        assert_eq!(unlocks(&out), "[ServiceAccountAdminHmac]", "{text}\n{out}");
+        assert!(
+            reaches(&out, ATK, "delete", "StorageBucketData"),
+            "{text}\n{out}"
+        );
+        assert!(!reaches(&out, ATK, "delete", DB), "{text}\n{out}");
+    }
+    // A key of no resource of the state is one of some account.
+    let text = json!({"id": "GOOG1EOTHEROTHEROTHERO", "secret": "fake-other-secret"}).to_string();
+    let out = with_value(&text, base());
+    assert_eq!(unlocks(&out), "[ServiceAccountAdminHmac]", "{out}");
+    note(
+        &out,
+        "it holds a signing key that is no google_storage_hmac_key of the state",
+    );
+    // One of an account that does nothing to a bucket opens nothing.
+    let out = with_value(secret, [admin(), vec![hmac(json!({}))]].concat());
+    assert_eq!(unlocks(&out), "", "{out}");
+}
+
+// ---- secrets the state proves ----------------------------------------------------------------------
+
+#[test]
+fn a_secret_that_only_a_version_or_a_grant_names_is_a_component() {
+    let data = res(
+        "data.google_secret_manager_secret_version.v",
+        json!({"secret": "ext", "project": "shop-dev",
+        "secret_data": PASSWORD}),
+    );
+    let access = res(
+        "data.google_secret_manager_secret_version_access.v",
+        json!({"secret": "ext",
+        "project": "shop-dev", "secret_data": PASSWORD}),
+    );
+    let on_dev = grant("project", "dev", ACCESSOR, json!({"project": "shop-dev"}));
+    for v in [data, access] {
+        let out = with([known(), vec![v.clone(), on_dev.clone()]].concat());
+        assert!(reaches(&out, ATK, "read", DB), "{out}");
+        let out = with([known(), vec![v, on_project(ACCESSOR)]].concat());
+        assert!(!reaches(&out, ATK, "read", DB), "{out}");
+    }
+    // A grant on it proves that it exists, and nothing of what it holds.
+    let on = json!({"secret_id": "projects/shop-dev/secrets/ext"});
+    let out = with(
+        [
+            known(),
+            vec![grant("secret_manager_secret", "a", ACCESSOR, on.clone())],
+        ]
+        .concat(),
+    );
+    assert!(reaches(&out, ATK, "read", DB), "{out}");
+    note(&out, "the state has no version of it");
+    // Two that name it name one.
+    let v = res(
+        "google_secret_manager_secret_version.v",
+        json!({"secret": "projects/shop-dev/secrets/ext", "secret_data": "nothing-here"}),
+    );
+    let out = with(
+        [
+            known(),
+            vec![grant("secret_manager_secret", "a", ACCESSOR, on), v],
+        ]
+        .concat(),
+    );
+    assert!(!reaches(&out, ATK, "read", DB), "{out}");
+}
+
+// ---- both clouds in one state ------------------------------------------------------------------------
+
+fn aws_reader() -> Vec<Value> {
+    let arn = "arn:aws:secretsmanager:ap-northeast-1:111111111111:secret:db-AbCdEf";
+    let doc = |s: Value| json!({"Version": "2012-10-17", "Statement": s}).to_string();
+    let allow =
+        json!([{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": arn}]);
+    vec![
+        res(
+            "aws_iam_role.atk",
+            json!({"name": "atk", "arn": "arn:aws:iam::111111111111:role/atk",
+            "assume_role_policy": doc(json!([]))}),
+        ),
+        res(
+            "aws_iam_role_policy.atk",
+            json!({"name": "atk", "role": "atk", "policy": doc(allow)}),
+        ),
+        res(
+            "aws_secretsmanager_secret.db",
+            json!({"arn": arn, "id": arn, "name": "db"}),
+        ),
+    ]
+}
+
+fn aws_version(text: &str) -> Value {
+    let arn = "arn:aws:secretsmanager:ap-northeast-1:111111111111:secret:db-AbCdEf";
+    res(
+        "aws_secretsmanager_secret_version.v",
+        json!({"secret_id": arn, "arn": arn, "secret_string": text}),
+    )
+}
+
+fn aws_db(password: Value) -> Value {
+    res(
+        "aws_db_instance.ledger",
+        json!({"arn": "arn:aws:rds:ap-northeast-1:111111111111:db:ledger",
+        "id": "ledger", "identifier": "ledger", "region": "ap-northeast-1",
+        "availability_zone": "ap-northeast-1a", "engine": "postgres", "username": "app",
+        "password": password}),
+    )
+}
+
+#[test]
+fn a_secret_of_one_cloud_opens_a_database_of_the_other() {
+    let aws = "fake-word-of-ledger";
+    let out = with_value(aws, [known(), vec![aws_db(json!(aws))]].concat());
+    assert_eq!(unlocks(&out), "[DbInstanceLedgerLogin]", "{out}");
+    assert!(reaches(&out, ATK, "read", "DbInstanceLedger"), "{out}");
+    let out = import(&[aws_reader(), vec![aws_version(PASSWORD)], known()].concat());
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    // Both write a login, and there is one home of them.
+    let all = [
+        aws_reader(),
+        vec![aws_version(PASSWORD), aws_db(json!(aws))],
+        known(),
+        vec![sa("atk"), on_secret(ACCESSOR), secret(), value(aws)],
+    ]
+    .concat();
+    let out = import(&all);
+    assert_eq!(out.matches("const Derived: ").count(), 1, "{out}");
+    assert_eq!(
+        out.matches("const SqlDatabaseInstanceOrdersLogin: ")
+            .count(),
+        1,
+        "{out}"
+    );
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    assert!(
+        !reaches(&out, "IamRoleAtk", "read", "DbInstanceLedger"),
+        "{out}"
+    );
+    assert!(reaches(&out, ATK, "read", "DbInstanceLedger"), "{out}");
+    assert!(!reaches(&out, ATK, "read", DB), "{out}");
+}
+
+#[test]
+fn what_is_not_known_of_one_cloud_is_open_to_the_secrets_of_the_other() {
+    // A secret of unknown value, a database of a known password.
+    let aws = "fake-word-of-ledger";
+    let out = with([vec![on_secret(ACCESSOR), secret(), aws_db(json!(aws))]].concat());
+    assert!(reaches(&out, ATK, "read", "DbInstanceLedger"), "{out}");
+    let out = import(&[aws_reader(), known()].concat());
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    // A secret of a known value, a database of an unknown password.
+    let out = with_value("some-longer-text", vec![aws_db(json!(null))]);
+    assert!(reaches(&out, ATK, "read", "DbInstanceLedger"), "{out}");
+    let open = vec![sql(json!({})), user("app", json!({}))];
+    let out = import(&[aws_reader(), vec![aws_version("some-longer-text")], open].concat());
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+    // The place of a login in one cloud says nothing of the secrets of the other.
+    let all = [
+        aws_reader(),
+        known(),
+        vec![sa("atk"), on_secret(ACCESSOR), secret(), value(PASSWORD)],
+    ];
+    let out = import(&all.concat());
+    assert!(reaches(&out, "IamRoleAtk", "read", DB), "{out}");
+}
+
+// ---- no value leaves the import --------------------------------------------------------------------
+
+/// A state whose every secret attribute of Google holds a mark, in the clear and encoded, and the marks.
+fn planted() -> (Value, Vec<String>) {
+    let mark = |n: &str| format!("ZQXJ-planted-{n}");
+    let raw = [
+        "password",
+        "root",
+        "short",
+        "json",
+        "nested",
+        "broken",
+        "email",
+        "keyid",
+        "pem",
+        "hmacsecret",
+        "hmacid",
+        "raw",
+        "object",
+        "ciphertext",
+        "dual",
+        "data",
+        "access",
+        "regional",
+        "rotation",
+        "disk",
+        "replica",
+        "replicakey",
+        "binary",
+        "template",
+    ];
+    let mut marks: Vec<String> = raw.iter().map(|n| mark(n)).collect();
+    let mut all = vec![
+        sa("atk"),
+        sa("admin"),
+        on_project(ACCESSOR),
+        bucket(json!({})),
+        key(),
+    ];
+    all.push(grant(
+        "project",
+        "s",
+        "roles/storage.objectAdmin",
+        json!({"project": P, "member": member("admin")}),
+    ));
+    let file = json!({"type": "service_account", "private_key_id": mark("keyid"), "private_key": mark("pem"),
+        "client_email": format!("{}@{P}.iam.gserviceaccount.com", mark("email"))}).to_string();
+    let coded = encoded(&mark("binary"));
+    let texts = [
+        mark("password"),
+        json!({"password": mark("json"), "in": json!({"password": mark("nested")}).to_string()})
+            .to_string(),
+        format!("{{\"password\": \"{}", mark("broken")),
+        file.clone(),
+        encoded(&file),
+        json!({"access_id": format!("GOOG1E{}", mark("hmacid")), "secret": mark("hmacsecret")})
+            .to_string(),
+        "ab".to_string(),
+    ];
+    for (n, text) in texts.iter().enumerate() {
+        let id = format!("projects/shop-prod/secrets/s{n}");
+        all.push(res(
+            &format!("google_secret_manager_secret.s{n}"),
+            json!({"id": id, "secret_id": format!("s{n}"), "project": P}),
+        ));
+        all.push(res(
+            &format!("google_secret_manager_secret_version.s{n}"),
+            json!({"secret": id, "secret_data": text}),
+        ));
+    }
+    for (n, data) in [coded.clone(), format!("%{}", mark("binary"))]
+        .iter()
+        .enumerate()
+    {
+        let id = format!("projects/shop-prod/secrets/b{n}");
+        all.push(res(
+            &format!("google_secret_manager_secret.b{n}"),
+            json!({"id": id, "secret_id": format!("b{n}"), "project": P}),
+        ));
+        all.push(res(
+            &format!("google_secret_manager_secret_version.b{n}"),
+            json!({"secret": id, "secret_data": data, "is_secret_data_base64": true}),
+        ));
+    }
+    for (address, name) in [
+        ("data.google_secret_manager_secret_version.d", "data"),
+        (
+            "data.google_secret_manager_secret_version_access.d",
+            "access",
+        ),
+        (
+            "google_secret_manager_regional_secret_version.d",
+            "regional",
+        ),
+    ] {
+        all.push(res(
+            address,
+            json!({"secret": format!("x{name}"), "project": P,
+            "location": "asia-northeast1", "secret_data": mark(name)}),
+        ));
+    }
+    all.push(regional(json!({"secret_type": "CLOUD_SQL_DB_CREDENTIALS"})));
+    all.push(rotation(json!({"cloud_sql_single_user_credentials":
+        [{"instance_id": "orders", "username": "app", "password": mark("rotation")}]})));
+    all.push(sql(
+        json!({"root_password": mark("root"), "replica_configuration":
+        [{"password": mark("replica"), "client_key": mark("replicakey")}]}),
+    ));
+    all.push(user("app", json!({"password": mark("password")})));
+    all.push(user(
+        "adm",
+        json!({"password": mark("short"), "dual_password_type": "DUAL_PASSWORD"}),
+    ));
+    all.push(user("dual", json!({"password": mark("dual")})));
+    all.push(sa_key("admin", Some(&file), json!({})));
+    all.push(hmac(
+        json!({"secret": mark("hmacsecret"), "access_id": format!("GOOG1E{}", mark("hmacid"))}),
+    ));
+    all.push(instance(
+        json!({"boot_disk": [{"disk_encryption_key_raw": mark("raw")}],
+        "metadata_startup_script": mark("template")}),
+    ));
+    all.push(res(
+        "google_compute_disk.d",
+        json!({"name": "d", "disk_encryption_key": [{"raw_key": mark("disk")}]}),
+    ));
+    all.push(res(
+        "google_storage_bucket_object.o",
+        json!({"bucket": "data", "name": "o",
+        "customer_encryption": [{"encryption_key": mark("object")}]}),
+    ));
+    all.push(res(
+        "google_kms_secret_ciphertext.c",
+        json!({"crypto_key": KEY, "plaintext": mark("ciphertext")}),
+    ));
+    marks.push(coded);
+    marks.push(encoded(&file));
+    (state(&all), marks)
+}
+
+fn silent(run: &Run, marks: &[String], what: &str) {
+    for text in [&run.stdout, &run.stderr] {
+        for m in marks.iter().map(String::as_str).chain(["ZQXJ", "planted"]) {
+            assert!(!text.contains(m), "{what} prints {m}:\n{text}");
+        }
+    }
+}
+
+#[test]
+fn no_value_of_a_secret_is_printed() {
+    let (state, marks) = planted();
+    let text = state.to_string();
+    for m in &marks {
+        assert!(text.contains(m.as_str()), "{m} is not planted");
+    }
+    let (_dir, path) = state_file(&state);
+    let run = infracle(&["import", "terraform", &path]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    silent(&run, &marks, "import");
+    let out = run.stdout.clone();
+    assert!(out.contains("unlocks: ["), "{out}");
+    let target = format!("cannot({ATK}, \"read\", {DB})");
+    // A model that differs in what the values prove, so that drift has something to say.
+    let stale: String = out
+        .lines()
+        .filter(|l| !l.contains("Login: PermissionSet"))
+        .map(|l| {
+            let at = l.find(", unlocks: [");
+            at.map_or(l.to_string(), |at| {
+                let end = l[at..].find(']').unwrap() + at + 1;
+                format!("{}{}", &l[..at], &l[end..])
+            }) + "\n"
+        })
+        .collect();
+    assert_ne!(stale, out);
+    for (name, text) in [("the same", &out), ("a stale", &stale)] {
+        let (_model_dir, model) = fixture(&format!("{text}\n{target}\n"));
+        for args in [
+            vec!["check", &model],
+            vec!["verify", &model],
+            vec!["compromise", &model],
+            vec!["drift", &model, &path],
+        ] {
+            let run = infracle(&args);
+            assert!(!run.stderr.contains("Usage:"), "{args:?}: {}", run.stderr);
+            silent(&run, &marks, &format!("{args:?} of {name} model"));
+            if args[0] == "drift" {
+                let differs = run.stdout.contains("unlocks:") || run.stderr.contains("unlocks:");
+                assert_eq!(differs, name == "a stale", "{}{}", run.stdout, run.stderr);
+            }
+        }
+        let (_file_dir, file) = fixture(text);
+        let run = infracle(&["import", "terraform", &path, "-o", &file, "--check"]);
+        assert_eq!(
+            run.code,
+            i32::from(name == "a stale"),
+            "{}{}",
+            run.stdout,
+            run.stderr
+        );
+        silent(&run, &marks, &format!("import --check of {name} file"));
+    }
+}
+
+#[test]
+fn a_state_that_cannot_be_read_prints_no_value() {
+    let (state, marks) = planted();
+    let with_key = |key: &str, value: Option<Value>| {
+        let mut s = state.clone();
+        for r in s["values"]["root_module"]["resources"]
+            .as_array_mut()
+            .unwrap()
+        {
+            match &value {
+                Some(v) => r[key] = v.clone(),
+                None => {
+                    r.as_object_mut().unwrap().remove(key);
+                }
+            }
+        }
+        s
+    };
+    for broken in [
+        with_key("address", None),
+        with_key("type", None),
+        with_key("index", Some(json!({"ZQXJ": "planted"}))),
+        with_key("values", Some(json!("ZQXJ-planted"))),
+    ] {
+        let (_dir, path) = state_file(&broken);
+        silent(&infracle(&["import", "terraform", &path]), &marks, "import");
+    }
+    // Each attribute of another type than the provider writes.
+    let mut s = state.clone();
+    for r in s["values"]["root_module"]["resources"]
+        .as_array_mut()
+        .unwrap()
+    {
+        let secret = r["type"].as_str().unwrap().contains("secret_version")
+            || r["type"] == "google_sql_user"
+            || r["type"] == "google_service_account_key";
+        if secret {
+            for v in r["values"].as_object_mut().unwrap().values_mut() {
+                *v = json!([v.clone(), {"ZQXJ": v.clone()}]);
+            }
+        }
+    }
+    let (_dir, path) = state_file(&s);
+    silent(
+        &infracle(&["import", "terraform", &path]),
+        &marks,
+        "import of odd types",
+    );
+    let text = state.to_string();
+    for cut in [text.len() / 3, text.len() / 2, text.len() - 9] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, &text[..cut]).unwrap();
+        let run = infracle(&["import", "terraform", &path.display().to_string()]);
+        assert_ne!(run.code, 0);
+        silent(&run, &marks, "import of a cut file");
+    }
+}
+
 // ---- drift --------------------------------------------------------------------------------------------
 
 fn drift(model: &str, resources: &[Value]) -> String {
@@ -1061,4 +2124,41 @@ fn drift_compares_the_key_of_a_store() {
     assert_ne!(none, out);
     let text = drift(&none, &all);
     assert!(text.contains("encryptedWith: model"), "{text}");
+}
+
+#[test]
+fn drift_compares_what_a_secret_unlocks() {
+    let all = [
+        vec![
+            sa("atk"),
+            bucket(json!({})),
+            on_secret(ACCESSOR),
+            secret(),
+            value(PASSWORD),
+        ],
+        known(),
+    ]
+    .concat();
+    let out = import(&all);
+    assert!(
+        !drift(&out, &all).contains("unlocks"),
+        "{}",
+        drift(&out, &all)
+    );
+    let none = out.replace(&format!("unlocks: {LOGIN}"), "unlocks: []");
+    assert_ne!(none, out);
+    let text = drift(&none, &all);
+    assert!(text.contains("unlocks: model"), "{text}");
+    // What is only assumed may be ruled out by the model.
+    let open = [
+        vec![sa("atk"), bucket(json!({})), on_secret(ACCESSOR), secret()],
+        known(),
+    ]
+    .concat();
+    let ruled = import(&open).replace(&format!("unlocks: {LOGIN}"), "unlocks: []");
+    assert!(
+        !drift(&ruled, &open).contains("unlocks"),
+        "{}",
+        drift(&ruled, &open)
+    );
 }

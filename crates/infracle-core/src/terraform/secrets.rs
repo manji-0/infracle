@@ -1,5 +1,6 @@
-//! What a secret of AWS unlocks (docs/data-policies.md, Decision 9): the logins of the databases of
-//! the state and the IAM users whose access key it may hold.
+//! What a secret unlocks (docs/data-policies.md, Decision 9): the logins of the databases of the state,
+//! and the IAM users and service accounts whose keys it may hold. This file reads the secrets of AWS
+//! and compares the values of both clouds; [`google`] reads those of Google Cloud.
 //!
 //! The values of the secrets are compared here, in memory. None of them leaves this file: what it
 //! returns, and every note made from it, names resources and reasons only, never a value, a part of
@@ -8,14 +9,18 @@
 //! A secret the state does not prove to hold nothing is read as holding what it may hold.
 
 use super::build::{base_name, Ids};
+use super::gcp_names;
 use super::iam::{self, Effect, Match, Statement, Template};
 use super::iam_actions::{Target, ROWS};
 use super::iam_aws::{self, managed_doc};
+use super::iam_gcp;
 use super::skeleton::Deed;
 use super::state::{Address, Attrs, Resource, State};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+
+mod google;
 
 /// The databases of AWS with a master user, whose logins a secret may hold.
 pub(super) const DATABASES: [&str; 2] = ["aws_db_instance", "aws_rds_cluster"];
@@ -43,8 +48,13 @@ pub(super) fn login_label(db: &Address) -> String {
 pub(super) enum Login {
     /// A user of the database of this address.
     Database(Address),
-    /// The IAM user of this address, by its access key or its console password.
+    /// The IAM user of this address, by its access key or its console password, or the service account,
+    /// by a key.
     User(Address),
+    /// A service account outside the state, as a grant names it.
+    Member(String),
+    /// The service account of this address on Cloud Storage only, by a signing key.
+    Signing(Address),
 }
 
 impl Login {
@@ -53,8 +63,15 @@ impl Login {
         match self {
             Login::Database(a) => login_label(a),
             Login::User(a) => a.to_string(),
+            Login::Member(m) => m.clone(),
+            Login::Signing(a) => signing_label(a),
         }
     }
+}
+
+/// The label of the set that holds a signing key of the service account at `address`.
+pub(super) fn signing_label(address: &Address) -> String {
+    format!("a signing key of {address}")
 }
 
 /// What one secret holds.
@@ -90,7 +107,7 @@ impl Unlocks {
         held.flat_map(|h| h.proven.iter().chain(&h.assumed))
             .filter_map(|l| match l {
                 Login::Database(a) => Some(a),
-                Login::User(_) => None,
+                _ => None,
             })
             .collect()
     }
@@ -105,9 +122,21 @@ impl Unlocks {
 /// address. Only a state whose permissions are read needs them.
 pub(super) fn complete(state: &State) -> Option<State> {
     let ids = Ids::new(state);
-    if !(iam_aws::has_iam(&ids) || iam_aws::resource::has_policied(&ids)) {
-        return None;
+    let aws = iam_aws::has_iam(&ids) || iam_aws::resource::has_policied(&ids);
+    let full = aws.then(|| complete_aws(state, &ids)).flatten();
+    let made = match iam_gcp::has_iam(&ids) {
+        true => google::made(&ids),
+        false => Vec::new(),
+    };
+    if made.is_empty() {
+        return full;
     }
+    let mut full = full.unwrap_or_else(|| state.clone());
+    full.resources.extend(made);
+    Some(full)
+}
+
+fn complete_aws(state: &State, ids: &Ids<'_>) -> Option<State> {
     let secrets = ids.of_type("aws_secretsmanager_secret");
     let home = home_of(state);
     let mut made: Vec<Resource> = Vec::new();
@@ -560,9 +589,36 @@ impl Leaf {
         })
     }
 
+    /// Whether it is or holds a password of Google Cloud, which may have any length: `true` when it
+    /// stands there as a word, `false` when it is a part of one.
+    fn shows(&self, password: &str) -> Option<bool> {
+        let mut forms = self.forms();
+        let decoded = base64_bytes(&self.text).and_then(|b| String::from_utf8(b).ok());
+        forms.extend(decoded);
+        let word = |t: &String| {
+            t.match_indices(password).any(|(at, _)| {
+                let before = t[..at].chars().next_back();
+                let after = t[at + password.len()..].chars().next();
+                ![before, after]
+                    .iter()
+                    .flatten()
+                    .any(|c| c.is_alphanumeric())
+            })
+        };
+        if forms.iter().any(word) {
+            return Some(true);
+        }
+        forms.iter().any(|t| t.contains(password)).then_some(false)
+    }
+
     /// It may be a password the state does not give.
     fn may_be_password(&self) -> bool {
-        self.text.chars().count() >= SHORTEST && !NO_PASSWORD.contains(&self.key().as_str())
+        self.text.chars().count() >= SHORTEST && self.is_no_other()
+    }
+
+    /// Its key is not one of something else than a password.
+    fn is_no_other(&self) -> bool {
+        !NO_PASSWORD.contains(&self.key().as_str())
     }
 }
 
@@ -736,10 +792,17 @@ fn percent_decoded(text: &str) -> String {
 
 /// The text a Base64 text encodes, when it is one and encodes a printable text.
 fn base64_decoded(text: &str) -> Option<String> {
-    let body = text.trim().trim_end_matches('=');
-    if body.len() < SHORTEST {
+    if text.trim().trim_end_matches('=').len() < SHORTEST {
         return None;
     }
+    let text = String::from_utf8(base64_bytes(text)?).ok()?;
+    let printable = |c: char| !c.is_control() || c.is_ascii_whitespace();
+    (!text.is_empty() && text.chars().all(printable)).then_some(text)
+}
+
+/// The bytes a Base64 text encodes.
+fn base64_bytes(text: &str) -> Option<Vec<u8>> {
+    let body = text.trim().trim_end_matches('=');
     let (mut bits, mut n, mut out) = (0u32, 0, Vec::new());
     for b in body.bytes().filter(|b| !matches!(b, b'\n' | b'\r')) {
         let v = match b {
@@ -758,9 +821,7 @@ fn base64_decoded(text: &str) -> Option<String> {
             bits &= (1 << n) - 1;
         }
     }
-    let text = String::from_utf8(out).ok()?;
-    let printable = |c: char| !c.is_control() || c.is_ascii_whitespace();
-    (!text.is_empty() && text.chars().all(printable)).then_some(text)
+    Some(out)
 }
 
 // ---- the logins of the state -----------------------------------------------------------------------
@@ -784,9 +845,30 @@ struct Database<'a> {
     same: usize,
     /// The databases it was restored from, or may be a replica of: it may have their logins.
     restored: Vec<usize>,
+    /// An instance of Cloud SQL.
+    google: bool,
 }
 
-/// A credential in the state of who is no database: an IAM user.
+impl Database<'_> {
+    /// `text`, in lower case, holds an address of it.
+    fn is_at(&self, text: &str) -> bool {
+        let bare = |id: &String| match self.google {
+            true => has_connection(text, id),
+            false => has_rds_host(text, id),
+        };
+        self.hosts.iter().any(|h| has_host(text, h)) || self.bare.iter().any(bare)
+    }
+}
+
+/// What the state knows a value may be compared with.
+struct Known<'a> {
+    dbs: Vec<Database<'a>>,
+    keys: Vec<Key<'a>>,
+    /// The service accounts by email.
+    accounts: Vec<(&'a str, Login)>,
+}
+
+/// A credential in the state of who is no database: an IAM user, a service account.
 struct Key<'a> {
     of: Login,
     id: Option<&'a str>,
@@ -826,6 +908,24 @@ fn has_rds_host(text: &str, id: &str) -> bool {
         let name: String = text[at..].chars().take_while(|c| part(*c)).collect();
         !before.is_some_and(part) && name.contains(".rds.amazonaws.com")
     })
+}
+
+/// `text` holds a connection name of Cloud SQL that ends in `end`.
+fn has_connection(text: &str, end: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    text.match_indices(end)
+        .any(|(at, _)| !text[at + end.len()..].starts_with(part))
+}
+
+/// Gives the databases of each pair one set of users.
+fn join(dbs: &mut [Database<'_>], pairs: &[(usize, usize)]) {
+    for _ in 0..dbs.len() {
+        for &(a, b) in pairs {
+            let low = dbs[a].same.min(dbs[b].same);
+            dbs[a].same = low;
+            dbs[b].same = low;
+        }
+    }
 }
 
 fn databases<'a>(ids: &Ids<'a>) -> Vec<Database<'a>> {
@@ -929,6 +1029,7 @@ fn databases<'a>(ids: &Ids<'a>) -> Vec<Database<'a>> {
                 || !r.attrs.blocks("master_user_secret").is_empty(),
             same: i,
             restored,
+            google: false,
         });
     }
     // A replica has its source's users; the clusters of a global database are one.
@@ -952,13 +1053,7 @@ fn databases<'a>(ids: &Ids<'a>) -> Vec<Database<'a>> {
             pairs.extend((0..i).filter(|&j| same(&all[j])).map(|j| (i, j)));
         }
     }
-    for _ in 0..out.len() {
-        for &(a, b) in &pairs {
-            let low = out[a].same.min(out[b].same);
-            out[a].same = low;
-            out[b].same = low;
-        }
-    }
+    join(&mut out, &pairs);
     add_aliases(ids, &mut out);
     out
 }
@@ -1018,7 +1113,8 @@ fn add_aliases(ids: &Ids<'_>, dbs: &mut [Database<'_>]) {
             let names = ["fqdn", "name"].map(|k| record.attrs.text(k).map(host));
             for db in dbs.iter_mut() {
                 let leads = |t: &String| {
-                    db.hosts.contains(t) || db.bare.iter().any(|id| has_rds_host(t, id))
+                    let bare = || db.bare.iter().any(|id| has_rds_host(t, id));
+                    db.hosts.contains(t) || (!db.google && bare())
                 };
                 if to.iter().any(leads) {
                     db.hosts.extend(names.iter().flatten().cloned());
@@ -1099,20 +1195,23 @@ fn user_keys<'a>(ids: &Ids<'a>) -> Vec<Key<'a>> {
 
 /// What each secret of the state unlocks, by the table of Decision 9.
 pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
-    let secrets = ids.of_type("aws_secretsmanager_secret");
+    let aws = ids.of_type("aws_secretsmanager_secret");
+    let google = ids.of_types(&gcp_names::SECRETS);
     let mut out = Unlocks::default();
-    if secrets.is_empty() {
+    if aws.is_empty() && google.is_empty() {
         return out;
     }
-    let dbs = databases(ids);
-    let keys = user_keys(ids);
+    let known = known(ids);
+    let Known { dbs, keys, .. } = &known;
+    let secrets: Vec<&Resource> = aws.iter().chain(&google).copied().collect();
     let login = |i: usize| Login::Database(dbs[i].r.address.clone());
     // By secret: the databases and the users the state shows, and whether it proves the place of
     // their own credential, not of another user's of the same database.
-    let mut found: Vec<Finding> = secrets.iter().map(|s| look(ids, s, &dbs, &keys)).collect();
+    let mut found: Vec<Finding> = aws.iter().map(|s| look(ids, s, &known)).collect();
+    found.extend(google.iter().map(|s| google::look(ids, s, &known)));
     for proxy in ids.of_type("aws_db_proxy") {
         let auths = proxy.attrs.blocks("auth");
-        let (targets, whole) = targets_of(ids, proxy, &dbs);
+        let (targets, whole) = targets_of(ids, proxy, dbs);
         for (s, f) in secrets.iter().zip(&mut found) {
             let arns = auths.iter().filter_map(|a| a.text("secret_arn"));
             let named = arns.map(|a| is_named(s, a));
@@ -1139,18 +1238,24 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
             ));
         }
     }
-    let places: BTreeSet<(usize, usize)> = found.iter().flat_map(|f| f.places.clone()).collect();
-    // Every password of it is in some secret.
-    let whole = |i: usize| {
-        let db = &dbs[i];
-        let mut each = 0..db.passwords.len();
-        db.managed || (!db.open && each.all(|n| places.contains(&(i, n))))
+    // The databases and the keys whose every credential is in some secret of one cloud: a copy of it in
+    // the other says nothing of the secrets there.
+    let settled = |google: bool| -> (BTreeSet<usize>, BTreeSet<usize>) {
+        let of = || found.iter().filter(|f| f.google == google);
+        let places: BTreeSet<(usize, usize)> = of().flat_map(|f| f.places.clone()).collect();
+        let whole = |i: usize| {
+            let db = &dbs[i];
+            let mut each = 0..db.passwords.len();
+            db.managed || (!db.open && each.all(|n| places.contains(&(i, n))))
+        };
+        let mut placed: BTreeSet<usize> = (0..dbs.len()).filter(|&i| whole(i)).collect();
+        let groups: BTreeSet<usize> = placed.iter().map(|&i| dbs[i].same).collect();
+        placed.extend((0..dbs.len()).filter(|&i| groups.contains(&dbs[i].same)));
+        (placed, of().flat_map(|f| f.keys.clone()).collect())
     };
-    let mut placed: BTreeSet<usize> = (0..dbs.len()).filter(|&i| whole(i)).collect();
-    let groups: BTreeSet<usize> = placed.iter().map(|&i| dbs[i].same).collect();
-    placed.extend((0..dbs.len()).filter(|&i| groups.contains(&dbs[i].same)));
-    let keyed: BTreeSet<usize> = found.iter().flat_map(|f| f.keys.clone()).collect();
+    let by_cloud = [settled(false), settled(true)];
     for (s, f) in secrets.iter().zip(found) {
+        let (placed, keyed) = &by_cloud[usize::from(f.google)];
         let mut held = Held::default();
         // A replica has the users of its source.
         let same: BTreeSet<usize> = f.holds.iter().map(|&i| dbs[i].same).collect();
@@ -1160,14 +1265,24 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
         held.proven.extend(holds.iter().map(|&i| login(i)));
         held.proven
             .extend(f.keys.iter().map(|&k| keys[k].of.clone()));
-        let unknown = f.all || (f.unknown && !f.explained);
+        let any = f.unknown && !f.explained;
+        let unknown = f.all || any;
         let mut why = f.why;
-        let mut assumed: BTreeSet<Login> = BTreeSet::new();
-        if unknown {
-            let open = (0..dbs.len()).filter(|i| f.all || !placed.contains(i));
-            assumed.extend(open.map(login));
+        let mut assumed: BTreeSet<Login> = f.likely;
+        let open = (0..dbs.len())
+            .filter(|&i| (f.all && dbs[i].google == f.google) || (any && !placed.contains(&i)));
+        assumed.extend(open.map(login));
+        for &i in &f.maybe {
+            why.insert(format!(
+                "it may hold a password of {} as a part of another text",
+                dbs[i].r.address
+            ));
+            assumed.insert(login(i));
         }
-        if f.unknown && !f.explained {
+        if f.signer {
+            assumed.extend(google::signers(&known));
+        }
+        if any {
             let open = (0..keys.len()).filter(|k| !keyed.contains(k));
             assumed.extend(open.map(|k| keys[k].of.clone()));
         }
@@ -1176,10 +1291,17 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
             assumed.extend(users.iter().map(|u| Login::User(u.address.clone())));
         }
         // A credential the state does not give cannot be told from a text of the value.
-        if f.may_be_password && !unknown {
+        if !unknown {
             for i in (0..dbs.len()).filter(|i| dbs[*i].open && !placed.contains(i)) {
+                let (may_be, word) = match dbs[i].google {
+                    true => (f.may_be_short, "a password"),
+                    false => (f.may_be_password, "the password"),
+                };
+                if !may_be {
+                    continue;
+                }
                 why.insert(format!(
-                    "the password of {} is not in the state, so the value cannot be compared with it",
+                    "{word} of {} is not in the state, so the value cannot be compared with it",
                     dbs[i].r.address
                 ));
                 assumed.insert(login(i));
@@ -1225,25 +1347,54 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
     out
 }
 
+/// Every credential and every address of the state.
+fn known<'a>(ids: &Ids<'a>) -> Known<'a> {
+    let mut dbs = databases(ids);
+    let more = google::databases(ids, dbs.len());
+    if !more.is_empty() {
+        dbs.extend(more);
+        add_aliases(ids, &mut dbs);
+    }
+    google::add_aliases(ids, &mut dbs);
+    let accounts = google::accounts(ids);
+    let mut keys = user_keys(ids);
+    keys.extend(google::keys(ids, &accounts));
+    Known {
+        dbs,
+        keys,
+        accounts,
+    }
+}
+
 /// What one secret shows on its own.
 #[derive(Default)]
 struct Finding {
+    /// It is a secret of Google Cloud.
+    google: bool,
     /// The databases it holds a login of, and which of their passwords the state gives it holds.
     holds: BTreeSet<usize>,
     places: BTreeSet<(usize, usize)>,
+    /// The databases of which a text of it holds a password as a part of a word.
+    maybe: BTreeSet<usize>,
     /// The other credentials it holds.
     keys: BTreeSet<usize>,
+    /// Those it names, and the state does not give.
+    likely: BTreeSet<Login>,
     /// The state does not show what it holds.
     unknown: bool,
-    /// It holds a login of some database, whichever.
+    /// It holds a login of some database of its cloud, whichever.
     all: bool,
     /// It holds an access key of no resource of the state, so of some user.
     somebody: bool,
+    /// It holds a signing key of no resource of the state, so of some service account.
+    signer: bool,
     /// What its value holds is a login found by another way than its password.
     explained: bool,
-    /// RDS writes it.
+    /// RDS, or the managed rotation of Google Cloud, writes it.
     managed: bool,
     may_be_password: bool,
+    /// The same for a password of any length.
+    may_be_short: bool,
     may_be_key: bool,
     why: BTreeSet<String>,
 }
@@ -1255,10 +1406,26 @@ impl Finding {
     }
 }
 
-fn look(ids: &Ids<'_>, s: &Resource, dbs: &[Database<'_>], keys: &[Key<'_>]) -> Finding {
+/// Compares a value, whatever it is.
+fn read_payload(f: &mut Finding, text: &str, known: &Known<'_>) {
+    match leaves(text) {
+        Some(found) => compare(f, &found, known),
+        None => {
+            let whole = Leaf {
+                object: 0,
+                key: None,
+                text: text.to_string(),
+            };
+            compare(f, &[whole], known);
+            f.unknown("its value looks like JSON and is not");
+        }
+    }
+}
+
+fn look(ids: &Ids<'_>, s: &Resource, known: &Known<'_>) -> Finding {
     let mut f = Finding::default();
     // RDS writes the secret of a master password, and nobody else does.
-    for (i, db) in dbs.iter().enumerate() {
+    for (i, db) in known.dbs.iter().enumerate() {
         let blocks = db.r.attrs.blocks("master_user_secret");
         let arns: Vec<&str> = blocks.iter().filter_map(|b| b.text("secret_arn")).collect();
         let made = s.attrs.text(MADE_FOR) == Some(db.r.address.as_str());
@@ -1281,18 +1448,8 @@ fn look(ids: &Ids<'_>, s: &Resource, dbs: &[Database<'_>], keys: &[Key<'_>]) -> 
         let secrets = ids.of_type("aws_secretsmanager_secret").iter();
         let one = named && secrets.filter(|x| is_version_of(v, x)).count() == 1;
         versions += usize::from(one);
-        let text = v.attrs.text("secret_string");
-        match text.map(leaves) {
-            Some(Some(found)) => compare(&mut f, &found, dbs, keys),
-            Some(None) => {
-                let whole = Leaf {
-                    object: 0,
-                    key: None,
-                    text: text.unwrap_or_default().to_string(),
-                };
-                compare(&mut f, &[whole], dbs, keys);
-                f.unknown("its value looks like JSON and is not");
-            }
+        match v.attrs.text("secret_string") {
+            Some(text) => read_payload(&mut f, text, known),
             None if v.attrs.text("secret_binary").is_some() => f.unknown("its value is binary"),
             None => f.unknown("the state does not give its value"),
         }
@@ -1326,7 +1483,8 @@ struct Beside {
 ///
 /// An address says what one password beside it is for, and the id of a key what one secret beside
 /// it is: a value may hold the settings of a whole application.
-fn compare(f: &mut Finding, leaves: &[Leaf], dbs: &[Database<'_>], keys: &[Key<'_>]) {
+fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
+    let Known { dbs, keys, .. } = known;
     let mut beside: BTreeMap<usize, Beside> = BTreeMap::new();
     // The texts nothing in themselves explains.
     let mut open: Vec<&Leaf> = Vec::new();
@@ -1334,24 +1492,28 @@ fn compare(f: &mut Finding, leaves: &[Leaf], dbs: &[Database<'_>], keys: &[Key<'
         let object = beside.entry(leaf.object).or_default();
         let (mut named, mut opened) = (BTreeSet::new(), BTreeSet::new());
         for (i, db) in dbs.iter().enumerate() {
-            for (n, _) in db
-                .passwords
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| leaf.holds(p))
-            {
-                f.holds.insert(i);
-                f.places.insert((i, n));
-                opened.insert(db.same);
+            for (n, p) in db.passwords.iter().enumerate() {
+                let shown = match db.google {
+                    true => leaf.shows(p),
+                    false => leaf.holds(p).then_some(true),
+                };
+                match shown {
+                    Some(true) => {
+                        f.holds.insert(i);
+                        f.places.insert((i, n));
+                        opened.insert(db.same);
+                    }
+                    Some(false) => {
+                        f.maybe.insert(i);
+                    }
+                    None => {}
+                }
             }
             let key = leaf.key();
             let by_id = ["dbinstanceidentifier", "dbclusteridentifier"].contains(&key.as_str())
                 && db.identifiers.contains(&leaf.text.to_ascii_lowercase());
-            let at = leaf.forms().iter().any(|t| {
-                let t = t.to_ascii_lowercase();
-                db.hosts.iter().any(|h| has_host(&t, h))
-                    || db.bare.iter().any(|b| has_rds_host(&t, b))
-            });
+            let mut forms = leaf.forms().into_iter();
+            let at = forms.any(|t| db.is_at(&t.to_ascii_lowercase()));
             if by_id || at {
                 f.holds.insert(i);
                 named.insert(db.same);
@@ -1410,10 +1572,22 @@ fn compare(f: &mut Finding, leaves: &[Leaf], dbs: &[Database<'_>], keys: &[Key<'
                     "a password in it is none the state gives, and nothing says what it is for",
                 );
             }
-            f.may_be_password |= leaf.may_be_password();
+            if !known.accounts.is_empty() && google::has_signing_id(&leaf.text) {
+                f.signer = true;
+                f.why.insert(
+                    "it holds a signing key that is no google_storage_hmac_key of the state"
+                        .to_string(),
+                );
+            }
             f.may_be_key |= leaf.may_be_key();
+            if f.google && google::is_of_file(leaf, leaves) {
+                continue;
+            }
+            f.may_be_password |= leaf.may_be_password();
+            f.may_be_short |= leaf.is_no_other();
         }
     }
+    google::files(f, leaves, known);
 }
 
 /// The text holds the id of a user's access key.

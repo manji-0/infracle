@@ -18,6 +18,7 @@
 use super::build::{build, BuildError};
 use super::channels::account_label;
 use super::cloudflare::normal;
+use super::gcp_names;
 use super::gcp_security::implied_deny_label;
 use super::secrets::login_label;
 use super::skeleton::{
@@ -845,14 +846,20 @@ fn is_made(identity: &Identity) -> bool {
     matches!(identity, Identity::Resource(a) if a.is_made())
 }
 
+fn is_secret(tf_type: &str) -> bool {
+    tf_type == "aws_secretsmanager_secret" || gcp_names::SECRETS.contains(&tf_type)
+}
+
 /// The sets a secret of the state may be seen to unlock: the login of each of its databases, and
-/// its IAM users.
+/// its IAM users and service accounts.
 fn known_logins(skeleton: &Skeleton) -> BTreeSet<String> {
     let addresses = skeleton.decls.iter().filter_map(|d| d.address());
     addresses
         .filter_map(|a| match a.tf_type() {
-            "aws_db_instance" | "aws_rds_cluster" => Some(login_label(a)),
-            "aws_iam_user" => Some(a.to_string()),
+            "aws_db_instance" | "aws_rds_cluster" | "google_sql_database_instance" => {
+                Some(login_label(a))
+            }
+            "aws_iam_user" | "google_service_account" => Some(a.to_string()),
             _ => None,
         })
         .collect()
@@ -1220,18 +1227,17 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .map(|(k, caller)| (state_key(skeleton, k), *caller))
             .collect()
     });
-    let unlocks =
-        (kind == Some("aws_secretsmanager_secret") || is_made(&decl.identity)).then(|| {
-            decl.fields
-                .iter()
-                .filter_map(|f| match f {
-                    Field::Unlocks(sets) => Some(sets),
-                    _ => None,
-                })
-                .flatten()
-                .map(|(set, proven)| (state_key(skeleton, set), *proven))
-                .collect()
-        });
+    let unlocks = (kind.is_some_and(is_secret) || is_made(&decl.identity)).then(|| {
+        decl.fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::Unlocks(sets) => Some(sets),
+                _ => None,
+            })
+            .flatten()
+            .map(|(set, proven)| (state_key(skeleton, set), *proven))
+            .collect()
+    });
     let logins = match unlocks {
         Some(_) => known_logins(skeleton),
         None => BTreeSet::new(),

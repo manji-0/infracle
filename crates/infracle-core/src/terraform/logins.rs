@@ -5,29 +5,51 @@
 use super::build::{base_name, Pass};
 use super::iam_sets::{Draft, Item, Outside};
 use super::messaging::Notes;
-use super::secrets::{login_label, Login, Unlocks, DATABASES};
+use super::secrets::{login_label, signing_label, Login, Unlocks, DATABASES};
 use super::skeleton::{Deed, Identity};
+use super::state::Address;
+use super::{gcp_names::SECRETS, iam_aws, iam_gcp};
+use std::collections::BTreeSet;
 
-/// Writes what each secret unlocks, and the login of each database some secret does. A login lives in an
-/// account of its own, so that no pattern of an administrator matches it.
+/// Writes what each secret of the clouds whose IAM the state has unlocks, and the login of each database
+/// some secret does. A login lives in an account of its own, so that no pattern of an administrator
+/// matches it.
 pub(super) fn write(
     p: &Pass<'_>,
-    unlocks: Unlocks,
+    mut unlocks: Unlocks,
     notes: &mut Notes,
     outside: &mut Outside,
     drafts: &mut Vec<Draft>,
 ) {
     let names = p.names_of_resources();
+    let google_iam = iam_gcp::has_iam(p.ids);
+    let aws_iam = iam_aws::has_iam(p.ids) || iam_aws::resource::has_policied(p.ids);
+    let of_google: BTreeSet<Address> = p
+        .ids
+        .of_types(&SECRETS)
+        .iter()
+        .map(|r| r.address.clone())
+        .collect();
+    unlocks.secrets.retain(|a, _| match of_google.contains(a) {
+        true => google_iam,
+        false => aws_iam,
+    });
     for (address, text) in &unlocks.notes {
         notes.add(address, text.clone());
     }
     let identity = |l: &Login| match l {
         Login::Database(a) => Identity::Credential(login_label(a)),
         Login::User(a) => Identity::Resource(a.clone()),
+        Login::Member(m) => Identity::Credential(m.clone()),
+        Login::Signing(a) => Identity::Credential(signing_label(a)),
     };
+    // A signing key acts on buckets.
+    let stores = !p.ids.of_type("google_storage_bucket").is_empty();
     let declared = |l: &&Login| match l {
         Login::Database(a) => names.contains_key(a),
         Login::User(_) => true,
+        Login::Member(_) => google_iam,
+        Login::Signing(_) => google_iam && stores,
     };
     let mut some = false;
     for (secret, held) in &unlocks.secrets {
@@ -54,6 +76,11 @@ pub(super) fn write(
                     name.as_str()
                 ),
             );
+        }
+        for l in held.proven.iter().chain(&held.assumed) {
+            if let (Login::Member(m), true) = (l, google_iam) {
+                outside.get(m, || iam_gcp::member_base(m));
+            }
         }
         let sets: Vec<(Identity, bool)> = proven
             .chain(assumed.into_iter().map(|l| (identity(l), false)))
@@ -90,6 +117,15 @@ pub(super) fn write(
                     &r.address,
                     "a user made in it with SQL is in no state, so a secret that holds only such a user's \
                      password is read as unlocking nothing here",
+                );
+            }
+        }
+        for r in p.ids.of_type("google_sql_database_instance") {
+            if names.contains_key(&r.address) {
+                notes.add(
+                    &r.address,
+                    "a user made in it outside Terraform is in no state, so a secret that holds only such a \
+                     user's password is read as unlocking nothing here",
                 );
             }
         }

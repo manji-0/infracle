@@ -41,6 +41,10 @@ const READ_DATA: &[&str] = &[
     "aws_iam_policy",
     "aws_secretsmanager_secret_version",
     "google_iam_role",
+    "google_secret_manager_secret_version",
+    "google_secret_manager_secret_version_access",
+    "google_secret_manager_regional_secret_version",
+    "google_secret_manager_regional_secret_version_access",
 ];
 
 fn module(module: &Value, state: &mut State) -> Result<(), String> {

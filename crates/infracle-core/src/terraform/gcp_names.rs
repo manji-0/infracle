@@ -107,6 +107,15 @@ impl<'a> Name<'a> {
         }
     }
 
+    pub(super) fn project(&self) -> Option<&'a str> {
+        self.project
+    }
+
+    /// The short name of the thing itself.
+    pub(super) fn last(&self) -> Option<&'a str> {
+        self.parts.last().copied().flatten()
+    }
+
     fn is_known(&self) -> bool {
         self.parts.last().is_some_and(Option::is_some)
     }
@@ -154,11 +163,16 @@ pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
                 .flatten(),
         );
     } else {
-        // A version: its `secret`, and its own name, which starts with that of its secret.
+        // A version or a rotation: its `secret`, and its own name, which starts with that of its secret.
         out.extend(
-            [short("secret"), full("name"), full("id")]
-                .into_iter()
-                .flatten(),
+            [
+                short("secret"),
+                short("secret_id"),
+                full("name"),
+                full("id"),
+            ]
+            .into_iter()
+            .flatten(),
         );
     }
     out.retain(Name::is_known);
@@ -199,7 +213,7 @@ pub(super) fn home<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
         .or_else(|| id_of(ids, r.attrs.text("project")?))
 }
 
-fn same_project<'a>(ids: &Ids<'a>, a: Option<&'a str>, those: &[&'a str]) -> Same {
+pub(super) fn same_project<'a>(ids: &Ids<'a>, a: Option<&'a str>, those: &[&'a str]) -> Same {
     let (Some(a), false) = (a, those.is_empty()) else {
         return Same::Maybe;
     };

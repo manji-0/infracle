@@ -302,6 +302,15 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     // ---- P50e: Secret Manager and Cloud KMS (docs/data-policies.md, Decision 12) ----
     // A version is folded into its secret or its key, and a ring into its keys.
     folded("google_kms_key_ring"),
+    folded("google_secret_manager_secret_version"),
+    folded("google_secret_manager_secret_version_access"),
+    folded("google_secret_manager_regional_secret_version"),
+    folded("google_secret_manager_regional_secret_version_access"),
+    folded("google_secret_manager_regional_secret_managed_rotation"),
+    // Read for what a secret unlocks (secrets.rs).
+    folded("google_sql_user"),
+    folded("google_service_account_key"),
+    folded("google_storage_hmac_key"),
     folded("google_secret_manager_secret_iam_member"),
     folded("google_secret_manager_secret_iam_binding"),
     folded("google_secret_manager_secret_iam_policy"),

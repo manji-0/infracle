@@ -5,6 +5,7 @@
 
 use super::super::build::base_name;
 use super::super::iam_sets::{GuardDraft, ANYONE};
+use super::super::secrets::signing_label;
 use super::super::skeleton::Grantee;
 use super::*;
 
@@ -212,7 +213,7 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The set that holds a signing key of the service account at `address`.
     pub(super) fn signing(address: &Address) -> Identity {
-        Identity::Credential(format!("a signing key of {address}"))
+        Identity::Credential(signing_label(address))
     }
 
     /// The set of each service account whose signing keys someone may create: its deeds on buckets,
@@ -233,7 +234,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .filter(|d| d.allow.iter().any(|i| i.target == target))
                 .map(|d| d.identity.clone())
                 .collect();
-            if creators.is_empty() {
+            // Who reads a secret with one of its keys holds it too (Decision 9).
+            let unlocked =
+                |u: &(Identity, Vec<(Identity, bool)>)| u.1.iter().any(|(i, _)| *i == identity);
+            if creators.is_empty() && !self.outside.unlocks.iter().any(unlocked) {
                 continue;
             }
             let own = Identity::Resource(r.address.clone());
@@ -248,6 +252,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 for d in drafts.iter_mut().chain(self.outside.drafts.iter_mut()) {
                     d.allow.retain(|i| i.target != target);
                 }
+                for (_, sets) in &mut self.outside.unlocks {
+                    sets.retain(|(i, _)| *i != identity);
+                }
+                self.outside.unlocks.retain(|(_, sets)| !sets.is_empty());
                 continue;
             }
             let Identity::Credential(label) = &identity else {
