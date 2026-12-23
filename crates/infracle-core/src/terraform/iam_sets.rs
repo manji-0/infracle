@@ -168,6 +168,18 @@ impl Accounts {
             .and_then(|a| a.part_of.as_ref())
     }
 
+    /// The last account above `x` that the state gives, `x` itself when it gives none.
+    pub(super) fn top(&self, x: &Identity) -> Identity {
+        let mut at = x;
+        for _ in 0..=self.list.len() {
+            match self.parent(at) {
+                Some(up) => at = up,
+                None => break,
+            }
+        }
+        at.clone()
+    }
+
     /// `x` is `a` or lies below it.
     pub(super) fn within(&self, x: &Identity, a: &Identity) -> bool {
         let mut at = Some(x);

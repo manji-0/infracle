@@ -106,12 +106,21 @@ impl<'p, 'a> Reading<'p, 'a> {
             );
             return;
         };
-        let managed_from = self.organization_above(&over);
-        if managed_from.is_none() {
+        let managed_from = self.organizations_above(&over);
+        if managed_from.is_empty() {
             self.notes.add(
                 &r.address,
                 "the organization above the parent is not in the state, so nothing the state \
                  grants may change the deny policy",
+            );
+        }
+        for p in self.unplaced(&over) {
+            self.notes.add(
+                &r.address,
+                format!(
+                    "the state does not give whether the project {p} lies in {parent}; the deny \
+                     policy is read as closing nothing in it"
+                ),
             );
         }
         for (i, rule) in r.attrs.blocks("rules").into_iter().enumerate() {
@@ -194,7 +203,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             if bounds.is_empty() {
                 continue;
             }
+            // A rule closes nothing in a project that only may lie under it.
+            let assumed = std::mem::take(&mut self.assumed);
             let deny = self.denied_by_rule(r, i + 1, dr, &scope);
+            self.assumed = assumed;
             if deny.is_empty() {
                 continue;
             }
@@ -212,24 +224,24 @@ impl<'p, 'a> Reading<'p, 'a> {
                 bounds,
                 over: vec![over.clone()],
                 account: None,
-                managed_from: managed_from.clone().into_iter().collect(),
+                managed_from: managed_from.clone(),
             });
         }
     }
 
-    /// The organization at or above an account, when the state shows one.
-    fn organization_above(&self, account: &Identity) -> Option<Identity> {
-        let mut at = Some(account);
-        for _ in 0..=self.outside.accounts.list.len() {
-            match at {
-                Some(Identity::Scope(k)) if k.starts_with("gcp-organization:") => {
-                    return at.cloned();
-                }
-                Some(i) => at = self.outside.accounts.parent(i),
-                None => return None,
-            }
+    /// The organization at or above an account, when the state shows one, or those that may be.
+    fn organizations_above(&self, account: &Identity) -> Vec<Identity> {
+        let top = self.outside.accounts.top(account);
+        let is_org =
+            |i: &Identity| matches!(i, Identity::Scope(k) if k.starts_with("gcp-organization:"));
+        if is_org(&top) {
+            return vec![top];
         }
-        None
+        let may_be = self
+            .assumed
+            .iter()
+            .filter(|(x, above)| *x == top && is_org(above));
+        may_be.map(|(_, above)| above.clone()).collect()
     }
 
     /// What a deny policy's principal stands for (Decision 11), as a denied principal or as an
@@ -284,7 +296,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             principal.strip_prefix("principalSet://cloudresourcemanager.googleapis.com/")
         {
             if let Some(node) = rest.strip_suffix("/type/ServiceAccount") {
-                return Principal::Sets(self.service_accounts_under(node, drafts));
+                return Principal::Sets(self.service_accounts_under(node, drafts, exception));
             }
         }
         // A pool's subject, or its set: the federated identity P46 writes for the same string.
@@ -295,8 +307,14 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// Every service account set of the projects under `node` (`projects/N`, `folders/N`,
-    /// `organizations/N`): the state's, the created one, and those outside it by email.
-    fn service_accounts_under(&mut self, node: &str, drafts: &[Draft]) -> Vec<Identity> {
+    /// `organizations/N`): the state's, the created one, and those outside it by email. An exception
+    /// may hold those of a project that only may lie there.
+    fn service_accounts_under(
+        &mut self,
+        node: &str,
+        drafts: &[Draft],
+        exception: bool,
+    ) -> Vec<Identity> {
         let scope = if let Some(p) = node.strip_prefix("projects/") {
             let (projects, note) = projects_named(self.ids, p);
             if note.is_some() {
@@ -310,7 +328,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         } else {
             return Vec::new();
         };
-        let projects = self.projects_under(&scope);
+        let projects = match exception {
+            true => self.projects_under(&scope),
+            false => self.projects_in(&scope),
+        };
         let mut out: Vec<Identity> = Vec::new();
         for r in &self.accounts {
             if super::project_of_resource(r).is_some_and(|p| projects.iter().any(|x| x == p)) {

@@ -514,8 +514,8 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
             gcp_names::CRYPTO_KEY => {
                 notes.add(
                     &r.address,
-                    "no action writes a key, so a `cannot` that asks for \"write\" on it is met \
-                     whatever the state holds",
+                    "no action writes a key, so a `cannot` that asks for \"write\" on it is met but \
+                     for who may set its policy",
                 );
                 notes.add(
                     &r.address,

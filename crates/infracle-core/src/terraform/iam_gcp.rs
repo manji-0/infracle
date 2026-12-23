@@ -502,11 +502,14 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 58] = [
     ),
 ];
 
+/// A proposal is of an instance of a project, and not of a key ring.
+const PROPOSALS: &str = "cloudkms.singleTenantHsmInstanceProposals.execute";
+
 /// The permissions on what holds a secret or a key, or on a copy of it, which a grant on the secret or
 /// the key itself does not give.
 const ABOVE: [&str; 3] = [
     "cloudkms.keyRings.setIamPolicy",
-    "cloudkms.singleTenantHsmInstanceProposals.execute",
+    PROPOSALS,
     "secretmanager.backups.restore",
 ];
 
@@ -800,6 +803,9 @@ pub(super) struct Reading<'p, 'a> {
     agents: Vec<Agent>,
     /// The sets of signing keys that were written, once they are: a rule names no other.
     signing: Option<Vec<Identity>>,
+    /// The projects and folders the state does not place, each with a folder or an organization that a
+    /// grant is on and that may be above it.
+    assumed: BTreeSet<(Identity, Identity)>,
 }
 
 /// The Google APIs Service Agent or the legacy Cloud Build service account of a project
@@ -890,6 +896,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             role_members: Vec::new(),
             agents: Vec::new(),
             signing: None,
+            assumed: BTreeSet::new(),
         }
     }
 
@@ -968,56 +975,47 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// A grant on a folder or an organization, when the state holds no `google_project` for a
-    /// project: the import cannot see where that project lies, so the folder or organization is
-    /// read as its ancestor (toward reachable), with a note (O2, the fallback).
-    fn fallback_parents(&mut self, grants: &[Grant<'a>]) {
-        let placed: BTreeSet<&str> = self
-            .ids
-            .of_type("google_project")
-            .iter()
-            .filter_map(|r| r.attrs.text("project_id"))
-            .collect();
-        let unplaced: Vec<&str> = state_projects(self.ids)
-            .into_iter()
-            .filter(|p| !placed.contains(p))
-            .collect();
+    /// Where a grant is on a folder or an organization, and the state does not say what lies above a
+    /// project or its folder, the project may lie in it (toward reachable), with a note (O2, the
+    /// fallback). No `partOf` says so, which would let a deny policy of the folder close what may lie
+    /// elsewhere.
+    fn assume_places(&mut self, grants: &[Grant<'a>]) {
         for g in grants {
-            let above = match &g.scope {
-                Scope::Folder(id) => self.folder(id),
-                Scope::Organization(id) => self.organization(id),
+            let (above, word) = match &g.scope {
+                Scope::Folder(id) => (self.folder(id), format!("folders/{id}")),
+                Scope::Organization(id) => (self.organization(id), format!("organizations/{id}")),
                 _ => continue,
             };
-            for p in &unplaced {
-                let project = self.project(p);
-                if self.outside.accounts.within(&project, &above) {
-                    continue;
-                }
-                // The topmost account above the project: the folder or organization goes above it.
-                let mut top = project.clone();
-                while let Some(up) = self.outside.accounts.parent(&top) {
-                    top = up.clone();
-                }
-                if self.outside.accounts.set_parent(&top, above.clone()) {
-                    let what = |i: &Identity| match i {
-                        Identity::Scope(k) => {
-                            k.split_once(':').map_or(k.clone(), |(_, v)| v.into())
-                        }
-                        _ => String::new(),
-                    };
-                    self.notes.add(
-                        &g.owner,
+            for p in self.unplaced(&above) {
+                let project = self.project(&p);
+                let top = self.outside.accounts.top(&project);
+                let place = (top.clone(), above.clone());
+                let note = match &top {
+                    _ if self.assumed.contains(&place) => continue,
+                    _ if top == project => {
+                        self.assumed.insert(place);
                         format!(
-                            "no google_project of the state gives where the project {p} lies; {} \
-                             is read as above it",
-                            match &g.scope {
-                                Scope::Folder(id) => format!("folders/{id}"),
-                                Scope::Organization(id) => format!("organizations/{id}"),
-                                _ => what(&above),
-                            }
-                        ),
-                    );
-                }
+                            "no google_project of the state gives where the project {p} lies; {word} \
+                             is read as above it"
+                        )
+                    }
+                    Identity::Scope(k) => {
+                        let Some(folder) = k.strip_prefix("gcp-folder:") else {
+                            continue;
+                        };
+                        let what = format!(
+                            "no google_folder of the state gives where folders/{folder} lies"
+                        );
+                        if matches!(g.scope, Scope::Folder(_)) {
+                            format!("{what}; it is not read as in {word}")
+                        } else {
+                            self.assumed.insert(place);
+                            format!("{what}; {word} is read as above it")
+                        }
+                    }
+                    _ => continue,
+                };
+                self.notes.add(&g.owner, note);
             }
         }
     }
@@ -1045,7 +1043,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect();
         let mut grants = grants;
         grants.extend(self.list_grants());
-        self.fallback_parents(&grants);
+        self.assume_places(&grants);
         // The accounts Google creates and grants by itself that the rows act as, with the role
         // each holds by default (Decision 12).
         self.find_agents(&grants);
@@ -1550,26 +1548,71 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// The projects a scope covers: its own, or those under a folder or organization.
+    /// The projects outside a folder or an organization that the state does not prove to be: it does
+    /// not say what lies above them, or above the folder they are in.
+    fn unplaced(&self, above: &Identity) -> Vec<String> {
+        let is_kind =
+            |i: &Identity, kind: &str| matches!(i, Identity::Scope(k) if k.starts_with(kind));
+        if is_kind(above, "gcp-project:") {
+            return Vec::new();
+        }
+        let resources = self.ids.of_type("google_project").iter();
+        let placed: BTreeSet<Identity> = resources
+            .filter_map(|r| r.attrs.text("project_id"))
+            .map(|p| Identity::Scope(format!("gcp-project:{p}")))
+            .collect();
+        let accounts = &self.outside.accounts;
+        self.projects_where(|p| {
+            let top = accounts.top(p);
+            let known = placed.contains(&top) || is_kind(&top, "gcp-organization:");
+            !known && !accounts.within(p, above)
+        })
+    }
+
+    /// The projects a grant on a scope may reach: its own, or those that lie in a folder or an
+    /// organization or may ([`Self::assume_places`]).
     fn projects_under(&mut self, scope: &Scope<'a>) -> Vec<String> {
+        let mut out = self.projects_in(scope);
+        out.extend(self.projects_assumed(scope));
+        out
+    }
+
+    /// The projects the state proves to lie in a scope.
+    fn projects_in(&mut self, scope: &Scope<'a>) -> Vec<String> {
+        if let Scope::Projects(ps) = scope {
+            return ps.clone();
+        }
+        let Some(above) = self.account_of(scope) else {
+            return Vec::new();
+        };
+        let accounts = &self.outside.accounts;
+        self.projects_where(|p| accounts.within(p, &above))
+    }
+
+    /// The projects that only may lie in a scope.
+    fn projects_assumed(&mut self, scope: &Scope<'a>) -> Vec<String> {
+        let Some(above) = self.account_of(scope) else {
+            return Vec::new();
+        };
+        let accounts = &self.outside.accounts;
+        let assumed = |p: &Identity| self.assumed.contains(&(accounts.top(p), above.clone()));
+        self.projects_where(assumed)
+    }
+
+    fn projects_where(&self, is: impl Fn(&Identity) -> bool) -> Vec<String> {
+        let projects = state_projects(self.ids).into_iter();
+        projects
+            .filter(|p| is(&Identity::Scope(format!("gcp-project:{p}"))))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The account of a folder or an organization.
+    fn account_of(&mut self, scope: &Scope<'a>) -> Option<Identity> {
         match scope {
-            Scope::Projects(ps) => ps.clone(),
-            Scope::Folder(_) | Scope::Organization(_) => {
-                let above = match scope {
-                    Scope::Folder(id) => self.folder(id),
-                    Scope::Organization(id) => self.organization(id),
-                    _ => unreachable!(),
-                };
-                state_projects(self.ids)
-                    .into_iter()
-                    .filter(|p| {
-                        let project = Identity::Scope(format!("gcp-project:{p}"));
-                        self.outside.accounts.within(&project, &above)
-                    })
-                    .map(str::to_string)
-                    .collect()
-            }
-            _ => Vec::new(),
+            Scope::Folder(id) => Some(self.folder(id)),
+            Scope::Organization(id) => Some(self.organization(id)),
+            _ => None,
         }
     }
 
@@ -1904,12 +1947,15 @@ impl<'p, 'a> Reading<'p, 'a> {
         let resource = |a: &Address| Identity::Resource(a.clone());
         match kind {
             Kind::Policy => {
-                return match scope {
-                    Scope::Projects(ps) => ps.clone().iter().map(|p| self.project(p)).collect(),
-                    Scope::Folder(id) => vec![self.folder(id)],
-                    Scope::Organization(id) => vec![self.organization(id)],
-                    _ => Vec::new(),
-                };
+                if let Scope::Projects(ps) = scope {
+                    return ps.clone().iter().map(|p| self.project(p)).collect();
+                }
+                // Who sets the policy of what lies above sets it for each project that may lie there.
+                let mut out: Vec<Identity> = self.account_of(scope).into_iter().collect();
+                for p in self.projects_assumed(scope) {
+                    out.push(self.project(&p));
+                }
+                return out;
             }
             Kind::FolderPolicy => {
                 return match scope {
@@ -1923,7 +1969,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                             .map(|a| a.identity.clone())
                             .filter(|i| {
                                 matches!(i, Identity::Scope(k) if k.starts_with("gcp-folder:"))
-                                    && accounts.within(i, &org)
+                                    && (accounts.within(i, &org)
+                                        || self.assumed.contains(&(accounts.top(i), org.clone())))
                             })
                             .collect()
                     }
@@ -1979,7 +2026,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             })
             .collect();
         // A permission on another resource than the one granted on gives nothing.
-        if matches!(scope, Scope::Resource(_) | Scope::Each(_)) && ABOVE.contains(&permission) {
+        let above = match scope {
+            Scope::Resource(_) | Scope::Each(_) => ABOVE.contains(&permission),
+            Scope::Ring(_) => permission == PROPOSALS,
+            _ => false,
+        };
+        if above {
             return Vec::new();
         }
         match scope {

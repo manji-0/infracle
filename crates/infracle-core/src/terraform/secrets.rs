@@ -162,7 +162,7 @@ fn complete_aws(state: &State, ids: &Ids<'_>) -> Option<State> {
         let manages = db.attrs.flag("manage_master_user_password") == Some(true);
         if arns.is_empty() && (manages || !blocks.is_empty()) {
             let arn = managed_template(db, &home);
-            if someone_reads(&ids, &arn, Some(db)) {
+            if someone_reads(ids, &arn, Some(db)) {
                 made.push(secret(&label, &base, &arn, db).with(key, None));
             }
         }
@@ -181,7 +181,7 @@ fn complete_aws(state: &State, ids: &Ids<'_>) -> Option<State> {
             };
             // Two secrets nobody can name are two.
             let add = match unknown {
-                true => someone_reads(&ids, &arn, None),
+                true => someone_reads(ids, &arn, None),
                 false => !known(&made, &arn),
             };
             if add {
@@ -204,7 +204,7 @@ fn complete_aws(state: &State, ids: &Ids<'_>) -> Option<State> {
             (None, None) if !secrets.is_empty() => continue,
             (None, None) => {
                 let any = any_template(version, &home);
-                if !someone_reads(&ids, &any, None) {
+                if !someone_reads(ids, &any, None) {
                     continue;
                 }
                 any
@@ -1312,9 +1312,12 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
                 let Some(word) = k.word else {
                     continue;
                 };
+                let what = match &k.of {
+                    of @ Login::Signing(_) => of.label(),
+                    of => format!("{word} {}", of.label()),
+                };
                 why.insert(format!(
-                    "{word} {} is not in the state, so the value cannot be compared with it",
-                    k.of.label()
+                    "{what} is not in the state, so the value cannot be compared with it"
                 ));
                 assumed.insert(k.of.clone());
             }

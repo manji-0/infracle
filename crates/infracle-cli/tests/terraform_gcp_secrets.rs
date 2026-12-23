@@ -1583,6 +1583,9 @@ fn a_key_of_a_service_account_in_a_secret_is_the_account() {
             encoded(&file),
             PEM.to_string(),
             json!({"k": encoded(&file)}).to_string(),
+            // The line breaks as an env file writes them, in a value that is no JSON, and left out.
+            format!("CLIENT=1\nKEY=\"{}\"\n", PEM.replace('\n', "\\n")),
+            format!("KEY='{}'", PEM.replace('\n', " ")),
         ] {
             let out = with_value(&text, [admin(), vec![k.clone()]].concat());
             assert_eq!(unlocks(&out), "[ServiceAccountAdmin]", "{text}\n{out}");
@@ -1684,6 +1687,12 @@ fn a_signing_key_in_a_secret_acts_on_buckets_only() {
     note(
         &out,
         "it holds a signing key that is no google_storage_hmac_key of the state",
+    );
+    let unknown = hmac(json!({"secret": null}));
+    let out = with_value(&"fake-other-".repeat(4), [base(), vec![unknown]].concat());
+    note(
+        &out,
+        "(a signing key of google_service_account.admin is not in the state",
     );
     // One of an account that does nothing to a bucket opens nothing.
     let out = with_value(secret, [admin(), vec![hmac(json!({}))]].concat());
@@ -2161,4 +2170,114 @@ fn drift_compares_what_a_secret_unlocks() {
         "{}",
         drift(&ruled, &open)
     );
+}
+
+// ---- where the state does not say what lies above -----------------------------------------------------
+
+fn project(more: Value) -> Value {
+    let base = json!({"id": format!("projects/{P}"), "project_id": P, "number": NUMBER,
+        "folder_id": null, "org_id": null});
+    res("google_project.p", over(base, more))
+}
+
+fn on_org(role: &str) -> Value {
+    grant("organization", "o", role, json!({"org_id": "999"}))
+}
+
+fn on_folder(role: &str) -> Value {
+    grant("folder", "f", role, json!({"folder": "folders/77"}))
+}
+
+fn folder(id: &str, parent: &str) -> Value {
+    let name = format!("folders/{id}");
+    let attrs = json!({"id": name, "name": name, "folder_id": id, "parent": parent});
+    res(&format!("google_folder.f{id}"), attrs)
+}
+
+#[test]
+fn an_organization_is_over_a_folder_whose_parent_the_state_does_not_give() {
+    let under = || project(json!({"folder_id": "77"}));
+    let out = with(vec![secret(), under(), on_org(ACCESSOR)]);
+    assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+    note(
+        &out,
+        "no google_folder of the state gives where folders/77 lies; organizations/999",
+    );
+    // The state says of which organization it is.
+    let known = folder("77", "organizations/888");
+    let out = with(vec![secret(), under(), known, on_org(ACCESSOR)]);
+    assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
+}
+
+#[test]
+fn a_folder_and_an_organization_are_both_over_a_project_the_state_does_not_hold() {
+    let org = || folder("77", "organizations/999");
+    for grants in [
+        vec![on_org("roles/viewer"), on_folder(ACCESSOR)],
+        vec![on_folder(ACCESSOR), on_org("roles/viewer")],
+        vec![on_org(ACCESSOR), on_folder("roles/viewer")],
+    ] {
+        let mut all = vec![secret(), org()];
+        all.extend(grants);
+        let out = with(all);
+        assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+    }
+    // Who sets the policy of a folder sets it for each project that may lie in it.
+    let out = with(vec![
+        secret(),
+        on_org("roles/viewer"),
+        on_folder("roles/resourcemanager.folderAdmin"),
+    ]);
+    assert!(reaches(&out, ATK, "read", SECRET), "{out}");
+}
+
+#[test]
+fn a_deny_of_a_folder_does_not_close_a_project_that_may_lie_elsewhere() {
+    let shut = || {
+        let mut d = deny("d", &["secretmanager.googleapis.com/*.*"], json!({}));
+        d["values"]["parent"] = json!("cloudresourcemanager.googleapis.com%2Ffolders%2F77");
+        d
+    };
+    let admin = || on_project("roles/secretmanager.admin");
+    // The grant on the folder makes no proof of what lies in it.
+    let other = || {
+        grant(
+            "folder",
+            "v",
+            "roles/viewer",
+            json!({"folder": "folders/77"}),
+        )
+    };
+    let out = with(vec![secret(), admin(), other(), shut()]);
+    for deed in ["read", "write", "delete"] {
+        assert!(reaches(&out, ATK, deed, SECRET), "{deed} {out}");
+    }
+    let part = "the state does not give whether the project shop-prod lies in folders/77; the deny";
+    note(&out, part);
+    let inside = project(json!({"folder_id": "77"}));
+    let out = with(vec![secret(), admin(), other(), shut(), inside]);
+    for deed in ["read", "write", "delete"] {
+        assert!(!reaches(&out, ATK, deed, SECRET), "{deed} {out}");
+    }
+}
+
+#[test]
+fn a_folder_grant_does_not_say_who_lies_in_a_folder_the_state_does_not_place() {
+    let out = with(vec![
+        secret(),
+        project(json!({"folder_id": "456"})),
+        on_folder(ACCESSOR),
+    ]);
+    // Decision O2 (docs/grant-scope.md), case gcp-13c.
+    assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
+    note(&out, "no google_folder of the state gives where folders/456 lies; it is not read as in folders/77");
+}
+
+#[test]
+fn an_hsm_proposal_is_of_the_project_and_not_of_a_ring() {
+    let (role, id) = custom("p", &["cloudkms.singleTenantHsmInstanceProposals.execute"]);
+    let ring = grant("kms_key_ring", "r", &id, json!({"key_ring_id": RING}));
+    let hsm = key_with(json!({"version_template": [{"protection_level": "HSM_SINGLE_TENANT"}]}));
+    let out = with(vec![hsm, role, ring]);
+    assert!(!reaches(&out, ATK, "delete", K), "{out}");
 }

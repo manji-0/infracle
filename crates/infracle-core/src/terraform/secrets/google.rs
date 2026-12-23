@@ -332,7 +332,7 @@ pub(super) fn keys<'a>(ids: &Ids<'a>, accounts: &[(&'a str, Login)]) -> Vec<Key<
         if let Some(file) = given.and_then(base64_decoded) {
             let pem = serde_json::from_str::<Value>(&file).ok();
             let pem = pem.as_ref().and_then(|v| v.get("private_key")?.as_str());
-            secrets.extend(pem.map(|p| Cow::from(p.to_string())));
+            secrets.extend(pem.and_then(line_of).map(Cow::from));
             secrets.push(Cow::from(file));
         }
         let id = k.attrs.text("name").and_then(|n| n.rsplit('/').next());
@@ -356,6 +356,17 @@ pub(super) fn keys<'a>(ids: &Ids<'a>, accounts: &[(&'a str, Login)]) -> Vec<Key<
         }));
     }
     out
+}
+
+/// A line of a private key that stands for it: a file may write the line breaks as `\n`, as a space or
+/// not at all. The first line says little but the kind of the key.
+fn line_of(pem: &str) -> Option<String> {
+    let lines = pem.lines().map(str::trim);
+    let body: Vec<&str> = lines
+        .filter(|l| !l.is_empty() && !l.starts_with('-'))
+        .collect();
+    let line = body.get(1).or_else(|| body.first())?;
+    (line.len() >= 16).then(|| line.to_string())
 }
 
 /// Who holds a signing key of an account: an account outside the state has no set of its own for it, so

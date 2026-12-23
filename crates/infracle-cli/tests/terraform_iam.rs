@@ -3535,7 +3535,7 @@ fn a_folder_grant_reaches_the_projects_under_the_folder() {
 }
 
 #[test]
-fn a_folder_grant_with_no_google_project_is_placed_above_the_project_with_a_note() {
+fn a_folder_grant_with_no_google_project_reaches_the_project_with_a_note() {
     let mut state = state_at(GCP);
     add_resource(
         &mut state,
@@ -3543,8 +3543,12 @@ fn a_folder_grant_with_no_google_project_is_placed_above_the_project_with_a_note
         json!({"id": "f", "folder": "folders/123", "role": "roles/owner", "member": "serviceAccount:deployer@patterns-synthetic.iam.gserviceaccount.com", "condition": []}),
     );
     let out = import_of(&state);
+    let allow = set_of(&out, "ServiceAccountDeployer").allow;
+    let project = "grant(GcpProjectPatternsSynthetic)";
+    assert!(allow.contains(project), "{out}");
+    // It may lie elsewhere, so a deny of the folder must not close it.
     assert!(
-        decl(&out, "GcpProjectPatternsSynthetic").contains("partOf: "),
+        !decl(&out, "GcpProjectPatternsSynthetic").contains("partOf: "),
         "{out}"
     );
     assert!(has_note(&out, "folders/123"), "{out}");
