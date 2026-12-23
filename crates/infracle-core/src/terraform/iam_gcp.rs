@@ -559,6 +559,33 @@ fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
     ])
 }
 
+/// Whether a row reads the permission on a kind of compute, by the key it has in
+/// `compute_actions.tsv`. A new kind has to say which it is.
+pub(super) fn reads(permission: &str, compute: &str) -> bool {
+    rows().any(|(p, _, kind, _)| {
+        let key = match kind {
+            Kind::Run => Some("run"),
+            Kind::Function => Some("cloud-function"),
+            Kind::Instance | Kind::ProjectInstances => Some("compute-instance"),
+            Kind::Account
+            | Kind::Topic
+            | Kind::Sql
+            | Kind::Bucket
+            | Kind::Secret
+            | Kind::Key
+            | Kind::Policy
+            | Kind::FolderPolicy
+            | Kind::OrganizationPolicy
+            | Kind::RoleMembers
+            | Kind::DeletedRoleMembers
+            | Kind::ApisAgent
+            | Kind::BuildAgent
+            | Kind::Signing => None,
+        };
+        p == permission && key == Some(compute)
+    })
+}
+
 /// The permission an ID token needs, which the table knows gives nothing.
 const OPEN_ID_TOKEN: &str = "iam.serviceAccounts.getOpenIdToken";
 

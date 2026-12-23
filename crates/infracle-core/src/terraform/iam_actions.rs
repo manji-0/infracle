@@ -72,6 +72,49 @@ pub(super) enum Target {
     DatabaseCopy,
 }
 
+/// The kind of compute a target is, by the key it has in `compute_actions.tsv`. A new target has to say
+/// which it is, so that its rows take their notes away (docs/compute-roles.md, Implemented (P51a)).
+pub(super) fn compute_kind(target: Target) -> Option<&'static str> {
+    match target {
+        Target::Function => Some("function"),
+        Target::Instance => Some("instance"),
+        Target::Queue
+        | Target::Topic
+        | Target::Database
+        | Target::Cache
+        | Target::Bucket
+        | Target::Table
+        | Target::Secret
+        | Target::Key
+        | Target::Role
+        | Target::User
+        | Target::GroupMembers
+        | Target::PolicyHolders
+        | Target::EveryUser
+        | Target::RoleInline
+        | Target::RoleAttached
+        | Target::UserInline
+        | Target::UserAttached
+        | Target::GroupInline
+        | Target::GroupAttached
+        | Target::GroupCopies
+        | Target::PolicyCopies
+        | Target::RoleBoundary
+        | Target::UserBoundary
+        | Target::BucketPolicy
+        | Target::TablePolicy
+        | Target::SecretPolicy
+        | Target::KeyPolicy
+        | Target::QueuePolicy
+        | Target::TopicPolicy
+        | Target::BucketBlock
+        | Target::AccountBlock
+        | Target::KeyGrantee
+        | Target::AccessGrants
+        | Target::DatabaseCopy => None,
+    }
+}
+
 impl Target {
     /// A data store that only the permission checks read (docs/data-policies.md).
     pub(super) fn is_store(self) -> bool {

@@ -359,6 +359,69 @@ fn a_null_role_a_role_outside_the_state_and_a_state_with_no_iam_give_no_note() {
 }
 
 #[test]
+fn an_arn_leads_to_a_role_whose_own_arn_the_state_does_not_give() {
+    let mut nameless = role("admin", "ec2.amazonaws.com");
+    nameless["values"].as_object_mut().unwrap().remove("arn");
+    for (name, some) in [("admin", true), ("x-admin", false)] {
+        let out = import_of(vec![
+            nameless.clone(),
+            res(
+                "aws_sagemaker_notebook_instance.nb",
+                json!({"role_arn": role_arn(name)}),
+            ),
+        ]);
+        assert_eq!(
+            notes(&out, "aws_sagemaker_notebook_instance.nb").len(),
+            usize::from(some),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn a_template_of_cloudformation_is_read_and_a_list_of_resources_is_not() {
+    let template = |resource: Value| json!({"template_body": json!({"Resources": {"X": resource}}).to_string()});
+    let arn = role_arn("admin");
+    for (values, count) in [
+        (
+            template(json!({"Type": "AWS::Lambda::Function", "Properties": {"Role": arn}})),
+            1,
+        ),
+        (
+            template(
+                json!({"Type": "AWS::S3::BucketPolicy", "Properties": {"PolicyDocument":
+                {"Statement": [{"Principal": {"AWS": arn}}]}}}),
+            ),
+            0,
+        ),
+        (json!({"resources": [arn]}), 0),
+    ] {
+        let out = import_of(vec![
+            role("admin", "ec2.amazonaws.com"),
+            res("aws_cloudformation_stack.x", values),
+        ]);
+        assert_eq!(
+            notes(&out, "aws_cloudformation_stack.x").len(),
+            count,
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn an_action_the_policy_names_is_listed_beside_a_star() {
+    let n = unread(
+        batch(json!([allow(json!(["*", "ecs:ExecuteCommand"]), "*")])),
+        vec![service_in(A, "app")],
+    );
+    assert_eq!(n.len(), 2, "{n:?}");
+    assert!(
+        n.iter().any(|n| n.contains("ecs:ExecuteCommand may run")),
+        "{n:?}"
+    );
+}
+
+#[test]
 fn a_managed_group_leads_to_the_service_account_of_its_template() {
     let url = "https://www.googleapis.com/compute/v1/projects/p-1/global/instanceTemplates/web";
     let email = "admin@p-1.iam.gserviceaccount.com";

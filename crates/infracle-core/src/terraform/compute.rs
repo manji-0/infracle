@@ -41,9 +41,7 @@ const NOT_RUN_AS: &[&str] = &[
     "targetserviceaccounts",
     "sourceserviceaccounts",
     "iamserviceaccount",
-    // What a list of resources holds.
     "resourcearn",
-    "resources",
     // Who made it, owns it or is told of it.
     "ownerarn",
     "owners",
@@ -228,8 +226,26 @@ impl<'a> Identities<'a> {
             if let Some(p) = self.profiles.iter().find(|p| p.arn() == Some(value)) {
                 return self.of_profile(p);
             }
-            let role = self.roles.iter().find(|r| r.arn() == Some(value));
-            return role.map(|r| (&r.address, None)).into_iter().collect();
+            if let Some(r) = self.roles.iter().find(|r| r.arn() == Some(value)) {
+                return vec![(&r.address, None)];
+            }
+            // One whose ARN the state does not give may be the one of that name, whatever its account.
+            let nameless = |r: &&&'a Resource, kind: &str| {
+                let full = value.split_once(kind).map(|(_, full)| full);
+                let name = full.and_then(|f| f.rsplit('/').next());
+                r.arn().is_none() && name.is_some() && r.attrs.text("name") == name
+            };
+            let profiles = self.profiles.iter();
+            let roles = self.roles.iter();
+            return profiles
+                .filter(|p| nameless(p, ":instance-profile/"))
+                .flat_map(|p| self.of_profile(p))
+                .chain(
+                    roles
+                        .filter(|r| nameless(r, ":role/"))
+                        .map(|r| (&r.address, None)),
+                )
+                .collect();
         }
         let bare = value
             .strip_prefix("projects/")
@@ -321,6 +337,11 @@ impl<'a> Identities<'a> {
         }
         match value {
             Attr::Text(text) => {
+                // A list of what something is about. A template of CloudFormation has its resources
+                // under the same key, as objects.
+                if key == "resources" {
+                    return;
+                }
                 // The JSON of a container definition, a job or a template. Nothing else that merely
                 // contains an ARN is read.
                 if text.trim_start().starts_with(['{', '[']) {

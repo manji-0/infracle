@@ -7,10 +7,11 @@ use super::compute::{account_in, account_of, listed, may_share_account, placed_r
 use super::iam::{self, Effect, Match, Statement, Template};
 use super::iam_actions::{self, Target};
 use super::iam_aws;
+use super::iam_gcp;
 use super::messaging::Notes;
 use super::skeleton::Deed;
 use super::state::{Address, Resource};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 /// A kind of compute, or of what it starts from, that an action of [`table`] is on.
@@ -276,17 +277,15 @@ fn table() -> &'static [Act] {
     })
 }
 
-/// Whether a row of the action table reads the action on the kind: such a line is in the memo's table
-/// and has no note any more.
+/// Whether a row of the import reads the action on the kind: such a line is in the memo's table and has
+/// no note any more.
 fn is_read(a: &Act) -> bool {
-    let target = match a.kind {
-        "instance" => Target::Instance,
-        "function" => Target::Function,
-        _ => return false,
-    };
+    if a.arn.is_empty() {
+        return iam_gcp::reads(a.action, a.kind);
+    }
     iam_actions::ROWS
         .iter()
-        .any(|r| r.action == a.action && r.target == target)
+        .any(|r| r.action == a.action && iam_actions::compute_kind(r.target) == Some(a.kind))
 }
 
 /// The permissions of Google Cloud the notes ask of a role.
@@ -304,10 +303,10 @@ pub(super) fn permissions() -> Vec<&'static str> {
 /// How a set holds an action.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Via {
+    /// Its policy names the action, whatever else holds it too: it is always listed.
+    Named,
     /// By a pattern over every service, or a role that holds most of them: what it holds is counted.
     Wide(String),
-    /// Its policy names the action.
-    Named,
     /// By a pattern of its service, or a predefined role: `ecs:*`.
     Pattern(String),
 }
@@ -344,6 +343,11 @@ impl<'a> Held<'a> {
 
     /// One note for each service, and one for what the set holds over all services.
     pub(super) fn write(self, set: &str, ids: &Ids<'_>, notes: &mut Notes) {
+        if self.acts.is_empty() {
+            return;
+        }
+        let resources = ids.resources().iter().enumerate();
+        let places: HashMap<&Address, usize> = resources.map(|(i, r)| (&r.address, i)).collect();
         let (wide, own): (Vec<_>, Vec<_>) = self
             .acts
             .into_iter()
@@ -365,7 +369,7 @@ impl<'a> Held<'a> {
                         .filter(|(a, _)| a.kind == k.key)
                         .map(|(_, r)| r)
                         .collect();
-                    (!of.is_empty()).then(|| on_text(k, &of, ids))
+                    (!of.is_empty()).then(|| on_text(k, &of, &places))
                 })
                 .collect();
             let by: Vec<String> = by.into_iter().map(String::from).collect();
@@ -414,7 +418,7 @@ impl<'a> Held<'a> {
                     .collect();
                 texts.push(format!(
                     "on {}, {}",
-                    on_text(k, &reach, ids),
+                    on_text(k, &reach, &places),
                     may.join("; ")
                 ));
             }
@@ -460,9 +464,9 @@ fn actions_text<'x, 'a: 'x>(acts: impl Iterator<Item = &'x (&'static Act, Reach<
 }
 
 /// A kind with the resources of it that the actions reach.
-fn on_text(k: &Kind, of: &[&Reach<'_>], ids: &Ids<'_>) -> String {
+fn on_text(k: &Kind, of: &[&Reach<'_>], places: &HashMap<&Address, usize>) -> String {
     let mut on: Vec<&Address> = of.iter().flat_map(|r| r.on.iter().copied()).collect();
-    on.sort_by_key(|a| ids.position(a.as_str()));
+    on.sort_by_key(|a| places.get(a));
     on.dedup();
     let text = match on.len() {
         0 => {
@@ -526,6 +530,22 @@ impl<'a> Aws<'a> {
     ) -> Held<'a> {
         let mut held = Held::default();
         for act in table().iter().filter(|a| !a.arn.is_empty()) {
+            let holding: Vec<(&Statement, Via)> = allows
+                .iter()
+                .filter(|(st, _)| iam_aws::gives(st, act.action))
+                .filter_map(|(st, managed)| {
+                    let via = via(st, act.action)?;
+                    let via = match (via, managed) {
+                        (Via::Wide(_), Some(name)) => Via::Wide(name.to_string()),
+                        (_, Some(name)) => Via::Pattern(name.to_string()),
+                        (via, None) => via,
+                    };
+                    Some((*st, via))
+                })
+                .collect();
+            if holding.is_empty() {
+                continue;
+            }
             let (_, resources) = self
                 .kinds
                 .iter()
@@ -540,16 +560,7 @@ impl<'a> Aws<'a> {
             if outside == Some(None) {
                 continue;
             }
-            for (st, managed) in allows {
-                if !iam_aws::gives(st, act.action) {
-                    continue;
-                }
-                let via = match (via(st, act.action), managed) {
-                    (None, _) => continue,
-                    (Some(Via::Wide(_)), Some(name)) => Via::Wide(name.to_string()),
-                    (Some(_), Some(name)) => Via::Pattern(name.to_string()),
-                    (Some(via), None) => via,
-                };
+            for (st, via) in holding {
                 let Some(mut on) = reached(act, account, &mine, st, denies) else {
                     continue;
                 };
@@ -612,6 +623,11 @@ fn via(st: &Statement, action: &str) -> Option<Via> {
         .min()
 }
 
+/// The ARN of a resource, by its `arn` or its `id`.
+fn own_arn(r: &Resource) -> Option<&str> {
+    r.arn().or_else(|| r.id()).filter(|a| a.starts_with("arn:"))
+}
+
 /// The resources of the kind that a statement lets an action reach and that no unconditional Deny closes:
 /// by its own ARN where the action is on it, else every one, where the statement covers some ARN of the
 /// form. `None`: it reaches none.
@@ -645,7 +661,7 @@ fn reached<'a>(
     let own: Vec<(&'a Address, &str, &str)> = of_kind
         .iter()
         .filter_map(|r| {
-            let a = r.arn().or_else(|| r.id())?;
+            let a = own_arn(r)?;
             let bare = a.trim_end_matches(|c: char| c.is_ascii_digit());
             iam::glob(&arn, a, true).then_some((&r.address, a, bare.strip_suffix(':').unwrap_or(a)))
         })
@@ -653,7 +669,7 @@ fn reached<'a>(
     if !own.is_empty() {
         let nameless = of_kind
             .iter()
-            .filter(|r| r.arn().or_else(|| r.id()).is_none())
+            .filter(|r| own_arn(r).is_none())
             .filter(|_| {
                 let t = Template(&arn);
                 st.resource.as_ref().is_none_or(|m| m.covers_some(&t, true))
@@ -735,14 +751,12 @@ mod tests {
             let noted = table()
                 .iter()
                 .any(|a| a.action == action && a.deed == deed && a.kind == kind);
-            let read = iam_actions::ROWS.iter().any(|r| {
-                r.action == action
-                    && r.deed.word() == deed
-                    && matches!(
-                        (kind, r.target),
-                        ("instance", Target::Instance) | ("function", Target::Function)
-                    )
-            });
+            let read = iam_gcp::reads(action, kind)
+                || iam_actions::ROWS.iter().any(|r| {
+                    r.action == action
+                        && r.deed.word() == deed
+                        && iam_actions::compute_kind(r.target) == Some(kind)
+                });
             assert!(
                 noted != read,
                 "{action} {deed} {kind}: noted {noted}, read {read}"
@@ -792,8 +806,9 @@ mod tests {
             of(r#""Action": "ecs:*""#),
             Some(Via::Pattern("ecs:*".into()))
         );
+        assert_eq!(of(r#""Action": ["*", "ecs:RunTask"]"#), Some(Via::Named));
         assert_eq!(
-            of(r#""Action": ["*", "ecs:RunTask"]"#),
+            of(r#""Action": ["*", "ecs:*"]"#),
             Some(Via::Wide("the action *".into()))
         );
         assert!(matches!(of(r#""NotAction": "iam:*""#), Some(Via::Wide(_))));
