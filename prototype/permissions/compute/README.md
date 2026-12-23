@@ -29,7 +29,7 @@ The states are written by hand, after the shapes of the tracked states. They sho
 |---|---|
 | `checks.py --today` | 57 flips, 28 controls, 96 lines of the import; failures 0 |
 | `checks.py --selfcheck` | the same checks and 62 wrong imports; failures 0 |
-| `checks.py` | 28 controls pass; 57 flips and 5 notes are listed for a later stage; failures 0 |
+| `checks.py` | 28 controls pass, and since P51a two flips (`c-vm-01`) and one note (`c-note-01`); 55 flips and 4 notes are listed for a later stage; failures 0 |
 | `load.py --core` | 6 checks, 2 mutants, failures 0 |
 | `availability.py` | ok: 614 models, no exit code differs but for a cost, no line of an unknown kind; 30 decided costs become `not decided` |
 | `perf.py` | the small sizes; no verdict of its own |

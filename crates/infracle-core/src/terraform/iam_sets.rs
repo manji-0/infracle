@@ -9,6 +9,7 @@
 //! it.
 
 use super::build::{camel, Ids, Pass};
+use super::compute;
 use super::iam_aws;
 use super::iam_gcp;
 use super::logins;
@@ -328,6 +329,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
             p.not_modeled(r);
         }
     }
+    compute::note_roles(ids, &mut notes);
     if !aws && !gcp && outside.accounts.list.is_empty() {
         p.set_notes(notes.sorted(ids));
         return;

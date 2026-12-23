@@ -516,6 +516,45 @@ The rows of [Decision 4](#decision-4-the-rows) on `aws_instance` were a wrong `m
 
 No tracked state changes. Of the 234 states the check scripts build, `c-vm-01` alone does.
 
+### A note where a resource names a role
+
+<!-- constrained-by #decision-2-which-kinds-are-in-scope -->
+
+Every resource of a type the import has no mapping for gets one note with the roles and the service accounts of the state that its values name:
+
+```
+// note: aws_autoscaling_group.app: it names aws_iam_role.admin by way of aws_launch_template.app and aws_iam_instance_profile.admin (launch_template); whoever may change it may act as that role, and who may is not read
+```
+
+The brackets hold the attribute of the resource, never a value. The walk goes through nested blocks, lists, and strings that are JSON (container definitions, Batch properties, state machines).
+
+| A value counts when it is | |
+|---|---|
+| the ARN of a role or an instance profile of the state | in any attribute |
+| the email, the full name or the unique id of a service account | in any attribute |
+| the name of an instance profile | under `iam_instance_profile`, under `instance_profile` of EMR and `instance_profile_name` of Image Builder, and as the Elastic Beanstalk option `IamInstanceProfile` |
+| the name of a role | in the attributes that the AWS provider documents as holding one (`ROLE_NAMES` in `compute.rs`: StackSets, EMR, Glue crawlers, SSM activations and others), and as the Beanstalk option `ServiceRole` |
+
+- **This departs from Decision 2, which matches "never names".** `iam_instance_profile` of a launch template and `role` of a crawler usually hold a name, and the note of the Auto Scaling group depends on it. Names are matched whole, and only in the account of the resource where the state gives it.
+- **Templates are followed.** A launch template by its id or its name, a launch configuration, an ECS task definition by its ARN, family or `family:revision`, and a Google instance template by its link: the resource that names one names its role.
+- **An execution role has a note of its own.** The containers of a task do not get it: "its containers are started with aws_iam_role.pull (execution_role_arn), which they do not get themselves; the secrets it may give them are not read".
+
+What gets no note, and why:
+
+| Left out | Why |
+|---|---|
+| `aws_iam_*`, `google_service_account*`, every `google_*_iam_*`, Access Context Manager, Cloud Identity | They are about who may do what. Nothing runs as the role there |
+| A JSON object with `Statement` | A policy names a role as whom it lets in or what it is about |
+| `principal`, `principal_arn`, `members`, `admins`, `target_service_accounts` and the like (`NOT_RUN_AS` in `compute.rs`) | The role is let in or matched: an EKS access entry, a Lake Formation grant, a firewall rule |
+| `creator`, `last_modifier`, `owner_arn` and the like | Who made it |
+| Tags, labels, descriptions | Free text |
+| Environment variables | An ARN there tells the code which role to ask for. The trust of that role decides, and it is read |
+| Text that contains an ARN and is no JSON (user data, YAML) | A match inside a text would be a guess |
+| Resources the import models | An RDS monitoring role or the build account of a function is not in a note |
+| A role the state does not hold, or an attribute that is null | There is nothing to match |
+
+`google_compute_instance_group_manager`, `google_compute_instance_template` and their regional types were ignored in silence. They are listed as not modeled now.
+
 ## Left out
 
 - Metadata restrictions, permissions boundaries of a pod, network policies, and admission control inside a cluster.

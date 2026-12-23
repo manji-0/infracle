@@ -1251,6 +1251,8 @@ const CASES: &[Case] = &[
     ("source sa matches template", &[
     ], &[
         "// note: google_compute_firewall.allow_reports_from_app: the instances of google_compute_instance_template.batch carry the source service account shop-app@shop-synthetic.iam.gserviceaccount.com and are not in the state; they are not allowed",
+        "// note: google_compute_instance_template.batch: it names google_service_account.app (service_account); whoever may change it may act as that account, and who may is not read",
+        "// note: google_compute_region_instance_group_manager.batch: it names google_service_account.app by way of google_compute_instance_template.batch (version); whoever may change it may act as that account, and who may is not read",
     ]),
     ("two nics on two networks", &[
         "const InstanceMetrics: GceInstance = { label: \"google_compute_instance.metrics\", in: AsiaNortheast1B, attaches: [SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.metrics\" }",
@@ -1304,6 +1306,8 @@ const CASES: &[Case] = &[
         "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
         "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "// note: google_compute_firewall.allow_reports_from_app: the instances of google_compute_instance_template.batch carry the source service account shop-app@shop-synthetic.iam.gserviceaccount.com and are not in the state; they are not allowed",
+        "// note: google_compute_instance_template.batch: it names google_service_account.app (service_account); whoever may change it may act as that account, and who may is not read",
+        "// note: google_compute_region_instance_group_manager.batch: it names google_service_account.app by way of google_compute_instance_template.batch (version); whoever may change it may act as that account, and who may is not read",
     ]),
     ("same external in two rules", &[
         "const FirewallAllowBatch: Firewall = { label: \"google_compute_firewall.allow_batch\", allows: [SubnetworkApp], terraform: \"google_compute_firewall.allow_batch\" }",

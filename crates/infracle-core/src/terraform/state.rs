@@ -175,6 +175,11 @@ impl Attrs {
         }
     }
 
+    /// Every attribute the state writes, by name.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Attr)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
