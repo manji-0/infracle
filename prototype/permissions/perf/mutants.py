@@ -2,7 +2,7 @@
 the crates (prototype/permissions/perf/out/mutant, untracked), builds it, and compares it with the
 reference binary. Fails when a mistake goes unseen, or when the code it replaces is gone.
 
-Run from the repository root:  python3 prototype/permissions/perf/mutants.py R [COUNT] [NAME...]   (about six minutes)
+Run from the repository root:  python3 prototype/permissions/perf/mutants.py R [COUNT] [NAME...]   (about ten minutes)
 """
 import os
 import shutil

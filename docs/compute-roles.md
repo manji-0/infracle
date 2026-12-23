@@ -400,7 +400,7 @@ The columns come from two runs on one machine. In the second, `deploy` and Today
 | | 400 | 0.02 | **over 40** | 4.01 |
 | `audit-sparse` `compromise` | 200 | 18.38 | 26.08 | 24.73 |
 
-- On `guarded` the compute itself adds to the edges: 400 sets take over 40 s through `write` and `runsAs`, and 4 s through `pass`. With fewer compute on the same 400 sets, 10 take 0.11 s and 20 take 6.62 s. I did not look for the reason in the solver.
+- On `guarded` the compute itself adds to the edges: 400 sets take over 40 s through `write` and `runsAs`, and 4 s through `pass`. With fewer compute on the same 400 sets, 10 take 0.11 s and 20 take 6.62 s. The reasons are below.
 - `codeFrom` is not measured: today's binary has no equivalent. The three rows of `targets.py` with a budget over 10 s were not run with P49's method.
 
 | Option | Effect | Cost |
@@ -410,6 +410,20 @@ The columns come from two runs on one machine. In the second, `deploy` and Today
 | (c) Fewer edges: a cluster runs as one set that passes the others | Fewer `runsAs` | A guardrail that denies `iam:PassRole` would cut the edge: a false `met` |
 
 **Recommended and taken (2026-12-24): (a).** P51a does not wait for it. **Strongest argument against:** the shapes are synthetic, no tracked state has 400 sets, and the fix may cost more than the rest of P51.
+
+**The speed is implemented (2026-12-24), but for `guarded` 400 with `deploy`.** The cause, the fix and every row are in [sat-performance.md, Implemented (P51)](./sat-performance.md#implemented-p51). Every formula, chain and `--smt2` file is as before. In seconds:
+
+| Model, sets, command | Budget | `deploy` before | `deploy` now | `idle` now | `written` now | `shared` now |
+|---|---|---|---|---|---|---|
+| `audit-sparse` 100 `compromise` | 3.0 | 2.27 to 3.28 | 1.07 | 0.76 | over 12 | over 12 |
+| `sparse` 400 `compromise` | 4.0 | over 40 | 0.57 | 0.41 | 0.43 | 1.13 |
+| `guarded` 400 `compromise` | 8.0 | over 40 | **over 32** | 0.43 | 0.54 | 2.23 |
+| `guarded` 400 `verify` | 0.1 | over 40 | **over 10** | 0.02 | 0.02 | 0.02 |
+
+- **The cause was one `cannot`, not the blocks.** Once a set that is held under a condition has two ways in, the formula of a check grows to its bound of rounds: 1,200 for `sparse`, 2,860 for `guarded`. The eleventh compute gives `S0256` its second way in, which is the jump between 10 and 20. Each round cost a pass over all pairs of sets.
+- **`write` through `runsAs` is no dearer than `pass`.** In `guarded` four ceilings close 65 of the `pass` edges and none of the writes, so the two reach different sets.
+- **The two rows that are left need a decision.** One check there is a formula of 88 million clauses, and no way of writing it meets the budget. [Decision 8 of sat-performance.md](./sat-performance.md#decision-8-the-formula-of-a-check-whose-rounds-do-not-end) has the options. The recommended one meets both rows and changes no model we have.
+- **`idle` and `deploy` are rows of `targets.py`** with the P49 budgets, and the two rows fail there until Decision 8 is taken.
 
 ### Decision 10: the order
 

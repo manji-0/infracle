@@ -4,7 +4,7 @@
 <!-- constrained-by ./grant-scope.md#fixpoint-and-encoding -->
 <!-- constrained-by ./permissions.md#implemented -->
 
-Status: **implemented (2026-12-22, branch `p49-impl`); the user took every recommended Decision (2026-12-22).** Each Decision below records the option taken; [Implemented](#implemented) says what was built and checked. The measurements, the prototypes and the checks are in [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md).
+Status: **implemented (2026-12-22, branch `p49-impl`); the user took every recommended Decision (2026-12-22).** P51 made the same formulas cheaper to build (2026-12-24, [Implemented (P51)](#implemented-p51)) and leaves [Decision 8](#decision-8-the-formula-of-a-check-whose-rounds-do-not-end) **open**. Each Decision below records the option taken; [Implemented](#implemented) says what was built and checked. The measurements, the prototypes and the checks are in [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md).
 
 ## Overview
 
@@ -235,6 +235,36 @@ This changes the language server's verdicts ([lsp.md, Stage 3](./lsp.md#stage-3-
 
 **Recommended and taken (2026-12-22): the budgets of [Targets](#targets), checked by `targets.py`, as the acceptance of P49's implementation.** They are set from the prototypes, at about twice their medians, on the shapes and sizes where today's code fails worst.
 
+### Decision 8: the formula of a check whose rounds do not end
+
+<!-- constrained-by #decision-1-what-a-chain-may-depend-on -->
+<!-- constrained-by #decision-3-when-the-rounds-stop -->
+<!-- derived-from #implemented-p51 -->
+
+**Open (2026-12-24).** This touches Decisions 1 (a), 3 (a) and 4 (a). It was found by P51's `deploy` rows ([compute-roles.md, Decision 9](./compute-roles.md#decision-9-cost)).
+
+A `cannot` keeps the literal test, so its rounds run to the bound `K` once a set held under a condition has two ways in ([the cause](#the-cause)). For most models that is cheap since P51: 1,200 rounds of `sparse` 400 with `deploy` are 196,178 clauses. For `guarded` 400 with `deploy` it is not. There 398 of 400 sets are held under a condition, each round adds about 31,000 clauses, and 2,860 rounds are **88,284,518 clauses** for one check. Two of its five checks are of this kind. Writing them takes minutes and 5 GB, and the solve takes 0.8 s. No way of building that formula meets 0.1 s, or 8 s.
+
+The rounds stop changing as functions at round 8.
+
+| Option | Models whose output changes, of 6,295 | `guarded` 400 `deploy`, `verify` / `compromise` | Cost |
+|---|---|---|---|
+| (a) As today: every check is unrolled to the literal fixpoint or `K` | none | over 10 s / over 32 s (228 s of CPU for `verify`) | Both budgets are missed. In the language server the first such check uses up the deadline, so the checks after it are `not decided` too |
+| **(b) A check whose rounds up to `K` would add more than 1,000,000 clauses, as many each as the last one did, ends at the first round equal to the one before as a function. A second solver is asked for that, so the check's own solver sees one query, as today** | **none**, `--smt2` files included | 0.09 to 0.15 s / 0.8 s | A second rule for when rounds stop, with a number in it. A model over the limit may print another chain than the full formula would, equally true. Its `cannot-<i>.smt2` is the shorter formula, which is the one that was solved |
+| (c) Every check ends there | 191 print another chain (86 of them other steps), no verdict changes; the `--smt2` files of 1,131 models change | as (b) | Changes chains that users may have pinned |
+| (d) The verdict from the short formula, the chain from the full one | none | missed: both checks are unmet, so both need the chain | Two formulas per check |
+| (e) A chain defined without the model (Decision 1 (b)) | not measured; Decision 1 estimates about 700 | not measured | A stage of its own, with a rule and an oracle |
+
+- **(b) is sound for the verdict.** Each round is a function of the one before, so once two are equal as functions all later ones are. A goal asked at that round is the goal at `K`. This is Decision 3's argument, for the checks.
+- **(b) changes no model that exists.** The largest formula of a check in the baseline has 13,080 clauses, and the limit is on a projection from the model, not on time, so the output does not depend on the machine. A limit of 100,000 also changes none.
+- **On `guarded` 400 `deploy` itself (b) prints the bytes of the full formula**, compared after a run of 298 s. That is one model, and no proof for others.
+- **`verify` is met narrowly:** 0.087 s at a load average of 14, 0.15 s at 24 to 34. It was not measured on an idle machine.
+- **Not certain:** that a chain never changes above the limit. In 191 of the 6,295 models of option (c) it does.
+
+**Recommended: (b).** It is the only option measured that reaches the budgets and keeps every byte of every model we have. **Strongest argument against:** Decision 1 (a) says a check keeps its formula clause for clause, and (b) gives that up for models of a size nobody has shown us. The limit is a number to defend.
+
+The prototype of (b) and (c) is `cut.patch`; nothing of it is in `crates/`.
+
 ## Targets
 
 Budgets for one core of the measuring machine (`targets.py`; `--scale` for another machine), about twice the prototype's median under the recommended options:
@@ -253,6 +283,8 @@ Budgets for one core of the measuring machine (`targets.py`; `--scale` for anoth
 | guarded 400 | `compromise` | 5.3 s | 3.9 s | 8 s |
 | guarded 400 | `verify` | 0.022 s | 0.021 s | 0.1 s |
 | real states (largest four) | both | ≤ 11 ms | ≤ 12 ms | 50 ms |
+
+Since P51 the same budgets hold for each of these models with one compute per four sets, as `idle` (nobody writes it) and `deploy` (two sets write all of it). `written` and `shared` are timed without a budget. The rows and their figures are in [Implemented (P51)](#implemented-p51).
 
 Not targeted, because no option measured meets a useful budget: `compromise` on chains of 400 sets (about 110 s under every option) and `dense` at 400 (50 s under (S), over 120 s under (F)+(R)). Both come from building one formula per subject over a long chain, and are left open ([Left out](#left-out)).
 
@@ -304,3 +336,78 @@ Checked, on the release binary of the implementation (`R` the binary of `95a23c2
 - **Tests** written first: the language server's sample comparison counts `cannot` lines; the three files above place each verdict with the CLI's line and chain; a 0.1 s deadline on a chain of 400 sets (fails at 4.95 s without the check before each round); a raised `Stop` leaves every check and block not decided; a pigeonhole solve stops at its deadline; the `--smt2` layout of a set file, a block whose rounds a solve stops, and the same `compromise` output with and without `--smt2`. `cargo test`: 1,399 passed.
 
 Left open: as [Left out](#left-out); `instrument.patch`'s `INFRACLE_PERF` counters are not rebased onto the implementation (no check needs them).
+
+## Implemented (P51)
+
+<!-- derived-from #decision-1-what-a-chain-may-depend-on -->
+<!-- derived-from ./compute-roles.md#decision-9-cost -->
+
+The speed that [compute-roles.md, Decision 9](./compute-roles.md#decision-9-cost) asks for before P51b. Every formula is the one of `54c2920`, clause for clause, and so is every `--smt2` file. Two of the 22 new rows still miss their budget, and they wait for [Decision 8](#decision-8-the-formula-of-a-check-whose-rounds-do-not-end).
+
+### The cause
+
+Counts are from an instrumented copy of `54c2920`. They do not depend on the load of the machine, which was high.
+
+**The solver is not the cost.** The set blocks are not either: the 400 blocks of `sparse` with `deploy` take 3.7 s together. One `cannot` runs into the cap.
+
+| Check | Rounds, of the bound | Clauses | Conflicts | Building | Solving |
+|---|---|---|---|---|---|
+| `sparse` 400 `deploy`, `cannot-1` (met) | 1,200 of 1,200 | 196,178 | 0 | 92.9 s | none |
+| `sparse` 400 `deploy`, `cannot-3` (unmet) | 1,200 of 1,200 | 196,295 | 0 | 73.0 s | 2.6 ms |
+| `guarded` 400 `pass` edges, `cannot-1` | 2,860 of 2,860 | 11,511 | 0 | 2.0 s | none |
+| `guarded` 400 `deploy`, `cannot-1` | 2,860 of 2,860 | 88,284,518 | 0 | 970 s | 0.8 s |
+
+1. **The rounds of a check run to the bound when a set held under a condition has two ways in.** The bit of round `k + 1` is `or(h, X, Y)`, with `h` the bit of round `k`. With one way in, `or(X, X)` is `X` and the bit stops changing. With two that are different literals, `h` is the gate `or(X, Y)`, and `or(h, X, Y)` is a new gate in every round, although it is the same function. The literal test then never succeeds. P49 saw the effect; this is what triggers it.
+2. **That explains the jump between 10 and 20 compute.** It lies between 10 and 11. The eleventh compute runs as `S0042`, which passes on to `S0211` and so to `S0256`. `S0256` was reached through `S0131` alone, under a condition. Now it has two ways in, and their literals differ. Its bit and those of the three sets behind it get a new literal each round, and `cannot-1` goes from 7 rounds and 97 clauses to 2,860 rounds and 28,662.
+3. **Each round asked every held set for everything.** One literal that changes made the round ask `n` sets for `4n` requests and more, each with a copy of the request and a lookup by hash. `sparse` 400 `deploy` spent 77 ms a round to add 43 gates. So a check with a few thousand clauses took minutes.
+4. **`write` with `runsAs` costs no more than `pass`.** In `guarded` the two reach different sets. Four guardrails have a ceiling, whose `pass("*")` covers the sets of their account only, so 65 of the 101 `pass` edges are closed. The compute of `perf.py` has no account, and the ceiling's `write("*")` covers it. Without the ceilings the `pass` edges reach the same 398 sets. Among the sets behind the compute one may `grant` an account. That gives it `any("*")` there, and with it nearly every set of the model. That is where 31,000 clauses a round come from.
+5. **`audit-sparse` 100** was on the border because its 100 blocks have 478,598 clauses and 27,459 conflicts, and host work was four fifths of the time.
+
+### The fix
+
+- **What the documents say is read once per model** (`permissions/table.rs`). A request that no condition covers, on a component without a policy of its own, has no variable in it. It is given by three things: whether a document allows it, the scopes whose grant covers it, and the layers that block it. Few combinations occur, so a set has a few different *plain* requests for its thousands of targets, and all subjects share the table. Each plain request is built once per round.
+- **A round asks only what can have changed** (`Build::enter`, `Build::refresh`). A set is asked again when a grant or a revoke that one of its requests reads is another literal. A set that is only held by another literal keeps what it may do, and gets the gate of the two.
+- **Only the bits that can be on are visited.** For each plain request the first bit it decides is asked, and the others only if it gives something.
+- **Gates of two inputs** are looked up without a list, and the test for `x` beside `not x` is a binary search.
+- **The earliest round of a chain's step** is found by bisection, since every bit that is on stays on.
+
+**Why the formula is the same.** Gates are shared, so to ask again with the same literals finds the gate that exists and adds nothing. Everything skipped is such a call, or one whose result is false and whose gates were made by the first request of its kind. The layers of a request are asked even when nothing allows it, because today's formula has those gates. The order is that of the bits, and for each bit that of the sets, so every new gate gets the number it had.
+
+### Results
+
+`targets.py` on the implementation, one run at a load average near 20 on 18 cores, medians in seconds. "Before" is Decision 9's table, measured on `54c2920`'s evaluator in another run at a lower load; a dash means it was not run.
+
+| Model, sets, command | Budget | Before | Now | `idle` before | now | `deploy` before | now |
+|---|---|---|---|---|---|---|---|
+| `audit-chain` 100 `compromise` | 2.0 | 1.02 | 0.05 | 1.18 | 0.05 | 1.17 | 0.05 |
+| `audit-chain` 200 `compromise` | 20.0 | — | 0.29 | — | 0.34 | — | 0.28 |
+| `audit-chain` 400 `verify` | 2.0 | 0.62 | 0.03 | 0.65 | 0.03 | 0.29 | 0.02 |
+| `chain` 400 `verify` | 6.0 | 2.57 | 0.06 | 2.73 | 0.07 | 1.49 | 0.03 |
+| `audit-sparse` 100 `compromise` | 3.0 | 1.35 | 0.70 | 1.45 | 0.76 | 2.27 to 3.28 | 1.07 |
+| `audit-sparse` 200 `compromise` | 35.0 | 18.38 | 7.25 | — | 7.19 | 26.08 | 9.22 |
+| `sparse` 400 `compromise` | 4.0 | 1.99 | 0.39 | 2.25 | 0.41 | over 40 | 0.57 |
+| `dense` 100 `compromise` | 4.0 | 1.80 | 0.18 | 2.10 | 0.19 | 2.03 | 0.20 |
+| `dense` 200 `compromise` | 50.0 | — | 1.12 | — | 1.18 | — | 1.28 |
+| `guarded` 400 `compromise` | 8.0 | 3.88 | 0.36 | 4.58 | 0.43 | over 40 | **over 32** |
+| `guarded` 400 `verify` | 0.1 | 0.02 | 0.02 | 0.02 | 0.02 | over 40 | **over 10** |
+
+- **Without a budget:** `written` and `shared` take 0.02 to 2.2 s on every row but `audit-sparse` 100 `compromise`, which is over 12 s. There the solver is the cost: 225,419 conflicts. It took 9.4 s of CPU against 20.6 s for the reference in alternating runs.
+- **Models with data stores** ([data-policies.md, Decision 14](./data-policies.md#decision-14-cost)): every row and column of its `perf.py` is within the P49 budget. Against the reference, in alternating runs, the columns with the most requests of their own take a fifth or less: `dense` 200 with `policies` 9.8 s of CPU against 46.5, `dense` 100 with `keys` 0.44 against 5.24, `sparse` 400 with `policies` 1.30 against 6.13.
+
+### Checks
+
+- **`baseline.py`** against a manifest recorded with the binary of `54c2920`: 18,885 rows, 0 differ, `--smt2` included. The tracked `baseline.tsv` is that of `95a23c2` and stays as it is.
+- **`deployers.py R B`** draws random models with a few sets that write much compute, with denies, guardrails, accounts, `admits`, `unlocks`, `encryptedWith`, `shareable`, `anyone` and created sets. It compares stdout, stderr, the exit code and every `--smt2` file. Seeds 4242, 7 and 99, 300 models each, 21,231 files: 0 differ.
+- **`mutants.py R`** plants 14 mistakes in the code that skips work, one at a time, and runs `deployers.py`: all 14 are seen.
+- **A unit test** compares each plain request of a mixed model with the statements read one by one.
+- **The larger shapes:** `verify` of `sparse` 400 `deploy` prints the bytes the reference prints after 166 s.
+- **The oracles** of P47 and of P50 (`--p50b`, `--p50c`, `--p50d`), 500 models at seeds 4242 and 99: no difference.
+- **The language server:** `guarded` 400 `deploy` with a deadline of 0.1 s answers in 0.115 s, every check `not decided`.
+
+### Tried and dropped
+
+- **To list per set the two requests that decide each escalation**, so that a visit reads two literals. No gain in alternating runs.
+- **Lists of the sets to ask per bit, kept sorted.** Sorting them was a tenth of the time; rows of bits replaced them.
+- **The fixpoint test in the check's own solver.** Its extra variables and solves change the model, and so the chain, even where the rounds end late enough. This is why Decision 8 asks a second solver.
+- **To end the formula one, two or four rounds after the function fixpoint**, in the hope that the solver then finds the model it finds today. Cut at the fixpoint 215 of the 6,295 models print another chain, one round later 191, two rounds 180, four rounds 164.
+- **To prove that a shorter formula gives the same model.** In a run without conflicts batsat sets each undecided variable to false from the last to the first, so its model is the least one in that order, and the shorter formula has the same. 961 of the 5,863 unmet checks of the baseline have conflicts, and nothing cheap shows beforehand that a check has none.
