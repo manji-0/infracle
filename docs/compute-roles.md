@@ -494,6 +494,28 @@ The house rule resolves what the state does not say toward reachable, with a not
 
 **Terraform attributes.** The states follow the tracked ones for ECS, Auto Scaling, EKS clusters and node groups, managed instance groups and GKE. I wrote the attributes of CodeBuild, CloudFormation, Glue, Batch, Step Functions, SageMaker, capacity providers, access entries, Pod Identity, the EKS `identity` and `access_config` blocks, Cloud Run jobs and Composer from memory. The implementation must check each against the provider's documentation.
 
+## Implemented (P51a)
+
+### Five rows on an instance
+
+The rows of [Decision 4](#decision-4-the-rows) on `aws_instance` were a wrong `met`: a set with `ec2:CreateReplaceRootVolumeTask` alone gives an instance a root volume of its own and holds the instance's role (`c-vm-01`). Pages read on 2026-12-24.
+
+| Action | Resource types ([reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssystemsmanager.html)) | How the row is matched |
+|---|---|---|
+| `ec2:CreateReplaceRootVolumeTask` | `instance`, `replace-root-volume-task` and `volume`, each required; `image`, `snapshot` | The instance's ARN, as `ssm:SendCommand` |
+| `ssm:CreateAssociationBatch` | `document`, required; `instance`, `managed-instance` | The instance's ARN, as `ssm:CreateAssociation` |
+| `ssm:RegisterTaskWithMaintenanceWindow` | `maintenancewindow` | Any window of the instance's account and Region |
+| `ssm:UpdateMaintenanceWindowTask` | `maintenancewindow` and `windowtask`, each required | Any window or task of them |
+| `ssm:ResumeSession` | `session` | Any session of them |
+
+- **The last three name no instance.** "If you specify a resource-level permission ARN in a statement using this action, then it must be of this type" ([Actions table](https://docs.aws.amazon.com/service-authorization/latest/reference/reference_policies_actions-resources-contextkeys.html)). So an Allow or a Deny on the instance's ARN does nothing to the call. The caller chooses the instance in the request (`Targets`), or the session has it. The state does not say which window or session may reach which instance, so an Allow that covers some of them gives `write`, and a Deny takes it away only when it covers every one. This is the reading of copies ([P48, Decision 11](./managed-templates.md#decision-11-new-aws-rows)).
+- **A maintenance window needs no `iam:PassRole`:** "If you do not specify a service role ARN, Systems Manager uses a service-linked role in your account" ([RegisterTaskWithMaintenanceWindow](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_RegisterTaskWithMaintenanceWindow.html)).
+- **The note:** `aws_iam_role.batch: ssm:ResumeSession acts on a maintenance window or a session, which names no instance; read as reaching aws_instance.app`. It is left out where the same statement writes the instance by a row that names it.
+- **The caller's own sessions give nothing.** AWS's sample policy allows `ssm:ResumeSession` under `StringEquals` on `ssm:resourceTag/aws:ssmmessages:session-id` with `${aws:userid}`: "you allow a user to resume and end only the sessions that they started" ([sample policies](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-restrict-access-examples.html)). Starting one is `ssm:StartSession`, which has its own row, so the statement gives nothing more, with a note. **The other sample, `session/${aws:username}-*`, is read as reaching every instance.** The page says that it too covers only the user's sessions. By the format it gives for a session's ID, `bob-*` also matches the sessions of a user `bob-2`. A policy of this form therefore gets an `unmet` with its note, and the condition above removes it.
+- **Decision 16.** The group of `write` on an instance has twelve actions, and had seven. A Deny of the seven, in an SCP, a boundary or a policy, no longer covers the deed. A Deny of all twelve on `"*"` does, and so does one of `ssm:*`, `ec2:*` and `ec2-instance-connect:*`. The twelve on the instance's ARN do not.
+
+No tracked state changes. Of the 234 states the check scripts build, `c-vm-01` alone does.
+
 ## Left out
 
 - Metadata restrictions, permissions boundaries of a pod, network policies, and admission control inside a cluster.

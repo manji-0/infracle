@@ -122,7 +122,8 @@ impl Declared<'_> {
 /// instance's snapshots and automated backups, and its own ARN as the source of a point-in-time
 /// restore; an Aurora cluster's the same; an EC2 instance's volumes, by the ids the state gives
 /// (`root_block_device`, `ebs_block_device`, `aws_volume_attachment`), else some volume, and the
-/// snapshots of the region; a bucket's objects; a table's indexes, stream and backups.
+/// snapshots of the region; the maintenance windows, their tasks and the sessions of its account and
+/// Region, any of which may be on it; a bucket's objects; a table's indexes, stream and backups.
 fn copy_templates(
     ids: &Ids<'_>,
     r: &Resource,
@@ -203,6 +204,10 @@ fn copy_templates(
                 format!("arn:{p}:ec2:{region}::snapshot/?*"),
                 false,
             ));
+            out.extend(iam_actions::WINDOWS.map(|kind| {
+                let any = format!("arn:{p}:ssm:{region}:{account}:{kind}/?*");
+                ("ssm", kind, any, false)
+            }));
             out
         }
         _ => Vec::new(),
@@ -332,6 +337,29 @@ fn narrowed(st: &Statement) -> Option<Statement> {
     st.action.covers("iam:PassRole", false).then(|| Statement {
         action: Match::Is(vec!["iam:PassRole".to_string()]),
         ..st.clone()
+    })
+}
+
+/// The action that takes up a session of Session Manager again.
+const RESUME: &str = "ssm:ResumeSession";
+
+/// Whether a statement is limited to the sessions its caller started: "The value of this tag is the user
+/// ID of the caller, which matches the ${aws:userid} policy variable" (Session Manager, additional sample
+/// IAM policies). The prefix of a session's ARN is no such limit: `bob-*` matches the sessions of `bob-2`.
+fn own_sessions(st: &Statement) -> bool {
+    st.condition.iter().flatten().any(|c| {
+        c.key == "ssm:resourcetag/aws:ssmmessages:session-id"
+            && matches!(c.operator.as_str(), "StringEquals" | "StringLike")
+            && !c.values.is_empty()
+            && c.values.iter().all(|v| v == "${aws:userid}")
+    })
+}
+
+/// Whether a statement names an action that writes an instance through the resource type `kind`.
+fn writes_through(st: &Statement, kind: &str) -> bool {
+    ROWS.iter().any(|r| {
+        matches!(r.reading, RowReading::Copies(types) if types.contains(&kind))
+            && st.action.covers(r.action, false)
     })
 }
 
@@ -474,6 +502,9 @@ pub(super) struct Reading<'p, 'a> {
     /// The actions a set is allowed on a part of a store only, and the patterns that name it, by
     /// set and store (docs/data-policies.md, Decision 2).
     partly: BTreeMap<(&'a Address, &'a Address), Unmodeled>,
+    /// The actions on a maintenance window or a session by which a set writes an instance that no
+    /// statement of it names so, and the instances (docs/compute-roles.md, Implemented (P51a)).
+    windows: BTreeMap<&'a Address, (BTreeSet<&'static str>, BTreeSet<&'a Address>)>,
     /// The `Policy` declarations of every set (Decision 2).
     docs: Vec<DocInfo<'a>>,
     /// The accounts of the queues and topics: a principal of another account is outside the
@@ -596,6 +627,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             unmodeled: BTreeMap::new(),
             silent: BTreeMap::new(),
             partly: BTreeMap::new(),
+            windows: BTreeMap::new(),
             docs: Vec::new(),
             created: Vec::new(),
             cross: HashMap::new(),
@@ -1864,6 +1896,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if !hit {
                     continue;
                 }
+                if r.action == RESUME && own_sessions(st) {
+                    self.notes.add(
+                        owner,
+                        format!(
+                            "{RESUME} only on the sessions the caller started reaches no more than \
+                             ssm:StartSession; read as giving nothing"
+                        ),
+                    );
+                    continue;
+                }
                 if let (databases::DATA_API, Who::Set(set), false) =
                     (r.action, who, self.in_ceiling)
                 {
@@ -2009,6 +2051,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                             );
                             continue;
                         }
+                    }
+                }
+                if let (true, Who::Set(set), false) =
+                    (iam_actions::through_window(r), who, self.in_ceiling)
+                {
+                    let named = |i: &Item| i.deed == r.deed && i.target == target;
+                    let known = self
+                        .windows
+                        .get(&set)
+                        .is_some_and(|w| w.1.contains(x.address));
+                    if known || !items.iter().any(named) {
+                        let e = self.windows.entry(set).or_default();
+                        e.0.insert(r.action);
+                        e.1.insert(x.address);
                     }
                 }
                 items.push(Item {
@@ -2498,9 +2554,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                             || d.dbuser
                             .as_ref()
                             .is_some_and(|(t, _)| one.covers_some(&Template(t), true))
-                            || d.copies
-                                .iter()
-                                .any(|(_, _, t, _)| one.covers_some(&Template(t), true))
+                            || d.copies.iter().any(|(_, kind, t, _)| {
+                                one.covers_some(&Template(t), true)
+                                    && (!iam_actions::WINDOWS.contains(kind)
+                                        || writes_through(st, kind))
+                            })
                     })
                     // The S3 Access Grants of an account, whose credentials are a set.
                     || self.names_derived(&st.action, &one)
@@ -2604,6 +2662,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                     "{} on {} is read as on the whole of {store}",
                     actions.join(", "),
                     patterns.join(", ")
+                ),
+            );
+        }
+        for (set, (actions, instances)) in std::mem::take(&mut self.windows) {
+            let many = actions.len() > 1;
+            let actions: Vec<&str> = actions.into_iter().collect();
+            let instances: Vec<&str> = instances.iter().map(|a| a.as_str()).collect();
+            self.notes.add(
+                set,
+                format!(
+                    "{} {} on a maintenance window or a session, which names no instance; read as \
+                     reaching {}",
+                    actions.join(", "),
+                    if many { "act" } else { "acts" },
+                    instances.join(", ")
                 ),
             );
         }

@@ -123,7 +123,8 @@ pub(super) enum Reading {
     /// resource types of the service reference, of the declaration. An Allow covers the
     /// declaration when it covers some such ARN, a Deny only when it covers every one. The objects
     /// of a bucket and the indexes and the stream of a table are read the same way
-    /// (docs/data-policies.md, Decision 2).
+    /// (docs/data-policies.md, Decision 2), and so are the maintenance windows, their tasks and the
+    /// sessions that may act on an instance (docs/compute-roles.md, Implemented (P51a)).
     Copies(&'static [&'static str]),
 }
 
@@ -267,6 +268,34 @@ pub(super) const ROWS: &[Row] = &[
         Inference,
     ),
     row("ec2:ModifyInstanceAttribute", Write, Instance, Inference),
+    // A root volume from an image of the caller's ("The ID of the AMI to use to restore the root
+    // volume"), and CreateAssociation many times over (docs/compute-roles.md, Decision 4).
+    row("ec2:CreateReplaceRootVolumeTask", Write, Instance, Page),
+    row("ssm:CreateAssociationBatch", Write, Instance, Page),
+    // The resource of these is a maintenance window, a task of one or a session, and not the
+    // instance it reaches. Read as copies are: an Allow of some window gives the deed, and a Deny on
+    // the instance's ARN does not bind the call (docs/compute-roles.md, Implemented (P51a)).
+    Row {
+        action: "ssm:RegisterTaskWithMaintenanceWindow",
+        deed: Write,
+        target: Instance,
+        source: Inference,
+        reading: Reading::Copies(&["maintenancewindow"]),
+    },
+    Row {
+        action: "ssm:UpdateMaintenanceWindowTask",
+        deed: Write,
+        target: Instance,
+        source: Inference,
+        reading: Reading::Copies(&["maintenancewindow", "windowtask"]),
+    },
+    Row {
+        action: "ssm:ResumeSession",
+        deed: Write,
+        target: Instance,
+        source: Inference,
+        reading: Reading::Copies(&["session"]),
+    },
     row("ec2:TerminateInstances", Delete, Instance, Page),
     // A snapshot of a volume holds the instance's data; sharing one hands it to another account.
     Row {
@@ -621,6 +650,15 @@ pub(super) fn replicates(action: &str) -> bool {
     action == "kms:ReplicateKey"
 }
 
+/// The resource types of Systems Manager through which a row writes an instance that the resource does
+/// not name.
+pub(super) const WINDOWS: [&str; 3] = ["maintenancewindow", "windowtask", "session"];
+
+/// Whether the row writes an instance through one of [`WINDOWS`].
+pub(super) fn through_window(row: &Row) -> bool {
+    matches!(row.reading, Reading::Copies(types) if types.iter().all(|t| WINDOWS.contains(t)))
+}
+
 /// The service prefixes the rows name, for the note on an unknown action.
 pub(super) fn has_rows(service: &str) -> bool {
     ROWS.iter().any(|r| {
@@ -659,7 +697,14 @@ mod tests {
             Queue => &["queue"],
             Topic => &["topic"],
             Function => &["function"],
-            Instance => &["instance", "volume", "snapshot"],
+            Instance => &[
+                "instance",
+                "volume",
+                "snapshot",
+                "maintenancewindow",
+                "windowtask",
+                "session",
+            ],
             Database => &[
                 "db",
                 "cluster",

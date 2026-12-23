@@ -4413,3 +4413,181 @@ fn an_unread_condition_of_the_queue_s_side_gets_a_note_and_the_send_stands() {
         .count();
     assert_eq!(unread, 1, "{out}");
 }
+
+// ---- the rows of P51a on an instance (docs/compute-roles.md, Decision 4) ---------------------
+
+const BATCH_WRITES: &str = r#"cannot(IamRoleBatch, "write", InstanceApp)"#;
+const WINDOW: &str = "arn:aws:ssm:ap-northeast-1:111111111111:maintenancewindow/mw-1";
+const SESSION: &str = "arn:aws:ssm:*:*:session/*";
+/// The actions that gave `write` on an instance before P51a.
+const OLD_WRITES: [&str; 7] = [
+    "ssm:SendCommand",
+    "ssm:StartSession",
+    "ssm:CreateAssociation",
+    "ssm:UpdateAssociation",
+    "ec2-instance-connect:SendSSHPublicKey",
+    "ec2-instance-connect:SendSerialConsoleSSHPublicKey",
+    "ec2:ModifyInstanceAttribute",
+];
+const NEW_WRITES: [&str; 5] = [
+    "ec2:CreateReplaceRootVolumeTask",
+    "ssm:CreateAssociationBatch",
+    "ssm:RegisterTaskWithMaintenanceWindow",
+    "ssm:UpdateMaintenanceWindowTask",
+    "ssm:ResumeSession",
+];
+
+fn all_writes() -> Vec<&'static str> {
+    OLD_WRITES.into_iter().chain(NEW_WRITES).collect()
+}
+
+fn batch_may(statements: Value) -> String {
+    let mut state = state_at(AWS);
+    role_policy(&mut state, "batch", statements);
+    import_of(&state)
+}
+
+#[test]
+fn a_new_root_volume_and_a_batch_of_associations_write_the_instance_they_name() {
+    for action in [
+        "ec2:CreateReplaceRootVolumeTask",
+        "ssm:CreateAssociationBatch",
+    ] {
+        let out = batch_may(json!([allow(action, INSTANCE)]));
+        assert_eq!(verdict(&out, BATCH_WRITES), "unmet", "{action}\n{out}");
+        let other = INSTANCE.replace("0001", "0002");
+        let out = batch_may(json!([allow(action, other)]));
+        assert_eq!(verdict(&out, BATCH_WRITES), "met", "{action}\n{out}");
+    }
+}
+
+#[test]
+fn a_maintenance_window_or_a_session_may_be_of_any_instance_of_its_account_and_region() {
+    // The resource of the three actions is a window, a task of one or a session (the Service
+    // Authorization Reference), and none names the instance.
+    for (action, resource) in [
+        ("ssm:RegisterTaskWithMaintenanceWindow", WINDOW),
+        ("ssm:UpdateMaintenanceWindowTask", WINDOW),
+        (
+            "ssm:UpdateMaintenanceWindowTask",
+            "arn:aws:ssm:ap-northeast-1:111111111111:windowtask/*",
+        ),
+        ("ssm:ResumeSession", SESSION),
+    ] {
+        let out = batch_may(json!([allow(action, resource)]));
+        assert_eq!(verdict(&out, BATCH_WRITES), "unmet", "{action}\n{out}");
+        assert!(
+            has_note(
+                &out,
+                &format!("aws_iam_role.batch: {action} acts on a maintenance window or a session")
+            ),
+            "{out}"
+        );
+        assert!(!has_note(&out, &format!("batch: {action} on ")), "{out}");
+        // An Allow on the instance's ARN allows no window and no session, and neither does one of
+        // another Region or account.
+        for elsewhere in [
+            INSTANCE.to_string(),
+            resource
+                .replace(":*:*:", ":us-east-1:111111111111:")
+                .replace("ap-northeast-1", "us-east-1"),
+            resource
+                .replace(":*:*:", ":ap-northeast-1:222222222222:")
+                .replace("111111111111", "222222222222"),
+        ] {
+            let out = batch_may(json!([allow(action, elsewhere.clone())]));
+            assert_eq!(
+                verdict(&out, BATCH_WRITES),
+                "met",
+                "{action} on {elsewhere}\n{out}"
+            );
+        }
+    }
+    // Where the statement writes the instance by its name, the note would say nothing new.
+    let out = batch_may(json!([allow("ssm:*", "*")]));
+    assert_eq!(verdict(&out, BATCH_WRITES), "unmet", "{out}");
+    assert!(!has_note(&out, "acts on a maintenance window"), "{out}");
+    assert!(!has_note(&out, "act on a maintenance window"), "{out}");
+}
+
+#[test]
+fn a_session_the_caller_started_itself_gives_nothing_that_starting_it_did_not() {
+    // The page's own policy: the tag `session-id` holds the user ID of who started the session.
+    let own = |key: &str, value: &str| {
+        batch_may(json!([with(
+            allow(["ssm:TerminateSession", "ssm:ResumeSession"], SESSION),
+            "Condition",
+            json!({"StringEquals": {key: value}})
+        )]))
+    };
+    let tag = "ssm:resourceTag/aws:ssmmessages:session-id";
+    let out = own(tag, "${aws:userid}");
+    assert_eq!(verdict(&out, BATCH_WRITES), "met", "{out}");
+    assert!(
+        has_note(&out, "only on the sessions the caller started"),
+        "{out}"
+    );
+    // The sessions of somebody else, and a condition that is not read.
+    for (key, value) in [
+        (tag, "AIDAJQABLZS4A3QDU576Q"),
+        ("ssm:resourceTag/aws:ssmmessages:target-id", "i-1"),
+    ] {
+        let out = own(key, value);
+        assert_eq!(verdict(&out, BATCH_WRITES), "unmet", "{key}\n{out}");
+        assert!(has_note(&out, "is not read"), "{out}");
+    }
+}
+
+#[test]
+fn a_deny_covers_the_write_of_an_instance_only_with_every_way_to_it() {
+    // An SCP, a permissions boundary and the role's own policy, each with a Deny of the group
+    // before P51a, of the whole group, and of the whole group on the instance's ARN, which binds
+    // no maintenance window and no session.
+    let everything = || allow(["ssm:*", "ec2:*", "ec2-instance-connect:*"], "*");
+    let cases = [
+        (json!(OLD_WRITES), "*", "unmet"),
+        (json!(all_writes()), "*", "met"),
+        (
+            json!(["ssm:*", "ec2:*", "ec2-instance-connect:*"]),
+            "*",
+            "met",
+        ),
+        (json!(all_writes()), INSTANCE, "unmet"),
+    ];
+    for (actions, resource, want) in cases {
+        let denied = || deny(actions.clone(), resource);
+        let mut by_scp = in_organization(Some(&[MEMBER]));
+        role_policy(&mut by_scp, "batch", json!([everything()]));
+        scp(&mut by_scp, "guard", json!([denied()]), ROOT);
+        let mut by_boundary = state_at(AWS);
+        role_policy(&mut by_boundary, "batch", json!([everything()]));
+        add_resource(
+            &mut by_boundary,
+            "aws_iam_policy.fence",
+            json!({"arn": "arn:aws:iam::111111111111:policy/fence", "name": "fence",
+                   "policy": doc(json!([allow("*", "*"), denied()]))}),
+        );
+        values(&mut by_boundary, "aws_iam_role.batch")["permissions_boundary"] =
+            json!("arn:aws:iam::111111111111:policy/fence");
+        let mut by_policy = state_at(AWS);
+        role_policy(&mut by_policy, "batch", json!([everything(), denied()]));
+        for (how, state) in [
+            ("scp", by_scp),
+            ("boundary", by_boundary),
+            ("policy", by_policy),
+        ] {
+            let out = import_of(&state);
+            assert_eq!(
+                verdict(&out, BATCH_WRITES),
+                want,
+                "{how}: {actions} on {resource}\n{out}"
+            );
+            if want == "unmet" {
+                assert!(
+                    has_note(&out, "a Deny denies no write on aws_instance.app: "),
+                    "{how}\n{out}"
+                );
+            }
+        }
+    }
+}
