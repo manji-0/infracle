@@ -237,7 +237,8 @@ def make(rng):
         if rng.random() < 0.1:
             for v in w["versions"][s]:
                 v["shown"] = "null" if s == "s2" and w["hidden"] else "none"
-    w["rotated"] = {s: rng.random() < 0.08 for s in ("s1", "s2")}
+    # The state shows the rotation of a secret that is a resource of it.
+    w["rotated"] = {s: rng.random() < 0.08 and not (s == "s2" and w["hidden"]) for s in ("s1", "s2")}
     # A rotated secret holds something the state's value does not.
     w["now"] = {s: rng.sample(CREDENTIALS, 1) for s in ("s1", "s2")}
     w["given"] = {c: rng.random() < 0.85 for c in CREDENTIALS}

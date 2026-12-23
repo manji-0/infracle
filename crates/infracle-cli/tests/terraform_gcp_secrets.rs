@@ -2326,7 +2326,10 @@ fn who_a_deny_leaves_out_and_who_sets_the_policy_reads_the_secret() {
     let some = || vec![secret(), sa("other"), role.clone()];
     // The attacker gives itself the access, by its own grant or by one to everybody.
     for grants in [
-        vec![on_secret(&id), everyone("roles/secretmanager.secretVersionAdder")],
+        vec![
+            on_secret(&id),
+            everyone("roles/secretmanager.secretVersionAdder"),
+        ],
         vec![everyone(&id)],
     ] {
         let out = with([some(), grants, vec![shut(json!([atk]))]].concat());
@@ -2346,6 +2349,45 @@ fn who_a_deny_leaves_out_and_who_sets_the_policy_reads_the_secret() {
     // Whom it binds gives nobody the access.
     let out = with([some(), vec![everyone(&id), shut(json!([]))]].concat());
     assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
+}
+
+#[test]
+fn whom_a_deny_names_opens_the_project_to_somebody_else() {
+    let named = |permissions: &[&str], left_out: Value| {
+        let atk = format!(
+            "principal://iam.googleapis.com/projects/-/serviceAccounts/{}",
+            email("atk")
+        );
+        let more = json!({"denied_principals": [atk], "exception_principals": left_out});
+        deny("d", permissions, more)
+    };
+    let every = "secretmanager.googleapis.com/*.*";
+    let access = [every, "storage.googleapis.com/objects.get"];
+    let set = "cloudresourcemanager.googleapis.com/projects.setIamPolicy";
+    let admin = || on_project("roles/resourcemanager.projectIamAdmin");
+    let stores = || vec![secret(), bucket(json!({}))];
+    let out = with([stores(), vec![admin(), named(&access, json!([]))]].concat());
+    for target in [SECRET, "StorageBucketData"] {
+        assert!(reaches(&out, ATK, "read", target), "{target}\n{out}");
+    }
+    // One that is denied the setting too opens it to nobody.
+    let all = [access[0], access[1], set];
+    let out = with([stores(), vec![admin(), named(&all, json!([]))]].concat());
+    for target in [SECRET, "StorageBucketData"] {
+        assert!(!reaches(&out, ATK, "read", target), "{target}\n{out}");
+    }
+    // Nor does a rule that binds everybody but a person let in whom it was opened to.
+    let person = "principal://goog/subject/x@e.example";
+    let but = deny("e", &[every], json!({"exception_principals": [person]}));
+    let on = json!({"project": P, "member": "user:x@e.example"});
+    let known = grant("project", "x", "roles/viewer", on);
+    let some = vec![known, admin(), named(&access, json!([])), but];
+    let out = with([stores(), some].concat());
+    assert!(!reaches(&out, ATK, "read", SECRET), "{out}");
+    assert!(reaches(&out, ATK, "read", "StorageBucketData"), "{out}");
+    // Without a rule that names somebody nothing is added.
+    let out = with([stores(), vec![admin()]].concat());
+    assert!(!out.contains("is opened to"), "{out}");
 }
 
 #[test]

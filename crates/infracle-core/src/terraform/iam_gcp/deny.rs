@@ -62,13 +62,82 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// holders of the deny admin's permissions on the organization above it (Decision 13).
     pub(super) fn read_deny_policies(&mut self, grants: &[Grant<'a>], drafts: &mut [Draft]) {
         let policies: Vec<&'a Resource> = self.ids.of_type("google_iam_deny_policy").to_vec();
+        // The guardrails that bind everybody but some: they bind whoever a policy is opened to.
+        let mut wide: Vec<Identity> = Vec::new();
         for r in policies {
-            self.read_deny_policy(r, drafts);
+            self.read_deny_policy(r, drafts, &mut wide);
         }
+        self.open_policies(&wide, drafts);
         self.revoke_by_deny_admins(grants, drafts);
     }
 
-    fn read_deny_policy(&mut self, r: &'a Resource, drafts: &mut [Draft]) {
+    /// Whom a rule names, and who sets the policy of a project, a folder or an organization, opens it to
+    /// a principal the rule does not name. The checker lets who holds `grant` of an account give itself
+    /// the rights there (docs/grant-scope.md), which the rule denies; so a set stands for whom the policy
+    /// is opened to, unless a rule denies its holder the setting too.
+    fn open_policies(&mut self, wide: &[Identity], drafts: &mut [Draft]) {
+        let guards = &self.outside.guards;
+        let is_deny = |g: &GuardDraft| matches!(&g.identity, Identity::Guardrail { key, .. } if key.starts_with("deny:"));
+        let denies: Vec<&GuardDraft> = guards.iter().filter(|g| is_deny(g)).collect();
+        let mut opened: Vec<(Identity, Identity)> = Vec::new();
+        for d in drafts.iter().chain(&self.outside.drafts) {
+            let me = Grantee::Decl(d.identity.clone());
+            let named = denies
+                .iter()
+                .any(|g| g.bounds.contains(&me) && !wide.contains(&g.identity));
+            if !named {
+                continue;
+            }
+            for item in d.allow.iter().filter(|i| i.deed == Deed::Grant) {
+                let Grantee::Decl(account @ Identity::Scope(_)) = &item.target else {
+                    continue;
+                };
+                let everyone = Grantee::Pattern("*".to_string());
+                let shut = denies.iter().any(|g| {
+                    (g.bounds.contains(&me) || g.bounds.contains(&everyone))
+                        && g.deny
+                            .iter()
+                            .any(|i| i.deed == Deed::Grant && i.target == item.target)
+                });
+                if !shut {
+                    opened.push((d.identity.clone(), account.clone()));
+                }
+            }
+        }
+        for (holder, account) in opened {
+            let list = &self.outside.accounts.list;
+            let Some(a) = list.iter().find(|a| a.identity == account) else {
+                continue;
+            };
+            let label = format!("whom the policy of {} is opened to", a.label);
+            let base = format!("Opened{}", a.base);
+            let set = self.outside.get(&label, || base);
+            let item = Item::on(Deed::Grant, account.clone());
+            set.account = Some(account);
+            set.trusts = None;
+            if !set.allow.contains(&item) {
+                set.allow.push(item);
+            }
+            let set = set.identity.clone();
+            for g in &mut self.outside.guards {
+                let bound = Grantee::Decl(set.clone());
+                if wide.contains(&g.identity) && !g.bounds.contains(&bound) {
+                    g.bounds.push(bound);
+                }
+            }
+            let mut all = drafts.iter_mut().chain(&mut self.outside.drafts);
+            if let Some(d) = all.find(|d| d.identity == holder) {
+                d.allow.push(Item::on(Deed::Assume, set));
+            }
+        }
+    }
+
+    fn read_deny_policy(
+        &mut self,
+        r: &'a Resource,
+        drafts: &mut [Draft],
+        wide: &mut Vec<Identity>,
+    ) {
         let parent = r
             .attrs
             .text("parent")
@@ -239,12 +308,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                 continue;
             }
             give_anyone(&bounds, drafts, &mut self.outside.drafts);
+            let identity = Identity::Guardrail {
+                key: format!("deny:{}:{}", r.address, i + 1),
+                label: label.clone(),
+                terraform: Some(r.address.clone()),
+            };
+            if everyone && !excepted.is_empty() {
+                wide.push(identity.clone());
+            }
             self.outside.guards.push(GuardDraft {
-                identity: Identity::Guardrail {
-                    key: format!("deny:{}:{}", r.address, i + 1),
-                    label: label.clone(),
-                    terraform: Some(r.address.clone()),
-                },
+                identity,
                 base: format!("Deny{}", camel(&r.name)),
                 label,
                 deny,
