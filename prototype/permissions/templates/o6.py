@@ -14,7 +14,8 @@ the memo's AWS rows table (a bold **page** in the last column moves a row to pag
 column starts with "inference" is an inference after) and, for the rows P48 adds, from Decision
 11's table (a tag that is exactly "page" is page; any other, a chain with an inferred step, is an
 inference, Decision 10); for the rows of P50, from the tag column of
-../datastores/data/rows.tsv, which the crate must carry as it is, and prints:
+../datastores/data/rows.tsv, and for those of P51 from ../compute/data/rows.tsv, both of which the
+crate must carry as they are, and prints:
   - each AWS row: action, deed, target, tag today, tag after, exists, resource types;
   - each GCP permission of the rows and of gcp_roles.rs, and whether the data lists it;
   - the new rows of Decisions 11 and 12 and whether they exist;
@@ -32,6 +33,7 @@ REPO = os.path.abspath(os.path.join(HERE, "../../.."))
 SRC = os.path.join(REPO, "crates/infracle-core/src/terraform")
 MEMO = os.path.join(REPO, "docs/managed-templates.md")
 P50_ROWS = os.path.join(HERE, "../datastores/data/rows.tsv")
+P51_ROWS = os.path.join(HERE, "../compute/data/rows.tsv")
 ROLES = os.path.join(HERE, "data/gcp-predefined-roles.tsv")
 
 NEW_AWS = ["ssm:CreateAssociation", "ssm:UpdateAssociation", "ec2-instance-connect:SendSerialConsoleSSHPublicKey",
@@ -152,13 +154,24 @@ def sref(dirpath, action):
     return False
 
 
+def p51_aws_tags():
+    """action -> its tags in P51's rows table, for the kinds the import declares."""
+    tags = {}
+    for line in open(P51_ROWS):
+        if line.strip() and not line.startswith("#"):
+            f = line.rstrip("\n").split("\t")
+            if f[2] in ("instance", "function"):
+                tags.setdefault(f[0], set()).add(f[4].capitalize())
+    return tags
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     sdir = sys.argv[1]
     bad = 0
     rows, nothing = aws_rows()
-    tags, p50 = memo_aws_tags(), p50_aws_tags()
+    tags, p50 = memo_aws_tags(), {**p50_aws_tags(), **p51_aws_tags()}
     print(f"AWS rows in iam_actions.rs: {len(rows)} ({len({r[0] for r in rows})} actions); known nothing: {', '.join(nothing)}")
     moved_up = moved_down = 0
     for action, deed, target, src, reading in rows:
