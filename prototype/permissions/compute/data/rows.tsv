@@ -1,0 +1,40 @@
+# P51 AWS rows (docs/compute-roles.md, Decision 4). Read by sources.py.
+# action	deed	kind	resource type	tag	page	quote
+ecs:ExecuteCommand	write	ecs	task	page	https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ExecuteCommand	Runs a command remotely on a container within a task.
+ssm:StartSession	write	ecs	task	page	https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-exec	While starting SSM sessions on your container outside of ECS Exec is possible, this could potentially result in the sessions not being logged.
+ecs:UpdateService	delete	ecs	service	inference	https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_UpdateService	Modifies the parameters of a service.
+ecs:DeleteService	delete	ecs	service	page	https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_DeleteService	Deletes a specified service within a cluster.
+ecs:RunTask	write	ecs-host	task-definition	inference	https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles	They can also access permissions assigned to the ECS container instance role
+ecs:StartTask	write	ecs-host	task-definition	inference	https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles	They can also access permissions assigned to the ECS container instance role
+ecs:UpdateService	write	ecs-host	service	inference	https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles	They can also access permissions assigned to the ECS container instance role
+ecs:CreateService	write	ecs-host	service	inference	https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles	They can also access permissions assigned to the ECS container instance role
+ssm:SendCommand	write	asg	instance	page	https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_SendCommand	Runs commands on one or more managed nodes.
+ssm:StartSession	write	asg	instance	page	https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_StartSession	Initiates a connection to a target (for example, a managed node) for a Session Manager session.
+ec2:CreateLaunchTemplateVersion	write	asg	launch-template	page	https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-launch-template-permissions	a user who is using the launch template could potentially update it to pass an IAM role to an instance even if they don't have the iam:PassRole permission.
+ec2:ModifyLaunchTemplate	write	asg	launch-template	page	https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-launch-template-permissions	whenever instances launch, Amazon EC2 Auto Scaling launches them with the latest or default version, even if it has changed
+autoscaling:UpdateAutoScalingGroup	delete	asg	autoScalingGroup	page	https://docs.aws.amazon.com/autoscaling/ec2/APIReference/API_DeleteAutoScalingGroup	call the UpdateAutoScalingGroup API and set the minimum size and desired capacity of the Auto Scaling group to zero
+autoscaling:DeleteAutoScalingGroup	delete	asg	autoScalingGroup	page	https://docs.aws.amazon.com/autoscaling/ec2/APIReference/API_DeleteAutoScalingGroup	Deletes the specified Auto Scaling group.
+codebuild:StartBuild	write	codebuild	project	page	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_StartBuild	A buildspec file declaration that overrides the latest one defined in the build project, for this build only.
+codebuild:StartBuildBatch	write	codebuild	project	page	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_StartBuildBatch	A buildspec file declaration that overrides, for this build only, the latest one already defined in the build project.
+codebuild:StartSandbox	write	codebuild	project	inference	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_StartSandbox	Starts a sandbox.
+codebuild:StartCommandExecution	write	codebuild	sandbox	page	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_StartCommandExecution	The command that needs to be executed.
+codebuild:StartSandboxConnection	write	codebuild	sandbox	inference	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_StartSandboxConnection	Starts a sandbox connection.
+codebuild:UpdateProject	write	codebuild	project	inference	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_UpdateProject	Changes the settings of a build project.
+codebuild:DeleteProject	delete	codebuild	project	page	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_DeleteProject	Deletes a build project.
+cloudformation:UpdateStack	write	stack	stack	page	https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_UpdateStack	CloudFormation uses this role even if the users don't have permission to pass it.
+cloudformation:ExecuteChangeSet	write	stack	stack	page	https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_ExecuteChangeSet	Updates a stack using the input information that was provided when the specified change set was created.
+cloudformation:DeleteStack	delete	stack	stack	page	https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_DeleteStack	Deletes a specified stack.
+glue:StartJobRun	write	glue	job	page	https://docs.aws.amazon.com/glue/latest/dg/aws-glue-programming-etl-glue-arguments	This parameter overrides a script location set in the JobCommand object.
+glue:UpdateJob	write	glue	job	inference	https://docs.aws.amazon.com/glue/latest/webapi/API_UpdateJob	The previous job definition is completely overwritten by this information.
+glue:UpdateJobFromSourceControl	write	glue	job	page	https://docs.aws.amazon.com/glue/latest/webapi/API_UpdateJobFromSourceControl	This operation takes the job artifacts that are located in the remote repository and updates the AWS Glue internal stores with these artifacts.
+glue:DeleteJob	delete	glue	job	page	https://docs.aws.amazon.com/glue/latest/webapi/API_DeleteJob	Deletes a specified job definition.
+batch:SubmitJob	write	batch	job-definition	page	https://docs.aws.amazon.com/batch/latest/APIReference/API_ContainerOverrides	The command to send to the container that overrides the default command from the Docker image or the job definition.
+batch:DeregisterJobDefinition	delete	batch	job-definition-revision	page	https://docs.aws.amazon.com/batch/latest/APIReference/API_DeregisterJobDefinition	Deregisters an AWS Batch job definition.
+states:UpdateStateMachine	write	states	statemachine	page	https://docs.aws.amazon.com/step-functions/latest/apireference/API_UpdateStateMachine	Updates an existing state machine by modifying its definition
+states:DeleteStateMachine	delete	states	statemachine	page	https://docs.aws.amazon.com/step-functions/latest/apireference/API_DeleteStateMachine	Deletes a state machine.
+eks:AssociateAccessPolicy	write	eks	access-entry	page	https://docs.aws.amazon.com/eks/latest/APIReference/API_AssociateAccessPolicy	Associates an access policy and its scope to an access entry.
+eks:UpdateAccessEntry	write	eks	access-entry	inference	https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateAccessEntry	Updates an access entry.
+eks:CreateAccessEntry	write	eks	cluster	inference	https://docs.aws.amazon.com/eks/latest/APIReference/API_CreateAccessEntry	An access entry allows an IAM principal to access your cluster.
+eks:UpdateNodegroupVersion	write	eks	nodegroup	inference	https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupVersion	You can update a node group using a launch template only if the node group was originally deployed with a launch template.
+eks:DeleteCluster	delete	eks	cluster	page	https://docs.aws.amazon.com/eks/latest/APIReference/API_DeleteCluster	Deletes an Amazon EKS cluster control plane.
+eks:DeleteNodegroup	delete	nodegroup	nodegroup	page	https://docs.aws.amazon.com/eks/latest/APIReference/API_DeleteNodegroup	Deletes a managed node group.

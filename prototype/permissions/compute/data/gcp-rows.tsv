@@ -1,0 +1,19 @@
+# P51 Google Cloud rows (docs/compute-roles.md, Decision 4). Read by sources.py.
+# permission	deed	kind	tag	page	quote
+compute.instanceGroupManagers.update	write	mig	inference	https://docs.cloud.google.com/compute/docs/access/iam	All of the operations performed by Compute Engine as part of the MIG are performed by the Google APIs Service Agent for your project
+compute.instanceGroupManagers.delete	delete	mig	inference	https://docs.cloud.google.com/compute/docs/access/iam	All of the operations performed by Compute Engine as part of the MIG are performed by the Google APIs Service Agent for your project
+container.pods.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
+container.deployments.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
+container.deployments.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
+container.daemonSets.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
+container.statefulSets.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
+container.jobs.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
+container.cronJobs.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
+container.pods.exec	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
+container.clusters.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects
+run.jobs.runWithOverrides	write	run-job	page	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Override job configuration for a job execution.
+run.jobs.update	write	run-job	page	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Update existing job.
+run.jobs.delete	delete	run-job	page	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Delete job.
+composer.environments.executeAirflowCommand	write	composer	page	https://docs.cloud.google.com/composer/docs/composer-3/access-control	permission can be used to execute Python code available to Airflow components on behalf of environment's service account.
+composer.environments.update	write	composer	inference	https://docs.cloud.google.com/composer/docs/composer-3/access-control	Make sure to allow only trusted users to update environments in your project.
+composer.environments.delete	delete	composer	inference	https://docs.cloud.google.com/composer/docs/composer-3/access-control	composer.environments.delete
