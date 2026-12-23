@@ -1839,6 +1839,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         let covers = |arn: &str| st.resource.as_ref().is_none_or(|r| r.covers(arn, true));
+        // The rows the statement's actions cover, whatever the declaration.
+        let rows: Vec<&'static iam_actions::Row> = if allow {
+            ROWS.iter()
+                .filter(|r| st.action.covers(r.action, false))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut items: Vec<Item> = patterns
             .iter()
             .map(|d| Item {
@@ -1864,9 +1872,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     (Some(mine), Some(theirs)) => mine != theirs,
                     _ => false,
                 };
-            for r in ROWS {
-                if (patterns.contains(&r.deed) && !elsewhere) || !st.action.covers(r.action, false)
-                {
+            for r in rows.iter().copied() {
+                if patterns.contains(&r.deed) && !elsewhere {
                     continue;
                 }
                 let hit = match (r.target, x.target) {

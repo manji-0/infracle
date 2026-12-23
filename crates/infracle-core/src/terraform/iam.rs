@@ -329,6 +329,15 @@ pub(super) fn allow_everything() -> Statement {
 /// Whether `value` matches `pattern`, where `*` stands for any run of characters and `?` for one
 /// (IAM has no other wildcard). With `case_sensitive` false both are read in lower case.
 pub(crate) fn glob(pattern: &str, value: &str, case_sensitive: bool) -> bool {
+    // Nearly every action and ARN is ASCII, where a byte is a character and has one lower case.
+    if pattern.is_ascii() && value.is_ascii() {
+        let (p, v) = (pattern.as_bytes(), value.as_bytes());
+        return if case_sensitive {
+            matches(p, v, (b'*', b'?'), |a, b| a == b)
+        } else {
+            matches(p, v, (b'*', b'?'), |a, b| a.eq_ignore_ascii_case(&b))
+        };
+    }
     let fold = |s: &str| -> Vec<char> {
         if case_sensitive {
             s.chars().collect()
@@ -336,15 +345,24 @@ pub(crate) fn glob(pattern: &str, value: &str, case_sensitive: bool) -> bool {
             s.to_lowercase().chars().collect()
         }
     };
-    let (p, v) = (fold(pattern), fold(value));
+    matches(&fold(pattern), &fold(value), ('*', '?'), |a, b| a == b)
+}
+
+/// [`glob`] over characters: `any` stands for any run of them and `one` for one.
+fn matches<C: Copy + PartialEq>(
+    p: &[C],
+    v: &[C],
+    (any, one): (C, C),
+    same: impl Fn(C, C) -> bool,
+) -> bool {
     let (mut pi, mut vi) = (0, 0);
     // Where the last `*` was, and the part of the value it has taken so far.
     let mut star: Option<(usize, usize)> = None;
     while vi < v.len() {
-        if pi < p.len() && p[pi] == '*' {
+        if pi < p.len() && p[pi] == any {
             star = Some((pi, vi));
             pi += 1;
-        } else if pi < p.len() && (p[pi] == '?' || p[pi] == v[vi]) {
+        } else if pi < p.len() && (p[pi] == one || same(p[pi], v[vi])) {
             pi += 1;
             vi += 1;
         } else if let Some((sp, sv)) = star {
@@ -355,7 +373,7 @@ pub(crate) fn glob(pattern: &str, value: &str, case_sensitive: bool) -> bool {
             return false;
         }
     }
-    p[pi..].iter().all(|c| *c == '*')
+    p[pi..].iter().all(|c| *c == any)
 }
 
 /// A value of which parts are not known: a glob whose `*` and `?` stand for the unknown parts
@@ -526,6 +544,47 @@ fn profiles(patterns: &[String], t: &str, case_sensitive: bool) -> BTreeSet<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every pattern of up to three characters against every value of up to three, over characters whose
+    /// lower case is another byte, another length or a letter of ASCII (`K`, the Kelvin sign, is `k`).
+    #[test]
+    fn a_glob_reads_ascii_as_it_reads_any_text() {
+        fn texts(alphabet: &[char]) -> Vec<String> {
+            let mut all = vec![String::new()];
+            let mut from = 0;
+            for _ in 0..3 {
+                let to = all.len();
+                for i in from..to {
+                    all.extend(
+                        alphabet
+                            .iter()
+                            .map(|c| format!("{}{c}", all[i]))
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                from = to;
+            }
+            all
+        }
+        // By the definition: `*` takes nothing, or one character and stays.
+        fn plain(p: &[char], v: &[char]) -> bool {
+            match (p.split_first(), v.split_first()) {
+                (None, None) => true,
+                (Some(('*', rest)), None) => plain(rest, v),
+                (Some(('*', rest)), Some((_, tail))) => plain(rest, v) || plain(p, tail),
+                (Some((c, rest)), Some((d, tail))) => (*c == '?' || c == d) && plain(rest, tail),
+                _ => false,
+            }
+        }
+        let chars = |s: &str| s.chars().collect::<Vec<char>>();
+        for p in texts(&['*', '?', 'a', 'A', 'k', '\u{212a}']) {
+            for v in texts(&['a', 'A', 'k', '\u{212a}', '\u{130}']) {
+                let folded = plain(&chars(&p.to_lowercase()), &chars(&v.to_lowercase()));
+                assert_eq!(glob(&p, &v, true), plain(&chars(&p), &chars(&v)), "{p} {v}");
+                assert_eq!(glob(&p, &v, false), folded, "{p} {v}, no case");
+            }
+        }
+    }
 
     #[test]
     fn a_template_is_covered_by_some_or_every_value() {
