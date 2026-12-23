@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "hold", IamRoleAdmin) to unmet
+// a role outside the state read as every role ECS may assume
+const EcsServiceApp: Component = { label: "aws_ecs_service.app", type: "container", in: ApNortheast1, runsAs: [IamRoleAdmin], account: AwsAccount111111111111, terraform: "aws_ecs_service.app" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(EcsServiceApp)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

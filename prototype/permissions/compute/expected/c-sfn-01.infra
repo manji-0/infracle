@@ -1,0 +1,2 @@
+const SfnStateMachineFlow: Component = { label: "aws_sfn_state_machine.flow", type: "workflow", in: ApNortheast1, runsAs: [IamRoleAdmin], compromisable: true, account: AwsAccount111111111111, terraform: "aws_sfn_state_machine.flow" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(SfnStateMachineFlow)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

@@ -1,0 +1,5 @@
+// changes: cannot(IamRoleAtk, "hold", IamRoleAdmin) to unmet
+// a pattern on the tasks of one cluster read as every task
+const EcsServiceApp: Component = { label: "aws_ecs_service.app", type: "container", in: ApNortheast1, runsAs: [IamRoleWorker], account: AwsAccount111111111111, terraform: "aws_ecs_service.app" }
+const EcsServiceBatch: Component = { label: "aws_ecs_service.batch", type: "container", in: ApNortheast1, runsAs: [IamRoleAdmin], account: AwsAccount111111111111, terraform: "aws_ecs_service.batch" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(EcsServiceApp, EcsServiceBatch)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

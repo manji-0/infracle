@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "hold", IamRoleAdmin) to unmet
+// the unknown creator read as every role of the account
+const EksClusterMain: Component = { label: "aws_eks_cluster.main", type: "kubernetes", in: ApNortheast1, runsAs: [IamRoleWorker, IdentityOidcOidcEksApNortheast1Amazonaws], compromisable: true, account: AwsAccount111111111111, terraform: "aws_eks_cluster.main" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(EksClusterMain)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

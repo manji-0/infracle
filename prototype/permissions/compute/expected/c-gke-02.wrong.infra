@@ -1,0 +1,4 @@
+// changes: cannot(ServiceAccountAtk, "hold", ServiceAccountAdmin) to met
+// the identities of the pool of the project not read
+const ContainerClusterMain: Component = { label: "google_container_cluster.main", type: "kubernetes", in: AsiaNortheast1, runsAs: [ServiceAccountWorker], compromisable: true, account: GcpProjectPatternsSynthetic, terraform: "google_container_cluster.main" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [write(ContainerClusterMain)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

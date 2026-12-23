@@ -1,0 +1,4 @@
+// changes: cannot(ServiceAccountAtk, "hold", ServiceAccountAdmin) to met
+// the bucket of the DAGs read as data alone
+const ComposerEnvironmentAirflow: Component = { label: "google_composer_environment.airflow", type: "workflow", in: AsiaNortheast1, runsAs: [ServiceAccountAdmin], compromisable: true, account: GcpProjectPatternsSynthetic, terraform: "google_composer_environment.airflow" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [read(StorageBucketDags), write(StorageBucketDags), delete(StorageBucketDags)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

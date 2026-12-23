@@ -1,0 +1,4 @@
+// changes: cannot(ServiceAccountAtk, "hold", ServiceAccountAdmin) to met
+// a pod read as apart from the account of its node
+const ContainerClusterMain: Component = { label: "google_container_cluster.main", type: "kubernetes", in: AsiaNortheast1, compromisable: true, account: GcpProjectPatternsSynthetic, terraform: "google_container_cluster.main" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [write(ContainerClusterMain)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

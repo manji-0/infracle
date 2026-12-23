@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "hold", IamUserOps) to unmet
+// a definition without the value read as holding a key
+const EcsServiceApp: Component = { label: "aws_ecs_service.app", type: "container", in: ApNortheast1, runsAs: [IamRoleWorker, IamUserOps], unlocks: [IamUserOps], account: AwsAccount111111111111, terraform: "aws_ecs_service.app" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [read(EcsServiceApp)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

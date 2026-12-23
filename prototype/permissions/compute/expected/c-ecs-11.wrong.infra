@@ -1,0 +1,3 @@
+// changes: cannot(IamRoleAtk, "hold", IamRoleAdmin) to met
+// a task definition that no service names left out
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

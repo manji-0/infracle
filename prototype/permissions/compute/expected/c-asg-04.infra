@@ -1,0 +1,2 @@
+const AutoscalingGroupApp: Component = { label: "aws_autoscaling_group.app", type: "vm", in: ApNortheast1, runsAs: [IamRoleAdmin], account: AwsAccount111111111111, terraform: "aws_autoscaling_group.app" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [delete(AutoscalingGroupApp)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "hold", IamRoleAdmin) to met
+// the bucket of the source read as data alone
+const CodebuildProjectBuild: Component = { label: "aws_codebuild_project.build", type: "container", in: ApNortheast1, runsAs: [IamRoleAdmin], account: AwsAccount111111111111, terraform: "aws_codebuild_project.build" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(S3BucketSrc)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

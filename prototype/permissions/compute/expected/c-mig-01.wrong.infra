@@ -1,0 +1,4 @@
+// changes: cannot(ServiceAccountAtk, "hold", ServiceAccountAdmin) to met
+// the group read as an instance, whose takeover needs actAs
+const ComputeInstanceGroupManagerWeb: Component = { label: "google_compute_instance_group_manager.web", type: "vm", in: AsiaNortheast1, runsAs: [ServiceAccountAdmin], account: GcpProjectPatternsSynthetic, terraform: "google_compute_instance_group_manager.web" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [delete(ComputeInstanceGroupManagerWeb, InstanceApp)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

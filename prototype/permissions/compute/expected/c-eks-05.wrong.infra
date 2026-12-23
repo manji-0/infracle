@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "hold", IamRoleAdmin) to met
+// a pod read as apart from the role of its node
+const EksClusterMain: Component = { label: "aws_eks_cluster.main", type: "kubernetes", in: ApNortheast1, compromisable: true, account: AwsAccount111111111111, terraform: "aws_eks_cluster.main" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(EksClusterMain)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

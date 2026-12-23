@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "hold", IamRoleAdmin) to unmet
+// a change set that nobody executes read as an update
+const CloudformationStackInfra: Component = { label: "aws_cloudformation_stack.infra", type: "stack", in: ApNortheast1, runsAs: [IamRoleAdmin], compromisable: true, account: AwsAccount111111111111, terraform: "aws_cloudformation_stack.infra" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(CloudformationStackInfra)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

@@ -1,0 +1,16 @@
+// cannot(Pusher, "write", Task) unmet; cannot(Pusher, "hold", TaskRole) unmet; cannot(Reader, "hold", TaskRole) met; cannot(Pusher, "delete", Task) met; cannot(Fenced, "hold", TaskRole) unmet; cannot(Cut, "hold", TaskRole) met
+const R: Region = { label: "r" }
+const Src: Component = { label: "the first source", type: "bucket", in: R }
+const Image: Component = { label: "an image built from it", type: "registry", in: R, codeFrom: [Src] }
+const Task: Component = { label: "a task that runs the image", type: "container", in: R, codeFrom: [Image], runsAs: [TaskRole] }
+const TaskRole: PermissionSet = { label: "the role of the task", allow: [], trusts: [] }
+const Pusher: PermissionSet = { label: "writes the first source", allow: [write(Src)], trusts: [] }
+const Reader: PermissionSet = { label: "reads it", allow: [read(Src)], trusts: [] }
+const Fenced: PermissionSet = { label: "may not write the task itself", allow: [write(Src)], deny: [write(Task)], trusts: [] }
+const Cut: PermissionSet = { label: "may not write the source", allow: [write(Src)], deny: [write(Src)], trusts: [] }
+cannot(Pusher, "write", Task)
+cannot(Pusher, "hold", TaskRole)
+cannot(Reader, "hold", TaskRole)
+cannot(Pusher, "delete", Task)
+cannot(Fenced, "hold", TaskRole)
+cannot(Cut, "hold", TaskRole)

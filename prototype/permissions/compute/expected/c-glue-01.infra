@@ -1,0 +1,2 @@
+const GlueJobEtl: Component = { label: "aws_glue_job.etl", type: "job", in: ApNortheast1, runsAs: [IamRoleAdmin], compromisable: true, account: AwsAccount111111111111, terraform: "aws_glue_job.etl" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(GlueJobEtl)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

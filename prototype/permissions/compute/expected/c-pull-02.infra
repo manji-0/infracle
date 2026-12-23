@@ -1,0 +1,2 @@
+const ComposerEnvironmentAirflow: Component = { label: "google_composer_environment.airflow", type: "workflow", in: AsiaNortheast1, runsAs: [ServiceAccountAdmin], compromisable: true, codeFrom: [StorageBucketDags], account: GcpProjectPatternsSynthetic, terraform: "google_composer_environment.airflow" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [read(StorageBucketDags)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

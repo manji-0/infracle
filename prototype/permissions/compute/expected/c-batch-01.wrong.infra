@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "hold", IamRoleAdmin) to met
+// the command override of SubmitJob not read
+const BatchJobDefinitionJob: Component = { label: "aws_batch_job_definition.job", type: "container", in: ApNortheast1, runsAs: [IamRoleAdmin], account: AwsAccount111111111111, terraform: "aws_batch_job_definition.job" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

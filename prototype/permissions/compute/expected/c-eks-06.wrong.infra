@@ -1,0 +1,4 @@
+// changes: cannot(IamRoleAtk, "hold", IamRoleAdmin) to met
+// the Pod Identity association not read
+const EksClusterMain: Component = { label: "aws_eks_cluster.main", type: "kubernetes", in: ApNortheast1, runsAs: [IamRoleWorker], compromisable: true, account: AwsAccount111111111111, terraform: "aws_eks_cluster.main" }
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(EksClusterMain), delete(EksClusterMain)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }

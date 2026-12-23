@@ -1,0 +1,4 @@
+// changes: cannot(ServiceAccountAtk, "hold", ServiceAccountAdmin) to met
+// the override of a run read as needing actAs
+const CloudRunV2JobJob: Component = { label: "google_cloud_run_v2_job.job", type: "container", in: AsiaNortheast1, runsAs: [ServiceAccountAdmin], account: GcpProjectPatternsSynthetic, terraform: "google_cloud_run_v2_job.job" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

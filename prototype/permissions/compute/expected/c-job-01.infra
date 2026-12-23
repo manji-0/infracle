@@ -1,0 +1,2 @@
+const CloudRunV2JobJob: Component = { label: "google_cloud_run_v2_job.job", type: "container", in: AsiaNortheast1, runsAs: [ServiceAccountAdmin], account: GcpProjectPatternsSynthetic, terraform: "google_cloud_run_v2_job.job" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [write(CloudRunV2JobJob)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }
