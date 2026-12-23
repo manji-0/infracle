@@ -21,7 +21,7 @@ The permission import knows three kinds of compute: instances, functions, and Cl
 | 1 | What it is in the model | A plain `Component` with `runsAs`, attached to its network, never a member of a target group | **the `ignored` rows of T1 and T3; the `runsAs` table of P45** |
 | 2 | Which kinds | 15 resource kinds as components; every other resource that names a role gets a note | **P45: a service with no row is a note about the service** |
 | 3 | What each one runs as | The task role, plus the host's role where there is a host; an execution role only through what it injects | no |
-| 4 | The rows | 45 AWS rows and 19 Google rows, 35 with a page and 29 inferences | adds rows to P45; **widens Decision 16's groups** |
+| 4 | The rows | 68 AWS rows and 83 Google rows, 57 with a page and 94 inferences; every other writing action has a stated reason | adds rows to P45; **widens Decision 16's groups** |
 | 5 | Kubernetes | One component per cluster, which runs as its nodes and its workload identities; `write` is its administration | **P45: a `sub` condition is a note** |
 | 6 | What compute is given | Injected secrets and login values are read, in a sub-stage of their own | **P50: environment secrets were left out** |
 | 7 | Code that is pulled | A new field `codeFrom` | no |
@@ -169,13 +169,21 @@ One question decides each row: does the call check the right to pass the role? I
 | `ecs:ExecuteCommand` | `write` service | page | `enable_execute_command` is true or unknown; when it is false, with `ecs:UpdateService` |
 | `ssm:StartSession` | `write` service | page | on an ECS task ARN; the same condition |
 | `ecs:RunTask`, `ecs:StartTask` | `write` of the hosts | inference | EC2 capacity. A task definition without a role passes none |
-| `ecs:UpdateService`, `ecs:CreateService` | `write` of the hosts | inference | with `ecs:RegisterTaskDefinition`, on EC2 capacity |
+| `ecs:UpdateService`, `ecs:CreateService`, `ecs:CreateTaskSet` | `write` of the hosts | inference | with `ecs:RegisterTaskDefinition`, on EC2 capacity |
+| `ecs:CreateDaemon`, `ecs:UpdateDaemon` | `write` of the hosts | inference | with `ecs:RegisterDaemonTaskDefinition` |
+| `ecs:UpdateExpressGatewayService` | `write` service | inference | the reference lists `iam:PassRole` |
+| `ecs:RegisterContainerInstance` | `write` service | inference | EC2 or external capacity: a host of the caller receives tasks with their credentials |
 | `ecs:UpdateService` | `delete` service | inference | it can set the count to zero |
-| `ecs:DeleteService` | `delete` service | page | |
+| `ecs:DeleteService`, `ecs:DeleteTaskSet` | `delete` service | page | |
+| `ecs:UpdateTaskSet` | `delete` service | inference | it can set the scale to zero |
 | `ssm:SendCommand`, `ssm:StartSession`, and P45's other rows on an instance | `write` group | page | on some instance ARN |
 | `ec2:CreateLaunchTemplateVersion` | `write` group, and `pass` of each EC2 role with an instance profile | page | the group uses `$Latest` |
 | `ec2:ModifyLaunchTemplate` | the same | page | with `CreateLaunchTemplateVersion`, the group uses `$Default` |
 | `autoscaling:UpdateAutoScalingGroup`, `autoscaling:DeleteAutoScalingGroup` | `delete` group | page | |
+| `autoscaling:SetDesiredCapacity`, `autoscaling:PutScheduledUpdateGroupAction`, `autoscaling:BatchPutScheduledUpdateGroupAction` | `delete` group | inference | the first when the group's minimum is zero |
+| `ec2:CreateReplaceRootVolumeTask` | `write` instance and group | page | |
+| `ssm:CreateAssociationBatch` | `write` instance and group | page | |
+| `ssm:RegisterTaskWithMaintenanceWindow`, `ssm:UpdateMaintenanceWindowTask`, `ssm:ResumeSession` | `write` instance and group | inference | |
 | `codebuild:StartBuild`, `codebuild:StartBuildBatch` | `write` project | page | |
 | `codebuild:StartCommandExecution` | `write` project | page | |
 | `codebuild:StartSandbox`, `codebuild:StartSandboxConnection` | `write` project | inference | |
@@ -185,6 +193,7 @@ One question decides each row: does the call check the right to pass the role? I
 | `cloudformation:ExecuteChangeSet` | `write` stack | page | with `cloudformation:CreateChangeSet` |
 | `cloudformation:DeleteStack` | `delete` stack | page | |
 | `glue:StartJobRun`, `glue:UpdateJobFromSourceControl` | `write` job | page | |
+| `glue:CreateTrigger`, `glue:UpdateTrigger` | `write` job | page | a trigger starts the job with arguments of its own |
 | `glue:UpdateJob` | `write` job | inference | the role is a required field, so it may check `iam:PassRole` |
 | `glue:DeleteJob` | `delete` job | page | |
 | `batch:SubmitJob` | `write` definition | page | |
@@ -192,25 +201,66 @@ One question decides each row: does the call check the right to pass the role? I
 | `states:UpdateStateMachine` | `write` machine | inference | the role is an optional field; the reference lists `iam:PassRole` |
 | `states:DeleteStateMachine` | `delete` machine | page | |
 | `eks:AssociateAccessPolicy` | `write` cluster | page | |
-| `eks:CreateAccessEntry`, `eks:UpdateAccessEntry` | `write` cluster | inference | a group of the entry may be bound to anything |
+| `eks:CreateAccessEntry`, `eks:UpdateAccessEntry` | `write` cluster | inference | a group of the entry may be bound to anything. Where the state says the mode is `CONFIG_MAP`, with `eks:UpdateClusterConfig` |
+| `eks:AssociateIdentityProviderConfig` | `write` cluster | inference | the caller's provider chooses the groups in its tokens |
+| `eks:UpdateCapability` | `write` cluster | inference | it maps users to the roles of Argo CD |
+| `eks:CreateAddon`, `eks:UpdateAddon` | `write` cluster | inference | the settings of an add-on's pods |
 | `eks:UpdateNodegroupVersion` | `write` cluster | inference | with `ec2:CreateLaunchTemplateVersion` |
-| `eks:DeleteCluster`, `eks:DeleteNodegroup` | `delete` cluster, node group | page | |
+| `eks:DeleteCluster`, `eks:DeleteFargateProfile`, `eks:DeleteNodegroup` | `delete` cluster, node group | page | |
+| `eks:UpdateNodegroupConfig` | `delete` node group | inference | it can set the size to zero |
 | `ecs:DescribeTaskDefinition`, `lambda:GetFunctionConfiguration`, `codebuild:BatchGetProjects`, `batch:DescribeJobDefinitions`, `glue:GetJob`, `ec2:DescribeLaunchTemplateVersions`, `ec2:DescribeInstanceAttribute` | `read` | inference | [Decision 6](#decision-6-what-the-compute-is-given) |
 
 | Google permission | Deed on | Tag | Condition |
 |---|---|---|---|
 | `compute.instanceGroupManagers.update` | `write` group | inference | [Decision 12](#decision-12-managed-instance-groups-without-actas) |
 | `compute.instanceGroupManagers.delete` | `delete` group | inference | |
-| `container.pods.create`, `container.deployments.create`, `container.daemonSets.create`, `container.statefulSets.create`, `container.jobs.create`, `container.cronJobs.create` | `write` cluster | page | |
-| `container.deployments.update`, `container.pods.exec` | `write` cluster | inference | |
-| `container.clusters.delete` | `delete` cluster | inference | |
+| `container.pods.create`, `container.deployments.create`, `container.daemonSets.create`, `container.statefulSets.create`, `container.jobs.create`, `container.cronJobs.create`, `container.replicaSets.create`, `container.replicationControllers.create` | `write` cluster | page | |
+| `container.deployments.update`, `container.daemonSets.update`, `container.statefulSets.update`, `container.cronJobs.update`, `container.replicaSets.update`, `container.replicationControllers.update` | `write` cluster | inference | |
+| `container.petSets.create`, `container.petSets.update`, `container.scheduledJobs.create`, `container.scheduledJobs.update` | `write` cluster | inference | old names of the same kinds |
+| `container.pods.update` | `write` cluster | page | it may change the image |
+| `container.pods.exec`, `container.pods.attach` | `write` cluster | inference | |
+| `container.nodes.proxy` | `write` cluster | page | |
+| `container.clusters.impersonate`, `container.serviceAccounts.createToken` | `write` cluster | inference | another user of the cluster |
+| `container.clusterRoleBindings.create`, `container.clusterRoleBindings.update` | `write` cluster | page | with `container.clusterRoles.bind` |
+| `container.roleBindings.create`, `container.roleBindings.update` | `write` cluster | page | with `container.roles.bind` or `container.clusterRoles.bind` |
+| `container.clusterRoles.update` | `write` cluster | inference | with `container.clusterRoles.escalate`. Kubernetes binds some cluster roles to every authenticated user |
+| `container.roles.update` | `write` cluster | inference | with `container.roles.escalate`. Whether the caller is bound to such a role is not in the state |
+| `container.mutatingWebhookConfigurations.create`, `container.mutatingWebhookConfigurations.update` | `write` cluster | page | |
+| `container.initializerConfigurations.create`, `container.initializerConfigurations.update`, `container.podPresets.create`, `container.podPresets.update` | `write` cluster | inference | older ways to change a pod on its way in |
+| `container.certificateSigningRequests.approve` | `write` cluster | page | with `container.certificateSigningRequests.create` |
+| `container.apiServices.create`, `container.apiServices.update` | `write` cluster | inference | the caller's server answers for a part of the API |
+| `container.configMaps.update`, `container.secrets.update` | `write` cluster | inference | what a pod starts with may be in them |
+| `container.thirdPartyObjects.create`, `container.thirdPartyObjects.update` | `write` cluster | inference | custom resources: a controller may create anything for them |
+| `container.clusters.update` | `write` cluster | page | the calls that set the administrator's password and the legacy authorization ask for this permission alone. I did not verify that a current version accepts a password |
+| `container.clusters.getCredentials` | `write` cluster | inference | |
+| `container.clusters.create` | `assume` of the pool's identities | inference | with `actAs` on an account. The pool is the project's |
+| `container.clusters.delete`, `container.namespaces.delete`, `container.deployments.delete`, `container.statefulSets.delete`, `container.daemonSets.delete`, `container.replicaSets.delete`, `container.replicationControllers.delete`, `container.petSets.delete`, `container.cronJobs.delete`, `container.scheduledJobs.delete`, `container.jobs.delete`, `container.persistentVolumeClaims.delete`, `container.persistentVolumes.delete`, `container.thirdPartyObjects.delete`, `container.thirdPartyResources.delete`, `container.customResourceDefinitions.delete` | `delete` cluster | inference | some part of what runs in it, as P50 Decision 2 reads a part of a store |
+| `container.deployments.updateScale`, `container.statefulSets.updateScale`, `container.replicaSets.updateScale`, `container.replicationControllers.updateScale` | `delete` cluster | inference | to zero |
+| `container.secrets.get`, `container.secrets.list` | `read` cluster | page | |
+| `container.validatingWebhookConfigurations.create`, `container.validatingWebhookConfigurations.update` | `read` cluster | page | |
 | `run.jobs.runWithOverrides` | `write` job | page | |
 | `run.jobs.update` | `write` job | page | with `actAs` on the account, by the same member (P47) |
 | `run.jobs.delete` | `delete` job | page | |
+| `run.jobs.setIamPolicy` | `write` and `delete` job | inference | the caller grants itself the rows above |
+| `run.services.setIamPolicy` | `delete` service | inference | the takeover still needs `actAs` |
 | `composer.environments.executeAirflowCommand` | `write` environment | page | |
 | `composer.environments.update` | `write` environment | inference | |
 | `composer.environments.delete` | `delete` environment | inference | |
 | `run.jobs.get`, `run.services.get` | `read` | inference | [Decision 6](#decision-6-what-the-compute-is-given) |
+
+**Every other writing action has a reason.** `sources.py` fails on an action that the service reference marks as a write, in a service that has a row, and on a writing `container`, `run`, `composer`, `cloudfunctions` or instance permission of Google's predefined roles, when it has neither a row nor exactly one reason in `data/no-row.tsv`. There are 1145 of them: 153 have a row, here or in the import's tables, and the others are in five classes. The class says that the action puts no code into compute, needs the right to pass the role, works only beside an action that has a row, acts on something the model does not have, or is a gap. The reasons are my judgment; a page is behind some of them, and the file does not say which. The reference has no resource types for some actions, and 430 EC2 actions on networks, images and volumes are left out by type alone.
+
+**The gaps.** These reach compute, or may, and are not read. P51a writes a note for each that a set holds:
+
+- **Existing instances.** Another root volume: `AttachVolume`, `DetachVolume`, `StopInstances`, `StartInstances`, `RebootInstances`; on Google Cloud `instances.attachDisk`, `instances.detachDisk`, `instances.start`, `instances.startWithEncryptionKey`, `instances.stop`, `instances.suspend`, `instances.resume`, `instances.reset`. A copy of the disk: `CreateImage`, `CreateSnapshots`, `CreateInstanceExportTask`, `BundleInstance`. An SSM document that an association names: `UpdateDocument`, `UpdateDocumentDefaultVersion`. Another source of packages: `CreatePatchBaseline`, `UpdatePatchBaseline`, `DeletePatchBaseline`, `RegisterDefaultPatchBaseline`, `RegisterPatchBaselineForPatchGroup`, `DeregisterPatchBaselineForPatchGroup`. Access that somebody approves: `StartAccessRequest`, `SendAutomationSignal`.
+- **Fleets:** `ModifyFleet`, `ModifySpotFleetRequest`. The EC2 guide gives them the launch template's way around `iam:PassRole`.
+- **Existing functions.** A shared runtime: `CreateRuntime`, `UpdateRuntime`, `DeleteRuntime`, `RestoreRuntime`, `CreateRuntimeVersion`, `UpdateRuntimeVersion`, `DeleteRuntimeVersion`, `AssociateRuntimeVersion`, `CreateRuntimeAlias`, `UpdateRuntimeAlias`, `DeleteRuntimeAlias`, `AssociateRuntimeAlias`, `PutRuntimeManagementConfig`. I found no page for the first twelve. A limit of zero stops a function: `PutFunctionConcurrency`, `DeleteFunctionConcurrency`, `PutFunctionScalingConfig`.
+- **The policy of an existing instance or function:** `instances.setIamPolicy`, `functions.setIamPolicy`. The caller grants itself the delete, and the takeover when it holds `actAs`.
+- **Settings of a running thing:** `PutParameter`, `DeleteParameter`, `DeleteParameters`, `LabelParameterVersion`, `UnlabelParameterVersion`, `userworkloadsconfigmaps.update`, `userworkloadssecrets.update`.
+- **Stacks:** `CreateStackRefactor`, `ExecuteStackRefactor`, and the code of extensions: `SetTypeDefaultVersion`, `SetTypeConfiguration`, `DeactivateType`, `DeregisterType`, `SetAlias`, `RemoveAlias`.
+- **Builds and jobs.** Whose push starts a build: `CreateWebhook`, `UpdateWebhook`. The driver of a connection and the code of a catalog function: `CreateConnection`, `UpdateConnection`, `DeleteConnection`, `BatchDeleteConnection`, `TestConnection`, `PassConnection`, `RegisterConnectionType`, `DeleteConnectionType`, `CreateUserDefinedFunction`, `UpdateUserDefinedFunction`, `DeleteUserDefinedFunction`.
+- **Clusters.** A connection to a pod's port, where something may take commands: `pods.portForward`, `pods.proxy`, `services.proxy`. `clusters.connect` and `eks:MutateViaKubernetesApi` are [Decision 13](#decision-13-a-clusters-unknown-administrators).
+- **Tags** that a conditional grant or a deny looks at: `*.createTagBinding`, `*.deleteTagBinding`.
 
 **Calls that need no new row**, each a control in `checks.py`:
 
@@ -229,7 +279,7 @@ One question decides each row: does the call check the right to pass the role? I
 | Option | Effect |
 |---|---|
 | **(a) The tables** | |
-| (b) Only the `page` rows | 29 rows fewer. `CreateAccessEntry` and the `RunTask` route to a host would give a false `met` |
+| (b) Only the `page` rows | 94 rows fewer. `CreateAccessEntry` and the `RunTask` route to a host would give a false `met` |
 | (c) `write` for every action the reference marks as a write | No page to read, and `UpdateService` on Fargate becomes a takeover it is not |
 
 **Recommended: (a).** **Strongest argument against:** the `RunTask` rows chain three facts from three pages. No single page says that a caller without `iam:PassRole` reaches the host's role, and I tested nothing against AWS.
@@ -249,7 +299,7 @@ A state with a cluster rarely holds what runs in it. Three things are known: the
 - **Access entries.** The policies `AmazonEKSClusterAdminPolicy`, `AmazonEKSAdminPolicy` and `AmazonEKSEditPolicy` give `write`. `AmazonEKSViewPolicy` gives nothing. An unknown policy, or a Kubernetes group on an entry, gives `write` with a note.
 - **`aws-auth`**, when the state holds the `kubernetes_config_map`: `system:masters` gives `write`; another group gives `write` with a note.
 - **The issuer.** A role is of this cluster when its trust names the cluster's issuer (`c-eks-01`, `c-eks-02`). The `sub` condition is then not needed: an administrator can be any service account. The note about the unread `sub` remains for a trust whose cluster is not in the state.
-- **GKE.** `container.*` permissions act through IAM alone, whatever RBAC says. The pool is one per project, so each cluster of the project runs as every identity of the pool. A grant limited to one cluster by a condition is read as every cluster, with a note.
+- **GKE.** `container.*` permissions act through IAM alone, whatever RBAC says. Each that writes has a row or a reason ([Decision 4](#decision-4-the-rows)). A binding or a role in the cluster gives more than its writer has only with `bind` or `escalate` (`c-gke-05`, `c-gke-06`). The pool is one per project, so each cluster of the project runs as every identity of the pool. A grant limited to one cluster by a condition is read as every cluster, with a note.
 
 **What cannot be known, each with a note on the cluster:**
 
@@ -367,7 +417,7 @@ Each stage leaves a note for what the next ones read, so no main in between answ
 
 | Stage | Content |
 |---|---|
-| P51a | Notes only: Decision 2 (a), the four Google types out of `ignored`, and a note on each action of [Decision 4](#decision-4-the-rows) that a set holds |
+| P51a | Notes only: Decision 2 (a), the four Google types out of `ignored`, and a note on each action of [Decision 4](#decision-4-the-rows) that a set holds, rows and gaps |
 | P51b | First the speed of [Decision 9](#decision-9-cost). Then the AWS kinds but EKS: components without a network, `runsAs`, rows, the groups of Decision 16. The note says that network and environment are not read |
 | P51c | Managed instance groups, Cloud Run jobs, Composer, [Decision 11](#decision-11-googles-default-accounts), [Decision 12](#decision-12-managed-instance-groups-without-actas) |
 | P51d | EKS and GKE |
@@ -440,7 +490,7 @@ The house rule resolves what the state does not say toward reachable, with a not
 | `python3 prototype/permissions/compute/load.py --core` | `codeFrom` and its mutants |
 | `python3 prototype/permissions/compute/availability.py B` | Decision 1 |
 | `python3 prototype/permissions/compute/perf.py B` | Decision 9, small sizes; `--sizes` and `--budget` give its tables |
-| `python3 -I prototype/permissions/compute/sources.py --pages DIR` | Rows against the service reference and the role data, quotes against the pages |
+| `python3 -I prototype/permissions/compute/sources.py --pages DIR` | Rows against the service reference and the role data, a row or a reason for every writing action, quotes against the pages |
 
 **Terraform attributes.** The states follow the tracked ones for ECS, Auto Scaling, EKS clusters and node groups, managed instance groups and GKE. I wrote the attributes of CodeBuild, CloudFormation, Glue, Batch, Step Functions, SageMaker, capacity providers, access entries, Pod Identity, the EKS `identity` and `access_config` blocks, Cloud Run jobs and Composer from memory. The implementation must check each against the provider's documentation.
 
@@ -458,3 +508,4 @@ The house rule resolves what the state does not say toward reachable, with a not
 2. Does `ecs:RunTask` with a task definition that has no role succeed without `iam:PassRole`? The pages imply it.
 3. Do `codebuild:UpdateProject`, `glue:UpdateJob` and `states:UpdateStateMachine` check `iam:PassRole` when the role does not change? All three are read as `write`.
 4. Should a hand-written member of a target group take the `runsAs` of the generated service, by a rule and not by a note?
+5. The gaps of [Decision 4](#decision-4-the-rows) on instances and functions are not compute of P51. Should they be a stage of their own?

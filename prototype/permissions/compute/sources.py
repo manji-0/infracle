@@ -11,6 +11,9 @@ Every action of data/rows.tsv must exist in the service reference with the resou
 name authorizes besides: where it names iam:PassRole, some use of the call checks it.
 Every permission of data/gcp-rows.tsv must be held by a predefined role of P48's data, and must be one
 that a deny policy can name, but for those of NOT_DENIABLE, which must not be.
+Every action the service reference marks as a write, in a service of data/rows.tsv, and every writing permission of
+Google Cloud on the kinds, must have a row, here or in the import's own tables, or exactly one reason in
+data/no-row.tsv. --gaps lists those whose reason is that they are not read.
 With --pages, the quote of each row must stand on the page the row cites (a file whose name is the URL
 without its scheme, `/` as `_`), and every quotation of the memo of 25 characters or more must stand in
 some page, or in docs/ for a quotation of an earlier decision. The pages are not tracked.
@@ -25,12 +28,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "../../.."))
 MEMO = os.path.join(REPO, "docs/compute-roles.md")
 ROWS, REF = os.path.join(HERE, "data/rows.tsv"), os.path.join(HERE, "data/service-reference.tsv")
+WRITING, NOROW = os.path.join(HERE, "data/writing-actions.tsv"), os.path.join(HERE, "data/no-row.tsv")
 
 
 # Not in Google's list of the permissions that deny policies support (fetched 2026-12-23).
-NOT_DENIABLE = {f"container.{p}" for p in (
-    "pods.create", "pods.exec", "deployments.create", "deployments.update", "daemonSets.create",
-    "statefulSets.create", "jobs.create", "cronJobs.create")}
+# Of `container.*` the list has only clusters and operations, without `clusters.impersonate`.
+NOT_DENIABLE = re.compile(r"container\.(?!clusters\.(?!impersonate)|operations\.)")
 
 
 def table(path):
@@ -46,9 +49,73 @@ def norm(t):
     return re.sub(r"\s+", " ", t).strip().lower()
 
 
+# Verbs of Google permissions that only read. `getCredentials` hands out a credential.
+READS = re.compile(r"(list\w*|get(?!Credentials$)\w*|watch)$")
+GOOGLE = re.compile(r"\b(?:(?:container|run|composer|cloudfunctions)\.\w+|"
+                    r"compute\.(?:instances|instanceTemplates|instanceGroups|instanceGroupManagers|autoscalers))\.\w+")
+# EC2 has 550 writing actions. Those that act only on other resource types than these are left out unnamed.
+EC2 = {"instance", "launch-template", "fleet", "spot-fleet-request", "spot-instances-request"}
+CLASSES = {"nothing", "pass", "half", "other", "gap"}
+
+
+def writing(directory, services):
+    """Every action the service reference marks as a write, tagging left out."""
+    lines, skipped = [], 0
+    for service in sorted(services):
+        for a in json.load(open(os.path.join(directory, f"{service}.json")))["Actions"]:
+            is_ = a["Annotations"]["Properties"]
+            types = {r["Name"] for r in a.get("Resources", [])}
+            if not is_["IsWrite"] or is_["IsTaggingOnly"]:
+                continue
+            if service == "ec2" and types and not types & EC2:
+                skipped += 1
+                continue
+            lines.append(f"{service}:{a['Name']}")
+    head = ["# From the same files as service-reference.tsv: each action marked IsWrite and not IsTaggingOnly.",
+            f"# Left out: {skipped} actions of ec2 that act only on resource types other than {', '.join(sorted(EC2))}."]
+    open(WRITING, "w").write("\n".join(head + lines) + "\n")
+
+
+def completeness(rows, google, roles, memo):
+    """A writing action has a row here, a row in the import's tables, or one stated reason."""
+    source = os.path.join(REPO, "crates/infracle-core/src/terraform")
+    aws = open(os.path.join(source, "iam_actions.rs")).read()
+    gcp = open(os.path.join(source, "iam_gcp.rs")).read()
+    have = {r[0] for r in rows} | {r[0] for r in google}
+    have |= set(re.findall(r'(?:\brow\(|\baction:)\s*"([^"]+)"', aws)) | set(re.findall(r'\(\s*"([\w.]+)",\s*Deed::', gcp))
+    universe = {ln.strip() for ln in open(WRITING) if not ln.startswith("#")}
+    universe |= {p for p in GOOGLE.findall(roles) if not READS.match(p.rsplit(".", 1)[1])}
+    reasons, bad = table(NOROW), []
+    used, counts, gaps = {p: 0 for p, _, _ in reasons}, dict.fromkeys(sorted(CLASSES), 0), []
+    for _, c, why in reasons:
+        if c not in CLASSES or not why:
+            bad.append(f"no-row.tsv: class {c}, reason {why}")
+    for a in sorted(universe):
+        hits = [(p, c) for p, c, _ in reasons if re.fullmatch(p, a)]
+        if a in have:
+            bad += [f"{a} has a row and a reason ({p})" for p, _ in hits]
+            continue
+        if len(hits) != 1:
+            bad.append(f"{a} writes and has {'no row and no reason' if not hits else 'two reasons'}")
+            continue
+        used[hits[0][0]] += 1
+        counts[hits[0][1]] += 1
+        if hits[0][1] == "gap":
+            gaps.append(a)
+    bad += [f"no-row.tsv: no action matches {p}" for p, n in used.items() if not n]
+    # A Google permission may stand in the memo as `*.verb`, for every resource.
+    bad += [f"the gap {a} is not in the memo" for a in gaps if memo and a.split(":")[-1].split(".", 1)[-1] not in memo
+            and f"*.{a.rsplit('.', 1)[-1]}`" not in memo]
+    print(f"completeness: {len(universe)} writing actions, {len(universe & have)} with a row, "
+          + ", ".join(f"{n} {c}" for c, n in counts.items()))
+    if "--gaps" in sys.argv:
+        print("\n".join(f"  gap {a}" for a in gaps))
+    return bad
+
+
 def regenerate(directory):
     want = {}
-    for a, _, _, _, _, _, _ in table(ROWS):
+    for a, *_ in table(ROWS):
         want.setdefault(a.split(":")[0], set()).add(a.split(":")[1])
     lines = ["# From https://servicereference.us-east-1.amazonaws.com/v1/<service>/<service>.json, fetched 2026-12-23",
              "# action\tresource types\tIAM actions the operation of that name authorizes (tagging left out)"]
@@ -61,6 +128,7 @@ def regenerate(directory):
                                if "Tag" not in x["Name"])
                 lines.append(f"{service}:{a['Name']}\t{','.join(r['Name'] for r in a.get('Resources', [])) or '*'}\t{','.join(calls)}")
     open(REF, "w").write("\n".join(lines) + "\n")
+    writing(directory, want)
 
 
 def main():
@@ -68,7 +136,7 @@ def main():
         return regenerate(sys.argv[-1])
     bad, rows = [], table(ROWS)
     ref = {a: set(r.split(",")) for a, r, *_ in table(REF)}
-    for action, _, _, rtype, tag, page, _ in rows:
+    for action, _, _, rtype, tag, page, *_ in rows:
         if rtype not in ref.get(action, set()):
             bad.append(f"{action} does not act on `{rtype}` in the service reference")
         if tag not in ("page", "inference") or not page.startswith("https://"):
@@ -81,14 +149,21 @@ def main():
         if not re.search(rf"[\t ,]{re.escape(permission)}[\s,]", roles):
             bad.append(f"{permission}: no predefined role holds it")
         nameable = re.search(rf"^{re.escape(service)}\.googleapis\.com/{re.escape(rest)}\t", denies, re.M)
-        if permission in NOT_DENIABLE and nameable:
+        if NOT_DENIABLE.match(permission) and nameable:
             bad.append(f"{permission}: a deny policy can name it now")
-        if permission not in NOT_DENIABLE and not nameable:
+        if not NOT_DENIABLE.match(permission) and not nameable:
             bad.append(f"{permission}: a deny policy cannot name it")
     memo = open(MEMO).read() if os.path.exists(MEMO) else ""
     for action, *_ in rows:
         if memo and action.split(":")[1] not in memo:
             bad.append(f"{action} is not in the memo")
+    for permission, *_ in google:
+        if memo and permission.split(".", 1)[1] not in memo:
+            bad.append(f"{permission} is not in the memo")
+    for need in {n for r in google for n in re.split(r" or ", r[6] if len(r) > 6 else "") if n}:
+        if not re.search(rf"[\t ,]{re.escape(need)}[\s,]", roles):
+            bad.append(f"{need}, needed by a row, is held by no predefined role")
+    bad += completeness(rows, google, roles, memo)
     quotes = 0
     if "--pages" in sys.argv:
         pages = {}
@@ -96,11 +171,11 @@ def main():
             for root, _, files in os.walk(d):
                 for f in files:
                     pages[re.sub(r"(\.html|\.md)$", "", f)] = norm(open(os.path.join(root, f), errors="replace").read())
-        for action, _, _, _, _, page, quote in rows:
+        for action, _, _, _, _, page, quote, *_ in rows:
             name = page.split("://")[1].replace("/", "_")
             if norm(quote) not in pages.get(name, ""):
                 bad.append(f"{action}: not on {page}: {quote}")
-        for permission, _, _, _, page, quote in google:
+        for permission, _, _, _, page, quote, *_ in google:
             name = page.split("://")[1].replace("/", "_")
             if norm(quote) not in pages.get(name, ""):
                 bad.append(f"{permission}: not on {page}: {quote}")

@@ -6,13 +6,13 @@ These checks were written before any implementation, from [compute-roles.md](../
 
 | File | What it checks | Run |
 |---|---|---|
-| `checks.py` | 58 Terraform states built with the audit labs (`../audit/awslab.py`, `gcplab.py`) and the organization of `../guardrails/checks.py`: 50 flips and 27 controls | `python3 prototype/permissions/compute/checks.py [--today \| --selfcheck] [B]` |
+| `checks.py` | 65 Terraform states built with the audit labs (`../audit/awslab.py`, `gcplab.py`) and the organization of `../guardrails/checks.py`: 57 flips and 28 controls | `python3 prototype/permissions/compute/checks.py [--today \| --selfcheck] [B]` |
 | `expected/<case>.infra` | The declarations that decide the checks of the case, derived by hand. It leaves out others the import would write, such as a node group | used by `--selfcheck` |
 | `expected/<case>.wrong.infra` | A rejected reading; its first line names the check it must change | used by `--selfcheck` |
 | `oracle.py`, `load.py`, `core.infra` | The P50 oracle and loader with `codeFrom`, 6 hand-derived verdicts and 2 mutants | `python3 prototype/permissions/compute/load.py --core` |
 | `availability.py` | The options of Decision 1 on `aws-ecs-aurora-redis`, a service exposed to the Internet, and what a service and a stack change in nine commands on every tracked model | `python3 prototype/permissions/compute/availability.py B` |
 | `perf.py` | The P49 models with compute added | `python3 prototype/permissions/compute/perf.py B [--sizes \| --budget [--all] [--only COLUMNS]]` |
-| `sources.py`, `data/` | The 45 AWS rows against the service reference and the 19 Google rows against P48's role data and the deny-policy list; with the downloaded pages, every quote | `python3 -I prototype/permissions/compute/sources.py [--pages DIR]` |
+| `sources.py`, `data/` | The 68 AWS rows against the service reference and the 83 Google rows against P48's role data and the deny-policy list. Every writing action of these services and kinds has a row or one reason in `data/no-row.tsv`; `--gaps` lists those that reach compute and are not read. With the downloaded pages, every quote | `python3 -I prototype/permissions/compute/sources.py [--gaps] [--pages DIR]` |
 | `sweep.py` | Which tracked states hold such compute | `python3 prototype/permissions/compute/sweep.py` |
 
 `STAGES` in `checks.py` gives each family of cases the sub-stage of Decision 10 that answers it. A flip or a note of a later stage is listed and does not fail. One that passes already fails the run, so a stage has to remove its line. P51f has no case here: the exposed service of `availability.py` shows its effect.
@@ -27,14 +27,14 @@ The states are written by hand, after the shapes of the tracked states. They sho
 
 | Command | Result |
 |---|---|
-| `checks.py --today` | 50 flips, 27 controls, 90 lines of the import; failures 0 |
-| `checks.py --selfcheck` | the same checks and 55 wrong imports; failures 0 |
-| `checks.py` | 27 controls pass; 50 flips and 5 notes are listed for a later stage; failures 0 |
+| `checks.py --today` | 57 flips, 28 controls, 96 lines of the import; failures 0 |
+| `checks.py --selfcheck` | the same checks and 62 wrong imports; failures 0 |
+| `checks.py` | 28 controls pass; 57 flips and 5 notes are listed for a later stage; failures 0 |
 | `load.py --core` | 6 checks, 2 mutants, failures 0 |
 | `availability.py` | ok: 614 models, no exit code differs but for a cost, no line of an unknown kind; 30 decided costs become `not decided` |
 | `perf.py` | the small sizes; no verdict of its own |
 | `perf.py --budget` | three `deploy` rows, four `written` or `shared` rows over the budget ([Decision 9](../../../docs/compute-roles.md#decision-9-cost)) |
-| `sources.py --pages` | 45 AWS rows, 19 Google rows, 29 quotes of the memo, problems 0 |
+| `sources.py --pages` | 68 AWS rows, 83 Google rows, 29 quotes of the memo, problems 0; 1145 writing actions: 153 with a row, 94 gaps, 898 with another reason |
 | `sweep.py` | 11 tracked states |
 
 `perf.py --budget` was run in parts, with `--only`, and not once as a whole. The columns `written` and `shared` ran while the machine had other load.
@@ -43,7 +43,7 @@ The pages are not tracked. To check the quotes again, download each page of `dat
 
 ## What today's binary gets wrong
 
-All of it is the audit's O4, or follows from it. What the audit did not say is how silent some of it is: no line of the import ties the role to an Auto Scaling group, and no line names a managed instance group at all.
+All of it but `c-vm-01` is the audit's O4, or follows from it. What the audit did not say is how silent some of it is: no line of the import ties the role to an Auto Scaling group, and no line names a managed instance group at all.
 
 Each line is a flip of `checks.py` on `cannot(..., "hold", ...)` or `"read"` with the verdict `met` today.
 
@@ -54,8 +54,11 @@ Each line is a flip of `checks.py` on `cannot(..., "hold", ...)` or `"read"` wit
 | `c-ecs-01`, `03`, `08`, `09`, `11`, `14` | `ecs:ExecuteCommand`, `ssm:StartSession`, `ecs:RunTask` | the task role, or the host's role |
 | `c-gr-01` | both ways into a task | an SCP closes one of them |
 | `c-cb-01`, `c-cf-01`, `c-cf-03`, `c-glue-01`, `c-batch-01`, `c-sfn-01` | one action of the service | the service role |
-| `c-eks-01`, `03`, `05`, `06` | `eks:*`, or an access entry | the nodes, IRSA and Pod Identity |
-| `c-gke-01`, `c-gke-02` | `roles/container.developer`, `roles/container.admin` | the nodes and the workload pool |
+| `c-vm-01` | `ec2:CreateReplaceRootVolumeTask` | an instance, which the import has today, gets a root volume from an image of the caller's. The import notes that the action maps to no deed |
+| `c-glue-02` | `glue:UpdateTrigger` | a trigger starts the job with arguments of its own |
+| `c-eks-01`, `03`, `05`, `06`, `08` | `eks:*`, an access entry, or `eks:AssociateIdentityProviderConfig` | the nodes, IRSA and Pod Identity |
+| `c-gke-01`, `02`, `07` | `roles/container.developer`, `roles/container.admin`, `roles/container.clusterAdmin` | the nodes and the workload pool |
+| `c-gke-04`, `c-gke-05` | a custom role with `container.daemonSets.update` alone, or with a binding and `bind` | the nodes |
 | `c-job-01`, `c-dag-01` | an override of a job, an Airflow command | the account of the job or environment |
 | `c-env-01`, `c-env-02` | `ecs:ExecuteCommand`, `ecs:DescribeTaskDefinition` | an injected secret, a key in plain text |
 | `c-pull-01`, `c-pull-03` | a write of a bucket | the bucket holds the code |

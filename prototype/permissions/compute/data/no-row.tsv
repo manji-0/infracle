@@ -1,0 +1,149 @@
+# Writing actions and permissions that have no row, and why (docs/compute-roles.md, Decision 4). Read by sources.py.
+# Each pattern is a whole-name regular expression. Each action without a row must match exactly one, and each pattern must match one.
+# class: nothing = puts no code into the compute and does not end it; pass = needs the right to pass the role, which gives the role already;
+#        half = works only with another action, which has the row; other = acts on something that is no kind of P51 or before;
+#        gap = reaches the compute, or may, and is not read. Every gap is named in the memo.
+# pattern	class	reason
+container\.\w+\.updateStatus	nothing	it writes what a controller observed, not what is to run
+container\.pods\.(delete|evict|initialize)	nothing	the controller replaces a pod that is gone; initialize belongs to an old admission step that adds no code
+container\.pods\.(portForward|proxy)	gap	a connection to a port of a pod, past the network policy; what listens there may run commands, and no state says so
+container\.services\.proxy	gap	the same connection by way of a service
+container\.nodes\.(create|update|delete)	nothing	a node object places pods and holds no code; pods of a deleted node are replaced
+container\.bindings\.\w+	nothing	it chooses the node of a pod that somebody else wrote
+container\.jobs\.update	nothing	Kubernetes: the fields of a job's pod template that can be updated are for scheduling, not the image
+container\.deployments\.rollback	nothing	it returns to a revision that somebody else wrote
+container\.controllerRevisions\.\w+	half	a stored revision runs only when a daemon set or stateful set is rolled back to it, by an update
+container\.podTemplates\.\w+	nothing	a stored template that no built-in controller runs
+container\.(roles|clusterRoles)\.bind	half	it works through the create and update of a binding
+container\.(roles|clusterRoles)\.escalate	half	it works through the update of a role that is bound already
+container\.(roles|clusterRoles)\.create	half	a new role binds nobody; a binding to it needs the row of the bindings
+container\.(roles|clusterRoles|roleBindings|clusterRoleBindings)\.delete	nothing	it takes rights away
+container\.certificateSigningRequests\.(create|update|delete)	half	a request gives a certificate only when it is approved
+container\.(mutatingWebhook|validatingWebhook|initializer)Configurations\.delete	nothing	it removes a check; what then may run still has to be created
+container\.(podPresets|apiServices|auditSinks)\.delete	nothing	it removes a setting
+container\.auditSinks\.(create|update)	nothing	an old interface that sent audit events to an address
+container\.customResourceDefinitions\.(create|update)	nothing	it declares a type; objects of it have the row of thirdPartyObjects
+container\.thirdPartyResources\.(create|update)	nothing	the old name of a declared type
+container\.configMaps\.(create|delete)	nothing	no pod names an object that did not exist; the update has the row
+container\.secrets\.(create|delete)	nothing	no pod names an object that did not exist; the update has the row
+container\.serviceAccounts\.(create|update|delete)	nothing	an account in the cluster holds nothing until a pod or a token uses it
+container\.namespaces\.(create|update|finalize)	half	a label may loosen the admission of pods, which still have to be created
+container\.podSecurityPolicies\.\w+	half	it loosens the admission of pods, which still have to be created
+container\.(persistentVolumes|persistentVolumeClaims)\.(create|update)	half	a volume of the host's files works through a pod that mounts it
+container\.(storageClasses|csiDrivers|csiNodes|csiNodeInfos|volumeAttachments|volumeSnapshots|volumeSnapshotClasses|volumeSnapshotContents|storageStates|storageVersionMigrations)\.(create|update|delete)	nothing	storage plumbing; it holds no code
+container\.(services|endpoints|endpointSlices|ingresses|networkPolicies|backendConfigs|frontendConfigs|managedCertificates)\.(create|update|delete)	nothing	it moves traffic and runs nothing
+container\.(horizontalPodAutoscalers|podDisruptionBudgets|priorityClasses|resourceQuotas|limitRanges|runtimeClasses|leases|events|updateInfos)\.(create|update|delete)	nothing	it sizes, orders or records what runs
+container\.(localSubjectAccessReviews|selfSubjectAccessReviews|selfSubjectRulesReviews|subjectAccessReviews|tokenReviews)\.create	nothing	a question, stored nowhere
+container\.clusters\.connect	gap	Decision 13: RBAC may give the caller more
+container\.hostServiceAgent\.use	nothing	it lets a cluster use a shared network
+(container|run|composer|compute|cloudfunctions)\.\w+\.(createTagBinding|deleteTagBinding)	gap	a tag can turn a conditional grant or a deny on or off
+run\.jobs\.(create|run)	nothing	a new job needs actAs, which is pass; a run without an override runs what is configured
+run\.(services|jobs|instances|workerpools)\.(sshRead|sshRoot)	pass	Google asks for Service Account User on the account to connect
+run\.services\.create	pass	it needs actAs on the account
+run\.(instances|workerpools)\.(create|update|delete|start|stop|invoke|setIamPolicy)	other	Cloud Run instances and worker pools; a note names the account
+run\.(routes\.invoke|executions\.cancel|executions\.delete|operations\.delete|revisions\.delete|locations\.uploadSource)	nothing	it calls, ends or stores one run or one revision
+composer\.dags\.execute	nothing	it starts a DAG that somebody else wrote
+composer\.environments\.create	pass	it needs actAs on the account
+composer\.userworkloads(configmaps|secrets)\.(create|delete)	nothing	no DAG names an object that did not exist
+composer\.userworkloads(configmaps|secrets)\.update	gap	it changes the settings of pods that a DAG starts
+composer\.operations\.delete	nothing	a record
+compute\.autoscalers\.\w+	nothing	it sizes a group within its limits
+compute\.instanceGroupManagers\.(create|use)	nothing	a new group with a template that somebody else wrote
+compute\.instanceTemplates\.(create|delete|setIamPolicy|useReadOnly)	half	a template runs only when a group uses it, by the row of the group
+compute\.instanceGroups\.(create|update|delete|use)	nothing	it lists machines for a load balancer
+compute\.instances\.create	pass	it needs actAs on the account
+compute\.instances\.(osLogin|osAdminLogin)	pass	Google asks for Service Account User on the account to connect
+compute\.instances\.(attachDisk|detachDisk|start|startWithEncryptionKey|stop|resume|suspend|reset)	gap	together they may put another boot disk under the machine; whether the start asks for actAs is not verified
+compute\.instances\.setIamPolicy	gap	the caller may grant itself the delete and the takeover rows; the takeover still needs actAs
+compute\.instances\.(update|use|useReadOnly|troubleshoot|pscInterfaceCreate)	nothing	the settings inside an update carry permissions of their own
+compute\.instances\.(add|delete|update)(AccessConfig|NetworkInterface|DisplayDevice|ShieldedInstanceConfig|ShieldedVmConfig|Security)	nothing	network and boot settings
+compute\.instances\.(addResourcePolicies|removeResourcePolicies|performMaintenance|simulateMaintenanceEvent|sendDiagnosticInterrupt)	nothing	schedules and tests
+compute\.instances\.set(DeletionProtection|DiskAutoDelete|Labels|MachineResources|MachineType|MinCpuPlatform|Name|Scheduling|SecurityPolicy|ShieldedInstanceIntegrityPolicy|ShieldedVmIntegrityPolicy|Tags)	nothing	size, names and network tags
+cloudfunctions\.functions\.create	pass	it needs actAs on the account
+cloudfunctions\.functions\.setIamPolicy	gap	the caller may grant itself the delete and the takeover rows; the takeover still needs actAs
+cloudfunctions\.(functions\.(call|invoke|sourceCodeGet|generationUpgrade|\w*Upgrade\w*)|operations\.\w+|runtimes\.\w+|locations\.\w+)	nothing	it calls the function or moves it between generations
+eks:Create(Nodegroup|FargateProfile|Cluster|Capability|PodIdentityAssociation)	pass	it needs iam:PassRole on the role
+eks:UpdatePodIdentityAssociation	pass	it needs iam:PassRole on the role
+eks:UpdateClusterConfig	half	it turns access entries on; the entry has the row
+eks:(DeleteAccessEntry|DisassociateAccessPolicy|DisassociateIdentityProviderConfig|DeletePodIdentityAssociation)	nothing	it takes rights away
+eks:(DeleteAddon|DeleteCapability|CancelUpdate|StartInsightsRefresh|UpdateClusterVersion|AssociateEncryptionConfig)	nothing	it runs no code of the caller, and the cluster stays
+eks:(Create|Activate|Delete)CertificateAuthority	nothing	it rotates the authority that AWS holds
+eks:\w*EksAnywhereSubscription	other	a subscription
+eks:(RegisterCluster|DeregisterCluster)	other	a cluster outside AWS, shown in the console
+eks:MutateViaKubernetesApi	gap	Decision 13: it works beside RBAC rights
+ecs:(StopTask|StopServiceDeployment|ContinueServiceDeployment|UpdateTaskProtection|UpdateServicePrimaryTaskSet)	nothing	the service replaces a task that is stopped, and runs what it is configured to run
+ecs:(RegisterTaskDefinition|RegisterDaemonTaskDefinition)	half	a definition runs only by the calls that have a row
+ecs:(DeregisterTaskDefinition|DeleteTaskDefinitions|DeleteDaemonTaskDefinition)	nothing	a definition in use keeps running
+ecs:(CreateExpressGatewayService|CreateCapacityProvider|UpdateCapacityProvider|CreateGateway|UpdateGateway)	pass	it needs iam:PassRole on a role
+ecs:(DeleteDaemon|DeleteExpressGatewayService|DeleteGateway|AssociateGatewayWithCluster|DisassociateGatewayFromCluster)	other	daemons, Express services and gateways are no kind of their own
+ecs:(CreateCluster|DeleteCluster|UpdateCluster|UpdateClusterSettings|PutClusterCapacityProviders|DeleteCapacityProvider|PutAccountSetting|PutAccountSettingDefault|DeleteAccountSetting|PutAttributes|DeleteAttributes|AllowVendedLogDeliveryForResource)	nothing	settings; a cluster with services in it cannot be deleted
+ecs:(DeregisterContainerInstance|UpdateContainerInstancesState|UpdateContainerAgent)	nothing	the service places its tasks on another host
+ecs:(DiscoverPollEndpoint|Poll|PutSystemLogEvents|StartTelemetrySession|SubmitAttachmentStateChanges|SubmitContainerStateChange|SubmitTaskStateChange)	half	calls of the agent on a host, which RegisterContainerInstance makes
+autoscaling:(CreateAutoScalingGroup|CreateLaunchConfiguration|PutLifecycleHook|PutNotificationConfiguration)	pass	it needs iam:PassRole on a role
+autoscaling:(StartInstanceRefresh|RollbackInstanceRefresh|CancelInstanceRefresh|LaunchInstances|PutWarmPool|DeleteWarmPool)	nothing	it starts what the group is configured to run
+autoscaling:(TerminateInstanceInAutoScalingGroup|SetInstanceHealth|DetachInstances|EnterStandby|ExitStandby|AttachInstances|SetInstanceProtection)	nothing	it acts on one instance, which the group replaces within its limits
+autoscaling:(PutScalingPolicy|DeletePolicy|ExecutePolicy|DeleteScheduledAction|BatchDeleteScheduledAction|SuspendProcesses|ResumeProcesses)	nothing	it sizes the group within its limits
+autoscaling:(CompleteLifecycleAction|RecordLifecycleActionHeartbeat|DeleteLifecycleHook|DeleteNotificationConfiguration|DisableMetricsCollection|EnableMetricsCollection|DeleteLaunchConfiguration|PutAccountSetting)	nothing	signals and settings
+autoscaling:(Attach|Detach)(LoadBalancerTargetGroups|LoadBalancers|TrafficSources)	nothing	it moves traffic
+batch:RegisterJobDefinition	half	it needs iam:PassRole for a role, and the job runs by SubmitJob
+batch:(CreateComputeEnvironment|UpdateComputeEnvironment|CreateServiceEnvironment|UpdateServiceEnvironment|SubmitServiceJob)	pass	it needs iam:PassRole, or runs a job of another service that names a role
+batch:(CancelJob|TerminateJob|TerminateServiceJob|UpdateServiceJob)	nothing	it ends or orders one run
+batch:(Create|Update|Delete)(JobQueue|SchedulingPolicy|ConsumableResource|QuotaShare)	nothing	it orders jobs
+batch:Delete(ComputeEnvironment|ServiceEnvironment)	other	an environment is no kind of its own
+cloudformation:(CreateStack|ActivateType|RegisterType|CreateResource|UpdateResource|DeleteResource)	pass	it acts with the caller's rights or with a role the caller passes
+cloudformation:(RollbackStack|ContinueUpdateRollback|CancelUpdateStack)	nothing	it returns to a template that somebody else wrote
+cloudformation:CreateChangeSet	half	the change is made by ExecuteChangeSet
+cloudformation:(SetStackPolicy|UpdateTerminationProtection)	half	it opens the way for UpdateStack or DeleteStack
+cloudformation:(CreateStackRefactor|ExecuteStackRefactor)	gap	it moves resources between stacks with templates of the caller; what else it may change was not read
+cloudformation:(SetTypeDefaultVersion|SetTypeConfiguration|DeactivateType|DeregisterType|SetAlias|RemoveAlias)	gap	an extension is code that a stack runs; its default version is code that is pulled
+cloudformation:\w*StackSet(s|ToStackSet|Operation)?|cloudformation:ImportStacksToStackSet|cloudformation:\w+StackInstances	other	stack sets; a note names their roles
+cloudformation:(DeleteChangeSet|SignalResource|RecordHandlerProgress|CreateUploadBucket|CancelResourceRequest|StartResourceScan|TestType|PublishType|RegisterPublisher|PutTypePolicy|DeleteTypePolicy|\w+GeneratedTemplate|(Deactivate|Activate)OrganizationsAccess)	nothing	records, signals and publishing
+codebuild:CreateProject	pass	it needs iam:PassRole on the role
+codebuild:(CreateFleet|UpdateFleet|DeleteFleet)	other	a fleet; a new role needs iam:PassRole
+codebuild:(RetryBuild|RetryBuildBatch|StopBuild|StopBuildBatch|StopSandbox|DeleteBuildBatch|BatchDeleteBuilds|InvalidateProjectCache)	nothing	it repeats or ends a run
+codebuild:(CreateWebhook|UpdateWebhook)	gap	it decides which pushes and pull requests start a build, so whose code runs
+codebuild:(ImportSourceCredentials|PersistOAuthToken|DeleteSourceCredentials|DeleteOAuthToken|DeleteWebhook)	nothing	credentials for the source host; the project still names the source
+codebuild:(PutResourcePolicy|DeleteResourcePolicy|UpdateProjectVisibility)	nothing	AWS: who gets a shared project cannot edit or run it
+codebuild:(CreateReport|CreateReportGroup|UpdateReport|UpdateReportGroup|DeleteReport|DeleteReportGroup|BatchPutCodeCoverages|BatchPutTestCases)	nothing	reports
+states:(CreateStateMachine|TestState)	pass	it needs iam:PassRole on the role
+states:(StartExecution|StartSyncExecution|RedriveExecution|StopExecution|UpdateMapRun|InvokeHTTPEndpoint)	nothing	it runs or ends what is configured
+states:(PublishStateMachineVersion|CreateStateMachineAlias|UpdateStateMachineAlias|DeleteStateMachineAlias|DeleteStateMachineVersion)	nothing	it points at a definition that somebody else wrote
+states:(CreateActivity|DeleteActivity|GetActivityTask|SendTaskSuccess|SendTaskFailure|SendTaskHeartbeat)	nothing	a worker's side; the result is data
+glue:(CreateJob|CreateSession|CreateDevEndpoint|CreateCrawler|UpdateCrawler|CreateMLTransform|UpdateMLTransform|StartBlueprintRun|\w*ColumnStatisticsTaskSettings|(Create|Update)TableOptimizer|StartMaterializedViewRefreshTaskRun|(Create|Update)DataQualityEvaluationConfig|StartDataQuality\w+|StartColumnStatisticsTaskRun)	pass	a new role needs iam:PassRole, or the kind is another than a job
+glue:(RunStatement|CancelStatement|StopSession|DeleteSession|UpdateDevEndpoint|DeleteDevEndpoint|RunDataPreviewStatement|StartNotebook|TerminateNotebook|GlueNotebook\w+|DeregisterDataPreview)	other	sessions, notebooks and development endpoints run code as a role; they are no kind of P51, and a note names the role of an endpoint
+glue:(UpdateConnection|CreateConnection|DeleteConnection|BatchDeleteConnection|TestConnection|PassConnection|RegisterConnectionType|DeleteConnectionType)	gap	a connection may name a driver that a job loads
+glue:(UpdateUserDefinedFunction|CreateUserDefinedFunction|DeleteUserDefinedFunction)	gap	a function of the catalog names code that a query loads
+glue:(StartTrigger|StopTrigger|DeleteTrigger|StartWorkflowRun|ResumeWorkflowRun|StopWorkflowRun|(Create|Update|Delete)Workflow|PutWorkflowRunProperties|(Create|Update|Delete)Blueprint|BatchStopJobRun|ResetJobBookmark|UpdateSourceControlFromJob|(Start|Stop)JobUpgradeAnalysis|UpgradeJob)	nothing	it starts, ends or orders runs of what is configured
+glue:(Create|Update|Delete|BatchCreate|BatchDelete|BatchUpdate|Rename|Put|Import|Register|Remove|Associate|Disassociate|Authorize|Modify)\w*(Asset|Attachment|Catalog|CatalogToGlue|Classifier|ColumnStatisticsFor\w+|CustomEntityType|CatalogEncryptionSettings|CatalogExportConfiguration|QualityProfileAnnotation|QualityStatisticAnnotation|DataQualityRuleset|Database|FormType|Glossary|GlossaryTerms?|IdentityCenterConfiguration|Integration|IntegrationResourceProperty|IntegrationTableProperties|InboundIntegration|Partition|PartitionIndex|Registry|ResourcePolicy|Schema|SchemaVersions?|SchemaVersionMetadata|SecurityConfiguration|SystemTable|Table|TableVersion|UsageProfile)	other	the data catalog
+glue:(DeleteMLTransform|DeleteTableOptimizer|DeleteDataQualityEvaluationConfig|CreateScript|DeleteCrawler|(Start|Stop)Crawler(Schedule)?|UpdateCrawlerSchedule|StopColumnStatisticsTaskRun|(Start|Stop)ColumnStatisticsTaskRunSchedule|StopMaterializedViewRefreshTaskRun|Cancel(DataQuality|MLTask)\w+|Start(ExportLabels|ImportLabels|MLEvaluation|MLLabelingSetGeneration)TaskRun|UseMLTransforms|PublishDataQuality|PostLineageEvent)	other	crawlers, transforms and data quality
+glue:(Get\w+|BatchGet\w+|List\w+|Describe\w+|RequestLogParsing|ManagedConnector|NotifyEvent|SendFeedback|SendMetadata|SendRecipeAction|StartCompletion|UseGlueStudio|FederateAuthorization|RefreshOAuth2Tokens)	nothing	calls of the console
+ssm:(StartAutomationExecution|StartChangeRequestExecution)	pass	a document's role needs iam:PassRole; without one it acts with the caller's rights. P45 has a note
+ssm:(UpdateDocument|UpdateDocumentDefaultVersion)	gap	an association that names the document runs the new version
+ssm:(UpdatePatchBaseline|CreatePatchBaseline|RegisterDefaultPatchBaseline|RegisterPatchBaselineForPatchGroup|DeregisterPatchBaselineForPatchGroup|DeletePatchBaseline)	gap	a baseline may name another source of packages
+ssm:(StartAssociationsOnce|UpdateAssociationStatus|UpdateInstanceAssociationStatus|DeleteAssociation)	nothing	it runs or ends what is configured
+ssm:(CreateMaintenanceWindow|UpdateMaintenanceWindow|DeleteMaintenanceWindow|RegisterTargetWithMaintenanceWindow|UpdateMaintenanceWindowTarget|DeregisterTargetFromMaintenanceWindow|DeregisterTaskFromMaintenanceWindow|CancelMaintenanceWindowExecution)	half	a window runs the tasks that the rows register
+ssm:(CreateActivation|DeleteActivation|RegisterManagedInstance|DeregisterManagedInstance|UpdateManagedInstanceRole|UpdateManagedInstancePublicKey|RequestManagedInstanceRoleToken|RegisterDefaultHostManagementConfiguration|DeregisterDefaultHostManagementConfiguration)	pass	it gives a machine a role, by iam:PassRole, or is a call of the agent
+ssm:(PutParameter|DeleteParameters?|LabelParameterVersion|UnlabelParameterVersion)	gap	a parameter may be the setting of a task; parameters are no store in P50
+ssm:(StartAccessRequest|SendAutomationSignal)	gap	it asks for, or approves, access that others decide on
+ssm:(CancelCommand|TerminateSession|StopAutomationExecution|CreateDocument|DeleteDocument|UpdateDocumentMetadata|ModifyDocumentPermission|\w*OpsItem\w*|\w*OpsMetadata|\w*ResourceDataSync|\w*Inventory|PutComplianceItems|PutCalendar|\w*CloudConnector|(Put|Delete)ResourcePolicy|(Reset|Update)ServiceSetting|UpdateInstanceInformation)	nothing	records and settings, or it ends a run
+ec2:(RunInstances|AssociateIamInstanceProfile|ReplaceIamInstanceProfileAssociation|RequestSpotFleet|RequestSpotInstances|RunScheduledInstances|CreateFleet|ImportInstance)	pass	a role needs iam:PassRole
+ec2:(ModifyFleet|ModifySpotFleetRequest)	gap	AWS: a fleet pointed at another launch template passes its role; fleets are no kind of P51
+ec2:(AttachVolume|DetachVolume|StopInstances|StartInstances|RebootInstances)	gap	together they put another root volume under the machine
+ec2:(CreateLaunchTemplate|DeleteLaunchTemplate|DeleteLaunchTemplateVersions)	nothing	a new template is used by no group, and a group without its template keeps its instances
+ec2:(CreateImage|CreateSnapshots|CreateInstanceExportTask|BundleInstance)	gap	a copy of the machine's disk, a read
+ec2:(EnableSerialConsoleAccess|ModifyInstanceMetadataOptions|ModifyInstanceMetadataDefaults|ResetInstanceAttribute)	half	it opens a way that another row uses
+ec2:DisassociateIamInstanceProfile	nothing	it takes the role away
+ec2:(DeleteFleets|CancelSpotFleetRequests|CancelSpotInstanceRequests|SendSpotInstanceInterruptions)	other	spot requests and fleets
+ec2:(Associate|Disassociate|Attach|Detach|Modify)(Address|NetworkInterface|ClassicLinkVpc|NetworkInterfaceAttribute|PrivateDnsNameOptions|TrunkInterface|Ipam\w+)	nothing	network
+ec2:(Dis|En)ableApplicationStatusCheckSuppression|ec2:(Disassociate|Associate)ApplicationStatusCheck|ec2:(Dis|En)ableInstanceSqlHaStandbyDetections|ec2:(Monitor|Unmonitor)Instances|ec2:(ReportInstanceStatus|SendDiagnosticInterrupt|EnableFastLaunch|FailoverVolumes|PauseVolumeIO|CreateDelegateMacVolumeOwnershipTask|CreateMacSystemIntegrityProtectionModificationTask|CreateNetworkInsightsPath)	nothing	monitoring, tests and platform settings
+ec2:ModifyInstance(CapacityReservationAttributes|CpuOptions|CreditSpecification|EventStartTime|MaintenanceOptions|NetworkPerformanceOptions|Placement)	nothing	size and placement
+ec2:(AdvertiseByoipCidr|WithdrawByoipCidr|ProvisionByoipCidr|DeprovisionByoipCidr|CancelBundleTask|CancelConversionTask|CancelReservedInstancesListing|ConfirmProductInstance|CreateDefaultSubnet|CreateDefaultVpc|CreateReservedInstancesListing|(Create|Delete)SpotDatafeedSubscription|DeleteSubnetCidrReservation|(Register|Deregister)InstanceEventNotificationAttributes|(Enable|Disable)(AllowedImagesSettings|AwsNetworkPerformanceMetricSubscription|CapacityManager|EbsEncryptionByDefault|ImageBlockPublicAccess|IpamOrganizationAdminAccount|SnapshotBlockPublicAccess|ReachabilityAnalyzerOrganizationSharing)|DisableSerialConsoleAccess|ExportTransitGatewayRoutes|InjectApiError|Modify(AccountVpcEncryptionControl|AvailabilityZoneGroup|DefaultCreditSpecification|EbsDefaultKmsKeyId|IdFormat|IdentityIdFormat|ManagedResourceVisibility|VpcBlockPublicAccessOptions)|MoveAddressToVpc|RestoreAddressToClassic|Purchase\w+|ReplaceImageCriteriaInAllowedImagesSettings|ResetEbsDefaultKmsKeyId|UpdateCapacityManager\w+)	nothing	settings of the account and the network
+lambda:(CreateFunction|CreateCapacityProvider|UpdateCapacityProvider|PassCapacityProvider|DeleteCapacityProvider)	pass	it needs iam:PassRole on a role
+lambda:(Invoke(?!WebFunction)\w+|PublishVersion|(Create|Update|Delete)Alias|(Create|Update|Delete)EventSourceMapping|(Create|Update|Delete)FunctionUrlConfig|\w*DurableExecution\w*)	nothing	it calls what somebody else wrote, or points at it. P45 has the notes on calls
+lambda:(PutResourcePolicy|DeleteResourcePolicy|RemovePermission)	nothing	on a function it needs lambda:AddPermission besides, which has a row
+lambda:(PutFunctionConcurrency|DeleteFunctionConcurrency|PutFunctionScalingConfig)	gap	a limit of zero stops the function
+lambda:(PutFunctionEventInvokeConfig|UpdateFunctionEventInvokeConfig|DeleteFunctionEventInvokeConfig|PutFunctionRecursionConfig|\w*ProvisionedConcurrencyConfig|\w*CodeSigningConfig)	nothing	settings of calls and of signing
+lambda:(CreateLayer|UpdateLayer|DeleteLayer|PublishLayerVersion|DeleteLayerVersion|AddLayerVersionPermission|RemoveLayerVersionPermission)	nothing	a function names a fixed version of a layer
+lambda:(\w*Runtime\w*)	gap	a function may take its runtime by an alias or by an automatic update, which is code that is pulled; the pages were not found
+lambda:(\w*Microvm\w*|\w*WebFunction\w*|\w*NetworkConnector)	other	new kinds of Lambda, not modeled
+lambda:(EnableReplication|DisableReplication)	nothing	copies for a content network

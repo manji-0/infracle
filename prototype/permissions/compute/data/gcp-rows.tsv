@@ -1,21 +1,85 @@
 # P51 Google Cloud rows (docs/compute-roles.md, Decision 4). Read by sources.py.
-# permission	deed	kind	tag	page	quote
-compute.instanceGroupManagers.update	write	mig	inference	https://docs.cloud.google.com/compute/docs/access/iam	All of the operations performed by Compute Engine as part of the MIG are performed by the Google APIs Service Agent for your project
-compute.instanceGroupManagers.delete	delete	mig	inference	https://docs.cloud.google.com/compute/docs/access/iam	All of the operations performed by Compute Engine as part of the MIG are performed by the Google APIs Service Agent for your project
-container.pods.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
-container.deployments.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
-container.deployments.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
-container.daemonSets.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
-container.statefulSets.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
-container.jobs.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
-container.cronJobs.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
-container.pods.exec	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account
-container.clusters.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects
-run.jobs.runWithOverrides	write	run-job	page	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Override job configuration for a job execution.
-run.jobs.update	write	run-job	page	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Update existing job.
-run.jobs.delete	delete	run-job	page	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Delete job.
-composer.environments.executeAirflowCommand	write	composer	page	https://docs.cloud.google.com/composer/docs/composer-3/access-control	permission can be used to execute Python code available to Airflow components on behalf of environment's service account.
-composer.environments.update	write	composer	inference	https://docs.cloud.google.com/composer/docs/composer-3/access-control	Make sure to allow only trusted users to update environments in your project.
-composer.environments.delete	delete	composer	inference	https://docs.cloud.google.com/composer/docs/composer-3/access-control	composer.environments.delete
-run.jobs.get	read	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	View jobs, excluding IAM policies.
-run.services.get	read	run	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	View services, excluding IAM policies.
+# permission	deed	kind	tag	page	quote	also needs
+compute.instanceGroupManagers.update	write	mig	inference	https://docs.cloud.google.com/compute/docs/access/iam	All of the operations performed by Compute Engine as part of the MIG are performed by the Google APIs Service Agent for your project	
+compute.instanceGroupManagers.delete	delete	mig	inference	https://docs.cloud.google.com/compute/docs/access/iam	All of the operations performed by Compute Engine as part of the MIG are performed by the Google APIs Service Agent for your project	
+container.pods.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.deployments.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.deployments.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.daemonSets.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.statefulSets.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.jobs.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.cronJobs.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.pods.exec	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.clusters.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+run.jobs.runWithOverrides	write	run-job	page	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Override job configuration for a job execution.	
+run.jobs.update	write	run-job	page	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Update existing job.	iam.serviceAccounts.actAs
+run.jobs.delete	delete	run-job	page	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Delete job.	
+composer.environments.executeAirflowCommand	write	composer	page	https://docs.cloud.google.com/composer/docs/composer-3/access-control	permission can be used to execute Python code available to Airflow components on behalf of environment's service account.	
+composer.environments.update	write	composer	inference	https://docs.cloud.google.com/composer/docs/composer-3/access-control	Make sure to allow only trusted users to update environments in your project.	
+composer.environments.delete	delete	composer	inference	https://docs.cloud.google.com/composer/docs/composer-3/access-control	composer.environments.delete	
+run.jobs.get	read	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	View jobs, excluding IAM policies.	
+run.services.get	read	run	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	View services, excluding IAM policies.	
+container.replicaSets.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.replicationControllers.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.petSets.create	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.scheduledJobs.create	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.daemonSets.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.statefulSets.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.cronJobs.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.replicaSets.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.replicationControllers.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.petSets.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.scheduledJobs.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	granting permission to create workloads also implicitly grants the API access levels of any service account	
+container.pods.update	write	gke	page	https://kubernetes.io/docs/concepts/workloads/pods/	Pod updates may not change fields other than spec.containers[*].image	
+container.nodes.proxy	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	which allows for command execution on every pod on the node(s) to which they have rights	
+container.pods.attach	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	execute and attach to pod processes	
+container.clusters.impersonate	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	This verb allows users to impersonate and gain the rights of other users in the cluster.	
+container.serviceAccounts.createToken	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	can create TokenRequests to issue tokens for existing service accounts	
+container.clusterRoleBindings.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	allowing users to create bindings to roles with rights they do not already have	container.clusterRoles.bind
+container.clusterRoleBindings.update	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	allowing users to create bindings to roles with rights they do not already have	container.clusterRoles.bind
+container.roleBindings.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	allowing users to create bindings to roles with rights they do not already have	container.roles.bind or container.clusterRoles.bind
+container.roleBindings.update	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	allowing users to create bindings to roles with rights they do not already have	container.roles.bind or container.clusterRoles.bind
+container.clusterRoles.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	users with this right can effectively escalate their privileges	container.clusterRoles.escalate
+container.roles.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	users with this right can effectively escalate their privileges	container.roles.escalate
+container.mutatingWebhookConfigurations.create	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	in the case of mutating webhooks, also mutate admitted objects	
+container.mutatingWebhookConfigurations.update	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	in the case of mutating webhooks, also mutate admitted objects	
+container.initializerConfigurations.create	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	in the case of mutating webhooks, also mutate admitted objects	
+container.initializerConfigurations.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	in the case of mutating webhooks, also mutate admitted objects	
+container.podPresets.create	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	in the case of mutating webhooks, also mutate admitted objects	
+container.podPresets.update	write	gke	inference	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	in the case of mutating webhooks, also mutate admitted objects	
+container.certificateSigningRequests.approve	write	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	to create new client certificates which allow users to authenticate to the cluster	container.certificateSigningRequests.create
+container.apiServices.create	write	gke	inference	https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/	the aggregation layer will proxy anything sent to that API path	
+container.apiServices.update	write	gke	inference	https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/	the aggregation layer will proxy anything sent to that API path	
+container.configMaps.update	write	gke	inference	https://kubernetes.io/docs/concepts/configuration/configmap/	Pods can consume ConfigMaps as environment variables, command-line arguments, or as configuration files in a volume	
+container.secrets.update	write	gke	inference	https://kubernetes.io/docs/concepts/configuration/configmap/	Pods can consume ConfigMaps as environment variables, command-line arguments, or as configuration files in a volume	
+container.thirdPartyObjects.create	write	gke	inference	https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/	When you combine a custom resource with a custom controller	
+container.thirdPartyObjects.update	write	gke	inference	https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/	When you combine a custom resource with a custom controller	
+container.clusters.update	write	gke	page	https://docs.cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/setMasterAuth	Sets master auth materials. Currently supports changing the admin password or a specific cluster	
+container.clusters.getCredentials	write	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/hardening-your-cluster	disable legacy API server authentication methods like static certificates and passwords	
+container.clusters.create	assume	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/concepts/workload-identity	IAM identifies those workloads as the same	iam.serviceAccounts.actAs
+container.namespaces.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.deployments.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.statefulSets.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.daemonSets.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.replicaSets.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.replicationControllers.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.petSets.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.cronJobs.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.scheduledJobs.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.jobs.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.persistentVolumeClaims.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.persistentVolumes.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.thirdPartyObjects.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.thirdPartyResources.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.customResourceDefinitions.delete	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.deployments.updateScale	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.statefulSets.updateScale	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.replicaSets.updateScale	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.replicationControllers.updateScale	delete	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/how-to/iam	Provides access to full management of clusters and their Kubernetes API objects	
+container.secrets.get	read	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	allowing get access on Secrets will allow a user to read their contents	
+container.secrets.list	read	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	allowing get access on Secrets will allow a user to read their contents	
+container.validatingWebhookConfigurations.create	read	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	can control webhooks that can read any object admitted to the cluster	
+container.validatingWebhookConfigurations.update	read	gke	page	https://kubernetes.io/docs/concepts/security/rbac-good-practices/	can control webhooks that can read any object admitted to the cluster	
+run.jobs.setIamPolicy	write	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Set an IAM policy.	
+run.jobs.setIamPolicy	delete	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Set an IAM policy.	
+run.services.setIamPolicy	delete	run	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Set an IAM policy.	

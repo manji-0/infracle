@@ -293,6 +293,12 @@ GLUE = [A.res("aws_glue_job", "etl", arn=arn("glue", "job/etl"), id="etl", name=
               command=[{"name": "glueetl", "script_location": "s3://scripts/etl.py"}], default_arguments={})]
 case("c-glue-01", A.standard(A.allow("glue:StartJobRun"), admin_trust=svc("glue"), extra=GLUE),
      (HOLD, "met", "unmet", "D4"), premise=(not_modeled("aws_glue_job.etl"),))
+# A trigger starts the job with arguments of its own.
+case("c-glue-02", A.standard(A.allow("glue:UpdateTrigger"), admin_trust=svc("glue"), extra=GLUE),
+     (HOLD, "met", "unmet", "D4"), premise=(not_modeled("aws_glue_job.etl"),))
+# A kind the import has: the root volume of the instance is replaced by an image of the caller's.
+case("c-vm-01", A.standard(A.allow("ec2:CreateReplaceRootVolumeTask")),
+     (cannot(ATK, "write", "InstanceApp"), "met", "unmet", "D4"), (cannot(ATK, "hold", APP), "met", "unmet", "D4"))
 BATCH = [A.res("aws_batch_job_definition", "job", arn=arn("batch", "job-definition/job:1"), id=arn("batch", "job-definition/job:1"),
                name="job", type="container", revision=1, region=REGION, platform_capabilities=["FARGATE"],
                container_properties=json.dumps({"image": IMAGE, "jobRoleArn": A.rarn("admin"), "executionRoleArn": A.rarn("app")}))]
@@ -353,6 +359,10 @@ case("c-eks-06", A.standard(A.allow("eks:*"), admin_trust=svc("pods.eks"), extra
 case("c-eks-07", A.standard(A.allow("eks:DescribeCluster"), admin_trust=irsa(), extra=eks()),
      (HOLD, "met", "met", "D13"), premise=EKS_LINE, notes=CREATOR)
 
+# An identity provider of the caller's own, whose tokens carry the groups it likes.
+case("c-eks-08", A.standard(A.allow("eks:AssociateIdentityProviderConfig"), admin_trust=irsa(), extra=eks()),
+     (HOLD, "met", "unmet", "D4 D5"), premise=EKS_LINE)
+
 # ---- Google Cloud ---------------------------------------------------------------------------------
 TEMPLATE = f"projects/{P}/global/instanceTemplates/web"
 
@@ -397,6 +407,23 @@ case("c-gke-02", gcp("roles/container.admin", extra=gke("worker-runtime") + [POO
      cloud="gcp", premise=GKE_LINE)
 case("c-gke-03", gcp("roles/container.clusterViewer", extra=gke() + [POOL]), (GHOLD, "met", "met", "D13"),
      (cannot(GATK, "write", Y_), "none", "met", "D13"), cloud="gcp", premise=GKE_LINE, notes=(r"note: google_container_cluster\.main: .*RBAC",))
+
+
+def custom(*permissions):
+    """atk holds a custom role with these permissions and nothing else."""
+    name = f"projects/{P}/roles/narrow"
+    return G.scene(G.res("google_project_iam_custom_role", "narrow", id=name, name=name, project=P, role_id="narrow", title="narrow",
+                         stage="GA", deleted=False, permissions=list(permissions)), G.project(name, G.ATK), *gke())
+
+
+# One permission that changes a workload, and none that creates one.
+case("c-gke-04", custom("container.daemonSets.update"), (GHOLD, "met", "unmet", "D4 D5"), cloud="gcp", premise=GKE_LINE)
+# RBAC: a binding to a role the caller does not hold needs `bind` too.
+case("c-gke-05", custom("container.clusterRoleBindings.create", "container.clusterRoles.bind"), (GHOLD, "met", "unmet", "D4 D5"),
+     cloud="gcp", premise=GKE_LINE)
+case("c-gke-06", custom("container.clusterRoleBindings.create"), (GHOLD, "met", "met", "D4 D5"), cloud="gcp", premise=GKE_LINE)
+# A predefined role that changes clusters and no object in them: it sets the administrator's password.
+case("c-gke-07", gcp("roles/container.clusterAdmin", extra=gke()), (GHOLD, "met", "unmet", "D4 D5"), cloud="gcp", premise=GKE_LINE)
 JOB = [G.res("google_cloud_run_v2_job", "job", id=f"projects/{P}/locations/asia-northeast1/jobs/job", name="job", project=P,
              location="asia-northeast1", template=[{"template": [{"service_account": G.email("sql-admin"),
                                                                 "containers": [{"image": "example/job:1", "env": []}]}]}])]
@@ -425,7 +452,7 @@ case("c-pull-03", A.standard(A.allow("s3:PutObject", "arn:aws:s3:::src/*"), admi
 # one that passes fails it. A stage removes its line. P51f has none: availability.py shows its effect.
 STAGES = {
     "note": "P51a",
-    "ecs": "P51b", "asg": "P51b", "cb": "P51b", "cf": "P51b", "glue": "P51b", "batch": "P51b", "sfn": "P51b", "gr": "P51b",
+    "ecs": "P51b", "asg": "P51b", "cb": "P51b", "cf": "P51b", "glue": "P51b", "vm": "P51b", "batch": "P51b", "sfn": "P51b", "gr": "P51b",
     "mig": "P51c", "job": "P51c", "dag": "P51c",
     "eks": "P51d", "gke": "P51d",
     "env": "P51e", "c-gr-05": "P51e",

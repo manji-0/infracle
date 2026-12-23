@@ -1,0 +1,4 @@
+// changes: cannot(ServiceAccountAtk, "hold", ServiceAccountAdmin) to unmet
+// a binding without the right to bind read as administration
+const ContainerClusterMain: Component = { label: "google_container_cluster.main", type: "kubernetes", in: AsiaNortheast1, runsAs: [ServiceAccountAdmin], compromisable: true, account: GcpProjectPatternsSynthetic, terraform: "google_container_cluster.main" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [write(ContainerClusterMain)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }
