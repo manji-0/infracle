@@ -260,6 +260,7 @@ fn each_permission_gives_its_deed() {
         // An expiry deletes the secret, and an alias makes its readers get another version.
         ("secretmanager.secrets.update", SECRET, "wd"),
         ("secretmanager.secrets.rotate", SECRET, "w"),
+        ("secretmanager.secrets.enableManagedRotation", SECRET, "w"),
         // A backup is a copy of every version, which a restore writes to a secret of its own.
         ("secretmanager.secrets.backup", SECRET, "r"),
         ("secretmanager.backups.restore", SECRET, "r"),

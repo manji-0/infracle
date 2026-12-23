@@ -25,3 +25,4 @@ secretmanager.backups.restore	read	secret	inference	https://docs.cloud.google.co
 cloudkms.cryptoKeyVersions.useToDecryptViaDelegation	read	key	inference	https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles	Enables Decrypt operations via other Google Cloud services
 cloudkms.cryptoKeyVersions.useToDecapsulate	read	key	inference	https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles	Enables Decapsulate and GetPublicKey operations
 cloudkms.singleTenantHsmInstanceProposals.execute	delete	key	inference	https://docs.cloud.google.com/kms/docs/create-manage-single-tenant-hsm	You can delete an instance to permanently destroy it and its keys.
+secretmanager.secrets.enableManagedRotation	write	secret	inference	https://docs.cloud.google.com/secret-manager/docs/access-control	secretmanager.secrets.enableManagedRotation
