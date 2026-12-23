@@ -156,6 +156,20 @@ pub struct Formula<S: Sat> {
     gates: [FxMap<Vec<Lit>, Lit>; 2],
     /// The SMT-LIB text so far, when it is asked for.
     smt: Option<String>,
+    /// How many variables and clauses there are.
+    vars: Lit,
+    clauses: usize,
+    second: Option<Second<S>>,
+}
+
+/// A solver beside that of a [`Formula`], with the same clauses. What it is asked adds no variable,
+/// no clause and no solve to the first, whose models stay the ones they were.
+struct Second<S> {
+    sat: S,
+    /// Its variable for each of the formula's.
+    of: Vec<Lit>,
+    /// The clauses it does not have yet, 0 after each.
+    waiting: Vec<Lit>,
 }
 
 impl<S: Sat> Formula<S> {
@@ -170,7 +184,68 @@ impl<S: Sat> Formula<S> {
             pairs: Default::default(),
             gates: Default::default(),
             smt,
+            vars: truth,
+            clauses: 1,
+            second: None,
         }
+    }
+
+    /// Lets [`Formula::some_turns_on`] be asked, of `sat`. Called before anything is built.
+    pub fn with_second(mut self, sat: S) -> Self {
+        assert_eq!(self.vars, self.truth, "nothing is built yet");
+        self.second = Some(Second {
+            sat,
+            of: Vec::new(),
+            waiting: vec![self.truth, 0],
+        });
+        self
+    }
+
+    /// How many clauses the solver was given.
+    pub fn clauses(&self) -> usize {
+        self.clauses
+    }
+
+    fn var(&mut self) -> Lit {
+        self.vars = self.sat.var();
+        self.vars
+    }
+
+    fn clause(&mut self, lits: &[Lit]) {
+        self.sat.clause(lits);
+        self.clauses += 1;
+        if let Some(second) = &mut self.second {
+            second.waiting.extend_from_slice(lits);
+            second.waiting.push(0);
+        }
+    }
+
+    /// Whether, for some choice of the inputs, `new` is true and `old` is not, for one of the
+    /// `(new, old)`. Asked of the second solver ([`Formula::with_second`]).
+    pub fn some_turns_on(&mut self, pairs: &[(Lit, Lit)]) -> Result<bool, Stopped> {
+        let second = self.second.as_mut().expect("a second solver");
+        while second.of.len() < self.vars as usize {
+            let v = second.sat.var();
+            second.of.push(v);
+        }
+        let of = &second.of;
+        let to = |l: Lit| of[l.unsigned_abs() as usize - 1] * l.signum();
+        for clause in second.waiting.split(|&l| l == 0).filter(|c| !c.is_empty()) {
+            let clause: Vec<Lit> = clause.iter().map(|&l| to(l)).collect();
+            second.sat.clause(&clause);
+        }
+        second.waiting.clear();
+        // `ask` says that one of the pairs does; no later question assumes it.
+        let ask = second.sat.var();
+        let mut some = vec![-ask];
+        for &(new, old) in pairs {
+            let does = second.sat.var();
+            second.sat.clause(&[-does, to(new)]);
+            second.sat.clause(&[-does, -to(old)]);
+            some.push(does);
+        }
+        second.sat.clause(&some);
+        second.sat.solve(&[ask])
     }
 
     pub fn truth(&self) -> Lit {
@@ -200,7 +275,7 @@ impl<S: Sat> Formula<S> {
 
     /// A free variable. `note` says what it stands for in the SMT-LIB text.
     pub fn input(&mut self, note: &str) -> Lit {
-        let v = self.sat.var();
+        let v = self.var();
         if let Some(smt) = &mut self.smt {
             writeln!(smt, "(declare-const x{v} Bool) ; {note}").unwrap();
         }
@@ -289,15 +364,15 @@ impl<S: Sat> Formula<S> {
 
     /// The variable, the clauses and the text of a new gate over `xs`, sorted.
     fn build(&mut self, conj: bool, xs: &[Lit]) -> Lit {
-        let g = self.sat.var();
+        let g = self.var();
         // conj: g -> x for each x, and (all x) -> g. disj: x -> g for each x, and g -> (some x).
         let s = if conj { 1 } else { -1 };
         for &x in xs {
-            self.sat.clause(&[-s * g, s * x]);
+            self.clause(&[-s * g, s * x]);
         }
         let mut last: Vec<Lit> = xs.iter().map(|&x| -s * x).collect();
         last.push(s * g);
-        self.sat.clause(&last);
+        self.clause(&last);
         if let Some(smt) = &mut self.smt {
             let args: Vec<String> = xs.iter().map(|&x| Self::term(x)).collect();
             let op = if conj { "and" } else { "or" };
@@ -308,10 +383,10 @@ impl<S: Sat> Formula<S> {
 
     /// Exactly one of `xs` is true.
     pub fn exactly_one(&mut self, xs: &[Lit]) {
-        self.sat.clause(xs);
+        self.clause(xs);
         for (i, &a) in xs.iter().enumerate() {
             for &b in &xs[i + 1..] {
-                self.sat.clause(&[-a, -b]);
+                self.clause(&[-a, -b]);
             }
         }
         if let Some(smt) = &mut self.smt {
@@ -437,6 +512,25 @@ mod tests {
 
     /// `pigeons` pigeons in one hole fewer: unsatisfiable, and CDCL takes exponential time to
     /// find out. The goal is the conjunction of the constraints.
+    /// The second solver has every clause, those that came after its last question too, and what it
+    /// is asked leaves the first's variables and text as they were.
+    #[test]
+    fn the_second_solver_answers_beside_the_first() {
+        let mut f = Formula::new(Batsat::default(), true).with_second(Batsat::default());
+        let (a, b) = (f.input("a"), f.input("b"));
+        let both = f.both(a, b);
+        assert!(f.some_turns_on(&[(both, both), (a, both)]).unwrap());
+        assert!(!f.some_turns_on(&[(both, a), (both, b)]).unwrap());
+        assert!(!f.some_turns_on(&[]).unwrap());
+        assert!(!f.some_turns_on(&[(a, f.truth())]).unwrap());
+        f.exactly_one(&[a, b]);
+        assert!(!f.some_turns_on(&[(both, f.falsity())]).unwrap());
+        assert!(f.some_turns_on(&[(a, b)]).unwrap());
+        let text = f.smt().unwrap().to_string();
+        assert!(!text.contains("x5") && f.input("c") == 5, "{text}");
+        assert!(f.query(a, "a").unwrap() && f.value(a) && !f.value(b));
+    }
+
     fn pigeonhole(f: &mut Formula<Batsat>, pigeons: usize) -> Lit {
         let holes = pigeons - 1;
         let p: Vec<Vec<Lit>> = (0..pigeons)

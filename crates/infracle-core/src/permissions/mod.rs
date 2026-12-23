@@ -123,7 +123,7 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
                 check.origin,
                 smt,
                 stop,
-                Fixpoint::Literal,
+                Fixpoint::Literal { most: MOST_CLAUSES },
             )?;
             let verdict = b.cannot(check)?;
             Ok((verdict, b.f.smt().map(str::to_string)))
@@ -332,12 +332,18 @@ impl Changes {
     }
 }
 
+/// The clauses the rounds of a `cannot` may add before they stop as those of a set block do
+/// (docs/sat-performance.md, Decision 8). The largest formula of the models in the repository has 13,080.
+const MOST_CLAUSES: usize = 1_000_000;
+
 /// Where the rounds stop: both at a round equal to the one before, which is the fixpoint (each
 /// round is a function of the one before), and at the bound `K` otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fixpoint {
-    /// Equal literal by literal: a `cannot`, whose formula stays as it was (Decision 1).
-    Literal,
+    /// Equal literal by literal: a `cannot`, whose formula stays as it was (Decision 1). When the
+    /// rounds up to `K` would add more than `most` clauses, as many each as the last one did, equal
+    /// as functions, asked of a second solver (Decision 8).
+    Literal { most: usize },
     /// Equal as functions of the inputs, asked by one solve per round after the literal test:
     /// a set block (Decision 3).
     Function,
@@ -369,9 +375,13 @@ impl<'m> Build<'m> {
         for s in start_sets(m, subject) {
             start[s.index()] = true;
         }
+        let mut f = Formula::new(Batsat::new(stop), smt);
+        if matches!(fixpoint, Fixpoint::Literal { .. }) {
+            f = f.with_second(Batsat::new(stop));
+        }
         let mut b = Build {
             m,
-            f: Formula::new(Batsat::new(stop), smt),
+            f,
             positions,
             start,
             t,
@@ -849,6 +859,7 @@ impl<'m> Build<'m> {
         let mut grants_account: Vec<Vec<Lit>> = vec![Vec::new(); n];
         for k in 0..bound {
             self.stop.check()?;
+            let clauses = self.f.clauses();
             let changes = self.enter(k);
             let (asked, moved) = (&changes.asked, &changes.moved);
             // Every held set: asked again where a policy that decides the bit was rewritten.
@@ -969,7 +980,14 @@ impl<'m> Build<'m> {
                 // Each round is a function of the one before: nothing changes from here on.
                 break;
             }
-            if self.fixpoint == Fixpoint::Function && !self.turns_a_bit_on(k)? {
+            let turns_on = match self.fixpoint {
+                Fixpoint::Function => self.turns_a_bit_on(k)?,
+                Fixpoint::Literal { most } => {
+                    let added = self.f.clauses() - clauses;
+                    added * (bound - k - 1) <= most || self.turns_a_bit_on_beside(k)?
+                }
+            };
+            if !turns_on {
                 // Round k + 1 equals round k for every choice of the inputs, so every later
                 // round equals it too.
                 break;
@@ -984,21 +1002,33 @@ impl<'m> Build<'m> {
     /// the inputs (one solve; a constant needs none). Every bit is monotone, so when none can,
     /// the two rounds are equal as functions.
     fn turns_a_bit_on(&mut self, k: usize) -> Result<bool, Stopped> {
-        let mut on = Vec::new();
-        for rows in [&self.h, &self.g, &self.r, &self.o] {
-            let (new, old) = (Rc::clone(&rows[k + 1]), Rc::clone(&rows[k]));
-            if Rc::ptr_eq(&new, &old) {
-                continue;
-            }
-            for (&new, &old) in new.iter().zip(old.iter()) {
-                if new != old {
-                    on.push(self.f.both(new, -old));
-                }
-            }
-        }
+        let changed = self.changed(k);
+        let on = changed.into_iter().map(|(new, old)| self.f.both(new, -old));
+        let on = on.collect();
         let any = self.f.or(on);
         let note = format!("round {} turns on a bit round {k} has off", k + 1);
         self.f.decide(any, &note)
+    }
+
+    /// [`Build::turns_a_bit_on`], asked of the second solver: the formula stays as it is.
+    fn turns_a_bit_on_beside(&mut self, k: usize) -> Result<bool, Stopped> {
+        let changed = self.changed(k);
+        let on = self.f.some_turns_on(&changed)?;
+        if !on {
+            self.f.comment(&format!(
+                "the rounds end here: round {} turns on no bit round {k} has off",
+                k + 1
+            ));
+        }
+        Ok(on)
+    }
+
+    /// The literals of round `k + 1` that are not those of round `k`, each with that one.
+    fn changed(&self, k: usize) -> Vec<(Lit, Lit)> {
+        let rows = [&self.h, &self.g, &self.r, &self.o].into_iter();
+        let rows = rows.filter(|r| !Rc::ptr_eq(&r[k + 1], &r[k]));
+        let bits = rows.flat_map(|r| r[k + 1].iter().copied().zip(r[k].iter().copied()));
+        bits.filter(|(new, old)| new != old).collect()
     }
 
     /// The outsider does `a` to `c` after `k` rounds; none for a component without a policy to
@@ -2113,7 +2143,8 @@ mod tests {
         let model = chain(5);
         let s0 = Holder::Set(PermissionSetId(0));
         let table = Table::new(&model, formula::TRUTH);
-        let free = Build::new(&table, s0, None, false, &Stop::never(), Fixpoint::Literal).unwrap();
+        let literal = Fixpoint::Literal { most: MOST_CLAUSES };
+        let free = Build::new(&table, s0, None, false, &Stop::never(), literal).unwrap();
         assert_eq!(
             free.top(),
             5,
@@ -2122,8 +2153,43 @@ mod tests {
         let raised = Stop::new(None, Arc::new(AtomicBool::new(true)));
         // No solve is asked while the rounds are built: only the check before a round stops it.
         assert!(matches!(
-            Build::new(&table, s0, None, false, &raised, Fixpoint::Literal),
+            Build::new(&table, s0, None, false, &raised, literal),
             Err(Stopped)
         ));
+    }
+
+    /// `C` has two ways in, each under a condition, so its bit is another literal in every round
+    /// and the literal test never holds (docs/sat-performance.md, The cause).
+    #[test]
+    fn a_check_over_its_clauses_ends_at_the_round_that_changes_nothing() {
+        let text = r#"
+            const Vpc: Network = { label: "vpc" }
+            const Lan: Network = { label: "lan" }
+            const A: PermissionSet = { label: "a", allow: [assume(B1).from(Vpc), assume(B2).from(Lan)] }
+            const B1: PermissionSet = { label: "b1", allow: [assume(C)] }
+            const B2: PermissionSet = { label: "b2", allow: [assume(C)] }
+            const C: PermissionSet = { label: "c", allow: [assume(D)] }
+            const D: PermissionSet = { label: "d" }
+            const E: PermissionSet = { label: "e" }
+            cannot(A, "hold", D)
+            cannot(A, "hold", E)
+        "#;
+        let (model, diags) = crate::load(vec![("m.infra".to_string(), text.to_string())]);
+        assert!(!crate::diag::has_errors(&diags), "{diags:?}");
+        let table = Table::new(&model, formula::TRUTH);
+        let run = |most: usize, check: &CannotCheck| {
+            let literal = Fixpoint::Literal { most };
+            let never = Stop::never();
+            let mut b = Build::new(&table, check.subject, None, true, &never, literal).unwrap();
+            let unmet = matches!(b.cannot(check).unwrap(), CannotVerdict::Unmet { .. });
+            let says = b.f.smt().unwrap().contains("the rounds end here: round 4");
+            (b.top(), unmet, says)
+        };
+        let whole = run(MOST_CLAUSES, &model.cannot[0]).0;
+        assert!(whole > 4, "{whole}");
+        for (check, unmet) in model.cannot.iter().zip([true, false]) {
+            assert_eq!(run(MOST_CLAUSES, check), (whole, unmet, false));
+            assert_eq!(run(0, check), (4, unmet, true));
+        }
     }
 }

@@ -411,7 +411,7 @@ The columns come from two runs on one machine. In the second, `deploy` and Today
 
 **Recommended and taken (2026-12-24): (a).** P51a does not wait for it. **Strongest argument against:** the shapes are synthetic, no tracked state has 400 sets, and the fix may cost more than the rest of P51.
 
-**The speed is implemented (2026-12-24), but for `guarded` 400 with `deploy`.** The cause, the fix and every row are in [sat-performance.md, Implemented (P51)](./sat-performance.md#implemented-p51). Every formula, chain and `--smt2` file is as before. In seconds:
+**The speed is implemented (2026-12-24).** The table is from before Decision 8 of sat-performance.md, which is for `guarded` 400 with `deploy`. The cause, the fix and every row are in [sat-performance.md, Implemented (P51)](./sat-performance.md#implemented-p51). Every formula, chain and `--smt2` file is as before. In seconds:
 
 | Model, sets, command | Budget | `deploy` before | `deploy` now | `idle` now | `written` now | `shared` now |
 |---|---|---|---|---|---|---|
@@ -422,8 +422,8 @@ The columns come from two runs on one machine. In the second, `deploy` and Today
 
 - **The cause was one `cannot`, not the blocks.** Once a set that is held under a condition has two ways in, the formula of a check grows to its bound of rounds: 1,200 for `sparse`, 2,860 for `guarded`. The eleventh compute gives `S0256` its second way in, which is the jump between 10 and 20. Each round cost a pass over all pairs of sets.
 - **`write` through `runsAs` was slower than `pass` because it reaches more.** In `guarded` four ceilings close 65 of the `pass` edges and none of the writes: 40 sets are reached against 398.
-- **The two rows that are left need a decision.** One check there is a formula of 88 million clauses, and no way of writing it meets the budget. [Decision 8 of sat-performance.md](./sat-performance.md#decision-8-the-formula-of-a-check-whose-rounds-do-not-end) has the options. The recommended one meets both rows and changes no model we have.
-- **`idle` and `deploy` are rows of `targets.py`** with the P49 budgets, and the two rows fail there until Decision 8 is taken.
+- **The two rows that are left needed a decision.** One check there is a formula of 88 million clauses, and no way of writing it meets the budget. [Decision 8 of sat-performance.md](./sat-performance.md#decision-8-the-formula-of-a-check-whose-rounds-do-not-end) is taken: such a check ends at the round that changes nothing. `compromise` then takes 0.74 s and `verify` 0.09 to 0.15 s, by the load of the machine. It changes no model we have.
+- **`idle` and `deploy` are rows of `targets.py`** with the P49 budgets.
 
 ### Decision 10: the order
 

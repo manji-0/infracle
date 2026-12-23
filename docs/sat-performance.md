@@ -4,7 +4,7 @@
 <!-- constrained-by ./grant-scope.md#fixpoint-and-encoding -->
 <!-- constrained-by ./permissions.md#implemented -->
 
-Status: **implemented (2026-12-22, branch `p49-impl`); the user took every recommended Decision (2026-12-22).** P51 made the same formulas cheaper to build (2026-12-24, [Implemented (P51)](#implemented-p51)) and leaves [Decision 8](#decision-8-the-formula-of-a-check-whose-rounds-do-not-end) **open**. Each Decision below records the option taken; [Implemented](#implemented) says what was built and checked. The measurements, the prototypes and the checks are in [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md).
+Status: **implemented (2026-12-22, branch `p49-impl`); the user took every recommended Decision (2026-12-22).** P51 made the same formulas cheaper to build (2026-12-24, [Implemented (P51)](#implemented-p51)) and the user took [Decision 8](#decision-8-the-formula-of-a-check-whose-rounds-do-not-end) (b) the same day. Each Decision below records the option taken; [Implemented](#implemented) says what was built and checked. The measurements, the prototypes and the checks are in [`prototype/permissions/perf/`](../prototype/permissions/perf/README.md).
 
 ## Overview
 
@@ -241,7 +241,7 @@ This changes the language server's verdicts ([lsp.md, Stage 3](./lsp.md#stage-3-
 <!-- constrained-by #decision-3-when-the-rounds-stop -->
 <!-- derived-from #implemented-p51 -->
 
-**Open (2026-12-24).** This touches Decisions 1 (a), 3 (a) and 4 (a). It was found by P51's `deploy` rows ([compute-roles.md, Decision 9](./compute-roles.md#decision-9-cost)).
+**Taken (2026-12-24): (b).** This touches Decisions 1 (a), 3 (a) and 4 (a). It was found by P51's `deploy` rows ([compute-roles.md, Decision 9](./compute-roles.md#decision-9-cost)).
 
 A `cannot` keeps the literal test, so its rounds run to the bound `K` once a set held under a condition has two ways in ([the cause](#the-cause)). For most models that is cheap since P51: 1,200 rounds of `sparse` 400 with `deploy` are 196,178 clauses. For `guarded` 400 with `deploy` it is not. There 398 of 400 sets are held under a condition, each round adds about 31,000 clauses, and 2,860 rounds are **88,284,518 clauses** for one check. Two of its five checks are of this kind. Writing them takes minutes and 5 GB, and the solve takes 0.8 s. No way of building that formula meets 0.1 s, or 8 s.
 
@@ -261,9 +261,9 @@ The rounds stop changing as functions at round 8.
 - **`verify` is met narrowly:** 0.087 s at a load average of 14, 0.15 s at 24 to 34. It was not measured on an idle machine.
 - **Not certain:** that a chain never changes above the limit. In 191 of the 6,295 models of option (c) it does.
 
-**Recommended: (b).** It is the only option measured that reaches the budgets and keeps every byte of every model we have. **Strongest argument against:** Decision 1 (a) says a check keeps its formula clause for clause, and (b) gives that up for models of a size nobody has shown us. The limit is a number to defend.
+**Recommended and taken (2026-12-24): (b).** It is the only option measured that reaches the budgets and keeps every byte of every model we have. **Strongest argument against:** Decision 1 (a) says a check keeps its formula clause for clause, and (b) gives that up for models of a size nobody has shown us. The limit is a number to defend.
 
-The prototype of (b) and (c) is `cut.patch`; nothing of it is in `crates/`.
+**Implemented** (`MOST_CLAUSES`, `Build::turns_a_bit_on_beside`, `Formula::some_turns_on`). The second solver holds the clauses of the check under its own variables and obeys the same deadline. The `cannot-<i>.smt2` of a check that ends this way says so in a comment. With the limit at 0, where every check ends at its first equal round, the oracles of P47 and P50 (`--p50d`) agree with every verdict of 358 random models. `guarded` 400 `deploy` at a load near 42: `compromise` 0.74 s and `verify` 0.13 s of user CPU, so `verify` is over its 0.1 s on a machine that busy.
 
 ## Targets
 
@@ -342,7 +342,7 @@ Left open: as [Left out](#left-out); `instrument.patch`'s `INFRACLE_PERF` counte
 <!-- derived-from #decision-1-what-a-chain-may-depend-on -->
 <!-- derived-from ./compute-roles.md#decision-9-cost -->
 
-The speed that [compute-roles.md, Decision 9](./compute-roles.md#decision-9-cost) asks for before P51b. Every formula is the one of `54c2920`, clause for clause, and so is every `--smt2` file. Two of the 22 new rows still miss their budget, and they wait for [Decision 8](#decision-8-the-formula-of-a-check-whose-rounds-do-not-end).
+The speed that [compute-roles.md, Decision 9](./compute-roles.md#decision-9-cost) asks for before P51b. Every formula is the one of `54c2920`, clause for clause, and so is every `--smt2` file. Two of the 22 new rows still missed their budget by that alone; [Decision 8](#decision-8-the-formula-of-a-check-whose-rounds-do-not-end) is for them. The figures below are those before it.
 
 ### The cause
 
