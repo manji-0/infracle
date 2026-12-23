@@ -17,3 +17,6 @@ cloudkms.cryptoKeyVersions.useToDecrypt	read	key	page	https://docs.cloud.google.
 cloudkms.cryptoKeyVersions.destroy	delete	key	page	https://docs.cloud.google.com/kms/docs/destroy-restore	Destroying a key version means that the key material is permanently deleted.
 cloudkms.cryptoKeys.setIamPolicy	grant	key	inference	https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles	Provides access to Cloud KMS resources, except for access to restricted resource types and cryptographic operations.
 cloudkms.keyRings.setIamPolicy	grant	key	inference	https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles	Provides access to Cloud KMS resources, except for access to restricted resource types and cryptographic operations.
+secretmanager.secrets.update	delete	secret	inference	https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets	will be automatically deleted at expiration. Expired secrets are irreversibly deleted.
+secretmanager.secrets.update	write	secret	inference	https://docs.cloud.google.com/secret-manager/docs/assign-alias-to-secret-version	access the secret versions using their aliases in the same way that you can access secret versions by
+secretmanager.secrets.rotate	write	secret	inference	https://docs.cloud.google.com/iam/docs/deny-permissions-support	secretmanager.googleapis.com/secrets.rotate

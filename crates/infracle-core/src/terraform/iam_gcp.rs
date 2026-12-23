@@ -81,7 +81,7 @@ impl Kind {
 /// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
 /// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
 /// rows table); every permission is in the generated role data.
-const ROWS: [(&str, Deed, Kind, bool, Source); 50] = [
+const ROWS: [(&str, Deed, Kind, bool, Source); 52] = [
     (
         "iam.serviceAccounts.actAs",
         Deed::Pass,
@@ -436,6 +436,23 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 50] = [
         false,
         Source::Inference,
     ),
+    // An expiry deletes the secret; an alias, which the update may move, says which version its readers
+    // get (Implemented (P50e)).
+    (
+        "secretmanager.secrets.update",
+        Deed::Delete,
+        Kind::Secret,
+        false,
+        Source::Inference,
+    ),
+    // As RotateSecret of AWS: a rotation writes a version.
+    (
+        "secretmanager.secrets.rotate",
+        Deed::Write,
+        Kind::Secret,
+        false,
+        Source::Inference,
+    ),
 ];
 
 /// The permissions on what holds a secret or a key, which a grant on the secret or the key itself
@@ -464,6 +481,7 @@ fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
         ("cloudsql.users.create", Deed::Write, Kind::Sql, false),
         ("cloudsql.users.update", Deed::Read, Kind::Sql, false),
         ("cloudsql.instances.login", Deed::Write, Kind::Sql, false),
+        ("secretmanager.secrets.update", Deed::Write, Kind::Secret, false),
     ])
 }
 
@@ -2373,6 +2391,8 @@ mod tests {
             "secretmanager.secrets.setIamPolicy",
             "cloudkms.cryptoKeys.setIamPolicy",
             "cloudkms.keyRings.setIamPolicy",
+            "secretmanager.secrets.update",
+            "secretmanager.secrets.rotate",
         ];
         for (permission, _, _, _, source) in super::ROWS {
             let want = if inference.contains(&permission) {
@@ -2382,7 +2402,7 @@ mod tests {
             };
             assert_eq!(source, want, "{permission}");
         }
-        assert_eq!(super::ROWS.len(), 50);
+        assert_eq!(super::ROWS.len(), 52);
     }
 
     use super::*;

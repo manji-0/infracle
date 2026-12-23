@@ -257,6 +257,9 @@ fn each_permission_gives_its_deed() {
         ("secretmanager.versions.add", SECRET, "w"),
         ("secretmanager.secrets.delete", SECRET, "d"),
         ("secretmanager.versions.destroy", SECRET, "d"),
+        // An expiry deletes the secret, and an alias makes its readers get another version.
+        ("secretmanager.secrets.update", SECRET, "wd"),
+        ("secretmanager.secrets.rotate", SECRET, "w"),
         ("cloudkms.cryptoKeyVersions.useToDecrypt", K, "r"),
         ("cloudkms.cryptoKeyVersions.destroy", K, "d"),
         ("secretmanager.versions.disable", SECRET, ""),
@@ -631,7 +634,8 @@ fn a_service_account_that_reads_the_secret_is_reached_by_who_impersonates_it() {
 
 // ---- deny policies --------------------------------------------------------------------------------
 
-const DELETES: [&str; 2] = [
+const DELETES: [&str; 3] = [
+    "secretmanager.googleapis.com/secrets.update",
     "secretmanager.googleapis.com/secrets.delete",
     "secretmanager.googleapis.com/versions.destroy",
 ];
@@ -641,6 +645,7 @@ fn a_deny_closes_a_deed_only_when_it_covers_every_row_of_it() {
     let (role, id) = custom(
         "del",
         &[
+            "secretmanager.secrets.update",
             "secretmanager.secrets.delete",
             "secretmanager.versions.destroy",
         ],
@@ -649,23 +654,25 @@ fn a_deny_closes_a_deed_only_when_it_covers_every_row_of_it() {
     let run = |d: Value| with([base.clone(), vec![d]].concat());
     for one in DELETES {
         let out = run(deny("d", &[one], json!({})));
-        assert_eq!(deeds(&out, SECRET), "d", "{one}\n{out}");
+        assert!(deeds(&out, SECRET).ends_with('d'), "{one}\n{out}");
         note(&out, "denies no delete on google_secret_manager_secret.db");
     }
+    let out = run(deny("d", &DELETES, json!({})));
+    assert_eq!(deeds(&out, SECRET), "w", "{out}");
     let whole = run(deny("d", &["secretmanager.googleapis.com/*.*"], json!({})));
     assert_eq!(deeds(&whole, SECRET), "", "{whole}");
     // A rule with a condition is not read, and one that excepts the attacker does not bind it.
     let every = ["secretmanager.googleapis.com/*.*"];
     let condition = json!([{"title": "t", "expression": "resource.matchTag('a/b', 'c')"}]);
     let out = run(deny("d", &every, json!({"denial_condition": condition})));
-    assert_eq!(deeds(&out, SECRET), "d", "{out}");
+    assert_eq!(deeds(&out, SECRET), "wd", "{out}");
     note(&out, "has a denial condition");
     let but = format!(
         "principal://iam.googleapis.com/projects/-/serviceAccounts/{}",
         email("atk")
     );
     let out = run(deny("d", &every, json!({"exception_principals": [but]})));
-    assert_eq!(deeds(&out, SECRET), "d", "{out}");
+    assert_eq!(deeds(&out, SECRET), "wd", "{out}");
 }
 
 #[test]
