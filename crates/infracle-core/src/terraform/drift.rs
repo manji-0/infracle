@@ -1207,8 +1207,9 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             _ => None,
         })
     });
-    let of_aws = kind.is_some_and(|k| k.starts_with("aws_")) || is_made(&decl.identity);
-    let keys = (decl.ty.kind() == Kind::Component && of_aws).then(|| {
+    let of_cloud = kind.is_some_and(|k| k.starts_with("aws_") || k.starts_with("google_"));
+    let keyed = of_cloud || is_made(&decl.identity);
+    let keys = (decl.ty.kind() == Kind::Component && keyed).then(|| {
         decl.fields
             .iter()
             .filter_map(|f| match f {

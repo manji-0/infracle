@@ -1615,6 +1615,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         super::stores::note_unread(self.ids, "google_", self.notes);
+        self.find_encryption();
         let mut stores = vec!["google_storage_bucket", CRYPTO_KEY];
         stores.extend(SECRETS);
         for r in self.ids.of_types(&stores) {
@@ -1629,6 +1630,22 @@ impl<'p, 'a> Reading<'p, 'a> {
             let account = self.project(&project);
             if !self.outside.placed.iter().any(|(c, _)| c == &component) {
                 self.outside.placed.push((component, account));
+            }
+        }
+    }
+
+    /// The keys of every component (docs/data-policies.md, Decision 7). A service agent uses the key,
+    /// so a reader is asked for none.
+    fn find_encryption(&mut self) {
+        for (identity, address) in self.p.component_sources() {
+            let resources = self.ids.resources();
+            let Some(r) = resources.iter().find(|r| r.address == address) else {
+                continue;
+            };
+            let keys = super::stores::google_keys_of(r, self.ids, self.notes);
+            if !keys.is_empty() {
+                let keys = keys.iter().map(|k| (Identity::Resource(k.address.clone()), false));
+                self.outside.encrypted.push((identity, keys.collect()));
             }
         }
     }

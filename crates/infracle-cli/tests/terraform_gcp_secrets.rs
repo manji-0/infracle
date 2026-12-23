@@ -784,3 +784,280 @@ fn who_has_a_single_tenant_hsm_deleted_deletes_its_keys() {
         assert_eq!(deeds(&out, K), want, "{level}\n{out}");
     }
 }
+
+// ---- Decision 7: what a key encrypts -----------------------------------------------------------------
+
+fn bucket(more: Value) -> Value {
+    let base = json!({"id": "data", "name": "data", "project": P, "location": "ASIA-NORTHEAST1",
+        "uniform_bucket_level_access": true, "encryption": []});
+    res("google_storage_bucket.data", over(base, more))
+}
+
+fn sql_with(name: &str, more: Value) -> Value {
+    let base = json!({"id": name, "name": name, "project": P, "region": "asia-northeast1",
+        "database_version": "POSTGRES_16",
+        "settings": [{"availability_type": "ZONAL",
+                      "location_preference": [{"zone": "asia-northeast1-a"}]}]});
+    res(
+        &format!("google_sql_database_instance.{name}"),
+        over(base, more),
+    )
+}
+
+fn instance(more: Value) -> Value {
+    let base = json!({"id": "projects/shop-prod/zones/asia-northeast1-a/instances/app", "name": "app",
+        "project": P, "zone": "asia-northeast1-a", "network_interface": [], "service_account": []});
+    res("google_compute_instance.app", over(base, more))
+}
+
+/// Each component the import declares that may name a key of the customer's, under the key `k`.
+fn encrypted(k: &str) -> Vec<(&'static str, Vec<Value>)> {
+    let secret_of = |replication: Value| vec![secret_with(json!({"replication": [replication]}))];
+    let disk = |more: Value| {
+        let base = json!({"id": "projects/shop-prod/zones/asia-northeast1-a/disks/d", "name": "d",
+            "zone": "asia-northeast1-a", "project": P,
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-prod/zones/asia-northeast1-a/disks/d",
+            "disk_encryption_key": [{"kms_key_self_link": k, "raw_key": null}]});
+        res("google_compute_disk.d", over(base, more))
+    };
+    let attached = json!([{"source": "projects/shop-prod/zones/asia-northeast1-a/disks/d"}]);
+    vec![
+        (
+            "StorageBucketData",
+            vec![bucket(json!({"encryption": [{"default_kms_key_name": k}]}))],
+        ),
+        (
+            "StorageBucketData",
+            vec![
+                bucket(json!({})),
+                res(
+                    "google_storage_bucket_object.o",
+                    json!({"bucket": "data", "name": "o", "kms_key_name": k}),
+                ),
+            ],
+        ),
+        (
+            "SqlDatabaseInstanceOrders",
+            vec![sql_with("orders", json!({"encryption_key_name": k}))],
+        ),
+        (
+            "PubsubTopicJobs",
+            vec![res(
+                "google_pubsub_topic.jobs",
+                json!({"id": "projects/shop-prod/topics/jobs", "name": "jobs", "project": P, "kms_key_name": k}),
+            )],
+        ),
+        (
+            SECRET,
+            secret_of(json!({"auto": [{"customer_managed_encryption": [{"kms_key_name": k}]}]})),
+        ),
+        (
+            SECRET,
+            secret_of(json!({"user_managed": [{"replicas": [
+                {"location": "us-east1", "customer_managed_encryption": []},
+                {"location": "asia-northeast1", "customer_managed_encryption": [{"kms_key_name": k}]}]}]})),
+        ),
+        (
+            "SecretManagerRegionalSecretDb",
+            vec![regional(
+                json!({"customer_managed_encryption": [{"kms_key_name": k}]}),
+            )],
+        ),
+        (
+            "RedisInstanceCachePrimary",
+            vec![res(
+                "google_redis_instance.cache",
+                json!({"id": "cache", "name": "cache", "project": P, "region": "asia-northeast1",
+                       "tier": "BASIC", "location_id": "asia-northeast1-a", "customer_managed_key": k}),
+            )],
+        ),
+        (
+            "InstanceApp",
+            vec![instance(json!({"boot_disk": [{"kms_key_self_link": k}]}))],
+        ),
+        (
+            "InstanceApp",
+            vec![instance(
+                json!({"attached_disk": [{"kms_key_self_link": k}]}),
+            )],
+        ),
+        (
+            "InstanceApp",
+            vec![instance(
+                json!({"instance_encryption_key": [{"kms_key_self_link": k}]}),
+            )],
+        ),
+        (
+            "InstanceApp",
+            vec![instance(json!({"boot_disk": attached})), disk(json!({}))],
+        ),
+        (
+            "InstanceApp",
+            vec![
+                instance(json!({"attached_disk": attached})),
+                disk(json!({})),
+            ],
+        ),
+        (
+            "InstanceApp",
+            vec![
+                instance(json!({})),
+                disk(json!({})),
+                res(
+                    "google_compute_attached_disk.a",
+                    json!({"disk": "projects/shop-prod/zones/asia-northeast1-a/disks/d",
+                           "instance": "projects/shop-prod/zones/asia-northeast1-a/instances/app"}),
+                ),
+            ],
+        ),
+        (
+            "CloudRunV2ServiceApi",
+            vec![res(
+                "google_cloud_run_v2_service.api",
+                json!({"id": "api", "name": "api", "project": P, "location": "asia-northeast1",
+                       "template": [{"encryption_key": k}]}),
+            )],
+        ),
+        (
+            "Cloudfunctions2FunctionF",
+            vec![res(
+                "google_cloudfunctions2_function.f",
+                json!({"id": "f", "name": "f", "project": P, "location": "asia-northeast1",
+                       "kms_key_name": k, "service_config": [], "event_trigger": []}),
+            )],
+        ),
+    ]
+}
+
+fn regional(more: Value) -> Value {
+    let base = json!({"id": "projects/shop-prod/locations/asia-northeast1/secrets/db", "secret_id": "db",
+        "project": P, "location": "asia-northeast1",
+        "name": format!("projects/{NUMBER}/locations/asia-northeast1/secrets/db")});
+    res("google_secret_manager_regional_secret.db", over(base, more))
+}
+
+#[test]
+fn whoever_deletes_a_key_deletes_every_component_under_it() {
+    for (name, resources) in encrypted(KEY) {
+        let mut all = vec![key(), on_project("roles/cloudkms.admin")];
+        all.extend(resources);
+        let out = with(all);
+        assert_eq!(
+            field(&out, name, "encryptedWith").as_deref(),
+            Some("[KmsCryptoKeyK]"),
+            "{name}\n{out}"
+        );
+        assert!(reaches(&out, ATK, "delete", name), "{name}\n{out}");
+        assert!(!reaches(&out, ATK, "read", name), "{name}\n{out}");
+        assert!(!out.contains("not read yet"), "{out}");
+    }
+}
+
+#[test]
+fn a_key_outside_the_state_has_a_note_on_each_component_under_it() {
+    for (name, resources) in encrypted("projects/other/locations/us/keyRings/x/cryptoKeys/y") {
+        let mut all = vec![key(), on_project("roles/cloudkms.admin")];
+        all.extend(resources);
+        let out = with(all);
+        assert_eq!(field(&out, name, "encryptedWith"), None, "{name}\n{out}");
+        note(
+            &out,
+            "it is encrypted with the key projects/other/locations/us/keyRings/x/cryptoKeys/y, which is \
+             no google_kms_crypto_key of the state",
+        );
+    }
+}
+
+#[test]
+fn a_reader_of_a_store_under_a_key_needs_no_right_on_the_key() {
+    let store = bucket(json!({"encryption": [{"default_kms_key_name": KEY}]}));
+    let out = with(vec![key(), store, on_project("roles/storage.objectViewer")]);
+    assert!(!out.contains("caller("), "{out}");
+    assert!(reaches(&out, ATK, "read", "StorageBucketData"), "{out}");
+    assert!(!reaches(&out, ATK, "read", K), "{out}");
+    let cmek = json!([{"auto": [{"customer_managed_encryption": [{"kms_key_name": KEY}]}]}]);
+    let out = with(vec![
+        key(),
+        secret_with(json!({"replication": cmek})),
+        on_secret(ACCESSOR),
+    ]);
+    assert_eq!(deeds(&out, SECRET), "r", "{out}");
+}
+
+#[test]
+fn a_key_is_named_by_a_version_a_url_or_the_number_of_its_project() {
+    let run = |named: &str, more: Vec<Value>| {
+        let store = bucket(json!({"encryption": [{"default_kms_key_name": named}]}));
+        let out = with([vec![key(), store, on_project("roles/cloudkms.admin")], more].concat());
+        (
+            field(&out, "StorageBucketData", "encryptedWith").is_some(),
+            out,
+        )
+    };
+    for named in [
+        format!("{KEY}/cryptoKeyVersions/3"),
+        format!("https://cloudkms.googleapis.com/v1/{KEY}"),
+        KEY.replace(P, NUMBER),
+    ] {
+        let (found, out) = run(&named, vec![number(P, NUMBER)]);
+        assert!(found, "{named}\n{out}");
+    }
+    // With no google_project the number may be that of the key's project.
+    let (found, out) = run(&KEY.replace(P, NUMBER), vec![]);
+    assert!(found, "{out}");
+    note(&out, "may be google_kms_crypto_key.k");
+    let (found, out) = run(&KEY.replace(P, "999"), vec![number(P, NUMBER)]);
+    assert!(!found, "{out}");
+}
+
+#[test]
+fn both_parts_of_a_highly_available_database_are_under_its_key() {
+    let ha = json!([{"availability_type": "REGIONAL", "location_preference":
+        [{"zone": "asia-northeast1-a", "secondary_zone": "asia-northeast1-b"}]}]);
+    let db = sql_with(
+        "orders",
+        json!({"settings": ha, "encryption_key_name": KEY}),
+    );
+    let out = with(vec![key(), db, on_project("roles/cloudkms.admin")]);
+    for part in ["Primary", "Standby"] {
+        let name = format!("SqlDatabaseInstanceOrders{part}");
+        assert!(reaches(&out, ATK, "delete", &name), "{name}\n{out}");
+    }
+}
+
+#[test]
+fn the_keys_are_read_in_a_state_with_no_iam() {
+    let out = import(&[
+        key(),
+        sql_with("orders", json!({"encryption_key_name": KEY})),
+    ]);
+    let keys = field(&out, "SqlDatabaseInstanceOrders", "encryptedWith");
+    assert_eq!(keys.as_deref(), Some("[KmsCryptoKeyK]"), "{out}");
+}
+
+// ---- drift --------------------------------------------------------------------------------------------
+
+fn drift(model: &str, resources: &[Value]) -> String {
+    let (_dir, path) = state_file(&state(resources));
+    let (_model, model) = fixture(&format!(
+        "{model}\ncannot({ATK}, \"write\", StorageBucketData)\n"
+    ));
+    let run = infracle(&["drift", &model, &path]);
+    format!("{}{}", run.stdout, run.stderr)
+}
+
+#[test]
+fn drift_compares_the_key_of_a_store() {
+    let store = bucket(json!({"encryption": [{"default_kms_key_name": KEY}]}));
+    let all = [sa("atk"), key(), store, on_project("roles/viewer")];
+    let out = import(&all);
+    assert!(
+        !drift(&out, &all).contains("encryptedWith"),
+        "{}",
+        drift(&out, &all)
+    );
+    let none = out.replace(", encryptedWith: [KmsCryptoKeyK]", "");
+    assert_ne!(none, out);
+    let text = drift(&none, &all);
+    assert!(text.contains("encryptedWith: model"), "{text}");
+}

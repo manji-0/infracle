@@ -6,7 +6,7 @@
 //! `account` is written with the permission sets, where the state names it.
 
 use super::build::{BuildError, Ids, Pass};
-use super::gcp_names;
+use super::gcp_names::{self, Same};
 use super::messaging::Notes;
 use super::secrets::MADE_FOR;
 use super::skeleton::{Field, Ty};
@@ -357,36 +357,130 @@ pub(super) fn keys_of<'a>(
     out
 }
 
-/// The customer key a store of Google Cloud names as the one that encrypts it.
-fn google_key_of(r: &Resource) -> Option<&str> {
-    match r.tf_type.as_str() {
-        "google_sql_database_instance" => r.attrs.text("encryption_key_name"),
-        "google_storage_bucket" => r
-            .attrs
-            .blocks("encryption")
-            .into_iter()
-            .find_map(|b| b.text("default_kms_key_name")),
-        _ => None,
-    }
+/// The path of a Compute Engine link, from its project on.
+fn link(text: &str) -> &str {
+    text.find("projects/").map_or(text, |at| &text[at..])
 }
 
-/// What the import does not read of the stores yet, so that no output looks complete when it is
-/// not: the key of a store of Google Cloud (docs/data-policies.md, Decision 7).
+/// Whether `named`, a link or a name, is `r` of Compute Engine.
+fn is_linked(named: Option<&str>, r: &Resource) -> bool {
+    let names = [r.id(), r.attrs.text("self_link"), r.attrs.text("name")];
+    let is = |n: &str| names.iter().flatten().any(|x| link(x) == link(n));
+    named.is_some_and(is)
+}
+
+/// The keys of the customer's that a component of Google Cloud names as the ones that encrypt its data,
+/// as the state writes them, each once (docs/data-policies.md, Implemented (P50e)). A service agent uses
+/// the key, so a reader needs no right on it.
+fn google_keys<'a>(r: &'a Resource, ids: &Ids<'a>) -> Vec<&'a str> {
+    let of = |r: &'a Resource, block: &str, key: &str| -> Vec<&'a str> {
+        let blocks = r.attrs.blocks(block).into_iter();
+        blocks.filter_map(|b| b.text(key)).collect()
+    };
+    let cmek = "customer_managed_encryption";
+    let mut keys: Vec<&'a str> = match r.tf_type.as_str() {
+        "google_storage_bucket" => {
+            let mut keys = of(r, "encryption", "default_kms_key_name");
+            // An object may name a key of its own.
+            let objects = ids.of_type("google_storage_bucket_object").iter();
+            let name = r.attrs.text("name");
+            let mine = objects.filter(|o| name.is_some() && o.attrs.text("bucket") == name);
+            keys.extend(mine.filter_map(|o| o.attrs.text("kms_key_name")));
+            keys
+        }
+        "google_sql_database_instance" => r.attrs.text("encryption_key_name").into_iter().collect(),
+        "google_pubsub_topic" | "google_cloudfunctions2_function" => {
+            r.attrs.text("kms_key_name").into_iter().collect()
+        }
+        "google_secret_manager_regional_secret" => of(r, cmek, "kms_key_name"),
+        "google_secret_manager_secret" => {
+            let replications = r.attrs.blocks("replication").into_iter();
+            replications
+                .flat_map(|b| {
+                    let replicas = b.blocks("user_managed").into_iter();
+                    let replicas = replicas.flat_map(|u| u.blocks("replicas"));
+                    b.blocks("auto").into_iter().chain(replicas)
+                })
+                .flat_map(|b| b.blocks(cmek))
+                .filter_map(|b| b.text("kms_key_name"))
+                .collect()
+        }
+        "google_redis_instance" => r.attrs.text("customer_managed_key").into_iter().collect(),
+        "google_cloud_run_v2_service" => of(r, "template", "encryption_key"),
+        "google_compute_instance" => {
+            let mut keys = of(r, "instance_encryption_key", "kms_key_self_link");
+            let mut sources: Vec<&str> = Vec::new();
+            for block in ["boot_disk", "attached_disk"] {
+                keys.extend(of(r, block, "kms_key_self_link"));
+                sources.extend(of(r, block, "source"));
+            }
+            let joined = ids.of_type("google_compute_attached_disk").iter();
+            let joined = joined.filter(|a| is_linked(a.attrs.text("instance"), r));
+            sources.extend(joined.filter_map(|a| a.attrs.text("disk")));
+            for d in ids.of_types(&["google_compute_disk", "google_compute_region_disk"]) {
+                if sources.iter().any(|s| is_linked(Some(s), d)) {
+                    keys.extend(of(d, "disk_encryption_key", "kms_key_self_link"));
+                }
+            }
+            keys
+        }
+        _ => Vec::new(),
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    keys.retain(|k| seen.insert(*k));
+    keys
+}
+
+/// The declared keys the data of a component of Google Cloud is under, with the notes on the ones the
+/// state does not settle or does not have.
+pub(super) fn google_keys_of<'a>(
+    r: &'a Resource,
+    ids: &Ids<'a>,
+    notes: &mut Notes,
+) -> Vec<&'a Resource> {
+    let mut out: Vec<&'a Resource> = Vec::new();
+    for named in google_keys(r, ids) {
+        let name = [gcp_names::Name::read(gcp_names::Thing::Key, named)];
+        let mut some = false;
+        for k in ids.of_type(gcp_names::CRYPTO_KEY) {
+            match gcp_names::same(ids, &name, &gcp_names::names_of(k)) {
+                Same::No => continue,
+                Same::Maybe => notes.add(
+                    &r.address,
+                    format!(
+                        "the key {named} it is encrypted with may be {}, which the state does not \
+                         settle; read as it",
+                        k.address
+                    ),
+                ),
+                Same::Yes => {}
+            }
+            some = true;
+            if !out.iter().any(|x| x.address == k.address) {
+                out.push(k);
+            }
+        }
+        if !some {
+            notes.add(
+                &r.address,
+                format!(
+                    "it is encrypted with the key {named}, which is no {} of the state; that whoever \
+                     deletes the key deletes the data is not read",
+                    gcp_names::CRYPTO_KEY
+                ),
+            );
+        }
+    }
+    out
+}
+
+/// What the import does not read of the stores, so that no output looks complete when it is not.
 pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
     for r in ids
         .resources()
         .iter()
         .filter(|r| r.tf_type.starts_with(prefix))
     {
-        if let Some(key) = google_key_of(r) {
-            notes.add(
-                &r.address,
-                format!(
-                    "it is encrypted with the key {key}; that a reader may need the key, and that \
-                     deleting the key deletes what it encrypts, is not read yet"
-                ),
-            );
-        }
         match r.tf_type.as_str() {
             // Where the sets are read, the secret is a component of its own.
             "aws_db_instance" | "aws_rds_cluster" => {
