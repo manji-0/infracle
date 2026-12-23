@@ -557,6 +557,7 @@ Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([langua
 - `rds-db:connect` on a proxy (`dbuser:prx-…`), and `rds-data:BatchExecuteStatement`, which has no row (a note names it).
 - `rds:CreateDBInstanceReadReplica` and `rds:CreateBlueGreenDeployment`, which also make a second database with the data.
 - The auth token of an ElastiCache group in a secret.
+- An access key made outside Terraform, in a secret whose value the state does not show. An unknown secret is read as holding the access keys of the state only, and no note says so.
 
 **Drift.** `unlocks` is compared for a model with a `cannot`. A login the state proves and the model leaves out is a difference, and so is one of a database or a user of the state that the model adds. A login that is only assumed may be left out: that is the claim its note asks for. A secret that the state only names is compared by its label, and is reported when no declaration has it.
 
@@ -622,6 +623,7 @@ By [Decision 16](./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny
 - A Cloud SQL user made outside Terraform. One note for each instance says so.
 - A second copy of a proven login in a secret of unknown value ([P50d](#implemented-p50d)). `gcp.py` counts these apart.
 - A secret that only the environment of a Cloud Run service or a function names, a credentials file of the type `authorized_user`, and a private key that belongs to no key of the state and has no file around it.
+- A service account key made outside Terraform, in a secret whose value the state does not show. An unknown secret is read as holding the keys of the state only, and no note says so. AWS has the same limit.
 - Who may sign or make a MAC with a key, and `cloudkms.cryptoKeyVersions.trustedImportExport`, which Google does not document. Notes name both.
 - A folder grant over a project in a folder whose parent the state does not give (`gcp-13c`, Decision O2). A note names it.
 
