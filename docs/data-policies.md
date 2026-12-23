@@ -8,7 +8,7 @@
 <!-- constrained-by ./managed-templates.md#decision-11-new-aws-rows -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-22); P50a and P50b are implemented and reach main together (Decision 15); P50c and P50d are implemented.** P50e is not started. Each Decision below records the option taken; [Implemented (P50a and P50b)](#implemented-p50a-and-p50b), [Implemented (P50c)](#implemented-p50c) and [Implemented (P50d)](#implemented-p50d) say where the implementation had to choose. "Today" is the release binary of `1901b67`.
+Status: **the user took every recommended Decision (2026-12-22); P50a and P50b are implemented and reach main together (Decision 15); P50c, P50d and P50e are implemented.** Each Decision below records the option taken; [Implemented (P50a and P50b)](#implemented-p50a-and-p50b), [Implemented (P50c)](#implemented-p50c), [Implemented (P50d)](#implemented-p50d) and [Implemented (P50e)](#implemented-p50e) say where the implementation had to choose. "Today" is the release binary of `1901b67`.
 
 The permission model knows databases, queues, topics, functions and machines. It does not know where most data lies. A role with `s3:*`, `dynamodb:*`, `kms:*` and `secretsmanager:*` reaches nothing (the audit's `aws-94`), a bucket policy that admits everyone is not read (O8), and a set that reads the secret of a database is not said to read the database (X2). This memo decides what these resources are in the model, what each action on them gives, how their own policies join with identity policies, and what a secret or a key unlocks.
 
@@ -564,12 +564,84 @@ Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([langua
 
 **Checks.** `logins.py` draws random secrets, databases, boundaries and policies, evaluates AWS's rules independently of the binary, and compares. It found one wrong `met` while the import was written: a version that names no secret made another secret look whole. Tests written by hand found four more, each fixed: a boundary that leaves a copy's secret open, a database identifier or a secret name that two Regions share, and a value with several credentials, of which an address explained all. `logins.py` draws such values since. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50d-2026-12-23).
 
+## Implemented (P50e)
+
+<!-- derived-from #decision-9-what-a-secret-unlocks -->
+<!-- derived-from #decision-12-which-other-stores -->
+<!-- derived-from #decision-7-data-under-a-key -->
+<!-- constrained-by ./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers -->
+<!-- constrained-by ./guardrail-import.md#decision-11-gcp-deny-rules-principals-exceptions-and-conditions -->
+<!-- constrained-by ./grant-scope.md#grant-on-a-set-and-on-an-account -->
+
+Decision 12 is implemented. The language and the evaluator did not change. The import is in `crates/infracle-core/src/terraform/`: `gcp_names.rs` (which secret, key or ring a name means), `iam_gcp.rs` (rows and grants), `stores.rs` (components and keys), `secrets/google.rs` (what a secret holds) and `logins.rs` (the sets, for both clouds).
+
+**Components.** `google_secret_manager_secret` and its regional form have the type `secret`, and `google_kms_crypto_key` has the type `key`. Each has an `account` and `shareable: true`. A Google key has no `admits`: its policy adds to that of the project.
+
+**Rows added to those of Decision 12.** Each is an inference from the page named in [`gcp-rows.tsv`](../prototype/permissions/datastores/data/gcp-rows.tsv). Without it a `cannot` would be `met` wrongly.
+
+| Permission | Deed | Why |
+|---|---|---|
+| `secretmanager.secrets.update` | `delete`, `write` | It sets an expiry, after which Google deletes the secret. It also moves an alias to another version |
+| `secretmanager.secrets.rotate`, `secretmanager.secrets.enableManagedRotation` | `write` | A managed rotation adds a version |
+| `secretmanager.secrets.backup`, `secretmanager.backups.restore` | `read` | A backup holds every version, and a restore makes a new secret of it. Each is read as enough on its own |
+| `cloudkms.cryptoKeyVersions.useToDecryptViaDelegation` | `read` | It decrypts through another Google service |
+| `cloudkms.cryptoKeyVersions.useToDecapsulate` | `read` | Only of a key whose purpose is `KEY_ENCAPSULATION`, or not in the state |
+| `cloudkms.singleTenantHsmInstanceProposals.execute` | `delete` | Only of a key in a single-tenant HSM, or whose protection level is not in the state. It is a permission on the project, so a grant on a key ring does not give it. The quorum of approvals is not read |
+
+By [Decision 16](./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers) a deny closes a deed only when it covers every row of it. So a deny of `versions.access` alone leaves `read` open, because of the backups, and a note names what is left. No deny closes `read` of a key: `useToDecryptViaDelegation` is not in Google's list of [permissions a deny policy supports](https://docs.cloud.google.com/iam/docs/deny-permissions-support).
+
+**Where a grant attaches.** The `_iam_member`, `_iam_binding` and `_iam_policy` of a secret, a regional secret, a key and a key ring are read, with those of the project, the folder and the organization. A grant on a ring reaches every key of it, and a grant on a key does not reach the ring. A name may hold the project's ID or its number.
+
+**Data under a key.** `encryptedWith` holds the customer key of a bucket and its objects, a Cloud SQL instance, a topic, a secret, a Memorystore instance, a machine and its disks, a Cloud Run service and a function. It is always `[K]`, never `[caller(K)]`: a service agent uses the key. Who deletes the key deletes the data. A key that is no resource of the state leaves a note.
+
+**What a secret holds.** The [rules of P50d](#implemented-p50d) hold, with these differences.
+
+- **A password may have any length.** Cloud SQL asks for none unless the instance has a password policy. A password that is a text of the value, or a whole word in it, is proven. One that is a part of a longer word is read as held, with a note.
+- **The passwords of an instance are those of its `google_sql_user`s and its `root_password`.** Its place is proven only when each of them is. A user of a `CLOUD_IAM_` or `ENTRAID_` type has none.
+- **An address** is an IP address, the connection name, a DNS name, an endpoint of Private Service Connect, or a Cloud DNS record that leads to one of these.
+- **A replica has the logins of its source.** A clone, and an instance restored from a backup, may have them. A restore that names no source may have those of every instance.
+- **A service account key unlocks the account**, by its file, the file in Base64, or its private key with any line breaks. A key file of an account with no such `google_service_account_key` unlocks the account its `client_email` names.
+- **An HMAC key unlocks `ServiceAccount<Name>Hmac`**, which acts on buckets only (Decision 11).
+- **A regional secret that Google rotates holds a login of the instance its rotation names.** With `secret_type` alone, it holds one of every instance.
+- **A secret of one cloud may hold a login of the other.** Whether a login's place is proven counts for each cloud on its own.
+
+**Read wider than the state proves, each with a note**
+
+- A version that the state gives no value of, whose value is binary or cut JSON, or that is rotated: the secret holds every login and key whose place is not proven.
+- A password or key that the state does not give (write-only, dual password, no user, SQL Server without a root password): any text may be it.
+- A user, key, version or grant that does not name its instance, account, secret or key: it is of each one it may be. A project number that no `google_project` gives may be of each project without a number.
+- A disabled version, which can be enabled again. A destroyed one is not read.
+- An id of a signing key (`GOOG…`) of no `google_storage_hmac_key`: it is of each service account.
+- A secret that only a version, a grant or a data source names is a component of its own, with what the state shows of it.
+- A condition on a grant is read as holding, and a rule with a denial condition is not read.
+- The basic roles reach secrets and keys, also by the members `projectOwner:`, `projectEditor:` and `projectViewer:`.
+
+**Not read, so a `cannot` can be `met` wrongly**
+
+- **A version added outside Terraform beside one that the state has.** The secret is read as holding what the state's versions hold. AWS has the same limit.
+- A Cloud SQL user made outside Terraform. One note for each instance says so.
+- A second copy of a proven login in a secret of unknown value ([P50d](#implemented-p50d)). `gcp.py` counts these apart.
+- A secret that only the environment of a Cloud Run service or a function names, a credentials file of the type `authorized_user`, and a private key that belongs to no key of the state and has no file around it.
+- Who may sign or make a MAC with a key, and `cloudkms.cryptoKeyVersions.trustedImportExport`, which Google does not document. Notes name both.
+- A folder grant over a project in a folder whose parent the state does not give (`gcp-13c`, Decision O2). A note names it.
+
+**Named as `not modeled`:** Parameter Manager, `google_kms_secret_ciphertext`, import jobs, Autokey, key handles, EKM connections, `google_kms_crypto_key_version`, `google_sql_ssl_cert`, API keys, and the data sources `google_kms_secret`, `google_kms_secret_asymmetric` and those that list secrets.
+
+**Four wrong `met` that were older.** `gcp.py` found them, and they concerned every kind of Google resource. Each has a test in `crates/infracle-cli/tests/terraform_gcp_secrets.rs`.
+
+- A grant on an organization did not reach a project in a folder whose parent the state does not give. Of a folder grant and an organization grant over a project without a `google_project`, only the first was read.
+- The parent that the fallback of O2 assumes was written as `partOf`, so a deny policy of that folder closed the project. `partOf` now says only what the state proves. The assumed place gives direct grants, and a note says where a deny is not read.
+- A rule that denies everybody but X also stopped X from opening a policy to itself, when the state had an `allUsers` grant. Such a rule now leaves `allUsers` unbound where somebody may set the policy.
+- A rule that names X did not see that X, who may set the policy of the project, can open it to somebody else. A set `Opened<Account>` stands for that principal, unless a rule also denies X the setting.
+
+**Checks.** `gcp.py` draws random projects, grants, deny policies, custom roles, keys and secrets, evaluates Google's rules independently of the binary, and compares. The figures are in the [README](../prototype/permissions/datastores/README.md#results-on-p50e-2026-12-23).
+
 ## Left out
 
 - Object-level questions, S3 Object Lock and versioning as protection against `delete`, and the waiting periods for keys and secrets: a `delete` is read as final.
 - Multi-Region access points, Object Lambda and S3 Tables. DynamoDB replication between accounts.
 - Services that read a store on their own behalf (CloudFront reading a bucket by its service principal).
-- Secrets passed to a function or machine as environment variables. A write of the function already holds its role.
+- Secrets passed to a function or machine as environment variables. A write of the function already holds its role. On Google Cloud, the services of option (c) of [Decision 12](#decision-12-which-other-stores).
 
 ## Open questions
 

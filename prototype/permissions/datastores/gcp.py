@@ -498,7 +498,11 @@ class Reach:
                 if g["role"] in self.opened or permission in perms(w, g["role"]):
                     return True
         if isinstance(p, tuple) and p[1] in above:
-            return permission in ROLE_DATA["roles/editor" if p[0] == "apis" else "roles/cloudbuild.builds.builder"]
+            role = "roles/editor" if p[0] == "apis" else "roles/cloudbuild.builds.builder"
+            # A policy of the project, or a binding of the role on it, leaves out the grant of Google.
+            gone = any(g["on"] == p[1] and (g["as"] == "policy" or (g["as"] == "binding" and g["role"] == role))
+                       for g in w["grants"])
+            return permission in ROLE_DATA[role] and (self.wide or not gone)
         return False
 
     def rows(self, x, deed):

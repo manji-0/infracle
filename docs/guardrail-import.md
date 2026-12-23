@@ -279,6 +279,8 @@ An RCP binds by target (`over` = the account), on the services it covers, for ca
 | (a) P47: unread exceptions ignored | A group exception that holds the attacker is read as binding it: protection claimed that Google does not give (`g-gd-04`'s wrong import) | none |
 | **(b) A rule binds no set an exception might hold. A modeled set named as an exception leaves `bounds`; an exception whose members are unknown (a group, a Cloud Identity customer, a pool's set) drops the rule; a denial condition drops the rule** | Never claims a denial the state cannot show | Rules with group exceptions or tag conditions are not modeled, with a note |
 
+Since P50e a rule with exceptions leaves `allUsers` unbound where somebody may set the policy of what it denies, and a deny of a folder or an organization closes nothing in a project the state does not prove to lie in it ([data-policies.md](./data-policies.md#implemented-p50e)).
+
 **Recommended: (b).** Denied principals map through the member reader the allow side uses:
 
 - `principal://goog/subject/E` is the identity set of `user:E`; `principal://iam.googleapis.com/projects/-/serviceAccounts/E` is that service account;

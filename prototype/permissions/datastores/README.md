@@ -12,9 +12,10 @@ These checks were written before any implementation, from [data-policies.md](../
 | `oracle.py` | The P47 oracle with `grant` on a component, `shareable`, `admits`, `encryptedWith` and `unlocks`, and 11 mutants. `--p50b` generates only `grant` and `shareable`, `--p50c` adds `admits` and `encryptedWith`, and `--p50d` adds `unlocks` | `python3 prototype/permissions/datastores/oracle.py B [count] [seed] [--today \| --p50b \| --p50c \| --p50d]` |
 | `keys.py` | Random KMS key policies, grants and secrets as Terraform states, against a second writing of AWS's evaluation. Fails when the rules reach what the binary calls `met`, and when the binary reaches more than the rules outside the places its header lists | `python3 prototype/permissions/datastores/keys.py B [count] [seed]` |
 | `logins.py` | Random secrets, databases, boundaries, sessions and policies as Terraform states, with values the state shows whole, in part or not at all, against a second writing of AWS's rules. Fails like `keys.py`. It also fails when an import prints a value, and counts apart what Decision 9 leaves out by its own words | `python3 prototype/permissions/datastores/logins.py B [count] [seed]` |
+| `gcp.py` | Random projects, folders, grants, custom roles, deny policies, keys and secrets of Google Cloud as Terraform states, against a second writing of Google's rules over the role data of P48. Fails like `keys.py`. It also fails when an import prints a value, and counts apart what Decision 9 leaves out | `python3 prototype/permissions/datastores/gcp.py B [count] [seed]` |
 | `core.infra`, `load.py` | 22 hand-derived verdicts; each mutant must change one of them. With a binary, it asks the binary for those the implemented fields decide | `python3 prototype/permissions/datastores/load.py --core [B]` |
 | `availability.py` | What a bucket and a key change in nine commands on every tracked model, and the migration of one intent. `--after` is for the implementation | `python3 prototype/permissions/datastores/availability.py B [--after]` |
-| `sources.py`, `data/` | The 58 AWS rows against the service reference and the 17 Google rows against P48's role data and the deny-policy list; with the downloaded pages, every quote | `python3 -I prototype/permissions/datastores/sources.py [--pages DIR]` |
+| `sources.py`, `data/` | The 58 AWS rows against the service reference and the 26 Google rows against P48's role data and the deny-policy list; with the downloaded pages, every quote | `python3 -I prototype/permissions/datastores/sources.py [--pages DIR]` |
 | `sweep.py` | Which tracked states the Decisions reach | `python3 prototype/permissions/datastores/sweep.py B` |
 | `perf.py` | The P49 budgets on models that gain stores, secrets, store policies and keys. A full run takes 10 to 20 minutes and must run alone; `--quick` leaves out the budgets over 10 s | `python3 prototype/permissions/datastores/perf.py B [--quick] [--only COLUMN]` |
 
@@ -141,5 +142,20 @@ Seconds, median of three runs, one benchmark at a time. Another program was comp
 (1) Over the budget of 20 s with secrets and with policies, while that program ran. Measured again at a load average of 3: 17.33 s with secrets (17.32 to 17.34), and 15.44 s with policies against 15.53 on the binary of `ae0f535`. `../perf/targets.py` ran under the same load and had two rows over: `audit-chain` 100 at 2.74 s and `audit-sparse` 200 at 35.37 s. Measured again in alternating runs they take 1.01 s against 0.99 on `ae0f535`, and 18.99 against 18.72.
 
 **The secrets column is a new model.** Each secret holds the login of a database, which runs as no set, as an import writes it. A login that reads and writes a component with `runsAs` is one more escalation, and goes over the budgets: 49 s for `audit-sparse` 100 (budget 3), 3.4 s for `audit-chain` 100 (budget 2) and 9.4 s for `sparse` 400 (budget 4). The same edges written with `runsAs` take 45, 2.9 and 7.9 s on `ae0f535`, so most of that is the graph and not the field.
+
+## Results on P50e (2026-12-23)
+
+`LATER` is empty: `g-sm-01` (twice) and `g-kms-01` left it. No expected verdict changed, and `g-kms-02` is `met` as before.
+
+| Command | Result |
+|---|---|
+| `checks.py`, `--selfcheck` | 57 flips, 7 controls; left to a later stage 0; 32 wrong-import checks; failures 0 |
+| `gcp.py B 8000 5`, and seeds 99, 2026 and 31337 | 2672796 checks, 208987 reached by Google's rules; false `met` 0; wider than the rules only where its header says so; 635 left out by the words of Decision 9 |
+| `logins.py B 1000 4242`, `keys.py B 500 4242` | false `met` 0; wider than the rules only where their headers say so |
+| `sources.py` | 58 AWS rows, 26 Google rows, problems 0. The quotes were checked against the pages when each row was added |
+
+`gcp.py` found four wrong `met` that were older than P50e, and one of P50e: a private key whose line breaks are written as `\n` was not known again. It fails on each of 15 mistakes put into the import one at a time (1000 states of seed 77 for each): a grant that reaches no project below, an assumed place taken as proven, `allUsers` bound by a rule with exceptions, nobody a policy is opened to, one denied permission that closes a deed, a denial condition and an exception ignored, a ring grant that reaches no key, only the first version read, a value or a rotation that raises no doubt, a signing key that opens nothing, a secret that only a version names dropped, and the rows of decapsulation and backup taken away.
+
+The evaluator did not change, so `oracle.py` and `perf.py` have no new figures.
 
 `out/` holds the generated files and is not tracked.
