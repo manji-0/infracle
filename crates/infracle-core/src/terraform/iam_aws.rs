@@ -54,6 +54,8 @@ struct Declared<'a> {
     dbuser: Option<(String, bool)>,
     /// An `aws_db_instance`: the cluster-only rows do not act on it.
     db_instance: bool,
+    /// An RDS instance that may hold tenant databases ([`databases::may_have_tenants`]).
+    tenants: bool,
     /// A bucket whose access control lists may be on (docs/data-policies.md, Decision 4c).
     lists: bool,
     /// A multi-Region key: a replica of it has a key policy of its own.
@@ -697,6 +699,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     arn,
                     dbuser: dbuser_template(r, arn),
                     db_instance: r.tf_type == "aws_db_instance",
+                    tenants: databases::may_have_tenants(r),
                     lists: r.tf_type == "aws_s3_bucket",
                     multi_region: r.attrs.flag("multi_region") == Some(true),
                     copies: copy_templates(self.ids, r, arn),

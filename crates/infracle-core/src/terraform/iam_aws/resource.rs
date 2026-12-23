@@ -373,6 +373,7 @@ impl Declared<'_> {
     /// Decision 10; docs/data-policies.md, Decision 3).
     pub(super) fn acts(&self, action: &str) -> bool {
         !(self.db_instance && iam_actions::cluster_only(action))
+            && (self.tenants || !iam_actions::needs_tenants(action))
             && (self.lists || !iam_actions::needs_lists(action))
             && (self.multi_region || !iam_actions::replicates(action))
     }

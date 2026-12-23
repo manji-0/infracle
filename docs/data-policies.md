@@ -514,6 +514,12 @@ Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([langua
 
 **The secret of a restored copy is a way in for Oracle only (the user's decision, 2026-12-23).** Decision 10 (c) let RDS keep the password of a restored copy in a new secret for every engine. The pages allow that at restore for RDS for Oracle only: `ManageMasterUserPassword` of [`RestoreDBInstanceFromDBSnapshot`](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_RestoreDBInstanceFromDBSnapshot.html) and of [`RestoreDBInstanceToPointInTime`](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_RestoreDBInstanceToPointInTime.html) "Applies to RDS for Oracle only", and restoring a cluster from a snapshot has no such option. The import follows the pages: the secret counts for an engine that starts with `oracle`, or one the state does not give. [RDS Custom](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html) (`custom-oracle-ee`) has no managed password. For any other engine, who opens a copy must reset its password or connect to it, and a deny of those two closes the copy.
 
+**Tenant databases (2026-12-23).** An RDS for Oracle CDB in the multi-tenant configuration holds its data in tenant databases, each with a master user of its own. [`ModifyTenantDatabase`](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_ModifyTenantDatabase.html) sets that user's password, so it reads and writes the instance, and opens a restored copy as `ModifyDBInstance` does. The import had no row for it and read `met`.
+
+- The row acts on an `aws_db_instance` whose engine starts with `oracle` and ends with `-cdb`, unless the state says `multi_tenant = false`. An engine the state does not give counts too. A deny on any other instance need not cover the action.
+- The conversion of a single-tenant instance takes `rds:ModifyDBInstance`, which gives the database on its own.
+- The action needs the instance and the tenant database as resources. The import asks for the instance alone, since it does not read tenant databases from the state. Who may name only the instance is thus read as reaching it, which is wider than AWS.
+
 **What no output holds: a value.** Values are compared in memory. No note, name, error or drift message holds a value, a part of one, its length or a hash. Two errors of the state reader printed the resource they could not read, with its values. They now name its address, type and name only.
 
 **What a secret holds**

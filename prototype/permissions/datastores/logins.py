@@ -17,6 +17,8 @@ then what the state shows of it: its value, two values, a null, no version, a ro
     allows a role; it limits neither a user nor a role session the policy names by its ARN;
   - who reads a secret holds what it really holds: a login of a database, or the user's access key;
   - who holds a login, resets the master password, or connects as a database user reads and writes;
+  - an Oracle CDB in the multi-tenant configuration has tenant databases, whose master password
+    ModifyTenantDatabase resets, of the database or of a copy; the state may not say it is in one;
   - who restores a database makes a copy under a name and a resource id of its own, and reads it when it
     resets that copy's password, connects to it, or, for Oracle, reads the secret RDS makes for it;
   - the Data API needs ExecuteStatement on the cluster and, for the same principal, GetSecretValue on a
@@ -47,6 +49,7 @@ WHO = [A, C, U, F]
 GET, SHARE, CREATE = (f"secretsmanager:{x}" for x in ("GetSecretValue", "PutResourcePolicy", "CreateSecret"))
 RESTORE = {"one": "rds:RestoreDBInstanceFromDBSnapshot", "two": "rds:RestoreDBClusterFromSnapshot"}
 RESET = {"one": "rds:ModifyDBInstance", "two": "rds:ModifyDBCluster"}
+TENANT = "rds:ModifyTenantDatabase"
 CONNECT, QUERY = "rds-db:connect", "rds-data:ExecuteStatement"
 SELF = "iam:PutRolePolicy"
 DBS = ["one", "two"]
@@ -101,7 +104,8 @@ def value(rng):
 
 
 def make(rng):
-    w = {"db": {}, "secrets": {}, "own": {}, "boundary": {}, "engine": rng.choice(["postgres", "postgres", "oracle-ee"])}
+    w = {"db": {}, "secrets": {}, "own": {}, "boundary": {}, "engine": rng.choice(["postgres", "postgres", "oracle-ee", "oracle-ee-cdb", "oracle-ee-cdb"]),
+         "tenants": rng.choice([True, None, False])}
     for d in DBS:
         # The state gives the password, does not, or RDS keeps it in a secret whose ARN it may not give.
         w["db"][d] = {"password": rng.choice(["shown", "shown", "hidden", "managed", "managed-null"]),
@@ -130,7 +134,7 @@ def make(rng):
              f"arn:aws:rds-db:{R}:{HOME}:dbuser:cluster-*/app"]
     pool = [([GET], secrets), ([GET], secrets), ([GET, CREATE], secrets), ([SHARE], secrets), ([CREATE], ["*"]),
             (list(RESTORE.values()), ["*", SNAPSHOT["one"], SNAPSHOT["two"]]), ([RESTORE["one"], CREATE], ["*"]), ([RESTORE["one"], CREATE, GET], ["*"]),
-            (list(RESET.values()), copies), ([CONNECT], users), ([QUERY], ["*", DB_ARN["two"]])]
+            (list(RESET.values()), copies), ([TENANT], copies), ([CONNECT], users), ([QUERY], ["*", DB_ARN["two"]])]
 
     def statement(effect):
         actions, resources = rng.choice(pool)
@@ -180,7 +184,7 @@ def state(w):
         values = {"arn": DB_ARN[d], "id": d, "region": R, "engine": w["engine"] if d == "one" else "aurora-postgresql"}
         if d == "one":
             values.update(identifier=d, availability_zone=R + "a", address=HOST[d] if x["address"] else None,
-                          resource_id=RID[d] if x["rid"] else None)
+                          resource_id=RID[d] if x["rid"] else None, multi_tenant=w["tenants"])
         else:
             values.update(cluster_identifier=d, endpoint=HOST[d] if x["address"] else None,
                           cluster_resource_id=RID[d] if x["rid"] else None)
@@ -290,7 +294,7 @@ def may(w, p, action, resource, policy=(), account=HOME, wide=False):
     inside = limit is None or says(limit, "Allow", action, resource)
     if wide and limit is not None and not inside:
         # The import reads a boundary by deed: another action of the same deed keeps this one.
-        same = [[GET, SHARE]] + [[RESET["one"], CONNECT, QUERY], [RESET["two"], CONNECT, QUERY]]
+        same = [[GET, SHARE]] + [[*resets(w, d), CONNECT, QUERY] for d in DBS]
         inside = any(any(glob(a, x, re.I) for a in st["Action"]) for g in same if action in g for x in g for st in limit)
     mine = says(own, "Allow", action, resource) and inside
     hits = {names(st, p) for st in policy if says([st], "Allow", action, resource)} - {None}
@@ -367,7 +371,7 @@ def reach(w, start, wide=False, decided=True):
         ids = [RID[d]] + (["db-X", "cluster-X", RID["one"], RID["two"]] if wide and not w["db"][d]["rid"] else [])
         user = [f"arn:aws:rds-db:{R}:{HOME}:dbuser:{i}/app" for i in ids]
         full = d in logins
-        full |= any(p[1] == HOME and (may(w, p, RESET[d], DB_ARN[d], wide=wide) or any(may(w, p, CONNECT, u, wide=wide) for u in user))
+        full |= any(p[1] == HOME and (any(may(w, p, a, DB_ARN[d], wide=wide) for a in resets(w, d)) or any(may(w, p, CONNECT, u, wide=wide) for u in user))
                     for p in holds)
         if d == "two":
             usable = lambda p: any(d in contents[at] and reads(p, at) for at in contents) or wide and asks_elsewhere(w, p)
@@ -375,6 +379,12 @@ def reach(w, start, wide=False, decided=True):
         out["read", d] = full or copied(w, holds, d, wide)
         out["write", d] = full
     return out
+
+
+def resets(w, d):
+    """The actions that set a master password of the database, or of a copy of it."""
+    tenants = d == "one" and w["engine"].startswith("oracle") and w["engine"].endswith("-cdb") and w["tenants"] is not False
+    return [RESET[d]] + [TENANT] * tenants
 
 
 def asks_elsewhere(w, p):
@@ -388,7 +398,7 @@ def copied(w, holds, d, wide):
     if wide:
         # The import reads who restores by its own policies alone, and a boundary that leaves one way into a
         # copy open as leaving each of them.
-        ways = [CONNECT, *RESET.values(), *([GET, SHARE] if oracle else [])]
+        ways = [CONNECT, *RESET.values(), *resets(w, d), *([GET, SHARE] if oracle else [])]
         shut = {p for p, limit in w["boundary"].items() if not any(glob(a, x, re.I) for st in limit for a in st["Action"] for x in ways)}
         holds, w = holds - shut, dict(w, boundary={})
     home = [p for p in WHO if p[1] == HOME and (wide or p in holds)]
@@ -402,7 +412,7 @@ def copied(w, holds, d, wide):
         kinds = DBS if wide else [d]
         for k in kinds:
             for name in ("copy-1", "zz", "one", "two") if wide else ("copy-1", "zz"):
-                if may(w, p, RESET[k], COPY[k] % name, wide=wide):
+                if any(may(w, p, a, COPY[k] % name, wide=wide) for a in (resets(w, d) if k == d else [RESET[k]])):
                     return True
             new = {"one": "db-NEWNEW", "two": "cluster-NEWNEW"}[k]
             if may(w, p, CONNECT, f"arn:aws:rds-db:{R}:{HOME}:dbuser:{new}/app", wide=wide):

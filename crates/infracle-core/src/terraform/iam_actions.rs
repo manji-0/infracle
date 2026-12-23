@@ -305,6 +305,9 @@ pub(super) const ROWS: &[Row] = &[
     row("rds:ModifyDBInstance", Write, Database, Page),
     row("rds:ModifyDBCluster", Read, Database, Inference),
     row("rds:ModifyDBCluster", Write, Database, Inference),
+    // A new master password of a tenant database, which holds data of the instance.
+    row("rds:ModifyTenantDatabase", Read, Database, Inference),
+    row("rds:ModifyTenantDatabase", Write, Database, Inference),
     row("rds:CreateDBSnapshot", Read, Database, Inference),
     row("rds:StartExportTask", Read, Database, Page),
     row("rds:DeleteDBInstance", Delete, Database, Page),
@@ -590,6 +593,12 @@ pub(super) fn cluster_only(action: &str) -> bool {
         action,
         "rds:DeleteDBCluster" | "rds:ModifyDBCluster" | "rds-data:ExecuteStatement"
     )
+}
+
+/// A row that acts on a tenant database of an instance: "supported only for RDS for Oracle CDB
+/// instances using the multi-tenant configuration" (the RDS API reference, `ModifyTenantDatabase`).
+pub(super) fn needs_tenants(action: &str) -> bool {
+    matches!(action, "rds:ModifyTenantDatabase")
 }
 
 /// The actions that write an access control list: they give nothing on a bucket whose lists the state

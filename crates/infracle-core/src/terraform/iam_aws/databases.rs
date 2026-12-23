@@ -51,11 +51,15 @@ impl<'a> DbCopy<'a> {
         )
     }
 
-    /// The requests that open a copy on their own: a new master password, or a login by IAM.
+    /// The requests that open a copy on their own: a new master password, of the copy or of a tenant
+    /// database in it, or a login by IAM.
     fn open(&self) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
         if self.instances {
             out.push(("rds:ModifyDBInstance", self.arn("rds", "db:?*")));
+            if may_have_tenants(self.of) {
+                out.push(("rds:ModifyTenantDatabase", self.arn("rds", "db:?*")));
+            }
         }
         if self.clusters {
             out.push(("rds:ModifyDBCluster", self.arn("rds", "cluster:?*")));
@@ -69,6 +73,16 @@ impl<'a> DbCopy<'a> {
         self.managed_at_restore
             .then(|| self.arn("secretsmanager", "secret:rds!?*"))
     }
+}
+
+/// Whether an RDS instance may hold tenant databases: an RDS for Oracle CDB whose state does not say
+/// it is in the single-tenant configuration, or an engine the state does not name. To convert a
+/// single-tenant one takes `rds:ModifyDBInstance`, which gives the database on its own.
+pub(super) fn may_have_tenants(r: &Resource) -> bool {
+    let cdb = |e: &str| e.starts_with("oracle") && e.ends_with("-cdb");
+    r.tf_type == "aws_db_instance"
+        && r.attrs.flag("multi_tenant") != Some(false)
+        && r.attrs.text("engine").is_none_or(cdb)
 }
 
 /// Whether the resources of a statement name a database user of a resource id that does not exist

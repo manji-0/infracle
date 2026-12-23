@@ -1142,6 +1142,98 @@ fn a_restore_hands_the_password_to_a_secret_for_oracle_only() {
     }
 }
 
+// ---- tenant databases -----------------------------------------------------------------------------
+
+/// Engine and `multi_tenant` of an instance, and whether it may hold tenant databases: "supported
+/// only for RDS for Oracle CDB instances using the multi-tenant configuration".
+fn tenancy() -> Vec<(Value, Value, bool)> {
+    vec![
+        (json!("oracle-ee-cdb"), json!(true), true),
+        (json!("oracle-se2-cdb"), Value::Null, true),
+        (Value::Null, Value::Null, true),
+        (json!("oracle-ee-cdb"), json!(false), false),
+        (json!("oracle-ee"), Value::Null, false),
+        (json!("custom-oracle-ee-cdb"), Value::Null, false),
+        (json!("postgres"), Value::Null, false),
+    ]
+}
+
+fn tenant_run(engine: &Value, tenants: &Value, statements: Value) -> String {
+    let mut all = role(HOME, "atk", statements);
+    let mut db = orders(json!({"resource_id": "db-ORDERS", "multi_tenant": tenants}));
+    db["values"]["engine"] = engine.clone();
+    all.push(db);
+    import(&all)
+}
+
+#[test]
+fn who_modifies_a_tenant_database_resets_its_master_password() {
+    let action = json!("rds:ModifyTenantDatabase");
+    for (engine, tenants, holds) in tenancy() {
+        let out = tenant_run(&engine, &tenants, json!([allow(action.clone(), "*")]));
+        for deed in ["read", "write"] {
+            assert_eq!(
+                reaches(&out, "IamRoleAtk", deed, DB),
+                holds,
+                "{engine} {tenants} {deed}\n{out}"
+            );
+        }
+        assert!(!reaches(&out, "IamRoleAtk", "delete", DB), "{out}");
+    }
+    let cdb = json!("oracle-ee-cdb");
+    let run = |resource: &str| {
+        let out = tenant_run(&cdb, &json!(true), json!([allow(action.clone(), resource)]));
+        reaches(&out, "IamRoleAtk", "read", DB)
+    };
+    assert!(run("arn:aws:rds:*:*:db:orders"));
+    assert!(!run("arn:aws:rds:*:*:db:other"));
+}
+
+#[test]
+fn a_deny_need_cover_tenant_databases_only_where_an_instance_may_hold_them() {
+    let ways = json!([
+        "rds:ModifyDBInstance",
+        "rds-db:connect",
+        "rds:CreateDBSnapshot",
+        "rds:StartExportTask"
+    ]);
+    for (engine, tenants, holds) in tenancy() {
+        let out = tenant_run(
+            &engine,
+            &tenants,
+            json!([allow(json!("rds:*"), "*"), deny(ways.clone(), "*")]),
+        );
+        assert_eq!(
+            reaches(&out, "IamRoleAtk", "write", DB),
+            holds,
+            "{engine} {tenants}\n{out}"
+        );
+    }
+}
+
+#[test]
+fn a_copy_with_tenant_databases_is_opened_by_modifying_one() {
+    for (engine, tenants, holds) in tenancy() {
+        let out = tenant_run(
+            &engine,
+            &tenants,
+            json!([
+                allow(json!(RESTORE), "*"),
+                allow(
+                    json!("rds:ModifyTenantDatabase"),
+                    "arn:aws:rds:ap-northeast-1:111111111111:db:copy-*"
+                )
+            ]),
+        );
+        assert_eq!(
+            reaches(&out, "IamRoleAtk", "read", DB),
+            holds,
+            "{engine} {tenants}\n{out}"
+        );
+        assert!(!reaches(&out, "IamRoleAtk", "write", DB), "{out}");
+    }
+}
+
 #[test]
 fn a_copy_is_read_and_never_written_or_deleted_as_the_database() {
     let out = copy_run(
