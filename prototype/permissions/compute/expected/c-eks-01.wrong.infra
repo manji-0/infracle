@@ -2,3 +2,4 @@
 // the cluster read as its nodes, without the roles of its service accounts
 const EksClusterMain: Component = { label: "aws_eks_cluster.main", type: "kubernetes", in: ApNortheast1, runsAs: [IamRoleWorker], compromisable: true, account: AwsAccount111111111111, terraform: "aws_eks_cluster.main" }
 const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [write(EksClusterMain), delete(EksClusterMain)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.atk" }
+const EksNodeGroupMain: Component = { label: "aws_eks_node_group.main", type: "kubernetes", in: ApNortheast1, compromisable: true, runsAs: [IamRoleWorker], account: AwsAccount111111111111, terraform: "aws_eks_node_group.main" }

@@ -163,6 +163,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_glue_job", compute_aws::component),
     declares("aws_batch_job_definition", compute_aws::component),
     declares("aws_sfn_state_machine", compute_aws::component),
+    declares("aws_eks_cluster", compute_aws::component),
+    declares("aws_eks_node_group", compute_aws::component),
     declares(
         "google_compute_instance_group_manager",
         compute_gcp::component,

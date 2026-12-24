@@ -131,11 +131,13 @@ fn parse(resource: &Value) -> Result<Resource, String> {
 }
 
 fn attrs(object: &Map<String, Value>) -> Attrs {
+    let nulls = object.iter().filter(|(_, v)| v.is_null());
     Attrs::new(
         object
             .iter()
             .filter_map(|(k, v)| attr(v).map(|a| (k.clone(), a))),
     )
+    .with_nulls(nulls.map(|(k, _)| k.clone()))
 }
 
 /// The kinds of value a mapping reads. A null, or a number that is not an integer, is left out

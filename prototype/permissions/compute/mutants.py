@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""mutants.py [--jobs N] [--google | --aws] [NAME...]: does some check see a mistake in the rows and the
-conditions of P51b and P51c?
+"""mutants.py [--jobs N] [--aws] [--eks] [--google] [NAME...]: does some check see a mistake in the rows and the
+conditions of P51b, P51c and P51d?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): each row of
 `iam_actions.rs` on compute that runs as a role is taken out, and each condition of MISTAKES is broken. A
 mistake is seen when `hosts.py` fails over 600 states, or `checks.py`, or the tests `terraform_compute_aws`
 and `terraform_compute`. The rows of `iam_gcp.rs` on the compute of P51c and the conditions of GOOGLE are
-broken the same way, with `groups.py` over 1,500 states and the tests of GOOGLE_TESTS. Fails when a mistake
+broken the same way, with `groups.py` over 1,500 states and the tests of GOOGLE_TESTS, and those of EKS
+with `eks.py` over 1,500 states and the tests `terraform_eks`. Fails when a mistake
 goes unseen, when the code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root (about an hour and a half with 5 jobs).
@@ -42,8 +43,8 @@ MISTAKES = {
     "template: a missing one runs as nobody": (C, '                own.add(self.launched(\n', '                let _ = (self.launched(\n'),
     "template: it passes a role EC2 may not take": (C, "if !lets_in(role, EC2) {", "if false {"),
     "template: it passes a role of another account": (C, "for role in self.of_profiles(l.at.account) {", "for role in self.of_profiles(None) {"),
-    "group: the capacity goes to zero whatever the least": (C, 'int("min_size").is_none_or(|n| n == 0)', 'int("min_size").is_none_or(|_| true)'),
-    "group: the capacity never goes to zero": (C, 'int("min_size").is_none_or(|n| n == 0)', 'int("min_size").is_none_or(|_| false)'),
+    "group: the capacity goes to zero whatever the least": (C, 'least.is_none_or(|n| n == 0)', 'least.is_none_or(|_| true)'),
+    "group: the capacity never goes to zero": (C, 'least.is_none_or(|n| n == 0)', 'least.is_none_or(|_| false)'),
     "group: the tasks on it give it no role": (C, "extend(roles, &t.own.found);", "extend(roles, &[]);"),
     "group: an instance of the state is one of it": (C, "id.is_some_and(|id| self.known_instances.contains(id))", "id.is_some_and(|id| self.known_instances.contains(id) && false)"),
     "instance: the tasks on it give it no role": (I, "hosted.into_iter().flat_map(|(tasks, _)| tasks)", "hosted.into_iter().flat_map(|(tasks, _)| tasks).take(0)"),
@@ -109,7 +110,91 @@ MISTAKES = {
 }
 
 R, T, G, D = "compute_gcp.rs", "gcp_names.rs", "iam_gcp.rs", "iam_gcp/deny.rs"
+E, Y = "compute_aws/eks.rs", "compute_aws/aws_auth.rs"
+EKS = {
+    "place: the id gives the account": (E, 'let own = ["arn", "access_entry_arn", "association_arn"];', 'let own = ["arn", "access_entry_arn", "association_arn", "principal_arn"];'),
+    "issuer: the path does not count": (E, 'format!("eks:{region}/{path}")', '{ let _ = path; format!("eks:{region}/") }'),
+    "issuer: the other host is another issuer": (E, 'let rest = ["oidc.eks.", "oidc-eks."];', 'let rest = ["oidc.eks.", "oidc.eks."];'),
+    "issuer: an unknown one is none": (E, "        let found = self.unclaimed(providers, known, &c.at);", "        let found: Vec<String> = self.unclaimed(providers, known, &c.at).into_iter().take(0).collect();"),
+    "issuer: an unknown one may be another cluster's": (E, "&& !known.contains(&key)", "&& (true || known.contains(&key))"),
+    "issuer: an unknown one may be of any Region": (E, "region.is_some_and(|r| may_share_account(Some(r), at.region))", "region.is_some_and(|r| may_share_account(Some(r), None))"),
+    "issuer: a known one is every one": (E, "let mine = providers.iter().filter(|p| own.contains(&issuer_key(p)));", "let mine = providers.iter().filter(|p| own.contains(&issuer_key(p)) || true);"),
+    "issuer: the identity is not in runsAs": (I, "let of_pods = c.issuers.iter().filter_map(", "let of_pods = c.issuers.iter().take(0).filter_map("),
+    "issuer: the subject of the trust is still a note": (C, "issuer.is_some_and(|i| self.issuers.contains(&eks::issuer_key(i)))", "issuer.is_some_and(|i| self.issuers.contains(&eks::issuer_key(i)) && false)"),
+    "issuer: the subject of no trust is a note": (C, "issuer.is_some_and(|i| self.issuers.contains(&eks::issuer_key(i)))", "issuer.is_some()"),
+    "cluster: a name of any account and Region": (E, "c.at.near(at) && (name.is_none()", "(name.is_none()"),
+    "cluster: any name": (E, "(name.is_none() || c.name.is_none() || c.name == name)", "(name.is_none() || c.name.is_none() || c.name == name || true)"),
+    "cluster: one that only may be there is the one": (E, "c.name == name && c.at.same(at)", "c.name == name && c.at.near(at)"),
+    "cluster: a thing with no name names the first": (E, "c.of.is_some() && name.is_some() && c.name == name", "c.of.is_some() && (name.is_none() || c.name == name)"),
+    "cluster: one that is not in the state has no pods": (E, "own.extend(&self.trusting(CAPABILITIES, at.account));\n            for r in &own.found {", "own.found.clear();\n            for r in &own.found {"),
+    "cluster: a role of a capability is not run where the cluster is not shown": (E, "            own.extend(&self.trusting(CAPABILITIES, at.account));\n", ""),
+    "cluster: whether it is held is not asked": (E, "if self.clusters_of(clusters, name, &at).sure || clusters.iter().any(held) {", "if true || clusters.iter().any(held) {"),
+    "cluster: Auto Mode is not read": (E, 'if let Some(role) = auto.text("node_role_arn") {', 'if let Some(role) = auto.text("node_role_arn").filter(|_| false) {'),
+    "cluster: Auto Mode that is off is on": (E, 'if auto.flag("enabled") == Some(false) {', 'if false {'),
+    "cluster: no nodes shown is no role": (E, "            if !c.shown {", "            if false {"),
+    "cluster: the machines of no component are not its": (E, "        if c.bare {", "        if false {"),
+    "cluster: every machine is its": (E, "        if c.bare {", "        if true {"),
+    "node: it does not write the cluster": (E, "            c.admitted.push((Caller::Set(&r.address), by));\n        }\n        c.own.add(roles);", "            let _ = r;\n        }\n        c.own.add(roles);"),
+    "node: it is not in runsAs": (E, "        c.own.add(roles);\n    }\n\n    /// The role of an ARN.", "        let _ = roles.notes;\n    }\n\n    /// The role of an ARN."),
+    "node: a group whose cluster is open shows the nodes": (E, "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.shown |= of.sure;", "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.shown = true;"),
+    "node: a group shows no nodes": (E, "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.shown |= of.sure;", "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);"),
+    "node: the role of Fargate is not let in": (E, "                self.admit_arn(c, role, &f.address);", "                let _ = role;"),
+    "node: the tag of a group is not read": (E, "                    self.joins(&mut clusters[*i], g.of, &g.own.found, of.sure, out);", "                    self.joins(&mut clusters[*i], g.of, &[], of.sure, out);"),
+    "node: the tag of an instance is not read": (E, "                    self.joins(&mut clusters[*c], i, &roles, of.sure, out);", "                    self.joins(&mut clusters[*c], i, &[], of.sure, out);"),
+    "node: a machine with the tag does not write": (E, "            c.admitted.push((Caller::Set(&r.address), &machine.address));", "            let _ = r;"),
+    "principal: a path in the state is no match": (E, "own.split_once(kind).and_then(|(_, n)| n.rsplit('/').next()) == name", "own.split_once(kind).map(|(_, n)| n) == name"),
+    "principal: a name of any account": (E, "&& account_in(Some(own)) == account_in(Some(arn))", ""),
+    "principal: one without its ARN is not it": (E, 'None => r.attrs.text("name") == name,', "None => false,"),
+    "pods: the target role is not run": (E, "std::iter::once(role).chain(target).collect()", "std::iter::once(role).chain(target.filter(|_| false)).collect()"),
+    "pods: the role of an association is not run": (E, "std::iter::once(role).chain(target).collect()", "std::iter::once(role).take(0).chain(target).collect()"),
+    "pods: the role of an add-on is not run": (E, 'let role = role.map(|v| (Some(v), ""));', 'let role = role.map(|v| (Some(v), "")).filter(|_| false);'),
+    "pods: the associations of an add-on are not read": (E, '.map(|b| (b.text("role_arn"), PODS))', '.map(|b| (b.text("role_arn"), PODS)).take(0)'),
+    "pods: the role of a capability is not run": (E, '_ => vec![(r.attrs.text("role_arn"), CAPABILITIES)],', "_ => Vec::new(),"),
+    "pods: an unknown role is none": (E, "                            service,\n                            c.at.account,\n                        ),\n                    };", "                            \"x\",\n                            c.at.account,\n                        ),\n                    };"),
+    "entry: an unknown principal is nobody": (E, "(None, _) => self.admit_every(c, &PRINCIPALS, &e.address),", "(None, _) => {}"),
+    "entry: a group gives nothing": (E, "} else if !groups.is_empty() {", "} else if false {"),
+    "entry: unknown groups are none": (E, '} else if !e.attrs.has("kubernetes_groups") {', "} else if false {"),
+    "entry: an unknown type is STANDARD": (E, "let why = if kind.is_none() {", "let why = if false {"),
+    "entry: nodes are not let in": (E, '} else if kind != Some("STANDARD") {', "} else if false {"),
+    "entry: any entry writes": (E, "            } else {\n                None\n            };\n            for i in &of.clusters {\n                let c = &mut clusters[*i];\n                if nodes {", "            } else {\n                Some(String::new())\n            };\n            for i in &of.clusters {\n                let c = &mut clusters[*i];\n                if nodes {"),
+    "entry: the role of nodes is not run": (E, "                if nodes {", "                if false {"),
+    "entry: a STANDARD one is of nodes": (E, 'let nodes = !matches!(kind, Some("STANDARD" | "FARGATE_LINUX"));', 'let nodes = !matches!(kind, Some("FARGATE_LINUX"));'),
+    "policy: View writes": (E, "if policy == Some(VIEW) {", "if false {"),
+    "policy: only the known ones write": (E, "if policy == Some(VIEW) {", "if !policy.is_some_and(|p| WRITING.contains(&p)) {"),
+    "policy: an unknown principal is nobody": (E, "None => self.admit_every(c, &PRINCIPALS, &a.address),", "None => {}"),
+    "aws-auth: only the first resource type": (E, '            "kubernetes_config_map_v1",\n', ""),
+    "aws-auth: a manifest is not read": (E, 'm.text("kind") == Some("ConfigMap")', 'm.text("kind") == Some("x")'),
+    "aws-auth: a cluster in the mode API reads it": (E, "filter(|i| clusters[*i].mode != Some(\"API\"))", "filter(|_| true)"),
+    "aws-auth: an unknown mode is API": (E, "filter(|i| clusters[*i].mode != Some(\"API\"))", "filter(|i| clusters[*i].mode.is_some_and(|m| m != \"API\"))"),
+    "aws-auth: null is no key": (E, "Some(d) if d.is_null(key) => None,", "Some(d) if d.is_null(key) => Some(Vec::new()),"),
+    "aws-auth: no data is no mapping": (E, "                    None => None,\n                    Some(d) if d.is_null(key)", "                    None => Some(Vec::new()),\n                    Some(d) if d.is_null(key)"),
+    "aws-auth: one that is not read maps nobody": (E, "                            self.admit_every(c, &[ty], by);", "                            let _ = ty;"),
+    "aws-auth: one that is not read has no nodes": (E, 'if ty == "aws_iam_role" {\n                                let what', 'if false {\n                                let what'),
+    "aws-auth: the role of nodes is not run": (E, 'if one.groups.iter().any(|g| g == "system:nodes") {', "if false {"),
+    "aws-auth: of several clusters it shows the nodes": (E, "c.shown |= alone;", "c.shown |= alone || true;"),
+    "aws-auth: no group writes": (E, "        if one.groups.is_empty() {\n            return;\n        }\n", ""),
+    "aws-auth: only system:masters writes": (E, "        if one.groups.is_empty() {", '        if !one.groups.iter().any(|g| g == "system:masters") {'),
+    "group: the role of its cluster's pods is not its": (E, "                own.extend(&c.own.found);", "                let _ = &c.own.found;"),
+    "group: the identity of its cluster is not its": (E, "                    if !of_pods.contains(p) {", "                    if false {"),
+    "group: who is let into its cluster does not write it": (E, "                    out.admit(who, by, &n.address);", "                    let _ = (who, by);"),
+    "group: the mode of the cluster does not count": (E, 'let config = c.mode == Some("CONFIG_MAP");', "let config = false;"),
+    "group: an unknown mode has no entries": (E, 'let config = c.mode == Some("CONFIG_MAP");', 'let config = !matches!(c.mode, Some("API" | "API_AND_CONFIG_MAP"));'),
+    "group: the least capacity is not asked": (E, 'let least = least.iter().find_map(|s| s.int("min_size"));', "let least: Option<i64> = least.iter().find_map(|_| None);"),
+    "group: a new version of it needs nothing": (E, '        Some(("ec2:CreateLaunchTemplateVersion", template)),', "        { let _ = template; None },"),
+    "IAM: a Deny keeps out whom the cluster lets in": (I, "if d == Deed::Write && self.is_admitted(who, x.address) {", "if false {"),
+    "IAM: a boundary keeps out whom the cluster lets in": (I, "                    self.past_boundary.entry(*set).or_default().push(write);\n                }\n                Caller::Other", "                    let _ = write;\n                }\n                Caller::Other"),
+    "IAM: whom the cluster lets in writes nothing": (I, "                        d.allow.push(write.clone());\n                    }\n                    self.past_boundary", "                        let _ = d;\n                    }\n                    self.past_boundary"),
+    "IAM: a principal of elsewhere writes nothing": (I, "                        self.give_outside(&identity, &[write]);\n                    }\n                    _ => self.notes.add(\n                        a.by,", "                        let _ = (&identity, &[write]);\n                    }\n                    _ => self.notes.add(\n                        a.by,"),
+    "IAM: an SCP keeps out whom the cluster lets in": ("iam_aws/org.rs", "allow.get_or_insert_with(Vec::new).extend(writes);", "let _ = writes;"),
+}
+
 GOOGLE_TESTS = ["terraform_compute_gcp", "terraform_gcp_names", "terraform_compute", "terraform_pgsecure"]
+# What looks for a mistake of each family: a random check, its states, and the tests.
+FAMILIES = {
+    "aws": ("hosts.py", "600", ["terraform_compute_aws", "terraform_compute"]),
+    "eks": ("eks.py", "1500", ["terraform_eks", "terraform_compute"]),
+    "google": ("groups.py", "1500", GOOGLE_TESTS),
+}
 GOOGLE = {
     "need: a group asks for actAs": (G, "            _ => Need::Nothing,\n", "            (Deed::Write, Kind::Group) => Need::ActAs,\n            _ => Need::Nothing,\n"),
     "need: a job is updated without actAs": (G, '            (Deed::Write, Kind::Job) if permission == "run.jobs.update" => Need::ActAs,\n', "            _ if permission.is_empty() => Need::ActAs,\n"),
@@ -193,22 +278,25 @@ ROW = re.compile(r'^ +\(\s*"([^"]+)",\s*Deed::(\w+),\s*Kind::(\w+),\s*(?:true|fa
 OF_P51C = ("Group", "Machines", "ProjectMachines", "Attached", "Job", "Composer")
 
 
-def mutants(google=None):
-    """Each mistake by its name, those of Google Cloud alone, or those of AWS."""
-    aws = {k: (*x, False) for k, x in MISTAKES.items()}
-    ours = {f"Google: {k}": (*x, True) for k, x in GOOGLE.items()}
+def mutants():
+    """Each mistake by its name, with its family."""
+    out = {k: (*x, "aws") for k, x in MISTAKES.items()}
+    out |= {f"EKS: {k}": (*x, "eks") for k, x in EKS.items()}
+    out |= {f"Google: {k}": (*x, "google") for k, x in GOOGLE.items()}
     text = open(os.path.join(ROOT, CODE, G)).read()
     for m in ROW.finditer(text):
         if m[3] in OF_P51C or m[1] == "run.services.setIamPolicy":
             # The array of the rows has a length.
-            ours[f"Google row: {m[1]} {m[2]} {m[3]}"] = (G, m[0], m[0].replace(m[1], "x.y.z"), True)
+            out[f"Google row: {m[1]} {m[2]} {m[3]}"] = (G, m[0], m[0].replace(m[1], "x.y.z"), "google")
     text = open(os.path.join(ROOT, CODE, A)).read()
     for m in re.finditer(r'^    way\(\s*"([^"]+)",\s*(\w+),\s*(\w+),.*?\),\n', text, re.M | re.S):
-        aws[f"row: {m[1]} {m[2]} {m[3]}"] = (A, m[0], "", False)
-    rows = sum(k.startswith("Google row") for k in ours)
-    if rows != 17:
-        sys.exit(f"mutants.py: {rows} rows of P51c in {G}, not 17")
-    return {None: {**aws, **ours}, True: ours, False: aws}[google]
+        eks = m[3] in ("Eks", "Nodegroup")
+        out[f"{'EKS ' if eks else ''}row: {m[1]} {m[2]} {m[3]}"] = (A, m[0], "", "eks" if eks else "aws")
+    for front, want in (("Google row", 17), ("EKS row", 49)):
+        rows = sum(k.startswith(front) for k in out)
+        if rows != want:
+            sys.exit(f"mutants.py: {rows} rows of {front}, not {want}")
+    return out
 
 
 # A mistake is built for one short run.
@@ -219,7 +307,7 @@ def run(*cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, env=FAST, **kw)
 
 
-def seen(name, file, code, mistake, google, dst):
+def seen(name, file, code, mistake, family, dst):
     """What sees the mistake, or None."""
     os.makedirs(dst, exist_ok=True)
     # The scripts too: each writes beside itself, and two runs would write over each other.
@@ -239,7 +327,7 @@ def seen(name, file, code, mistake, google, dst):
     if build.returncode:
         sys.exit(f"mutants.py: {name} does not build\n{build.stderr[-2500:]}")
     b, by = os.path.join(dst, "target", "release", "infracle"), []
-    script = ("groups.py", "1500") if google else ("hosts.py", "600")
+    script = FAMILIES[family]
     states = run(sys.executable, os.path.join(here, script[0]), b, script[1], "77")
     if f" {script[1]} states (" not in states.stdout:
         sys.exit(f"mutants.py: {name}: {script[0]} did not run\n{states.stdout[-500:]}{states.stderr[-1500:]}")
@@ -249,7 +337,7 @@ def seen(name, file, code, mistake, google, dst):
     if not by and run(sys.executable, os.path.join(here, "checks.py"), b).returncode:
         by.append("checks.py")
     if not by:
-        tests = [x for t in (GOOGLE_TESTS if google else ["terraform_compute_aws", "terraform_compute"]) for x in ("--test", t)]
+        tests = [x for t in script[2] for x in ("--test", t)]
         test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", *tests)
         failed = re.findall(r"^test (\w+) \.\.\. FAILED|^    (\w+)$", test.stdout, re.M)
         if test.returncode:
@@ -262,29 +350,29 @@ def main():
     jobs = int(args.pop(args.index("--jobs") + 1)) if "--jobs" in args else 4
     # Eight at once in all: each job builds and runs its states with its share.
     FAST["THREADS"] = FAST["CARGO_BUILD_JOBS"] = FAST["RUST_TEST_THREADS"] = str(max(1, 8 // jobs))
-    google = {"--google": True, "--aws": False}.get(next((a for a in args if a in ("--google", "--aws")), None))
-    args = [a for a in args if a not in ("--jobs", "--google", "--aws")]
+    only = [a[2:] for a in args if a[2:] in FAMILIES and a.startswith("--")]
+    args = [a for a in args if a != "--jobs" and a[2:] not in only]
     free = Queue()
     for n in range(jobs):
         free.put(os.path.join(HERE, "out", f"mutant-{n}"))
 
     def one(item):
-        name, (file, code, mistake, of_google) = item
+        name, (file, code, mistake, family) = item
         dst = free.get()
         try:
-            return name, seen(name, file, code, mistake, of_google, dst)
+            return name, seen(name, file, code, mistake, family, dst)
         except SystemExit as e:
             return name, e
         finally:
             free.put(dst)
 
-    todo = [m for m in mutants(google).items() if not args or m[0] in args]
+    todo = [m for m in mutants().items() if (not args or m[0] in args) and (not only or m[1][3] in only)]
     if not todo or {*args} - {m[0] for m in todo}:
         sys.exit("mutants.py: no such mistake")
     # Where the code fails its checks without a mistake, each mistake would look as if it was seen.
-    for of_google in {m[1][3] for m in todo}:
-        code = mutants(of_google)[next(m[0] for m in todo if m[1][3] == of_google)]
-        by = seen("no mistake", code[0], code[1], code[1], of_google, os.path.join(HERE, "out", "mutant-0"))
+    for family in {m[1][3] for m in todo}:
+        file, code, _, _ = next(m[1] for m in todo if m[1][3] == family)
+        by = seen("no mistake", file, code, code, family, os.path.join(HERE, "out", "mutant-0"))
         if by:
             sys.exit(f"mutants.py: the code without a mistake is seen by {'; '.join(by)}")
     unseen = 0

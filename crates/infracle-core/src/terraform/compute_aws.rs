@@ -1,12 +1,18 @@
 //! The compute of AWS that runs as a role and is neither an instance nor a function (docs/compute-roles.md,
 //! Decisions 1 to 4, P51b): ECS services and task definitions, Auto Scaling groups, CodeBuild projects,
-//! CloudFormation stacks, Glue jobs, Batch job definitions and Step Functions machines. What each runs as,
+//! CloudFormation stacks, Glue jobs, Batch job definitions, Step Functions machines and, in [`eks`], EKS
+//! clusters and node groups (P51d). What each runs as,
 //! and by which ARNs an action reaches it, is found here once for the whole state; the rows themselves are
 //! in [`iam_actions`](super::iam_actions).
 //!
 //! Every reference by a bare name is resolved within the account and the Region of the resource that makes
 //! it, and a thing whose own the state does not give is each one it may be. What the state does not say is
 //! read toward reachable, with a note.
+
+mod aws_auth;
+mod eks;
+
+pub(super) use eks::{Admitted, Caller};
 
 use super::build::{BuildError, Ids, Pass};
 use super::iam::{self, Match, Principal, Template};
@@ -27,7 +33,7 @@ const TASKS: &str = "ecs-tasks.amazonaws.com";
 const EC2: &str = "ec2.amazonaws.com";
 
 /// The resource types that are components here, with what their rows are on.
-const KINDS: [(&str, Target); 9] = [
+const KINDS: [(&str, Target); 11] = [
     ("aws_ecs_service", Target::Ecs),
     (EXPRESS, Target::Ecs),
     (DEFINITION, Target::Ecs),
@@ -37,6 +43,8 @@ const KINDS: [(&str, Target); 9] = [
     ("aws_glue_job", Target::GlueJob),
     ("aws_batch_job_definition", Target::BatchJob),
     ("aws_sfn_state_machine", Target::StateMachine),
+    ("aws_eks_cluster", Target::Eks),
+    ("aws_eks_node_group", Target::Nodegroup),
 ];
 
 /// One way an action reaches a component: the ARN it is on, a [`Template`] where the state
@@ -59,6 +67,8 @@ pub(super) struct Compute<'a> {
     pub ways: Ways,
     /// What it runs as: its own role, and those of its hosts and of the tasks beside it.
     pub roles: Vec<&'a Resource>,
+    /// The providers of identities whose tokens its pods get, as the trusts of the roles name them.
+    pub issuers: Vec<String>,
     /// The task definitions it names.
     pub definitions: Vec<&'a Resource>,
 }
@@ -77,6 +87,10 @@ pub(super) struct Computes<'a> {
     folded: HashSet<&'a Address>,
     /// The roles some component runs as itself, with the service that runs it.
     run_by: HashSet<(&'a Address, &'static str)>,
+    /// The sets a cluster lets in, past IAM, once each.
+    pub admitted: Vec<Admitted<'a>>,
+    /// The issuers of the clusters of the state.
+    issuers: HashSet<String>,
     notes: Vec<(&'a Address, String)>,
 }
 
@@ -269,6 +283,8 @@ impl<'a> Computes<'a> {
                 .collect(),
             folded: HashSet::new(),
             run_by: HashSet::new(),
+            admitted: Vec::new(),
+            issuers: HashSet::new(),
             notes: Vec::new(),
         };
         if KINDS.iter().all(|(t, _)| ids.of_type(t).is_empty()) {
@@ -282,6 +298,7 @@ impl<'a> Computes<'a> {
         reader.passes(&groups, &mut out);
         reader.ecs(&groups, &mut out);
         reader.jobs(&mut out);
+        reader.eks(&groups, &mut out);
         for c in &out.list {
             let of = &c.of.address;
             if own_arn(c.of).is_none() {
@@ -318,6 +335,20 @@ impl<'a> Computes<'a> {
     /// Some component runs as `role` by the service `service`.
     pub(super) fn runs(&self, role: &Address, service: &str) -> bool {
         self.run_by.iter().any(|(r, s)| *r == role && *s == service)
+    }
+
+    /// Whether a condition of a trust policy on `key` keeps out no pod of the cluster whose provider it names:
+    /// who administers the cluster may be any service account, for any audience.
+    pub(super) fn any_pod(&self, key: &str) -> bool {
+        let issuer = [":sub", ":aud"].iter().find_map(|k| key.strip_suffix(k));
+        issuer.is_some_and(|i| self.issuers.contains(&eks::issuer_key(i)))
+    }
+
+    fn admit(&mut self, who: &Caller<'a>, by: &'a Address, to: &'a Address) {
+        if !self.admitted.iter().any(|a| a.to == to && &a.who == who) {
+            let who = who.clone();
+            self.admitted.push(Admitted { who, by, to });
+        }
     }
 
     /// Whether an ARN pattern of a policy names an instance of the state by its id.
@@ -1123,6 +1154,7 @@ impl<'a> Reader<'a> {
                 arn: service_arn(t),
                 ways: self.ecs_ways(t),
                 roles,
+                issuers: Vec::new(),
                 definitions: t.definitions.clone(),
             };
             self.serves(t.of, &c.roles, out);
@@ -1138,6 +1170,7 @@ impl<'a> Reader<'a> {
                 arn: group_arn(g),
                 ways: group_ways(g, hosted),
                 roles,
+                issuers: Vec::new(),
                 definitions: Vec::new(),
             };
             if !tasks.is_empty() {
@@ -1391,6 +1424,7 @@ impl<'a> Reader<'a> {
                 arn,
                 ways,
                 roles: own.found.clone(),
+                issuers: Vec::new(),
                 definitions: Vec::new(),
             };
             out.push(c, &own, "cloudformation.amazonaws.com");
@@ -1449,6 +1483,7 @@ impl<'a> Reader<'a> {
             arn,
             ways,
             roles: own.found.clone(),
+            issuers: Vec::new(),
             definitions: Vec::new(),
         };
         out.push(c, &own, service);
@@ -1543,6 +1578,7 @@ impl<'a> Reader<'a> {
                 arn,
                 ways,
                 roles,
+                issuers: Vec::new(),
                 definitions: Vec::new(),
             };
             out.push(c, &own[i], TASKS);
@@ -1706,11 +1742,10 @@ const ON_INSTANCES: [&str; 9] = [
     "ec2:CreateReplaceRootVolumeTask",
 ];
 
-fn group_ways(g: &Group<'_>, mut ways: Ways) -> Ways {
-    let on = Target::Group;
-    let own = group_arn(g);
+/// The ways onto the machines of something at `at`.
+fn on_machines(ways: &mut Ways, on: Target, at: &Place<'_>) {
     for action in ON_INSTANCES {
-        way(&mut ways, action, on, g.at.arn("ec2", "instance/?*"));
+        way(ways, action, on, at.arn("ec2", "instance/?*"));
     }
     for (action, kinds) in [
         (
@@ -1724,30 +1759,36 @@ fn group_ways(g: &Group<'_>, mut ways: Ways) -> Ways {
         ("ssm:ResumeSession", &["session"]),
     ] {
         for kind in kinds {
-            way(
-                &mut ways,
-                action,
-                on,
-                g.at.arn("ssm", &format!("{kind}/?*")),
-            );
+            way(ways, action, on, at.arn("ssm", &format!("{kind}/?*")));
         }
     }
+}
+
+fn group_ways(g: &Group<'_>, mut ways: Ways) -> Ways {
+    let on = Target::Group;
+    on_machines(&mut ways, on, &g.at);
     for l in &g.launches {
         by_template(&mut ways, on, l);
     }
+    let least = g.of.attrs.int("min_size");
+    capacity_ways(&mut ways, on, group_arn(g), least);
+    ways
+}
+
+/// The ways to have no machine in the Auto Scaling group `own`, whose least size is `least`.
+fn capacity_ways(ways: &mut Ways, on: Target, own: String, least: Option<i64>) {
     for action in [
         "autoscaling:UpdateAutoScalingGroup",
         "autoscaling:DeleteAutoScalingGroup",
         "autoscaling:PutScheduledUpdateGroupAction",
         "autoscaling:BatchPutScheduledUpdateGroupAction",
     ] {
-        way(&mut ways, action, on, own.clone());
+        way(ways, action, on, own.clone());
     }
     // The capacity it sets stays within the limits of the group.
-    if g.of.attrs.int("min_size").is_none_or(|n| n == 0) {
-        way(&mut ways, "autoscaling:SetDesiredCapacity", on, own);
+    if least.is_none_or(|n| n == 0) {
+        way(ways, "autoscaling:SetDesiredCapacity", on, own);
     }
-    ways
 }
 
 /// The ways a task of the caller's gets onto the hosts of a cluster (`None`: of any): run as it is, or as
@@ -1812,6 +1853,7 @@ pub(super) fn component(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError
         Target::Stack => ("stack", true),
         Target::GlueJob => ("job", true),
         Target::StateMachine => ("workflow", true),
+        Target::Eks | Target::Nodegroup => ("kubernetes", true),
         _ => ("container", false),
     };
     let place = match Place::of(r).region {

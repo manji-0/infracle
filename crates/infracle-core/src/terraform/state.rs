@@ -106,13 +106,25 @@ pub enum Attr {
     Block(Attrs),
 }
 
-/// The attributes of a resource, or of one of its nested blocks.
+/// The attributes of a resource, or of one of its nested blocks, and the names of those the state writes as
+/// null.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Attrs(BTreeMap<String, Attr>);
+pub struct Attrs(BTreeMap<String, Attr>, BTreeSet<String>);
 
 impl Attrs {
     pub fn new(entries: impl IntoIterator<Item = (String, Attr)>) -> Self {
-        Attrs(entries.into_iter().collect())
+        Attrs(entries.into_iter().collect(), BTreeSet::new())
+    }
+
+    /// The same attributes, with the names of those that are null.
+    pub fn with_nulls(self, names: impl IntoIterator<Item = String>) -> Self {
+        Attrs(self.0, names.into_iter().collect())
+    }
+
+    /// Whether the state writes the attribute as null, which [`Attrs::has`] does not tell from one that is
+    /// not there. In a map whose keys are free, only one that is not there is stated to be none.
+    pub fn is_null(&self, name: &str) -> bool {
+        self.1.contains(name)
     }
 
     /// Replaces the text `from` with `to` in the attribute `key`, a text or a list of texts.

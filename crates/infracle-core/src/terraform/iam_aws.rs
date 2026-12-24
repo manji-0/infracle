@@ -8,7 +8,7 @@ use super::channels::{
     account_label, admits, open_to_anyone, policy_owners, policy_unknown, Admits,
 };
 use super::compute_actions;
-use super::compute_aws::{own_arn, some_of, Way, Ways};
+use super::compute_aws::{own_arn, some_of, Caller, Way, Ways};
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_names::{account_in, may_share_account, Group, Names, On};
@@ -952,6 +952,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         let grantable = self.read_resource_policies(&mut drafts);
+        self.admit(&mut drafts);
         self.write_boundaries();
         self.write_gathered_notes();
         // The external component of S3b for another account runs as that account's set and lives
@@ -1423,7 +1424,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         let target = Identity::Resource(role.address.clone());
         for st in trust_statements(role) {
-            if let Some(keys) = st.condition_keys().filter(|k| !k.is_empty()) {
+            let keys = st.condition_keys().map(|mut keys| {
+                keys.retain(|k| !self.p.compute.any_pod(k));
+                keys
+            });
+            if let Some(keys) = keys.filter(|k| !k.is_empty()) {
                 self.notes.add(
                     &role.address,
                     format!(
@@ -2346,6 +2351,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                         rows.push((r.action, covered));
                     }
                 }
+                if d == Deed::Write && self.is_admitted(who, x.address) {
+                    rows.push(("an access entry or the map aws-auth of the cluster", false));
+                }
                 if by.complete(&rows, owner, self.notes, || {
                     format!("{} on {}", d.word(), x.address)
                 }) {
@@ -2983,6 +2991,47 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
+    /// Gives each set that a cluster lets in `write` of it (docs/compute-roles.md, Decision 5). The cluster
+    /// asks no policy of IAM, so no permissions boundary keeps it from the set, and no Deny either
+    /// ([`Self::denied`]).
+    fn admit(&mut self, drafts: &mut [Draft]) {
+        for a in &self.p.compute.admitted {
+            let write = Item::on(Deed::Write, Identity::Resource(a.to.clone()));
+            match &a.who {
+                Caller::Set(set) => {
+                    let identity = Identity::Resource((*set).clone());
+                    if let Some(d) = drafts.iter_mut().find(|d| d.identity == identity) {
+                        d.allow.push(write.clone());
+                    }
+                    self.past_boundary.entry(*set).or_default().push(write);
+                }
+                Caller::Other(arn) => match self.named(arn) {
+                    resource::Named::Outside { account, .. } => {
+                        let identity = self.outside_account(&account);
+                        self.give_outside(&identity, &[write]);
+                    }
+                    _ => self.notes.add(
+                        a.by,
+                        format!("it lets {arn} into {}, which is not in the state", a.to),
+                    ),
+                },
+            }
+        }
+    }
+
+    /// Whether a cluster lets `who`, or some set of that account, write the component `on` past IAM.
+    fn is_admitted(&self, who: Who<'a>, on: &Address) -> bool {
+        let mut all = self.p.compute.admitted.iter().filter(|a| a.to == on);
+        all.any(|a| match (who, &a.who) {
+            (Who::Set(s), Caller::Set(set)) => s == *set,
+            (Who::Account(id), Caller::Set(set)) => {
+                self.account_of_set(set).is_none_or(|own| own == id)
+            }
+            (Who::Account(id), Caller::Other(arn)) => Self::arn_account(arn) == Some(id),
+            _ => false,
+        })
+    }
+
     /// Gives the set `d` of the principal `r` what the policy of the component `address`, which names
     /// it, gives.
     fn give_named(
@@ -3062,9 +3111,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             out.push((i.address.clone(), sets));
         }
         for c in &self.p.compute.list {
-            let sets = c.roles.iter();
-            let sets = sets.map(|r| Identity::Resource(r.address.clone()));
-            out.push((c.of.address.clone(), sets.collect()));
+            let roles = c.roles.iter();
+            let roles = roles.map(|r| Identity::Resource(r.address.clone()));
+            // The identity of an issuer already assumes each role that trusts it.
+            let of_pods = c.issuers.iter().filter_map(|p| {
+                let mut all = self.outside.drafts.iter();
+                Some(all.find(|d| &d.label == p)?.identity.clone())
+            });
+            out.push((c.of.address.clone(), roles.chain(of_pods).collect()));
         }
         out
     }

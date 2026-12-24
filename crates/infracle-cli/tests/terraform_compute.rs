@@ -98,13 +98,13 @@ fn a_group_leads_to_the_role_by_its_template_and_the_instance_profile() {
                 json!({"id": "lt-1", "name": "web", "arn": format!("arn:aws:ec2:r:{A}:launch-template/lt-1"),
                        "iam_instance_profile": [{"name": "app", "arn": ""}]}),
             ),
-            res("aws_eks_node_group.app", group),
+            res("aws_spot_instance_request.app", group),
         ]
     };
     for template in [json!([{"id": "lt-1"}]), json!([{"name": "web"}])] {
         let out = import_of(base(json!({"launch_template": template})));
         assert_eq!(
-            notes(&out, "aws_eks_node_group.app"),
+            notes(&out, "aws_spot_instance_request.app"),
             [format!(
                 "it names aws_iam_role.admin {by} (launch_template){ONE}"
             )],
@@ -115,7 +115,10 @@ fn a_group_leads_to_the_role_by_its_template_and_the_instance_profile() {
     let out = import_of(base(
         json!({"name": "web", "launch_template": [{"id": "lt-2"}]}),
     ));
-    assert!(notes(&out, "aws_eks_node_group.app").is_empty(), "{out}");
+    assert!(
+        notes(&out, "aws_spot_instance_request.app").is_empty(),
+        "{out}"
+    );
 }
 
 #[test]
@@ -336,13 +339,16 @@ fn a_template_of_cloudformation_is_read_and_a_list_of_resources_is_not() {
 #[test]
 fn an_action_the_policy_names_is_listed_beside_a_star() {
     let n = unread(
-        batch(json!([allow(json!(["*", "eks:UpdateAccessEntry"]), "*")])),
-        vec![cluster_in(A, "app")],
+        batch(json!([allow(
+            json!(["*", "lambda:PutFunctionConcurrency"]),
+            "*"
+        )])),
+        vec![function_in(A, "app")],
     );
     assert_eq!(n.len(), 2, "{n:?}");
     assert!(
         n.iter()
-            .any(|n| n.contains("eks:UpdateAccessEntry may run")),
+            .any(|n| n.contains("lambda:PutFunctionConcurrency may stop")),
         "{n:?}"
     );
 }
@@ -393,10 +399,10 @@ fn allow(action: Value, resource: &str) -> Value {
     json!({"Effect": "Allow", "Action": action, "Resource": resource})
 }
 
-fn cluster_in(account: &str, name: &str) -> Value {
+fn function_in(account: &str, name: &str) -> Value {
     res(
-        &format!("aws_eks_cluster.{name}"),
-        json!({"name": name, "arn": format!("arn:aws:eks:r:{account}:cluster/{name}")}),
+        &format!("aws_lambda_function.{name}"),
+        json!({"name": name, "arn": format!("arn:aws:lambda:r:{account}:function:{name}")}),
     )
 }
 
@@ -422,19 +428,20 @@ fn unread(mut state: Vec<Value>, more: Vec<Value>) -> Vec<String> {
 fn a_set_s_actions_on_a_kind_of_the_state_are_one_note_for_each_service() {
     let set = batch(json!([allow(
         json!([
-            "eks:DeleteCluster",
-            "eks:DeleteFargateProfile",
-            "eks:UpdateAccessEntry",
+            "lambda:DeleteFunctionConcurrency",
+            "lambda:GetFunctionConfiguration",
+            "lambda:PutFunctionConcurrency",
             "glue:StartJobRun"
         ]),
         "*"
     )]));
     assert_eq!(
-        unread(set, vec![cluster_in(A, "app")]),
+        unread(set, vec![function_in(A, "app")]),
         [
-            "not read of its eks actions: on an EKS cluster (aws_eks_cluster.app), \
-             eks:UpdateAccessEntry may run code in it as its role; eks:DeleteCluster and \
-             eks:DeleteFargateProfile may stop or delete it"
+            "not read of its lambda actions: on a Lambda function (aws_lambda_function.app), \
+             lambda:GetFunctionConfiguration may read its settings and the values in them; \
+             lambda:DeleteFunctionConcurrency and lambda:PutFunctionConcurrency may stop it by a \
+             limit of zero"
         ]
     );
 }
@@ -475,26 +482,26 @@ fn an_action_on_a_kind_the_state_shows_nothing_of_has_no_note() {
 
 #[test]
 fn a_note_names_only_what_the_statements_reach() {
-    let app = format!("arn:aws:eks:r:{A}:cluster/app");
-    let both = || vec![cluster_in(A, "app"), cluster_in(A, "web")];
-    let update = json!("eks:DeleteCluster");
+    let app = format!("arn:aws:lambda:r:{A}:function:app");
+    let both = || vec![function_in(A, "app"), function_in(A, "web")];
+    let update = json!("lambda:PutFunctionConcurrency");
     let n = unread(batch(json!([allow(update.clone(), &app)])), both());
-    assert!(n[0].contains("(aws_eks_cluster.app)"), "{n:?}");
+    assert!(n[0].contains("(aws_lambda_function.app)"), "{n:?}");
     let denied = json!([allow(update.clone(), "*"),
-                        {"Effect": "Deny", "Action": "eks:*", "Resource": app}]);
+                        {"Effect": "Deny", "Action": "lambda:*", "Resource": app}]);
     let n = unread(batch(denied), both());
-    assert!(n[0].contains("(aws_eks_cluster.web)"), "{n:?}");
+    assert!(n[0].contains("(aws_lambda_function.web)"), "{n:?}");
     let all = json!([allow(update.clone(), "*"),
-                     {"Effect": "Deny", "Action": "eks:*", "Resource": "*"}]);
+                     {"Effect": "Deny", "Action": "lambda:*", "Resource": "*"}]);
     assert!(unread(batch(all), both()).is_empty());
     // A Deny under a condition does not always hold.
     let some = json!([allow(update.clone(), "*"),
-        {"Effect": "Deny", "Action": "eks:*", "Resource": "*",
+        {"Effect": "Deny", "Action": "lambda:*", "Resource": "*",
          "Condition": {"Bool": {"aws:MultiFactorAuthPresent": "false"}}}]);
     assert_eq!(unread(batch(some), both()).len(), 1);
     // A condition on iam:PassedToService leaves iam:PassRole alone.
-    let pass = json!([{"Effect": "Allow", "Action": ["iam:PassRole", "eks:DeleteCluster"],
-        "Resource": "*", "Condition": {"StringEquals": {"iam:PassedToService": "eks.amazonaws.com"}}}]);
+    let pass = json!([{"Effect": "Allow", "Action": ["iam:PassRole", "lambda:PutFunctionConcurrency"],
+        "Resource": "*", "Condition": {"StringEquals": {"iam:PassedToService": "lambda.amazonaws.com"}}}]);
     assert!(unread(batch(pass), both()).is_empty());
 }
 
@@ -503,47 +510,47 @@ fn a_permissions_boundary_takes_out_what_it_does_not_allow() {
     let boundary = |action: &str| {
         let arn = format!("arn:aws:iam::{A}:policy/edge");
         let policy = json!({"Statement": [allow(json!(action), "*")]}).to_string();
-        let mut state = batch(json!([allow(json!("eks:DeleteCluster"), "*")]));
+        let mut state = batch(json!([allow(json!("lambda:PutFunctionConcurrency"), "*")]));
         state[0]["values"]["permissions_boundary"] = json!(arn);
         state.push(res(
             "aws_iam_policy.edge",
             json!({"name": "edge", "arn": arn, "policy": policy}),
         ));
-        unread(state, vec![cluster_in(A, "app")])
+        unread(state, vec![function_in(A, "app")])
     };
     assert!(boundary("s3:*").is_empty());
-    assert_eq!(boundary("eks:*").len(), 1);
+    assert_eq!(boundary("lambda:*").len(), 1);
 }
 
 #[test]
 fn a_pattern_is_counted_and_a_star_is_one_note() {
-    let cluster = || {
+    let one = || {
         vec![res(
-            "aws_eks_cluster.main",
-            json!({"name": "main", "arn": format!("arn:aws:eks:r:{A}:cluster/main")}),
+            "aws_lambda_function.main",
+            json!({"name": "main", "arn": format!("arn:aws:lambda:r:{A}:function:main")}),
         )]
     };
-    let n = unread(batch(json!([allow(json!("eks:*"), "*")])), cluster());
+    let n = unread(batch(json!([allow(json!("lambda:*"), "*")])), one());
     assert_eq!(n.len(), 1, "{n:?}");
-    assert!(n[0].contains(" more by eks:*"), "{n:?}");
+    assert!(n[0].contains(" more by lambda:*"), "{n:?}");
     assert!(n[0].len() < 700, "{n:?}");
     // What the policy names is listed, and never only counted.
     let n = unread(
         batch(json!([allow(
-            json!(["eks:*", "eks:MutateViaKubernetesApi"]),
+            json!(["lambda:*", "lambda:PutFunctionConcurrency"]),
             "*"
         )])),
-        cluster(),
+        one(),
     );
-    assert!(n[0].contains("eks:MutateViaKubernetesApi may"), "{n:?}");
+    assert!(n[0].contains("; lambda:PutFunctionConcurrency, "), "{n:?}");
     for statement in [
         allow(json!("*"), "*"),
         json!({"Effect": "Allow", "NotAction": "iam:*", "Resource": "*"}),
     ] {
-        let n = unread(batch(json!([statement])), cluster());
+        let n = unread(batch(json!([statement])), one());
         assert_eq!(n.len(), 1, "{n:?}");
         assert!(
-            n[0].contains("actions that are not read, on an EKS cluster"),
+            n[0].contains("actions that are not read, on a Lambda function"),
             "{n:?}"
         );
         assert!(n[0].len() < 300, "{n:?}");

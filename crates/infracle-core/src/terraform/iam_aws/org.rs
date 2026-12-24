@@ -763,6 +763,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                             );
                         }
                         allow.get_or_insert_with(Vec::new).extend(items);
+                        let admitted = self.p.compute.admitted.iter().map(|a| a.to);
+                        let admitted = admitted.filter(|to| self.is_admitted(who, to));
+                        let writes: Vec<Item> = admitted
+                            .map(|to| Item::on(Deed::Write, Identity::Resource(to.clone())))
+                            .collect();
+                        allow.get_or_insert_with(Vec::new).extend(writes);
                     }
                     Kind::Scp | Kind::Rcp => {
                         let mut group: Vec<Statement> = statements
