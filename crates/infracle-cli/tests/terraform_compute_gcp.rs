@@ -161,6 +161,11 @@ struct Import {
 fn import(parts: Vec<Vec<Value>>) -> Import {
     let mut resources = accounts();
     resources.extend(parts.into_iter().flatten());
+    import_of(resources)
+}
+
+/// Of these resources and no account beside them.
+fn import_of(resources: Vec<Value>) -> Import {
     let state = json!({"format_version": "1.0", "terraform_version": "1.9.0",
                        "values": {"root_module": {"resources": resources}}});
     let dir = tempfile::tempdir().unwrap();
@@ -427,18 +432,66 @@ fn a_template_is_found_by_each_form_of_its_name() {
         format!("{URL}projects/1001/global/instanceTemplates/web"),
         "global/instanceTemplates/web".to_string(),
     ] {
-        let out = import(vec![
-            vec![project(P, "1001"), account_in("admin", P)],
-            vec![template_in("web", P, runs("run")), group_in(P, &[&name])],
-        ]);
-        assert_eq!(
-            out.runs_as(GROUP),
-            "ServiceAccountRun",
-            "{name}\n{}",
-            out.out
-        );
-        assert!(!out.out.contains("does not settle"), "{name}\n{}", out.out);
+        // The unique id stands in either of two attributes.
+        for lost in ["numeric_id", "self_link_unique"] {
+            let mut template = template_in("web", P, runs("run"));
+            template["values"][lost] = Value::Null;
+            let out = import(vec![
+                vec![project(P, "1001"), account_in("admin", P)],
+                vec![template, group_in(P, &[&name])],
+            ]);
+            assert_eq!(
+                out.runs_as(GROUP),
+                "ServiceAccountRun",
+                "{name}\n{}",
+                out.out
+            );
+            assert!(!out.out.contains("does not settle"), "{name}\n{}", out.out);
+        }
     }
+}
+
+#[test]
+fn what_a_group_does_not_say_of_its_versions_is_every_account_of_the_project() {
+    let all = [DEFAULT, "ServiceAccountAtk", "ServiceAccountRun"].join(", ");
+    let out = import(vec![vec![
+        template_in("web", P, runs("run")),
+        group_in(P, &[]),
+    ]]);
+    assert_eq!(out.runs_as(GROUP), all, "{}", out.out);
+    out.noted(GROUP_AT, "the state does not settle its versions");
+    // The link asks for a unique id that the state does not give of the template.
+    let mut template = template_in("web", P, runs("run"));
+    template["values"]["numeric_id"] = Value::Null;
+    template["values"]["self_link_unique"] = Value::Null;
+    let name = format!("{}?uniqueId=42", link("web"));
+    let out = import(vec![vec![template, group_in(P, &[&name])]]);
+    assert_eq!(out.runs_as(GROUP), all, "{}", out.out);
+}
+
+#[test]
+fn a_group_that_does_not_roll_out_at_once_may_keep_an_older_template() {
+    let mut state = group();
+    let out = import(vec![state.clone()]);
+    out.noted(GROUP_AT, "keeps the service account of the older one");
+    state[1]["values"]["update_policy"] = json!([{"type": "PROACTIVE"}]);
+    let out = import(vec![state]);
+    assert!(!out.out.contains("older one"), "{}", out.out);
+}
+
+#[test]
+fn a_group_whose_attributes_give_no_region_has_that_of_its_full_name() {
+    let mut state = group();
+    let id = format!("projects/{P}/regions/asia-northeast1/instanceGroupManagers/web");
+    state[1]["values"]["id"] = json!(id);
+    state[1]["values"]["self_link"] = Value::Null;
+    state[1]["values"]["zone"] = Value::Null;
+    let out = import(vec![state]);
+    assert!(
+        out.line(GROUP).contains("in: AsiaNortheast1"),
+        "{}",
+        out.out
+    );
 }
 
 #[test]
@@ -517,6 +570,37 @@ fn a_template_without_an_account_runs_as_nobody_and_one_without_an_email_as_the_
     let out = of(Value::Null);
     let all = [DEFAULT, "ServiceAccountAtk", "ServiceAccountRun"];
     assert_eq!(out.runs_as(GROUP), all.join(", "), "{}", out.out);
+}
+
+#[test]
+fn the_default_account_of_a_template_of_another_project_may_be_of_either() {
+    let out = import(vec![
+        vec![template_in("web", Q, json!([{"scopes": []}]))],
+        vec![group_in(
+            P,
+            &[&format!("projects/{Q}/global/instanceTemplates/web")],
+        )],
+    ]);
+    let either = format!("IdentityComputeOps, {DEFAULT}");
+    assert_eq!(out.runs_as(GROUP), either, "{}", out.out);
+}
+
+#[test]
+fn an_account_is_read_by_its_full_name_and_default_is_the_default_one() {
+    let full = format!("projects/-/serviceAccounts/{}", email("run", P));
+    let out = import(vec![vec![job_in("job", P, json!(full))]]);
+    assert_eq!(out.runs_as(JOB), "ServiceAccountRun", "{}", out.out);
+    let out = import(vec![vec![job_in("job", P, json!("default"))]]);
+    assert_eq!(out.runs_as(JOB), DEFAULT, "{}", out.out);
+}
+
+#[test]
+fn a_state_without_any_account_or_grant_gets_the_default_account() {
+    let out = import_of(vec![job_in("job", P, Value::Null)]);
+    assert_eq!(out.runs_as(JOB), DEFAULT, "{}", out.out);
+    let template = template_in("web", P, json!([{"scopes": []}]));
+    let out = import_of(vec![template, group_in(P, &[&link("web")])]);
+    assert_eq!(out.runs_as(GROUP), DEFAULT, "{}", out.out);
 }
 
 #[test]
@@ -718,6 +802,30 @@ fn an_account_that_only_a_grant_names_may_be_the_one_a_lost_template_names() {
     assert!(!out.may("delete", "PubsubTopicShop"), "{}", out.out);
 }
 
+#[test]
+fn an_account_that_a_job_runs_as_is_no_sender_yet() {
+    let grant = res(
+        "google_pubsub_topic_iam_member.g",
+        json!({"topic": "t", "project": P, "role": "roles/pubsub.publisher", "condition": [],
+               "member": format!("serviceAccount:{}", email("run", P))}),
+    );
+    let out = import(vec![vec![job(), topic(P), grant]]);
+    out.noted(
+        "google_service_account.run",
+        "google_cloud_run_v2_job.job is not read as a sender yet",
+    );
+}
+
+#[test]
+fn an_editor_named_by_a_number_may_be_the_default_account_of_the_project() {
+    let member = "serviceAccount:1001-compute@developer.gserviceaccount.com";
+    let out = import(vec![vec![
+        job_in("job", P, Value::Null),
+        editors(P, json!([member])),
+    ]]);
+    assert!(!out.line(DEFAULT).contains("allow: []"), "{}", out.out);
+}
+
 // ---- projects, folders and deny policies -------------------------------------------------------------
 
 #[test]
@@ -786,7 +894,113 @@ fn a_deny_closes_a_deed_only_with_every_permission_that_gives_it() {
     let mut j = job();
     j["values"]["project"] = json!("1001");
     j["values"]["id"] = Value::Null;
-    assert!(state(j, denies(P, &all)).may("write", JOB));
+    let out = state(j, denies(P, &all));
+    assert!(out.may("write", JOB));
+    assert!(!out.out.contains("Guardrail"), "{}", out.out);
+}
+
+#[test]
+fn a_deny_closes_no_account_that_only_may_be_of_the_project() {
+    let all = [
+        "iam.googleapis.com/serviceAccounts.getAccessToken",
+        "iam.googleapis.com/serviceAccounts.implicitDelegation",
+        "iam.googleapis.com/serviceAccounts.signBlob",
+        "iam.googleapis.com/serviceAccounts.signJwt",
+        "iam.googleapis.com/serviceAccounts.setIamPolicy",
+        "iam.googleapis.com/serviceAccountKeys.create",
+    ];
+    let out = import(vec![
+        vec![
+            job_in("job", P, Value::Null),
+            job_in("other", P, json!(BY_NUMBER)),
+        ],
+        vec![denies(P, &all)],
+    ]);
+    let line = out.line("DenyD");
+    let (_, denied) = line.split_once("deny: [").unwrap();
+    let denied = denied.split_once(']').unwrap().0;
+    assert!(denied.contains(DEFAULT), "{}", out.out);
+    assert!(!denied.contains("Identity1001"), "{}", out.out);
+}
+
+const BY_NUMBER: &str = "1001-compute@developer.gserviceaccount.com";
+
+/// Whom a deny binds or leaves out by the folder of the project: the account without a number is of the
+/// project, and the one of a number only may be.
+#[test]
+fn a_deny_binds_who_surely_is_in_a_folder_and_leaves_out_who_may_be() {
+    let bounds = |denied: &str, excepted: Value| {
+        let mut p = project(P, "1001");
+        p["values"]["number"] = Value::Null;
+        p["values"]["folder_id"] = json!("77");
+        let mut deny = denies(P, &["pubsub.googleapis.com/topics.delete"]);
+        let rule = &mut deny["values"]["rules"][0]["deny_rule"][0];
+        rule["denied_principals"] = json!([denied]);
+        rule["exception_principals"] = excepted;
+        let out = import(vec![vec![
+            p,
+            topic(P),
+            job_in("job", P, Value::Null),
+            job_in("other", P, json!(BY_NUMBER)),
+            deny,
+        ]]);
+        let line = out.line("DenyD");
+        let (_, rest) = line.split_once("bounds: [").unwrap();
+        let bounds = rest.split_once(']').unwrap().0;
+        ["ServiceAccountRun", DEFAULT, "Identity1001ComputeDeveloper"].map(|n| bounds.contains(n))
+    };
+    let folder =
+        "principalSet://cloudresourcemanager.googleapis.com/folders/77/type/ServiceAccount";
+    let all = "principalSet://goog/public:all";
+    assert_eq!(bounds(folder, json!([])), [true, true, false]);
+    assert_eq!(bounds(all, json!([folder])), [false, false, false]);
+    let one = format!("principal://iam.googleapis.com/projects/-/serviceAccounts/{BY_NUMBER}");
+    assert_eq!(bounds(all, json!([one])), [true, false, false]);
+}
+
+#[test]
+fn a_project_is_read_from_the_full_name_and_two_that_disagree_settle_none() {
+    let run = atk(&["run.jobs.runWithOverrides"]);
+    let mut j = job();
+    j["values"]["project"] = Value::Null;
+    let out = import(vec![vec![j.clone()], run.clone()]);
+    assert!(
+        !out.out.contains("does not settle its project"),
+        "{}",
+        out.out
+    );
+    assert!(out.may("write", JOB), "{}", out.out);
+    j["values"]["project"] = json!(Q);
+    let out = import(vec![vec![j], run]);
+    out.noted(
+        "google_cloud_run_v2_job.job",
+        "the state does not settle its project",
+    );
+}
+
+#[test]
+fn an_unknown_account_may_be_the_default_one_of_a_project_the_state_does_not_know() {
+    let mut j = job();
+    j["values"]["project"] = json!("1001");
+    j["values"]["id"] = Value::Null;
+    j["values"]["template"] = json!([]);
+    let out = import(vec![vec![project(P, "2002"), j]]);
+    let runs = out.runs_as(JOB);
+    assert!(runs.contains("Identity1001ComputeDeveloper"), "{}", out.out);
+    // One that the state holds, without its project.
+    let mut own = account_in("own", P);
+    own["values"]["email"] = json!(BY_NUMBER);
+    own["values"]["project"] = Value::Null;
+    let out = import(vec![vec![
+        project(P, "1001"),
+        own,
+        with(job(), json!({"template": []})),
+    ]]);
+    assert!(
+        out.runs_as(JOB).contains("ServiceAccountOwn"),
+        "{}",
+        out.out
+    );
 }
 
 #[test]

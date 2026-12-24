@@ -76,7 +76,7 @@ PREDEFINED = ["roles/compute.instanceAdmin.v1", "roles/run.developer", "roles/ru
 BRANCHES = ["project by number, no google_project", "template by its number", "template of the other project", "regional template",
             "template not in the state", "version without a template", "no block", "null block", "null email", "two versions",
             "binding on a project by number", "binding without the default account", "binding with it", "policy without it",
-            "deny of some", "deny of all", "deny on the folder", "grant on the folder", "grant on a job", "grant on an account",
+            "deny of some", "deny of all", "deny of the accounts of a folder", "deny but for the accounts of a folder", "deny but for a default account", "deny on the folder", "grant on the folder", "grant on a job", "grant on an account",
             "account outside the state", "default account by its email", "no project"]
 
 
@@ -132,7 +132,7 @@ def make(rng):
     for _ in range(pick([0, 0, 1, 1, 2])):
         kind = pick(["group", "job", "air", "service", "account"])
         gives = TOKEN + [ACT, UPDATE] if kind == "account" else [*WAYS[kind][0], *WAYS[kind][1]]
-        w["denies"].append({"at": pick(where), "whom": pick(["all", "atk", "but atk", "project"]),
+        w["denies"].append({"at": pick(where), "whom": pick(["all", "atk", "but atk", "project", "folder", "but the folder", "but its default"]),
                             "of": sorted(set(gives)) if rng.random() < 0.6 else rng.sample(gives, rng.randint(1, len(gives)))})
     return w
 
@@ -165,7 +165,9 @@ def reach(w, rule):
     def denied(who, permissions, project):
         """One rule denies `who` all of them there."""
         def binds(d):
-            return {"all": True, "atk": who[1] == "atk", "but atk": who[1] != "atk", "project": who[0] == "pa" and who[1] != "agent"}[d["whom"]]
+            of_pa = who[0] == "pa" and who[1] != "agent"
+            return {"all": True, "atk": who[1] == "atk", "but atk": who[1] != "atk", "project": of_pa, "folder": of_pa,
+                    "but the folder": not of_pa, "but its default": who != ("pa", "default")}[d["whom"]]
         return any(inside(d["at"], project) and binds(d) and set(permissions) <= set(d["of"]) for d in w["denies"])
 
     grants = list(w["grants"])
@@ -174,7 +176,7 @@ def reach(w, rule):
             grants.append(((p, "default"), "roles/editor", ("project", p)))
             # The Google APIs Service Agent (P48, Decision 12).
             grants.append(((p, "agent"), "roles/editor", ("project", p)))
-        elif rule and w["editor"][p] == "policy" and not w["editors"][p]:
+        elif rule and w["editor"][p] == "policy" and not w["editors"][p] and not any(g[1:] == ("roles/editor", ("project", p)) for g in w["grants"]):
             # P48 takes the role from the agent by a binding of it, and not by a policy that has none.
             grants.append(((p, "agent"), "roles/editor", ("project", p)))
         for a in w["editors"][p] if w["editor"][p] != "open" else []:
@@ -422,11 +424,17 @@ def state_of(rng, w, whole, seen):
                            condition=condition))
     for i, d in enumerate(w["denies"]):
         kind, at = d["at"]
+        for whom, branch in {"folder": "deny of the accounts of a folder", "but the folder": "deny but for the accounts of a folder",
+                             "but its default": "deny but for a default account"}.items():
+            seen[branch] += d["whom"] == whom
         seen["deny on the folder"] += kind == "folder"
         gives = [WAYS[k][0] for k in ("group", "job", "air", "service")] + [TOKEN]
         seen["deny of all" if any(set(g) <= set(d["of"]) for g in gives) else "deny of some"] += 1
         everyone, me = "principalSet://goog/public:all", f"principal://iam.googleapis.com/projects/-/serviceAccounts/{email(('pa', 'atk'))}"
         denies = {"all": ([everyone], []), "atk": ([me], []), "but atk": ([everyone], [me]),
+                  "folder": ([f"principalSet://cloudresourcemanager.googleapis.com/folders/{FOLDER}/type/ServiceAccount"], []),
+                  "but the folder": ([everyone], [f"principalSet://cloudresourcemanager.googleapis.com/folders/{FOLDER}/type/ServiceAccount"]),
+                  "but its default": ([everyone], [me.replace(email(("pa", "atk")), email(("pa", "default")))]),
                   "project": ([f"principalSet://cloudresourcemanager.googleapis.com/projects/{NUMBER['pa']}/type/ServiceAccount"], [])}[d["whom"]]
         permissions = [f"{p.split('.', 1)[0]}.googleapis.com/{p.split('.', 1)[1]}" for p in d["of"]]
         out.append(res("google_iam_deny_policy", f"d{i}", name=f"d{i}",

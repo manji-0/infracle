@@ -7,7 +7,7 @@ Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): 
 mistake is seen when `hosts.py` fails over 600 states, or `checks.py`, or the tests `terraform_compute_aws`
 and `terraform_compute`. The rows of `iam_gcp.rs` on the compute of P51c and the conditions of GOOGLE are
 broken the same way, with `groups.py` over 1,500 states and the tests of GOOGLE_TESTS. Fails when a mistake
-goes unseen, or when the code it replaces is not there exactly once.
+goes unseen, when the code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root (about an hour and a half with 5 jobs).
 """
@@ -221,7 +221,7 @@ def seen(name, file, code, mistake, google, dst):
     """What sees the mistake, or None."""
     os.makedirs(dst, exist_ok=True)
     # The scripts too: each writes beside itself, and two runs would write over each other.
-    for d in ("crates", "presets", "prototype"):
+    for d in ("crates", "presets", "prototype", "docs", "samples"):
         shutil.rmtree(os.path.join(dst, d), ignore_errors=True)
         shutil.copytree(os.path.join(ROOT, d), os.path.join(dst, d), ignore=shutil.ignore_patterns("out", "target", "__pycache__"))
     here = os.path.join(dst, os.path.relpath(HERE, ROOT))
@@ -277,6 +277,14 @@ def main():
             free.put(dst)
 
     todo = [m for m in mutants(google).items() if not args or m[0] in args]
+    if not todo or {*args} - {m[0] for m in todo}:
+        sys.exit("mutants.py: no such mistake")
+    # Where the code fails its checks without a mistake, each mistake would look as if it was seen.
+    for of_google in {m[1][3] for m in todo}:
+        code = mutants(of_google)[next(m[0] for m in todo if m[1][3] == of_google)]
+        by = seen("no mistake", code[0], code[1], code[1], of_google, os.path.join(HERE, "out", "mutant-0"))
+        if by:
+            sys.exit(f"mutants.py: the code without a mistake is seen by {'; '.join(by)}")
     unseen = 0
     with ThreadPoolExecutor(jobs) as pool:
         for name, by in pool.map(one, todo):
