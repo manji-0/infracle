@@ -16,6 +16,7 @@ flowchart LR
     InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
     LbTargetGroupApp(["LbTargetGroupApp<br/>aws_lb_target_group.app<br/>1 of 2"])
     LbApp["LbApp<br/>aws_lb.app<br/>SPOF"]
+    EcsServiceApp["EcsServiceApp<br/>aws_ecs_service.app"]
   end
   Orders[["Orders<br/>orders"]]
   LbApp --> LbTargetGroupApp

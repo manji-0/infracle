@@ -806,9 +806,10 @@ mod tests {
             .filter(|r| r.target == Target::Instance && r.deed == Deed::Write)
         {
             assert!(
-                table()
-                    .iter()
-                    .any(|a| a.kind == "asg" && a.action == r.action && a.deed == "write"),
+                table().iter().any(|a| a.kind == "asg"
+                    && a.action == r.action
+                    && a.deed == "write"
+                    && a.read),
                 "{}",
                 r.action
             );

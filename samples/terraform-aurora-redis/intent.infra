@@ -4,7 +4,8 @@ extends "./generated.infra"
 
 // The hand-written half of the model whose generated half is generated.infra, which
 // `infracle import terraform prototype/terraform/patterns/aws-ecs-aurora-redis/state.json` wrote
-// (docs/terraform.md, T5). ECS is not modeled, so its tasks are written here. They need only the
+// (docs/terraform.md, T5). The generated ECS service is only for the permission checks
+// (docs/compute-roles.md), so its tasks are written here. They need only the
 // roles of the Aurora cluster and of the ElastiCache replication group, which every state of
 // them declares, so this file resolves against the generated half of any of them and the
 // verdicts follow the state.

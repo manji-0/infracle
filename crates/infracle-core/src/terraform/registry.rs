@@ -153,6 +153,10 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_elasticache_subnet_group"),
     declares("google_redis_instance", datastores::memorystore),
     // ---- the compute that runs as a role (docs/compute-roles.md, Decision 1) ----
+    declares("aws_ecs_service", compute_aws::component),
+    declares("aws_ecs_express_gateway_service", compute_aws::component),
+    declares("aws_ecs_task_definition", compute_aws::component),
+    declares("aws_autoscaling_group", compute_aws::component),
     declares("aws_sfn_state_machine", compute_aws::component),
     // ---- the stores only the permission checks read (docs/data-policies.md, Decision 1) ----
     declares("aws_s3_bucket", stores::aws),

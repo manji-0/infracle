@@ -14,11 +14,26 @@ use super::iam_actions::Target;
 use super::iam_names::{account_in, account_of, joined, may_share_account, Names};
 use super::messaging::Notes;
 use super::skeleton::{Field, Ty};
-use super::state::{Address, Resource, State};
-use std::collections::{HashMap, HashSet};
+use super::state::{Address, Attrs, Resource, State};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+const DEFINITION: &str = "aws_ecs_task_definition";
+const EXPRESS: &str = "aws_ecs_express_gateway_service";
+const GROUP: &str = "aws_autoscaling_group";
+const TEMPLATE: &str = "aws_launch_template";
+const CONFIGURATION: &str = "aws_launch_configuration";
+
+const TASKS: &str = "ecs-tasks.amazonaws.com";
+const EC2: &str = "ec2.amazonaws.com";
 
 /// The resource types that are components here, with what their rows are on.
-const KINDS: [(&str, Target); 1] = [("aws_sfn_state_machine", Target::StateMachine)];
+const KINDS: [(&str, Target); 5] = [
+    ("aws_ecs_service", Target::Ecs),
+    (EXPRESS, Target::Ecs),
+    (DEFINITION, Target::Ecs),
+    (GROUP, Target::Group),
+    ("aws_sfn_state_machine", Target::StateMachine),
+];
 
 /// One way an action reaches a component: the ARN it is on, a [`Template`] where the state
 /// does not give it, and the second action the same caller needs, with its ARN.
@@ -98,6 +113,21 @@ impl<'a> Place<'a> {
         }
     }
 
+    /// Two things may be in one account and Region.
+    fn near(&self, other: &Place<'_>) -> bool {
+        may_share_account(self.account, other.account)
+            && may_share_account(self.region, other.region)
+    }
+
+    /// The state shows that they are.
+    fn same(&self, other: &Place<'_>) -> bool {
+        self.near(other)
+            && self.account.is_some()
+            && other.account.is_some()
+            && self.region.is_some()
+            && other.region.is_some()
+    }
+
     fn arn(&self, service: &str, rest: &str) -> String {
         let any = |p: Option<&'a str>| p.unwrap_or("?*");
         format!(
@@ -109,13 +139,18 @@ impl<'a> Place<'a> {
     }
 }
 
-/// The ARN a resource gives of itself: `arn`, or the `id` of a stack.
+/// The ARN a resource gives of itself: `arn`, the `id` of a stack, or the `service_arn` of an Express
+/// service.
 pub(super) fn own_arn(r: &Resource) -> Option<&str> {
     let by_id = || {
         let id = r.id().filter(|i| i.starts_with("arn:"));
         id.filter(|_| KINDS.iter().any(|(t, _)| *t == r.tf_type))
     };
-    r.arn().or_else(by_id)
+    r.arn().or_else(by_id).or_else(|| {
+        (r.tf_type == EXPRESS)
+            .then(|| r.attrs.text("service_arn"))
+            .flatten()
+    })
 }
 
 /// The roles something may run as, and what the state leaves open of them.
@@ -123,6 +158,87 @@ pub(super) fn own_arn(r: &Resource) -> Option<&str> {
 struct Roles<'a> {
     found: Vec<&'a Resource>,
     notes: Vec<String>,
+}
+
+impl<'a> Roles<'a> {
+    fn add(&mut self, other: Roles<'a>) {
+        self.extend(&other.found);
+        self.notes.extend(other.notes);
+    }
+
+    fn extend(&mut self, more: &[&'a Resource]) {
+        extend(&mut self.found, more);
+    }
+}
+
+fn extend<'a>(to: &mut Vec<&'a Resource>, more: &[&'a Resource]) {
+    for r in more {
+        if !to.iter().any(|x| x.address == r.address) {
+            to.push(r);
+        }
+    }
+}
+
+/// The machines the tasks of something run on.
+#[derive(Clone, Default)]
+struct Hosts<'a> {
+    /// Those that are components: groups and instances.
+    machines: Vec<&'a Resource>,
+    /// The roles of the hosts that are none.
+    roles: Vec<&'a Resource>,
+    /// Some host is, or may be, no component: what reaches the hosts is then on the tasks themselves.
+    bare: bool,
+    /// The state does not tie the tasks to their hosts.
+    untied: bool,
+    /// A host of the caller's own may join them.
+    open: bool,
+}
+
+impl<'a> Hosts<'a> {
+    fn any(&self) -> bool {
+        self.bare || !self.machines.is_empty()
+    }
+
+    fn add(&mut self, other: Hosts<'a>) {
+        extend(&mut self.machines, &other.machines);
+        extend(&mut self.roles, &other.roles);
+        self.bare |= other.bare;
+        self.untied |= other.untied;
+        self.open |= other.open;
+    }
+}
+
+/// An ECS service, or a task definition that none names, with where its tasks run.
+struct Tasks<'a> {
+    of: &'a Resource,
+    at: Place<'a>,
+    /// `None`: any cluster.
+    cluster: Option<&'a str>,
+    own: Roles<'a>,
+    hosts: Hosts<'a>,
+    /// The task definitions a service names.
+    definitions: Vec<&'a Resource>,
+}
+
+/// Which version of a launch template a group launches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Version {
+    Latest,
+    Default,
+    Fixed,
+}
+
+/// A launch template as a group names it.
+struct Launch {
+    arn: String,
+    version: Version,
+}
+
+struct Group<'a> {
+    of: &'a Resource,
+    at: Place<'a>,
+    own: Roles<'a>,
+    launches: Vec<Launch>,
 }
 
 struct Reader<'a> {
@@ -152,6 +268,12 @@ impl<'a> Computes<'a> {
         if KINDS.iter().all(|(t, _)| ids.of_type(t).is_empty()) {
             return out;
         }
+        let groups: Vec<Group<'a>> = ids
+            .of_type(GROUP)
+            .iter()
+            .map(|g| reader.group(g, &mut out))
+            .collect();
+        reader.ecs(&groups, &mut out);
         reader.jobs(&mut out);
         for c in &out.list {
             let of = &c.of.address;
@@ -269,8 +391,36 @@ fn way_with(
     }
 }
 
+fn addresses(of: &[&Resource]) -> String {
+    let of: Vec<String> = of.iter().map(|r| r.address.to_string()).collect();
+    joined(&of, "and")
+}
+
 impl<'a> Reader<'a> {
     // ---- names ---------------------------------------------------------------------------------------
+
+    /// The things of a type whose attribute `key` is `name`, as something at `at` means it: those the
+    /// state shows there, else each that may be there.
+    fn named(&self, ty: &str, key: &str, name: &str, at: &Place<'_>) -> Vec<&'a Resource> {
+        let all: Vec<&'a Resource> = self
+            .ids
+            .of_type(ty)
+            .iter()
+            .copied()
+            .filter(|r| r.attrs.text(key) == Some(name))
+            .filter(|r| Place::of(r).near(at))
+            .collect();
+        let there: Vec<&'a Resource> = all
+            .iter()
+            .copied()
+            .filter(|r| Place::of(r).same(at))
+            .collect();
+        if there.is_empty() {
+            all
+        } else {
+            there
+        }
+    }
 
     /// The role an attribute gives, by its ARN or its name. One the state does not hold is a note.
     fn role(&self, value: &str, account: Option<&str>) -> Roles<'a> {
@@ -312,6 +462,26 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
+    /// Every role of `account` that instances may run as: those of an instance profile, and those EC2 may
+    /// take that have no profile in the state, whose profile is then outside it.
+    fn of_profiles(&self, account: Option<&str>) -> Vec<&'a Resource> {
+        let mut out = Vec::new();
+        let mut placed = Vec::new();
+        for p in self.ids.of_type("aws_iam_instance_profile") {
+            let of = account_in(p.arn());
+            extend(&mut placed, &self.names.roles_of_profile(p, of));
+            if may_share_account(account, of) {
+                extend(&mut out, &self.names.roles_of_profile(p, account));
+            }
+        }
+        for r in self.trusting(EC2, account) {
+            if !placed.iter().any(|p| p.address == r.address) {
+                extend(&mut out, &[r]);
+            }
+        }
+        out
+    }
+
     /// The roles of `account` that run by `service`, where the state does not give the one: `what` says
     /// what it lacks.
     fn unknown(&self, what: &str, service: &str, account: Option<&str>) -> Roles<'a> {
@@ -330,6 +500,750 @@ impl<'a> Reader<'a> {
             found,
             notes: vec![format!("{what}; {read} {service}{narrow}")],
         }
+    }
+
+    /// The role of an instance profile an attribute gives, by its ARN or its name.
+    fn profile(&self, value: &str, account: Option<&str>) -> Roles<'a> {
+        let (profiles, account) = if value.starts_with("arn:") {
+            (
+                self.names.profile_by_arn(value),
+                account_in(Some(value)).or(account),
+            )
+        } else {
+            (self.names.profiles(value, account), account)
+        };
+        if profiles.is_empty() {
+            return self.unknown(
+                &format!("the state does not hold the instance profile {value}, nor its role"),
+                EC2,
+                account,
+            );
+        }
+        let mut out = Roles::default();
+        let sure = |p: &&Resource| account.is_some() && account_in(p.arn()) == account;
+        if !profiles.iter().any(sure) {
+            let what =
+                format!("the state does not show the account of the instance profile {value}");
+            out.add(self.launched(
+                &what,
+                &Place {
+                    account,
+                    ..Place::NOWHERE
+                },
+            ));
+        }
+        for p in &profiles {
+            let roles = self.names.roles_of_profile(p, account);
+            if roles.is_empty() {
+                if let Some(name) = p.attrs.text("role") {
+                    out.notes.push(format!(
+                        "it runs as the role {name} of {}, which is not in the state; what that \
+                         role may do is not read",
+                        p.address
+                    ));
+                }
+            }
+            out.extend(&roles);
+        }
+        out.notes.extend(self.which(&out.found));
+        out
+    }
+
+    /// Whether the state shows that one of these is what something at `at` names. One that only may be
+    /// leaves room for another that the state does not hold.
+    fn is_sure(&self, found: &[&'a Resource], at: &Place<'_>) -> bool {
+        found.iter().any(|r| Place::of(r).same(at))
+    }
+
+    // ---- Auto Scaling groups ---------------------------------------------------------------------------
+
+    fn group(&self, g: &'a Resource, out: &mut Computes<'a>) -> Group<'a> {
+        let at = Place::of(g);
+        let mut own = Roles::default();
+        let mut launches = Vec::new();
+        let policy = g.attrs.blocks("mixed_instances_policy").into_iter();
+        let mixed: Vec<&'a Attrs> = policy.flat_map(|p| p.blocks("launch_template")).collect();
+        let overrides = mixed.iter().flat_map(|m| m.blocks("override"));
+        let specs = mixed
+            .iter()
+            .flat_map(|m| m.blocks("launch_template_specification"))
+            .chain(overrides.flat_map(|o| o.blocks("launch_template_specification")))
+            .map(|s| {
+                (
+                    s.text("launch_template_id"),
+                    s.text("launch_template_name"),
+                    s,
+                )
+            });
+        let plain = g.attrs.blocks("launch_template").into_iter();
+        let plain = plain.map(|s| (s.text("id"), s.text("name"), s));
+        for (id, name, spec) in plain.chain(specs) {
+            if id.is_none() && name.is_none() {
+                continue;
+            }
+            let of = match (id, name) {
+                (Some(id), _) => {
+                    let all = self.ids.of_type(TEMPLATE).iter().copied();
+                    all.filter(|t| t.id() == Some(id)).collect()
+                }
+                (None, Some(name)) => self.named(TEMPLATE, "name", name, &at),
+                (None, None) => Vec::new(),
+            };
+            let called = id.or(name).unwrap_or_default();
+            // "Can be version number, `$Latest`, or `$Default`. (Default: `$Default`)" (the AWS provider).
+            let asked = spec.text("version").unwrap_or("$Default");
+            let version = match asked {
+                "$Latest" => Version::Latest,
+                "$Default" => Version::Default,
+                _ => Version::Fixed,
+            };
+            if id.is_none_or(|_| of.is_empty()) && !self.is_sure(&of, &at) {
+                own.add(self.launched(
+                    &format!("the state does not show the launch template {called}"),
+                    &at,
+                ));
+                let rest = format!("launch-template/{}", id.unwrap_or("?*"));
+                launches.push(Launch {
+                    arn: at.arn("ec2", &rest),
+                    version,
+                });
+            }
+            for t in of {
+                out.folded.insert(&t.address);
+                own.add(self.template_role(t, asked, &at));
+                let place = Place::of(t);
+                let rest = format!("launch-template/{}", t.id().unwrap_or("?*"));
+                launches.push(Launch {
+                    arn: own_arn(t).map_or_else(|| place.arn("ec2", &rest), String::from),
+                    version,
+                });
+            }
+        }
+        if let Some(name) = g.attrs.text("launch_configuration") {
+            let found = self.named(CONFIGURATION, "name", name, &at);
+            if !self.is_sure(&found, &at) {
+                let what = format!("the state does not show the launch configuration {name}");
+                own.add(self.launched(&what, &at));
+            }
+            for c in found {
+                out.folded.insert(&c.address);
+                if let Some(p) = c.attrs.text("iam_instance_profile") {
+                    own.add(self.profile(p, at.account));
+                }
+            }
+        } else if launches.is_empty() {
+            own.add(self.launched("the state does not say what it launches", &at));
+        }
+        Group {
+            of: g,
+            at,
+            own,
+            launches,
+        }
+    }
+
+    /// The roles of a group whose instances the state does not describe: any that has an instance profile.
+    fn launched(&self, what: &str, at: &Place<'_>) -> Roles<'a> {
+        let found = self.of_profiles(at.account);
+        let note = if found.is_empty() {
+            format!("{what}, so what its instances run as is not read")
+        } else {
+            format!(
+                "{what}; it is read as running as each role that instances of its account may take; an \
+                 override of its runsAs narrows it"
+            )
+        };
+        Roles {
+            found,
+            notes: vec![note],
+        }
+    }
+
+    /// The role a version of a launch template gives. The state holds the latest version: the provider
+    /// reads `LatestVersionNumber`.
+    fn template_role(&self, t: &'a Resource, asked: &str, at: &Place<'a>) -> Roles<'a> {
+        let latest = t.attrs.int("latest_version");
+        let known = match asked {
+            "$Latest" => true,
+            "$Default" => latest.is_some() && t.attrs.int("default_version") == latest,
+            n => latest.is_some_and(|l| l.to_string() == n),
+        };
+        if !known {
+            return self.launched(
+                &format!(
+                    "it launches the version {asked} of {}, and the state holds the latest one only",
+                    t.address
+                ),
+                at,
+            );
+        }
+        let mut out = Roles::default();
+        for p in t.attrs.blocks("iam_instance_profile") {
+            if let Some(p) = p.text("arn").or_else(|| p.text("name")) {
+                out.add(self.profile(p, Place::of(t).account.or(at.account)));
+            }
+        }
+        out
+    }
+
+    // ---- ECS -------------------------------------------------------------------------------------------
+
+    /// The task definitions a service names, by ARN, `family:revision` or family, and whether the state
+    /// holds the revision.
+    fn definitions(&self, value: &'a str, at: &Place<'a>) -> (Vec<&'a Resource>, bool) {
+        let mut all = self.ids.of_type(DEFINITION).iter().copied();
+        if let Some(d) = all.find(|d| d.arn() == Some(value)) {
+            return (vec![d], true);
+        }
+        let (named, place) = match value.split_once(":task-definition/") {
+            Some((_, rest)) => (rest, Place::in_arn(value)),
+            None => (value, *at),
+        };
+        let (family, revision) = match named.split_once(':') {
+            Some((f, r)) => (f, Some(r)),
+            None => (named, None),
+        };
+        let family = self.named(DEFINITION, "family", family, &place);
+        let Some(revision) = revision else {
+            let held = self.is_sure(&family, &place);
+            return (family, held);
+        };
+        let of = |d: &&'a Resource| {
+            let r = d.attrs.int("revision");
+            r.is_none_or(|r| r.to_string() == revision)
+        };
+        let exact: Vec<&'a Resource> = family.iter().copied().filter(of).collect();
+        if exact.is_empty() {
+            (family, false)
+        } else {
+            let held = self.is_sure(&exact, &place);
+            (exact, held)
+        }
+    }
+
+    fn definition_role(&self, d: &'a Resource) -> Roles<'a> {
+        let role = d.attrs.text("task_role_arn");
+        role.map(|r| self.role(r, Place::of(d).account))
+            .unwrap_or_default()
+    }
+
+    /// The hosts of tasks that the state ties to none: every group and instance there whose machines have
+    /// a role, and any other.
+    fn untied(&self, at: &Place<'a>, groups: &[Group<'a>]) -> Hosts<'a> {
+        let mut machines: Vec<&'a Resource> = groups
+            .iter()
+            // A machine registers with a cluster as the role of its profile.
+            .filter(|g| g.at.near(at) && !(g.own.found.is_empty() && g.own.notes.is_empty()))
+            .map(|g| g.of)
+            .collect();
+        for i in self.ids.of_type("aws_instance") {
+            if Place::of(i).near(at) && i.attrs.text("iam_instance_profile").is_some() {
+                machines.push(i);
+            }
+        }
+        Hosts {
+            machines,
+            roles: self.of_profiles(at.account),
+            bare: true,
+            untied: true,
+            open: true,
+        }
+    }
+
+    /// The hosts behind a capacity provider.
+    fn provider(
+        &self,
+        name: &str,
+        at: &Place<'a>,
+        groups: &[Group<'a>],
+        out: &mut Computes<'a>,
+    ) -> Hosts<'a> {
+        let mut hosts = Hosts::default();
+        if matches!(name, "FARGATE" | "FARGATE_SPOT") {
+            return hosts;
+        }
+        let found = self.named("aws_ecs_capacity_provider", "name", name, at);
+        if !self.is_sure(&found, at) {
+            hosts.add(self.untied(at, groups));
+        }
+        for p in found {
+            for managed in p.attrs.blocks("managed_instances_provider") {
+                for t in managed.blocks("instance_launch_template") {
+                    let profile = t.text("ec2_instance_profile_arn");
+                    let own = match profile {
+                        Some(arn) => self.profile(arn, at.account),
+                        None => self.launched("the state does not give its instance profile", at),
+                    };
+                    out.notes
+                        .extend(own.notes.into_iter().map(|n| (&p.address, n)));
+                    extend(&mut hosts.roles, &own.found);
+                }
+                hosts.bare = true;
+            }
+            for g in p.attrs.blocks("auto_scaling_group_provider") {
+                match self.group_of(g, &Place::of(p), groups) {
+                    Some(g) => {
+                        out.folded.insert(&p.address);
+                        extend(&mut hosts.machines, &[g]);
+                        hosts.open = true;
+                    }
+                    None => hosts.add(self.untied(at, groups)),
+                }
+            }
+        }
+        if !hosts.any() {
+            return self.untied(at, groups);
+        }
+        hosts
+    }
+
+    /// The group of an `auto_scaling_group_provider` block.
+    fn group_of(
+        &self,
+        block: &'a Attrs,
+        at: &Place<'a>,
+        groups: &[Group<'a>],
+    ) -> Option<&'a Resource> {
+        let arn = block.text("auto_scaling_group_arn")?;
+        if let Some(g) = groups.iter().find(|g| g.of.arn() == Some(arn)) {
+            return Some(g.of);
+        }
+        // One whose ARN the state does not give, by its name.
+        let name = arn.split_once("autoScalingGroupName/")?.1;
+        let mut found = self.named(GROUP, "name", name, &Place::in_arn(arn));
+        found.retain(|g| g.arn().is_none() && Place::of(g).near(at));
+        found.first().copied()
+    }
+
+    /// The `aws_ecs_cluster_capacity_providers` that may be of a cluster, and whether its own is surely one:
+    /// the resource gives no account, so there have to be as many as there are accounts with a part in it.
+    fn providers_of(&self, cluster: &str, at: &Place<'a>) -> (Vec<&'a Resource>, bool) {
+        let ty = "aws_ecs_cluster_capacity_providers";
+        let found = self.named(ty, "cluster_name", cluster, at);
+        let anywhere = Place {
+            account: None,
+            ..*at
+        };
+        let mut accounts: BTreeSet<&str> = at.account.into_iter().collect();
+        for ty in [
+            "aws_ecs_cluster",
+            "aws_ecs_service",
+            "aws_ecs_capacity_provider",
+            GROUP,
+            DEFINITION,
+        ] {
+            let there = self.ids.of_type(ty).iter().map(|r| Place::of(r));
+            accounts.extend(
+                there
+                    .filter(|p| p.near(&anywhere))
+                    .filter_map(|p| p.account),
+            );
+        }
+        let own = at.account.is_some() && found.len() >= accounts.len();
+        (found, own)
+    }
+
+    /// Where the tasks of a service or a task set run, by its capacity providers or its launch type.
+    fn hosts(
+        &self,
+        from: &'a Attrs,
+        cluster: &'a str,
+        at: &Place<'a>,
+        groups: &[Group<'a>],
+        out: &mut Computes<'a>,
+    ) -> Hosts<'a> {
+        let named = |blocks: Vec<&'a Attrs>| -> Vec<&'a str> {
+            let names = blocks.into_iter();
+            names
+                .map(|s| s.text("capacity_provider").unwrap_or_default())
+                .collect()
+        };
+        let mut hosts = Hosts::default();
+        let mut providers = named(from.blocks("capacity_provider_strategy"));
+        if providers.is_empty() {
+            match from.text("launch_type") {
+                Some("FARGATE") => return Hosts::default(),
+                Some("EXTERNAL") => return self.external(at),
+                kind => {
+                    let (of_cluster, own) = self.providers_of(cluster, at);
+                    if !own {
+                        hosts.add(self.untied(at, groups));
+                    }
+                    // "Defaults to `EC2`" (the AWS provider), but for a cluster with a default strategy.
+                    if let (None, [one]) = (kind, &of_cluster[..]) {
+                        providers = named(one.attrs.blocks("default_capacity_provider_strategy"));
+                    }
+                    if providers.is_empty() {
+                        let all = of_cluster
+                            .iter()
+                            .flat_map(|c| c.attrs.texts("capacity_providers"));
+                        providers = all
+                            .filter(|p| !matches!(*p, "FARGATE" | "FARGATE_SPOT"))
+                            .collect();
+                        if providers.is_empty() {
+                            return self.untied(at, groups);
+                        }
+                    }
+                }
+            }
+        }
+        for p in providers {
+            hosts.add(self.provider(p, at, groups, out));
+        }
+        hosts
+    }
+
+    /// Machines outside AWS, which register with the role of an activation of Systems Manager.
+    fn external(&self, at: &Place<'a>) -> Hosts<'a> {
+        let mut roles = Vec::new();
+        for a in self.ids.of_type("aws_ssm_activation") {
+            if let Some(role) = a.attrs.text("iam_role").filter(|_| Place::of(a).near(at)) {
+                extend(&mut roles, &self.role(role, at.account).found);
+            }
+        }
+        let untied = roles.is_empty();
+        if untied {
+            roles = self.of_profiles(at.account);
+        }
+        Hosts {
+            machines: Vec::new(),
+            roles,
+            bare: true,
+            untied,
+            open: true,
+        }
+    }
+
+    fn ecs(&self, groups: &[Group<'a>], out: &mut Computes<'a>) {
+        let mut all: Vec<Tasks<'a>> = Vec::new();
+        for s in self.ids.of_types(&["aws_ecs_service", EXPRESS]) {
+            all.push(self.service(s, groups, out));
+        }
+        for d in self.ids.of_type(DEFINITION).iter().copied() {
+            if out.folded.contains(&d.address) {
+                continue;
+            }
+            let at = Place::of(d);
+            let on = d.attrs.texts("requires_compatibilities");
+            let hosts = if !on.is_empty() && on.iter().all(|c| *c == "FARGATE") {
+                Hosts::default()
+            } else if !on.is_empty() && on.iter().all(|c| *c == "EXTERNAL") {
+                self.external(&at)
+            } else {
+                self.untied(&at, groups)
+            };
+            all.push(Tasks {
+                of: d,
+                at,
+                cluster: None,
+                own: self.definition_role(d),
+                hosts,
+                definitions: Vec::new(),
+            });
+        }
+        // What a task gets onto, by machine: the groups of the capacity providers too, whether or not a
+        // service of the state is there.
+        let mut on: BTreeMap<&'a Address, (Vec<&'a Resource>, Ways)> = BTreeMap::new();
+        for p in self.ids.of_type("aws_ecs_capacity_provider") {
+            let at = Place::of(p);
+            for block in p.attrs.blocks("auto_scaling_group_provider") {
+                let Some(g) = self.group_of(block, &at, groups) else {
+                    continue;
+                };
+                out.folded.insert(&p.address);
+                let name = p.attrs.text("name").unwrap_or_default();
+                let clusters = self
+                    .ids
+                    .of_type("aws_ecs_cluster_capacity_providers")
+                    .iter();
+                let clusters: Vec<&'a str> = clusters
+                    .filter(|c| c.attrs.texts("capacity_providers").contains(&name))
+                    .filter(|c| Place::of(c).near(&at))
+                    .filter_map(|c| c.attrs.text("cluster_name"))
+                    .collect();
+                let (_, ways) = on.entry(&g.address).or_default();
+                if clusters.is_empty() {
+                    onto_hosts(ways, &at, None);
+                }
+                for c in clusters {
+                    onto_hosts(ways, &at, Some(c));
+                }
+            }
+        }
+        // The resource gives no account, so the cluster may be of each. In one where the state does not hold
+        // a provider that it lists, that provider may be of any group.
+        for c in self.ids.of_type("aws_ecs_cluster_capacity_providers") {
+            let Some(cluster) = c.attrs.text("cluster_name") else {
+                continue;
+            };
+            let mut listed = c.attrs.texts("capacity_providers");
+            listed.retain(|p| !matches!(*p, "FARGATE" | "FARGATE_SPOT"));
+            for m in self.untied(&Place::of(c), groups).machines {
+                let at = Place::of(m);
+                let held = |p: &&str| {
+                    self.is_sure(
+                        &self.named("aws_ecs_capacity_provider", "name", p, &at),
+                        &at,
+                    )
+                };
+                if !listed.iter().all(held) {
+                    let (_, ways) = on.entry(&m.address).or_default();
+                    onto_hosts(ways, &at, Some(cluster));
+                }
+            }
+        }
+        for t in all.iter().filter(|t| t.hosts.any()) {
+            for m in &t.hosts.machines {
+                let (roles, ways) = on.entry(&m.address).or_default();
+                extend(roles, &t.own.found);
+                onto_hosts(ways, &t.at, t.cluster);
+            }
+        }
+        for (i, t) in all.iter().enumerate() {
+            let mut roles = t.own.found.clone();
+            extend(&mut roles, &t.hosts.roles);
+            for m in &t.hosts.machines {
+                match groups.iter().find(|g| g.of.address == m.address) {
+                    Some(g) => extend(&mut roles, &g.own.found),
+                    None => extend(&mut roles, &self.names.roles_run_by(m)),
+                }
+            }
+            let beside = |o: &Tasks<'a>| {
+                o.hosts.any()
+                    && o.at.near(&t.at)
+                    && (o.cluster.is_none() || t.cluster.is_none() || o.cluster == t.cluster)
+            };
+            if t.hosts.any() {
+                for (n, o) in all.iter().enumerate() {
+                    if n != i && beside(o) {
+                        extend(&mut roles, &o.own.found);
+                    }
+                }
+                let more: Vec<&'a Resource> = roles
+                    .iter()
+                    .copied()
+                    .filter(|r| !t.own.found.iter().any(|o| o.address == r.address))
+                    .collect();
+                out.notes
+                    .extend(host_notes(t, &more).into_iter().map(|n| (&t.of.address, n)));
+            }
+            let c = Compute {
+                of: t.of,
+                target: Target::Ecs,
+                arn: service_arn(t),
+                ways: self.ecs_ways(t),
+                roles,
+                definitions: t.definitions.clone(),
+            };
+            self.serves(t.of, &c.roles, out);
+            out.push(c, &t.own, TASKS);
+        }
+        for g in groups {
+            let (tasks, hosted) = on.remove(&g.of.address).unwrap_or_default();
+            let mut roles = g.own.found.clone();
+            extend(&mut roles, &tasks);
+            let c = Compute {
+                of: g.of,
+                target: Target::Group,
+                arn: group_arn(g),
+                ways: group_ways(g, hosted),
+                roles,
+                definitions: Vec::new(),
+            };
+            if !tasks.is_empty() {
+                out.notes.push((
+                    &g.of.address,
+                    format!(
+                        "ECS tasks run, or may run, on its instances, which hold their roles: {}",
+                        addresses(&tasks)
+                    ),
+                ));
+            }
+            self.serves(g.of, &c.roles, out);
+            out.push(c, &g.own, EC2);
+        }
+        for i in self.ids.of_type("aws_instance") {
+            if let Some((tasks, ways)) = on.remove(&i.address) {
+                out.notes.push((
+                    &i.address,
+                    match &tasks[..] {
+                        [] => "it may be a host of ECS tasks, as the state does not tie them to one"
+                            .to_string(),
+                        _ => format!(
+                            "it may be a host of ECS tasks, as the state does not tie them to one, and \
+                             a host holds their roles: {}",
+                            addresses(&tasks)
+                        ),
+                    },
+                ));
+                out.instances.insert(&i.address, (tasks, ways));
+            }
+        }
+    }
+
+    fn service(&self, s: &'a Resource, groups: &[Group<'a>], out: &mut Computes<'a>) -> Tasks<'a> {
+        let at = Place::of(s);
+        // "Cluster … Defaults to `default`": by its name or its ARN. The ARN of the service has it too.
+        let named = s.attrs.text("cluster");
+        let cluster = named
+            .map(|c| c.rsplit('/').next().unwrap_or(c))
+            .or_else(|| {
+                own_arn(s)?
+                    .split(":service/")
+                    .nth(1)?
+                    .split_once('/')
+                    .map(|x| x.0)
+            })
+            .unwrap_or("default");
+        let mut own = Roles::default();
+        if s.tf_type == EXPRESS {
+            if let Some(role) = s.attrs.text("task_role_arn") {
+                own.add(self.role(role, at.account));
+            }
+            return Tasks {
+                of: s,
+                at,
+                cluster: Some(cluster),
+                own,
+                hosts: Hosts::default(),
+                definitions: Vec::new(),
+            };
+        }
+        // With the deployment controller `EXTERNAL` the task sets say what runs, and where.
+        let name = s.attrs.text("name");
+        let sets = self.ids.of_type("aws_ecs_task_set").iter().filter(|t| {
+            let of = t.attrs.text("service").unwrap_or_default();
+            let on = t.attrs.text("cluster").unwrap_or_default();
+            (own_arn(s) == Some(of) || of.rsplit('/').next() == name)
+                && on.rsplit('/').next() == Some(cluster)
+                && Place::of(t).near(&at)
+        });
+        let mut from: Vec<&'a Attrs> = sets.map(|t| &t.attrs).collect();
+        if from.is_empty() || s.attrs.text("task_definition").is_some() {
+            from.push(&s.attrs);
+        }
+        let mut hosts = Hosts::default();
+        let mut definitions = Vec::new();
+        for f in from {
+            hosts.add(self.hosts(f, cluster, &at, groups, out));
+            let Some(value) = f.text("task_definition") else {
+                own.add(self.unknown(
+                    "the state does not give its task definition",
+                    TASKS,
+                    at.account,
+                ));
+                continue;
+            };
+            let (found, held) = self.definitions(value, &at);
+            for d in &found {
+                own.add(self.definition_role(d));
+                // One that only may be the one stays a component of its own too.
+                if held {
+                    out.folded.insert(&d.address);
+                }
+            }
+            extend(&mut definitions, &found);
+            if !held {
+                let what = format!("the state does not show its task definition {value}");
+                own.add(self.unknown(&what, TASKS, at.account));
+            }
+        }
+        Tasks {
+            of: s,
+            at,
+            cluster: Some(cluster),
+            own,
+            hosts,
+            definitions,
+        }
+    }
+
+    fn ecs_ways(&self, t: &Tasks<'a>) -> Ways {
+        let mut ways = Ways::new();
+        let cluster = t.cluster.unwrap_or("?*");
+        let own = service_arn(t);
+        // "You can't turn on ECS Exec for existing tasks", and `UpdateService` has the switch and starts new
+        // ones. Null is not known.
+        let off = t.of.attrs.flag("enable_execute_command") == Some(false);
+        let also = off.then(|| ("ecs:UpdateService", own.clone()));
+        let task = t.at.arn("ecs", &format!("task/{cluster}/?*"));
+        for action in ["ecs:ExecuteCommand", "ssm:StartSession"] {
+            way_with(&mut ways, action, Target::Ecs, task.clone(), also.clone());
+        }
+        if t.hosts.open {
+            let on = t.at.arn("ecs", &format!("cluster/{cluster}"));
+            way(&mut ways, "ecs:RegisterContainerInstance", Target::Ecs, on);
+        }
+        if t.of.tf_type == EXPRESS {
+            let on = own.clone();
+            way(
+                &mut ways,
+                "ecs:UpdateExpressGatewayService",
+                Target::Ecs,
+                on,
+            );
+        }
+        if t.of.tf_type != DEFINITION {
+            for action in ["ecs:UpdateService", "ecs:DeleteService"] {
+                way(&mut ways, action, Target::Ecs, own.clone());
+            }
+            let name = own.rsplit('/').next().unwrap_or("?*");
+            let set = t.at.arn("ecs", &format!("task-set/{cluster}/{name}/?*"));
+            for action in ["ecs:UpdateTaskSet", "ecs:DeleteTaskSet"] {
+                way(&mut ways, action, Target::Ecs, set.clone());
+            }
+        }
+        // What reaches a host that is no component is on what runs there.
+        if t.hosts.bare {
+            onto_hosts(&mut ways, &t.at, t.cluster);
+        }
+        ways
+    }
+
+    /// A note on the target groups something serves: a member written by hand is the same machines, and the
+    /// file does not tie the two (Decision 1).
+    fn serves(&self, r: &'a Resource, roles: &[&'a Resource], out: &mut Computes<'a>) {
+        let mut arns: Vec<&str> = r.attrs.texts("target_group_arns");
+        for (block, key) in [
+            ("load_balancer", "target_group_arn"),
+            ("traffic_source", "identifier"),
+        ] {
+            arns.extend(r.attrs.blocks(block).iter().filter_map(|b| b.text(key)));
+        }
+        if r.tf_type == GROUP {
+            for ty in [
+                "aws_autoscaling_attachment",
+                "aws_autoscaling_traffic_source_attachment",
+            ] {
+                for a in self.ids.of_type(ty) {
+                    if a.attrs.text("autoscaling_group_name").is_none()
+                        || a.attrs.text("autoscaling_group_name") != r.attrs.text("name")
+                        || !Place::of(a).near(&Place::of(r))
+                    {
+                        continue;
+                    }
+                    arns.extend(a.attrs.text("lb_target_group_arn"));
+                    let sources = a.attrs.blocks("traffic_source");
+                    arns.extend(sources.iter().filter_map(|b| b.text("identifier")));
+                }
+            }
+        }
+        let groups = self.ids.of_type("aws_lb_target_group").iter().copied();
+        let groups: Vec<&'a Resource> = groups
+            .filter(|g| g.arn().is_some_and(|a| arns.contains(&a)))
+            .collect();
+        if groups.is_empty() || roles.is_empty() {
+            return;
+        }
+        out.notes.push((
+            &r.address,
+            format!(
+                "it serves {}, and it is no member of that role: a member written by hand needs the \
+                 runsAs of this one, {}",
+                addresses(&groups),
+                addresses(roles)
+            ),
+        ));
     }
 
     // ---- builds, stacks and jobs -----------------------------------------------------------------------
@@ -397,6 +1311,153 @@ fn own_or(r: &Resource, template: String) -> String {
     own_arn(r).map_or(template, String::from)
 }
 
+/// The ARN of a service or of a task definition.
+fn service_arn(t: &Tasks<'_>) -> String {
+    let rest = if t.of.tf_type == DEFINITION {
+        let family = t.of.attrs.text("family").unwrap_or("?*");
+        format!("task-definition/{family}:?*")
+    } else {
+        let name = ["name", "service_name"];
+        let name = name.iter().find_map(|k| t.of.attrs.text(k));
+        format!(
+            "service/{}/{}",
+            t.cluster.unwrap_or("?*"),
+            name.unwrap_or("?*")
+        )
+    };
+    own_or(t.of, t.at.arn("ecs", &rest))
+}
+
+fn group_arn(g: &Group<'_>) -> String {
+    let name = g.of.attrs.text("name").unwrap_or("?*");
+    let rest = format!("autoScalingGroup:?*:autoScalingGroupName/{name}");
+    own_or(g.of, g.at.arn("autoscaling", &rest))
+}
+
+/// The two rows of a launch template on `target`: a version of it, or a version that is made the default.
+fn by_template(ways: &mut Ways, target: Target, l: &Launch) {
+    const CREATE: &str = "ec2:CreateLaunchTemplateVersion";
+    match l.version {
+        Version::Latest => way(ways, CREATE, target, l.arn.clone()),
+        Version::Default => way_with(
+            ways,
+            "ec2:ModifyLaunchTemplate",
+            target,
+            l.arn.clone(),
+            Some((CREATE, l.arn.clone())),
+        ),
+        Version::Fixed => {}
+    }
+}
+
+/// The actions that act on the instances of a group, which the state does not hold.
+const ON_INSTANCES: [&str; 9] = [
+    "ssm:SendCommand",
+    "ssm:StartSession",
+    "ssm:CreateAssociation",
+    "ssm:UpdateAssociation",
+    "ssm:CreateAssociationBatch",
+    "ec2-instance-connect:SendSSHPublicKey",
+    "ec2-instance-connect:SendSerialConsoleSSHPublicKey",
+    "ec2:ModifyInstanceAttribute",
+    "ec2:CreateReplaceRootVolumeTask",
+];
+
+fn group_ways(g: &Group<'_>, mut ways: Ways) -> Ways {
+    let on = Target::Group;
+    let own = group_arn(g);
+    for action in ON_INSTANCES {
+        way(&mut ways, action, on, g.at.arn("ec2", "instance/?*"));
+    }
+    for (action, kinds) in [
+        (
+            "ssm:RegisterTaskWithMaintenanceWindow",
+            &["maintenancewindow"][..],
+        ),
+        (
+            "ssm:UpdateMaintenanceWindowTask",
+            &["maintenancewindow", "windowtask"],
+        ),
+        ("ssm:ResumeSession", &["session"]),
+    ] {
+        for kind in kinds {
+            way(
+                &mut ways,
+                action,
+                on,
+                g.at.arn("ssm", &format!("{kind}/?*")),
+            );
+        }
+    }
+    for l in &g.launches {
+        by_template(&mut ways, on, l);
+    }
+    for action in [
+        "autoscaling:UpdateAutoScalingGroup",
+        "autoscaling:DeleteAutoScalingGroup",
+        "autoscaling:PutScheduledUpdateGroupAction",
+        "autoscaling:BatchPutScheduledUpdateGroupAction",
+    ] {
+        way(&mut ways, action, on, own.clone());
+    }
+    // The capacity it sets stays within the limits of the group.
+    if g.of.attrs.int("min_size").is_none_or(|n| n == 0) {
+        way(&mut ways, "autoscaling:SetDesiredCapacity", on, own);
+    }
+    ways
+}
+
+/// The ways a task of the caller's gets onto the hosts of a cluster (`None`: of any): run as it is, or as
+/// what a service, a task set or a daemon runs. A task definition without a role passes none.
+fn onto_hosts(ways: &mut Ways, at: &Place<'_>, cluster: Option<&str>) {
+    let on = Target::EcsHost;
+    let cluster = cluster.unwrap_or("?*");
+    let definition = at.arn("ecs", "task-definition/?*:?*");
+    for action in ["ecs:RunTask", "ecs:StartTask"] {
+        way(ways, action, on, definition.clone());
+    }
+    let service = at.arn("ecs", &format!("service/{cluster}/?*"));
+    let set = at.arn("ecs", &format!("task-set/{cluster}/?*/?*"));
+    for (action, arn) in [
+        ("ecs:UpdateService", &service),
+        ("ecs:CreateService", &service),
+        ("ecs:CreateTaskSet", &set),
+    ] {
+        let also = Some(("ecs:RegisterTaskDefinition", definition.clone()));
+        way_with(ways, action, on, arn.clone(), also);
+    }
+    let daemon = at.arn("ecs", &format!("daemon/{cluster}/?*"));
+    for action in ["ecs:CreateDaemon", "ecs:UpdateDaemon"] {
+        let definition = at.arn("ecs", "daemon-task-definition/?*:?*");
+        let also = Some(("ecs:RegisterDaemonTaskDefinition", definition));
+        way_with(ways, action, on, daemon.clone(), also);
+    }
+}
+
+/// What is said of tasks on machines of the account.
+fn host_notes(t: &Tasks<'_>, more: &[&Resource]) -> Vec<String> {
+    let mut out = Vec::new();
+    if t.hosts.untied {
+        let machines = match &t.hosts.machines[..] {
+            [] => String::new(),
+            m => format!(", and that they may be on {}", addresses(m)),
+        };
+        out.push(format!(
+            "the state does not tie its tasks to their hosts; it is read that they hold every role that \
+             instances of the account may take{machines}; an override of its runsAs narrows it"
+        ));
+    }
+    if !more.is_empty() {
+        out.push(format!(
+            "its tasks may run on hosts where a container may take the credentials of the host and of \
+             the tasks beside it: it is read as running as {} too; a setting that keeps containers \
+             from the metadata service is not read",
+            addresses(more)
+        ));
+    }
+    out
+}
+
 /// The component of one of [`KINDS`] (Decision 1): its type and its Region. What it runs as and its account
 /// are written with the permission sets.
 pub(super) fn component(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
@@ -404,6 +1465,7 @@ pub(super) fn component(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError
         return Ok(());
     };
     let (word, compromisable) = match c.target {
+        Target::Group => ("vm", false),
         Target::StateMachine => ("workflow", true),
         _ => ("container", false),
     };

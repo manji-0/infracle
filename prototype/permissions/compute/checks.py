@@ -451,7 +451,7 @@ case("c-pull-03", A.standard(A.allow("s3:PutObject", "arn:aws:s3:::src/*"), admi
 # notes of a case, by the family of its name. Until it lands they are listed and do not fail the run, and
 # one that passes fails it. A stage removes its line. P51f has none: availability.py shows its effect.
 STAGES = {
-    "ecs": "P51b", "asg": "P51b", "cb": "P51b", "cf": "P51b", "glue": "P51b", "batch": "P51b", "gr": "P51b",
+    "cb": "P51b", "cf": "P51b", "glue": "P51b", "batch": "P51b", "c-gr-03": "P51b",
     "mig": "P51c", "job": "P51c", "dag": "P51c",
     "eks": "P51d", "gke": "P51d",
     "env": "P51e", "c-gr-05": "P51e",

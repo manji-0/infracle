@@ -466,6 +466,16 @@ fn a_set_s_actions_on_a_kind_of_the_state_are_one_note_for_each_service() {
     );
 }
 
+/// The import reads what an action does to a component, and says nothing of it.
+#[test]
+fn an_action_on_a_component_has_no_note() {
+    let set = batch(json!([allow(
+        json!(["ecs:DeleteService", "ecs:ExecuteCommand"]),
+        "*"
+    )]));
+    assert!(unread(set, vec![service_in(A, "app")]).is_empty());
+}
+
 #[test]
 fn an_action_on_a_kind_the_state_shows_nothing_of_has_no_note() {
     let set = || batch(json!([allow(json!("ecs:ExecuteCommand"), "*")]));

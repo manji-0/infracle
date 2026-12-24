@@ -21,6 +21,7 @@ flowchart TB
     VpcMain{{"VpcMain<br/>aws_vpc.main"}}
     InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
     LbApp["LbApp<br/>aws_lb.app<br/>fulfils LbAppEntry"]
+    EcsServiceApp["EcsServiceApp<br/>aws_ecs_service.app"]
   end
   Internet{{"Internet<br/>インターネット"}}
   SubnetPrivateA ~~~ SubnetPublicA
@@ -35,6 +36,7 @@ flowchart TB
   ElasticacheReplicationGroupMainNode2 ~~~ TaskC
   VpcMain ~~~ InternetGatewayIgw
   InternetGatewayIgw ~~~ LbApp
+  LbApp ~~~ EcsServiceApp
   classDef spof stroke:#c00,stroke-width:3px
   class LbApp spof
   style ApNortheast1 stroke:#c00,stroke-width:3px
