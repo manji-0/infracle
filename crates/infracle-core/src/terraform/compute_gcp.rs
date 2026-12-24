@@ -1,7 +1,7 @@
 //! The compute of Google Cloud that runs as a service account and is neither an instance, a Cloud Run service
-//! nor a function (docs/compute-roles.md, Decisions 1 to 5, 11 and 12): managed instance groups, Cloud Run
-//! jobs and Composer environments (P51c), and in [`gke`] GKE clusters and node pools (P51d). What each runs as is found here once for the whole state, by the emails
-//! the state gives; [`iam_gcp`](super::iam_gcp) makes sets of them and holds the rows.
+//! nor a function (docs/compute-roles.md, Decisions 1 to 5, 11 and 12): managed instance groups, Cloud Run jobs
+//! and Composer environments (P51c), and in [`gke`] GKE clusters and node pools (P51d). What each runs as is found
+//! once for the whole state, by the emails it gives; [`iam_gcp`](super::iam_gcp) makes sets of them and has the rows.
 //!
 //! A template is resolved within the project and the region of the group that names it. One that only may be
 //! the one is read, and beside it what the state may not hold. What the state does not say is read toward

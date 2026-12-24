@@ -337,6 +337,11 @@ fn nodes_that_the_state_does_not_show_run_as_each_account_of_the_project() {
         json!({"node_pool": [{"name": "a", "node_config": []}]}),
     );
     assert_eq!(all(empty, "x").runs_as(CLUSTER), every);
+    // One node pool says nothing of another.
+    let beside = json!({"node_pool": [{"name": "a", "node_config": nodes(&email("run", P))},
+                                      {"name": "b", "node_config": []}]});
+    let beside = with(cluster_in("main", P, R, "main"), beside);
+    assert_eq!(all(beside, "x").runs_as(CLUSTER), every);
     let mut silent = cluster();
     silent[1]["values"]["node_config"] = json!([{"machine_type": "e2-medium"}]);
     assert_eq!(import(vec![silent]).runs_as(NODES), every);
