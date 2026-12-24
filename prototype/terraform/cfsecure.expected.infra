@@ -76,5 +76,7 @@ const ServiceAccountReports: PermissionSet = { label: "google_service_account.re
 // note: aws_security_group.cf_only: 104.16.0.0/12 holds IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet as well as what it holds besides
 // note: google_compute_firewall.allow_cloudflare: 162.158.0.0/15, 172.64.0.0/13 are within the IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet
 // note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs
+// note: google_compute_region_instance_group_manager.batch: whoever holds compute.instanceGroupManagers.update on it is read as taking over its service account without iam.serviceAccounts.actAs, and with compute.instanceTemplates.create or .useReadOnly as acting as every service account of its project; no page says whether Compute Engine asks for actAs there, and it was not tested
+// note: google_compute_region_instance_group_manager.batch: a machine made before the last change of its template keeps the service account of the older one, which is not in the state
 // note: google_compute_region_instance_group_manager.batch: its network, the environment and the secrets it is given, and who may change its images and startup scripts are not read yet
 // not modeled: cloudflare_dns_record.mail (cloudflare_dns_record)

@@ -153,7 +153,7 @@ run.jobs.setIamPolicy	run-job	write	run code in it as its service account
 run.jobs.setIamPolicy	run-job	delete	stop or delete it		
 run.services.setIamPolicy	run	delete	stop or delete it		
 compute.instanceGroupManagers.update	mig	delete	stop or delete it		
-compute.instanceGroupManagers.update	mig	pass	run its machines as another role	compute.instanceTemplates.create	
+compute.instanceGroupManagers.update	mig	pass	run its machines as another role	compute.instanceTemplates.create or compute.instanceTemplates.useReadOnly	
 compute.instances.setMetadata	mig	write	run code in it as its service account	iam.serviceAccounts.actAs	
 compute.projects.setCommonInstanceMetadata	mig	write	run code in it as its service account	iam.serviceAccounts.actAs	
 compute.instances.setServiceAccount	mig	write	run code in it as its service account	iam.serviceAccounts.actAs	

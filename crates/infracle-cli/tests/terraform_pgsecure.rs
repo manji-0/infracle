@@ -415,10 +415,10 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
                 || n.contains("its email needs the number of")
                 // The default account under both its names and the managed group (docs/compute-roles.md, P51c).
                 || n.contains("so it is not read as holding what Google may grant it")
-                || n.contains("google_compute_region_instance_group_manager.batch: its network")
+                || n.contains("google_compute_region_instance_group_manager.batch: ")
         })
         .count();
-    assert_eq!(sets, 9, "{notes:?}");
+    assert_eq!(sets, 11, "{notes:?}");
     assert_eq!(at("PrincipalSyncPartnerProject"), notes.len() - 2 - sets);
     assert_eq!(
         at("google_compute_global_forwarding_rule.app: it forwards to"),

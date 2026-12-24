@@ -87,7 +87,7 @@ enum Need {
     /// `iam.serviceAccounts.actAs` on an account that the compute runs as, or may (docs/grant-scope.md,
     /// Decision 9).
     ActAs,
-    /// `compute.instanceTemplates.create`, in any project of the state.
+    /// One of [`TEMPLATES`], in any project of the state.
     Template,
 }
 
@@ -110,9 +110,13 @@ impl Need {
     }
 }
 
-/// The permission to write a template, beside which `compute.instanceGroupManagers.update` puts any account on
-/// the machines of a group (docs/compute-roles.md, Decision 12).
-const NEW_TEMPLATE: &str = "compute.instanceTemplates.create";
+/// The permissions to write a template and to use one that exists, beside each of which
+/// `compute.instanceGroupManagers.update` puts any account on the machines of a group (docs/compute-roles.md,
+/// Decision 12). The state does not say which templates exist outside it.
+const TEMPLATES: [&str; 2] = [
+    "compute.instanceTemplates.create",
+    "compute.instanceTemplates.useReadOnly",
+];
 const ACT_AS: &str = "iam.serviceAccounts.actAs";
 const EDITOR: &str = "roles/editor";
 
@@ -746,7 +750,8 @@ const OPEN_ID_TOKEN: &str = "iam.serviceAccounts.getOpenIdToken";
 /// give nothing, and the deny admin's (`deny.rs`). The projection of the role data holds these.
 pub(super) fn read_permissions() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = rows().map(|(p, _, _, _)| p).collect();
-    out.extend([CREATE, OPEN_ID_TOKEN, NEW_TEMPLATE]);
+    out.extend([CREATE, OPEN_ID_TOKEN]);
+    out.extend(TEMPLATES);
     out.extend(deny::DENY_ADMIN_PERMISSIONS);
     out.sort_unstable();
     out.dedup();
@@ -1373,9 +1378,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         let mut templates: BTreeSet<Identity> = BTreeSet::new();
         for g in &grants {
-            if !g.scope.is_on_resource()
-                && self.permissions(&g.role, &g.owner).contains(&NEW_TEMPLATE)
-            {
+            let held = self.permissions(&g.role, &g.owner);
+            if !g.scope.is_on_resource() && TEMPLATES.iter().any(|p| held.contains(p)) {
                 templates.extend(self.holder(&g.member, &g.owner));
             }
         }
@@ -2653,8 +2657,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         let mut found: BTreeMap<String, bool> = BTreeMap::new();
-        // Where the state does not settle what something runs as, or may put a new template on a group, an
-        // account that only a grant names may be the one.
+        // Where the state does not settle what something runs as, or another template may come onto a group,
+        // an account that only a grant names may be the one, of whatever project it is.
         let open = self.runs.iter().any(|(r, runs)| {
             compute_gcp::GROUPS.contains(&r.tf_type.as_str())
                 || runs.iter().any(|x| matches!(x, Runs::Unknown { .. }))

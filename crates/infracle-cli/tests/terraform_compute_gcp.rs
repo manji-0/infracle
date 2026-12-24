@@ -422,6 +422,30 @@ fn a_new_template_puts_any_account_of_the_project_on_a_group() {
 // ---- templates ---------------------------------------------------------------------------------------
 
 #[test]
+fn a_group_that_runs_as_nobody_may_be_given_an_account_and_says_so() {
+    let nobody = || {
+        vec![
+            template_in("web", P, json!([])),
+            group_in(P, &[&link("web")]),
+        ]
+    };
+    let update = "compute.instanceGroupManagers.update";
+    let out = import(vec![nobody(), atk(&[update])]);
+    assert!(!out.may("hold", "ServiceAccountRun"), "{}", out.out);
+    out.noted(
+        GROUP_AT,
+        "no page says whether Compute Engine asks for actAs",
+    );
+    // A new template, or one that the state may not show.
+    for template in ["create", "useReadOnly"] {
+        let template = format!("compute.instanceTemplates.{template}");
+        let out = import(vec![nobody(), atk(&[update, &template])]);
+        assert!(out.may("hold", "ServiceAccountRun"), "{}", out.out);
+        assert!(!import(vec![nobody(), atk(&[&template])]).may("hold", "ServiceAccountRun"));
+    }
+}
+
+#[test]
 fn a_template_is_found_by_each_form_of_its_name() {
     let id = format!("projects/{P}/global/instanceTemplates/web");
     for name in [
@@ -800,6 +824,19 @@ fn an_account_that_only_a_grant_names_may_be_the_one_a_lost_template_names() {
     assert!(out.may("delete", "PubsubTopicShop"), "{}", out.out);
     let out = state(vec![template_in("web", P, runs("run"))]);
     assert!(!out.may("delete", "PubsubTopicShop"), "{}", out.out);
+    // One of another project may be the one too, so it is not written as what nobody may run as.
+    let far = res(
+        "google_pubsub_topic_iam_member.far",
+        json!({"topic": "t", "project": P, "role": "roles/pubsub.admin", "condition": [],
+               "member": format!("serviceAccount:{}", email("far", Q))}),
+    );
+    let more = vec![group_in(P, &[&link("web")]), topic(P), far];
+    let out = import(vec![more, update.clone()]);
+    assert!(
+        !out.line("IdentityFarOps").contains("trusts:"),
+        "{}",
+        out.out
+    );
     // Or the one of a job whose account the state does not give.
     let run = atk(&["run.jobs.runWithOverrides"]);
     let lost = with(job(), json!({"template": []}));
@@ -852,6 +889,31 @@ fn a_project_by_a_number_the_state_does_not_know_may_be_the_one_of_a_grant() {
         atk(&run),
     ]);
     assert!(!out.may("write", JOB), "{}", out.out);
+}
+
+#[test]
+fn a_grant_on_the_organization_reaches_the_compute_of_its_projects() {
+    let of = |org: &str| {
+        let mut p = project(P, "1001");
+        p["values"]["org_id"] = json!("99");
+        let more = holds(
+            "n",
+            &[
+                "run.jobs.runWithOverrides",
+                "compute.instanceGroupManagers.update",
+            ],
+            "organization",
+            json!({"org_id": org}),
+        );
+        import(vec![vec![p, job()], group(), more])
+    };
+    let out = of("99");
+    assert!(out.may("write", JOB), "{}", out.out);
+    assert!(out.may("write", GROUP), "{}", out.out);
+    assert!(out.may("hold", "ServiceAccountRun"), "{}", out.out);
+    let out = of("88");
+    assert!(!out.may("write", JOB), "{}", out.out);
+    assert!(!out.may("write", GROUP), "{}", out.out);
 }
 
 #[test]

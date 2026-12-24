@@ -23,10 +23,9 @@ difference from `rule`. In a state that leaves something out an `unmet` that `ru
 (`wide`). An import that `verify` refuses, or that has a `drift` against its own state, fails the run. So does
 a run of 600 states or more in which one of BRANCHES never came up.
 
-Not built, so this run says nothing of them; the first three are false `met` that docs/compute-roles.md lists:
+Not built, so this run says nothing of them; the first two are false `met` that docs/compute-roles.md lists:
   - an account that is no resource of the state, runs nothing here, and has rights of its own;
   - a lost template, or a lost account of a thing, that would be of another project than the thing;
-  - `compute.instanceTemplates.useReadOnly`, which puts another template of the state on a group;
   - a google_project whose folder_id and org_id are both null, which the provider writes of a project that has
     no parent (resource_google_project.go of v8.12.0), under a folder all the same.
 """
@@ -52,7 +51,7 @@ for line in open(os.path.join(HERE, "../templates/data/gcp-predefined-roles.tsv"
 NUMBER = {"pa": "1001", "pb": "2002"}
 PROJECTS, REGIONS, FOLDER = list(NUMBER), ["asia-northeast1", "us-central1"], "77"
 URL = "https://www.googleapis.com/compute/v1/"
-ACT, NEW, UPDATE = "iam.serviceAccounts.actAs", "compute.instanceTemplates.create", "compute.instanceGroupManagers.update"
+ACT, NEW, USE, UPDATE = "iam.serviceAccounts.actAs", "compute.instanceTemplates.create", "compute.instanceTemplates.useReadOnly", "compute.instanceGroupManagers.update"
 TOKEN = ["iam.serviceAccounts." + x for x in ("getAccessToken", "implicitDelegation", "signBlob", "signJwt", "setIamPolicy")]
 TOKEN.append("iam.serviceAccountKeys.create")
 MACHINE = ["compute.instances.setMetadata", "compute.instances.setServiceAccount", "compute.projects.setCommonInstanceMetadata"]
@@ -67,7 +66,7 @@ WAYS = {
     "vm": ({p: True for p in MACHINE}, ["compute.instances.delete"]),
     "topic": ({}, ["pubsub.topics.delete"]),
 }
-ALL = sorted({p for w, d in WAYS.values() for p in [*w, *d]} | {ACT, NEW, *TOKEN})
+ALL = sorted({p for w, d in WAYS.values() for p in [*w, *d]} | {ACT, NEW, USE, *TOKEN})
 # What a permission of a grant on one resource of these kinds reaches.
 ON = {"job": "run.jobs.", "service": "run.services.", "sa": "iam."}
 PREDEFINED = ["roles/compute.instanceAdmin.v1", "roles/run.developer", "roles/run.admin", "roles/composer.admin", "roles/editor",
@@ -187,6 +186,9 @@ def reach(w, rule):
         who = news.pop()
         gains = set()
         template = any(holds(who, NEW, p) for p in PROJECTS)
+        # One that exists: of the world, or for `rule`, which knows the state alone, any.
+        uses = any(holds(who, USE, p) for p in PROJECTS)
+        there = set(w["templates"].values())
         for k in w["things"]:
             kind, p, _ = k
             write, delete = WAYS[kind]
@@ -210,7 +212,7 @@ def reach(w, rule):
                 continue
             if not (rule and denied(who, TOKEN, a[0])) and any(holds(who, t, a[0], me) for t in TOKEN):
                 gains.add(a)
-            new = a[0] in grouped and template and holds(who, UPDATE, a[0])
+            new = a[0] in grouped and (template or uses and (rule or a in there)) and holds(who, UPDATE, a[0])
             if rule:
                 ways = [ACT] + [UPDATE] * (a[0] in grouped)
                 if (new or holds(who, ACT, a[0], me)) and not denied(who, ways, a[0]):
@@ -353,7 +355,7 @@ def state_of(rng, w, whole, seen):
             b = block_of(k, v["account"], "email")
             sa = {} if b is None else {"service_account": [{**b, "scopes": []}] if b else []}
             put("google_compute_instance", label, k, id=f"projects/{p}/zones/{r}-a/instances/vm", name="vm", project=p, zone=f"{r}-a", machine_type="e2-small",
-                network_interface=[], status="RUNNING", **sa)
+                network_interface=[], **sa)
         else:
             tf_type, rest, key = {"job": ("google_cloud_run_v2_job", f"locations/{r}/jobs/web", "service_account"),
                                   "service": ("google_cloud_run_v2_service", f"locations/{r}/services/web", "service_account"),

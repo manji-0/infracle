@@ -738,7 +738,7 @@ This holds for the instances, the functions and the Cloud Run services that the 
 | Permission | Deed | Also needed |
 |---|---|---|
 | `compute.instanceGroupManagers.update` | `write` and `delete` group | nothing ([Decision 12](#decision-12-managed-instance-groups-without-actas)) |
-| | `pass` of every account of the group's project | `compute.instanceTemplates.create`, in some project |
+| | `pass` of every account of the group's project | `compute.instanceTemplates.create` or `compute.instanceTemplates.useReadOnly`, in some project |
 | `compute.instanceGroupManagers.delete` | `delete` group | |
 | `compute.instances.setMetadata`, `compute.instances.setServiceAccount`, `compute.projects.setCommonInstanceMetadata` | `write` group | `actAs` on an account of the group, as for an instance |
 | `run.jobs.runWithOverrides`, `run.jobs.setIamPolicy` | `write` job | |
@@ -752,7 +752,7 @@ This holds for the instances, the functions and the Cloud Run services that the 
 Six rows are not in Decision 4, so the Google rows are 89 and not 83. One of the six has a page, and five are inferences:
 
 - `compute.instanceGroupManagers.update` as `delete`: `resize` asks for this permission alone, and may set the size to zero.
-- `compute.instanceGroupManagers.update` as `pass`: a new template may name any account of the project. Decision 12 says so in its text and not in the table.
+- `compute.instanceGroupManagers.update` as `pass`: a new template may name any account of the project. Decision 12 says so in its text and not in the table. `useReadOnly` puts a template that exists on the group, and the state may not show which ones exist. So it is read as `create` is.
 - The three permissions on an instance, for the machines of a group. A machine that is deleted is made again, so `compute.instances.delete` is no `delete` of the group. A grant on one instance reaches no group.
 - `run.services.setIamPolicy` as `write`: the caller gives itself `run.services.update`, and still needs `actAs`.
 
@@ -782,11 +782,11 @@ An unknown template is read within the project of the group: attaching an accoun
 
 A false `met`:
 
-- **`compute.instanceGroupManagers.update` with `compute.instanceTemplates.useReadOnly` and without `create`** puts another template that exists on the group. The import does not give the account of that template. `roles/compute.networkAdmin` holds the first alone. I did not check every predefined role for the pair.
-- **A lost template that names an account of another project.** The state shows neither.
+- **A template that is not in the state and names an account of another project.** `pass` is given within the project of the group.
 - **An older template.** A group that is not `PROACTIVE` keeps machines with the account of the template before. A note says so.
 - **An account that is not in the state and that nothing here runs as.** A right on every account of its project does not reach it, as before P51c. Its own grants are written, so its rights are in the output.
 - **One half of a pair in each of two sets**, as in P51b.
+- **A `google_project` with both `folder_id` and `org_id` null.** The provider writes that only for a project without a parent. A grant on a folder or the organization does not reach it.
 - **`storage.hmacKeys.create`** gives a key of an account that is in the state, and not of the default account.
 - **A project-level grant on a Cloud Run service, a function, an instance or a Cloud SQL instance** whose project the state gives only by an unknown number. The kinds of P51c are read as lying in each project they may, and these older kinds are not yet.
 - **`senders`, the network, the environment, injected secrets, images and the bucket of the DAGs**: the later stages. Each component has a note.
@@ -796,7 +796,8 @@ An `unmet` that is too wide:
 - `write` of a group without `actAs`, if Compute Engine does check it (Decision 12).
 - Editor of the default account in an organization that enforces `iam.automaticIamGrantsForDefaultServiceAccounts`. "If you created your organization after May 3, 2024, this constraint is enforced by default." ([Change the service account](https://docs.cloud.google.com/compute/docs/instances/change-service-account)).
 - The default account of a project where the Compute Engine API is off, and one whose Editor `google_project_default_service_accounts` took away. That resource is not read.
-- Each account of a project, where the template of a group is not in the state.
+- Each account of a project, where the template of a group is not in the state. The same with `compute.instanceTemplates.useReadOnly`, where the state shows every template.
+- An account of another project that a grant of the state names may be the one a group is given. It is read as one that something runs as.
 - A default account that a grant names by a number the state does not explain is Editor on each project that it may be of.
 - The Google APIs Service Agent keeps Editor under a `google_project_iam_policy` that has no binding of Editor at all, as since P48. The default account does not.
 - A deny of `actAs` leaves `pass` where a group is in the project, because `compute.instanceGroupManagers.update` also gives it (Decision 16).
@@ -804,7 +805,7 @@ An `unmet` that is too wide:
 ### Notes and `drift`
 
 - The notes of P51a on a component's own actions, and on the account it runs as, are gone. They stay for the `read` rows, for the gaps, and for a template that no group uses.
-- A group has a note that names the open question of Decision 12. One behind a backend service of the state has a note that asks for its `runsAs` on a member written by hand.
+- A group has a note that names the open question of Decision 12, also when it runs as nobody. One behind a backend service of the state has a note that asks for its `runsAs` on a member written by hand.
 - A Composer environment has a note that names its bucket: whoever may write it runs code there. That is P51g.
 - `drift` does not compare the `runsAs` of these components, and the `bounds:` line says so.
 - `check` gives such a component no `OrphanComponent`.
@@ -818,7 +819,7 @@ Every attribute that is read here, and every one that the check states set, is i
 | `checks.py` | The flips of `c-mig-*`, `c-job-*` and `c-dag-01` |
 | `groups.py` | Random states with two projects, by id, by number and unknown, judged by a second reading of these rules: no false `met` in 48,000 states (seeds 101, 202, 303 and 404). Its first lines list what it does not build |
 | `mutants.py --google` | Each row taken out, and each condition broken, is seen by one of them or by the tests of the CLI |
-| The 30 tracked states | Eight differ. Six gain their managed instance group, its notes, and lose its `not modeled` lines. The two of `gcp-iam-escalation` gain the default account, because `user:ops@example.com` may act as every account of the project; the eight verdicts of `p45-checks` stay. The files that are generated from these states are regenerated. The other tracked models give the same `check`, `verify` and `cost`, but for the `OrphanComponent` warnings that such a component loses |
+| The 30 tracked states | Eight differ. Six gain their managed instance group and its notes, and lose its `not modeled` lines. One of them (`pgsecure`) also gains the default account of its project, a note on each of the two names of that account, and two fewer actions in the note on what `ci` holds. Its account of a partner has no `trusts: []` any more. The two of `gcp-iam-escalation` gain the default account, because `user:ops@example.com` may act as every account of the project; the eight verdicts of `p45-checks` stay. The files that are generated from these states are regenerated. The other tracked models give the same `check`, `verify` and `cost`, but for the `OrphanComponent` warnings that such a component loses |
 
 ## Left out
 

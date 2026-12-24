@@ -127,9 +127,7 @@ impl<'a> Computes<'a> {
             let runs = if GROUPS.contains(&r.tf_type.as_str()) {
                 code = "its images and startup scripts";
                 let runs = out.versions(ids, r);
-                if runs.iter().any(|x| *x != Runs::Nobody) {
-                    out.about_group(ids, r, &runs);
-                }
+                out.about_group(ids, r, &runs);
                 runs
             } else {
                 let runs = of_service(r);
@@ -241,9 +239,9 @@ impl<'a> Computes<'a> {
         self.say(
             r,
             "whoever holds compute.instanceGroupManagers.update on it is read as taking over its service \
-             account without iam.serviceAccounts.actAs, and with compute.instanceTemplates.create as acting \
-             as every service account of its project; no page says whether Compute Engine asks for actAs \
-             there, and it was not tested",
+             account without iam.serviceAccounts.actAs, and with compute.instanceTemplates.create or \
+             .useReadOnly as acting as every service account of its project; no page says whether \
+             Compute Engine asks for actAs there, and it was not tested",
         );
         let policy = first(&r.attrs, "update_policy").and_then(|u| u.text("type"));
         if policy != Some("PROACTIVE") {
@@ -253,7 +251,9 @@ impl<'a> Computes<'a> {
                  older one, which is not in the state",
             );
         }
-        let Some(own) = r.attrs.text("instance_group") else {
+        // What has no account asks for no `runsAs` on a member.
+        let nobody = runs.iter().all(|x| *x == Runs::Nobody);
+        let Some(own) = r.attrs.text("instance_group").filter(|_| !nobody) else {
             return;
         };
         let mut serves: Vec<String> = Vec::new();
