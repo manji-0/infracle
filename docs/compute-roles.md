@@ -816,9 +816,9 @@ Every attribute that is read here, and every one that the check states set, is i
 | Check | What it shows |
 |---|---|
 | `checks.py` | The flips of `c-mig-*`, `c-job-*` and `c-dag-01` |
-| `groups.py` | Random states with two projects, by id, by number and unknown, judged by a second reading of these rules: no false `met` |
+| `groups.py` | Random states with two projects, by id, by number and unknown, judged by a second reading of these rules: no false `met` in 48,000 states (seeds 101, 202, 303 and 404). Its first lines list what it does not build |
 | `mutants.py --google` | Each row taken out, and each condition broken, is seen by one of them or by the tests of the CLI |
-| The 30 tracked states | TRACKED |
+| The 30 tracked states | Eight differ. Six gain their managed instance group, its notes, and lose its `not modeled` lines. The two of `gcp-iam-escalation` gain the default account, because `user:ops@example.com` may act as every account of the project; the eight verdicts of `p45-checks` stay. The files that are generated from these states are regenerated. The other tracked models give the same `check`, `verify` and `cost`, but for the `OrphanComponent` warnings that such a component loses |
 
 ## Left out
 

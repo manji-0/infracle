@@ -800,6 +800,12 @@ fn an_account_that_only_a_grant_names_may_be_the_one_a_lost_template_names() {
     assert!(out.may("delete", "PubsubTopicShop"), "{}", out.out);
     let out = state(vec![template_in("web", P, runs("run"))]);
     assert!(!out.may("delete", "PubsubTopicShop"), "{}", out.out);
+    // Or the one of a job whose account the state does not give.
+    let run = atk(&["run.jobs.runWithOverrides"]);
+    let lost = with(job(), json!({"template": []}));
+    let no_editor = editors(P, json!(["user:eve@example.com"]));
+    let out = import(vec![vec![lost, topic(P), grant.clone(), no_editor], run]);
+    assert!(out.may("delete", "PubsubTopicShop"), "{}", out.out);
 }
 
 #[test]
