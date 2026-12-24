@@ -30,7 +30,7 @@ fn add<'a>(runs: &mut Vec<Runs<'a>>, one: Runs<'a>) {
 /// What the nodes of a configuration run as: "If not specified, the "default" service account is used."
 /// `of`: whose project they are in.
 fn node<'a>(config: &'a Attrs, of: &'a Resource) -> Runs<'a> {
-    match config.text("service_account").filter(|v| !v.is_empty()) {
+    match config.text("service_account") {
         None if !config.is_null("service_account") && !config.has("service_account") => {
             Runs::Unknown { of, nobody: false }
         }
@@ -175,10 +175,7 @@ impl<'a> Computes<'a> {
         const CONFIG: &str = "workload_identity_config";
         let configs = r.attrs.blocks(CONFIG);
         let named = configs.iter().filter_map(|w| w.text("workload_pool"));
-        let named: Vec<Runs<'a>> = named
-            .filter(|p| !p.is_empty())
-            .map(|p| Runs::Pool(Some(p)))
-            .collect();
+        let named: Vec<Runs<'a>> = named.map(|p| Runs::Pool(Some(p))).collect();
         if !named.is_empty() {
             return named;
         }

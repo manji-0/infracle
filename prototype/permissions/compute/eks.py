@@ -142,7 +142,7 @@ def on(w, at, kind):
     """ARNs of a kind for a cluster: those of the world, and one that nobody has made yet."""
     a, r, n, c = *at, w["clusters"][at]
     e = lambda rest: arn("eks", (a, r), rest)
-    return {"cluster": [e(f"cluster/{n}")], "entry": [e(f"access-entry/{n}/role/{a}/zz/9")] + [
+    return {"cluster": [e(f"cluster/{n}")], "entry": [e(f"access-entry/{n}/role/{x}/zz/9") for x in ACCOUNTS] + [
                 e(f"access-entry/{n}/role/{p[0]}/{p[1].split('/')[-1]}/7") for p in c["entries"]],
             "capability": [e(f"capability/{n}/ack/zz/9")], "addon": [e(f"addon/{n}/zz/9")], "profile": [e(f"fargateprofile/{n}/zz/9")],
             "nodes": [e(f"nodegroup/{n}/zz/9")] + [e(f"nodegroup/{n}/{g}/7") for g in c["groups"]]}[kind]

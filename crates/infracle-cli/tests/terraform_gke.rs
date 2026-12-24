@@ -824,3 +824,62 @@ fn what_else_lets_somebody_in_has_a_note() {
     let out = of(json!({"enable_legacy_abac": false, "user_managed_keys_config": []}));
     assert!(!out.out.contains("legacy authorization") && !out.out.contains("keys of the user's"));
 }
+
+// ---- what the random states do not single out ------------------------------------------------------------
+
+#[test]
+fn a_node_pool_without_its_nodes_is_unknown_beside_another() {
+    let mut all = cluster();
+    let mut bare = pool_in("bare", P, R, "main", "");
+    bare["values"]["node_config"] = json!([]);
+    all.push(bare);
+    let every = "IdentityComputeShop, ServiceAccountAtk, ServiceAccountRun";
+    let out = import(vec![all]);
+    assert_eq!(out.runs_as("ContainerNodePoolBare"), every, "{}", out.out);
+}
+
+#[test]
+fn a_cluster_that_shows_no_nodes_runs_as_each_account_of_its_project() {
+    let out = import(vec![vec![cluster_in("main", P, R, "main")]]);
+    let every = "IdentityComputeShop, ServiceAccountAtk, ServiceAccountRun";
+    assert_eq!(out.runs_as(CLUSTER), every, "{}", out.out);
+}
+
+/// A pool that GKE did not make has no pods in it, also where the state does not give the pool of the cluster.
+#[test]
+fn an_unknown_pool_is_one_of_gke() {
+    let front = "//iam.googleapis.com/projects/1001/locations/global/workloadIdentityPools";
+    let mut all = cluster();
+    all[0]["values"]["workload_identity_config"] = json!(null);
+    let github = format!("principalSet:{front}/github/attribute.repository/x");
+    let own = format!("principalSet:{front}/{P}.svc.id.goog/namespace/prod");
+    let out = import(vec![all, acts("ci", &github), acts("app", &own), atk(INTO)]);
+    assert!(out.may("hold", "ServiceAccountApp"), "{}", out.out);
+    assert!(!out.may("hold", "ServiceAccountCi"), "{}", out.out);
+}
+
+#[test]
+fn an_id_that_is_only_a_name_does_not_settle_the_cluster() {
+    let listed = json!({"id": "main", "self_link": null,
+                        "node_pool": [{"name": "a", "node_config": nodes(&email("other", P))}]});
+    let of = |pool: Value| {
+        let main = with(cluster_in("main", P, R, "main"), listed.clone());
+        import(vec![vec![main, pool, account_in("other", P)]])
+    };
+    let run = email("run", P);
+    let far = of(pool_in("web", Q, R, "main", &run));
+    assert_eq!(far.runs_as(CLUSTER), "ServiceAccountOther", "{}", far.out);
+    let near = of(pool_in("web", P, R, "main", &run));
+    let both = "ServiceAccountOther, ServiceAccountRun";
+    assert_eq!(near.runs_as(CLUSTER), both, "{}", near.out);
+    // A node pool that does not say its cluster may be of each.
+    let open = of(with(
+        pool_in("web", P, R, "main", &run),
+        json!({"cluster": null}),
+    ));
+    assert_eq!(open.runs_as(CLUSTER), both, "{}", open.out);
+    open.noted(
+        "google_container_node_pool.web",
+        "its cluster may be google_container_cluster.main",
+    );
+}

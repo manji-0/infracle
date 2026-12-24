@@ -193,7 +193,6 @@ K, X = "compute_gcp/gke.rs", "iam_gcp/gke.rs"
 GKE = {
     "node: null is nobody the state names": (K, 'None if !config.is_null("service_account") && !config.has("service_account") => {', "None => {"),
     "node: a missing account is the default one": (K, 'None if !config.is_null("service_account") && !config.has("service_account") => {', "None if false => {"),
-    "node: an empty account is one": (K, 'config.text("service_account").filter(|v| !v.is_empty())', 'config.text("service_account")'),
     "node: a node pool without its nodes runs as nobody": (K, "    if out.is_empty() {", "    if false {"),
     "member: the form serviceAccount is not read": (K, 'let who = member.strip_prefix("serviceAccount:")?;', 'let who = member.strip_prefix("x:")?;'),
     "member: the form principalSet is not read": (K, ' || member.starts_with("principalSet://")', ""),
