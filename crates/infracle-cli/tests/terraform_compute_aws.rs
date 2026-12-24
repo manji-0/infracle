@@ -940,6 +940,33 @@ fn a_batch_job_says_what_the_state_leaves_open() {
     }
 }
 
+/// A pattern over everything needs each action that gives the deed on what the state holds, and none on what
+/// it does not hold; a role by way of a launch template is named.
+#[test]
+fn a_pattern_asks_only_for_the_actions_on_what_is_there() {
+    let state = |not: Value, more: Vec<Value>| {
+        let st = json!({"Effect": "Allow", "NotAction": not, "Resource": "*"});
+        import(vec![more, atk(json!([st]))])
+    };
+    let sets = |out: &Import| out.line("IamRoleAtk").to_string();
+    let not = json!(["ecs:*", "iam:*"]);
+    assert!(sets(&state(not.clone(), vec![])).contains("write(\"*\")"));
+    let out = state(not, vec![role("web", TASKS), definition("web"), service()]);
+    assert!(!sets(&out).contains("write(\"*\")"), "{}", out.out);
+    let mut group = group_as("app", "$Latest");
+    group.push(role("app", EC2));
+    let out = state(json!(["iam:*"]), group.clone());
+    assert!(
+        sets(&out).contains("pass(IamRoleApp, IamRoleAtk)")
+            || sets(&out).contains("pass(IamRoleApp)"),
+        "{}",
+        out.out
+    );
+    let st = json!([{"Effect": "Allow", "Action": "iam:*", "Resource": "*"}]);
+    let out = import(vec![group, atk(st)]);
+    assert!(sets(&out).contains("pass(\"*\""), "{}", out.out);
+}
+
 /// What a policy names and the import reads is not said to name nothing; the rest is, as before.
 #[test]
 fn a_policy_that_names_a_task_or_a_template_is_read() {
@@ -1432,6 +1459,48 @@ fn a_group_whose_launch_configuration_is_not_in_the_state_may_run_as_any_instanc
     );
 }
 
+/// "a user who is using the launch template could potentially update it to pass an IAM role to an
+/// instance even if they don't have the iam:PassRole permission".
+#[test]
+fn whoever_writes_the_template_of_a_group_puts_any_instance_role_on_it() {
+    let template = arn("ec2", R, A, "launch-template/lt-1");
+    let state = |version: &str, statements: Value| {
+        import(vec![
+            vec![
+                role("app", EC2),
+                role("admin", EC2),
+                profile_as("admin", A, "admin", "admin"),
+                role("bare", EC2),
+                role("task", TASKS),
+                profile_as("task", A, "task", "task"),
+                role_as("far", B, "far", EC2),
+                profile_as("far", B, "far", "far"),
+            ],
+            group_as("app", version),
+            atk(statements),
+        ])
+    };
+    let create = allow(json!("ec2:CreateLaunchTemplateVersion"), &template);
+    let modify = allow(json!("ec2:ModifyLaunchTemplate"), &template);
+    let out = state("$Latest", json!([create]));
+    assert!(out.holds("IamRoleAdmin") && out.holds("IamRoleApp"));
+    // The profile of a role that EC2 may take is outside the state when the state has none.
+    assert!(out.holds("IamRoleBare"));
+    // One EC2 may not take, and one of another account.
+    for other in ["IamRoleTask", "IamRoleFar"] {
+        assert!(!out.holds(other), "{other}\n{}", out.out);
+    }
+    out.noted("aws_autoscaling_group.web", "without iam:PassRole");
+    assert!(!state("$Default", json!([create])).holds("IamRoleAdmin"));
+    assert!(!state("$Default", json!([modify])).holds("IamRoleAdmin"));
+    assert!(state("$Default", json!([create, modify])).holds("IamRoleAdmin"));
+    let out = state("1", json!([create, modify]));
+    assert!(!out.holds("IamRoleAdmin") && !out.holds("IamRoleApp"));
+    // The template of nobody's group.
+    let other = allow(json!("ec2:*"), &arn("ec2", R, A, "launch-template/lt-9"));
+    assert!(!state("$Latest", json!([other])).holds("IamRoleAdmin"));
+}
+
 // ---- jobs ------------------------------------------------------------------------------------------------
 
 #[test]
@@ -1546,6 +1615,39 @@ fn a_deny_of_one_way_into_a_task_leaves_the_other() {
     );
     let both = state(json!(["ecs:ExecuteCommand", "ssm:StartSession"]));
     assert!(!both.holds("IamRoleAdmin"));
+}
+
+/// The launch template is a way beside `iam:PassRole`.
+#[test]
+fn a_deny_of_the_pass_leaves_the_launch_template() {
+    let state = |version: &str, denied: Value| {
+        import(vec![
+            vec![
+                role("app", EC2),
+                role("admin", EC2),
+                profile_as("admin", A, "admin", "admin"),
+            ],
+            group_as("app", version),
+            atk(json!([
+                allow(json!(["iam:PassRole", "ec2:*"]), "*"),
+                deny(denied, "*")
+            ])),
+        ])
+    };
+    // Whoever rewrites a trust may pass the role too.
+    let pass = json!(["iam:PassRole", "iam:UpdateAssumeRolePolicy"]);
+    let both = json!([
+        "iam:PassRole",
+        "iam:UpdateAssumeRolePolicy",
+        "ec2:CreateLaunchTemplateVersion"
+    ]);
+    let out = state("$Latest", pass.clone());
+    assert!(out.holds("IamRoleAdmin"), "{}", out.out);
+    assert!(!state("$Latest", both.clone()).holds("IamRoleAdmin"));
+    // With `$Default` the two actions go together, and a Deny of one closes it.
+    assert!(!state("$Default", both).holds("IamRoleAdmin"));
+    assert!(state("$Default", pass.clone()).holds("IamRoleAdmin"));
+    assert!(!state("1", pass).holds("IamRoleAdmin"));
 }
 
 // ---- notes -------------------------------------------------------------------------------------------------

@@ -523,6 +523,20 @@ pub(super) const ROWS: &[Row] = &[
         Page,
     ),
     way(
+        "ec2:CreateLaunchTemplateVersion",
+        Pass,
+        Role,
+        &["launch-template"],
+        Page,
+    ),
+    way(
+        "ec2:ModifyLaunchTemplate",
+        Pass,
+        Role,
+        &["launch-template"],
+        Page,
+    ),
+    way(
         "autoscaling:UpdateAutoScalingGroup",
         Delete,
         Group,

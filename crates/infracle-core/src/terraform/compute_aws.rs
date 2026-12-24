@@ -233,8 +233,10 @@ enum Version {
 }
 
 /// A launch template as a group names it.
-struct Launch {
+struct Launch<'a> {
+    of: Option<&'a Resource>,
     arn: String,
+    at: Place<'a>,
     version: Version,
 }
 
@@ -242,7 +244,7 @@ struct Group<'a> {
     of: &'a Resource,
     at: Place<'a>,
     own: Roles<'a>,
-    launches: Vec<Launch>,
+    launches: Vec<Launch<'a>>,
 }
 
 struct Reader<'a> {
@@ -277,6 +279,7 @@ impl<'a> Computes<'a> {
             .iter()
             .map(|g| reader.group(g, &mut out))
             .collect();
+        reader.passes(&groups, &mut out);
         reader.ecs(&groups, &mut out);
         reader.jobs(&mut out);
         for c in &out.list {
@@ -608,7 +611,9 @@ impl<'a> Reader<'a> {
                 ));
                 let rest = format!("launch-template/{}", id.unwrap_or("?*"));
                 launches.push(Launch {
+                    of: None,
                     arn: at.arn("ec2", &rest),
+                    at,
                     version,
                 });
             }
@@ -618,7 +623,9 @@ impl<'a> Reader<'a> {
                 let place = Place::of(t);
                 let rest = format!("launch-template/{}", t.id().unwrap_or("?*"));
                 launches.push(Launch {
+                    of: Some(t),
                     arn: own_arn(t).map_or_else(|| place.arn("ec2", &rest), String::from),
+                    at: place,
                     version,
                 });
             }
@@ -688,6 +695,48 @@ impl<'a> Reader<'a> {
             }
         }
         out
+    }
+
+    /// The roles whoever writes a launch template puts on the instances of a group, without the right to
+    /// pass them: "a user who is using the launch template could potentially update it to pass an IAM role
+    /// to an instance even if they don't have the iam:PassRole permission" (Auto Scaling, launch template
+    /// permissions).
+    fn passes(&self, groups: &[Group<'a>], out: &mut Computes<'a>) {
+        for g in groups {
+            for l in g.launches.iter().filter(|l| l.version != Version::Fixed) {
+                let mut reached = Vec::new();
+                for role in self.of_profiles(l.at.account) {
+                    if !lets_in(role, EC2) {
+                        continue;
+                    }
+                    let ways = out.passed.entry(&role.address).or_default();
+                    by_template(ways, Target::Role, l);
+                    reached.push(role);
+                }
+                if reached.is_empty() {
+                    continue;
+                }
+                let template =
+                    l.of.map_or("its launch template".to_string(), |t| t.address.to_string());
+                out.notes.push((
+                    &g.of.address,
+                    format!(
+                        "it launches the {} version of {template}, so whoever may {} gives its \
+                         instances any role that EC2 may take, without iam:PassRole",
+                        if l.version == Version::Latest {
+                            "latest"
+                        } else {
+                            "default"
+                        },
+                        if l.version == Version::Latest {
+                            "write a version of it"
+                        } else {
+                            "write a version of it and make that the default"
+                        },
+                    ),
+                ));
+            }
+        }
     }
 
     // ---- ECS -------------------------------------------------------------------------------------------
@@ -1589,7 +1638,7 @@ fn group_arn(g: &Group<'_>) -> String {
 }
 
 /// The two rows of a launch template on `target`: a version of it, or a version that is made the default.
-fn by_template(ways: &mut Ways, target: Target, l: &Launch) {
+fn by_template(ways: &mut Ways, target: Target, l: &Launch<'_>) {
     const CREATE: &str = "ec2:CreateLaunchTemplateVersion";
     match l.version {
         Version::Latest => way(ways, CREATE, target, l.arn.clone()),
