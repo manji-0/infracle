@@ -5,6 +5,7 @@
 use super::channels;
 use super::cloudflare::Origins;
 use super::compute_aws::Computes;
+use super::compute_gcp;
 use super::gcp::Gcp;
 use super::hybrid::Hybrid;
 use super::iam_sets;
@@ -71,7 +72,8 @@ pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildE
     let (gcp, gcp_notes) = Gcp::analyze(&ids);
     notes.extend(gcp_notes.first.iter().map(|n| vec![Piece::Text(n.clone())]));
     let compute = Computes::analyze(&ids);
-    let mut pass = Pass::new(&ids, &hybrid, &gcp, &compute, notes, previous);
+    let compute_gcp = compute_gcp::Computes::analyze(&ids);
+    let mut pass = Pass::new(&ids, &hybrid, &gcp, &compute, &compute_gcp, notes, previous);
     for note in gcp_notes.last {
         pass.note_late(note);
     }
@@ -207,6 +209,7 @@ pub struct Pass<'a> {
     pub(super) hybrid: &'a Hybrid<'a>,
     pub(super) gcp: &'a Gcp<'a>,
     pub(super) compute: &'a Computes<'a>,
+    pub(super) compute_gcp: &'a compute_gcp::Computes<'a>,
     names: Names,
     decls: Vec<Decl>,
     notes: Vec<Vec<Piece>>,
@@ -269,6 +272,7 @@ impl<'a> Pass<'a> {
         hybrid: &'a Hybrid<'a>,
         gcp: &'a Gcp<'a>,
         compute: &'a Computes<'a>,
+        compute_gcp: &'a compute_gcp::Computes<'a>,
         notes: Vec<Vec<Piece>>,
         previous: Previous,
     ) -> Self {
@@ -277,6 +281,7 @@ impl<'a> Pass<'a> {
             hybrid,
             gcp,
             compute,
+            compute_gcp,
             names: Names::new(previous),
             decls: Vec::new(),
             notes,
@@ -539,8 +544,8 @@ impl<'a> Pass<'a> {
     /// Writes `runsAs` on the declaration of the component `address`, last of its fields, and
     /// records that `drift` compares it. `sets` empty writes nothing.
     pub(super) fn add_runs_as(&mut self, address: &Address, sets: Vec<Identity>) {
-        // What the compute of `compute_aws` runs as is not compared (docs/compute-roles.md, Decision 1).
-        if self.compute.get(address).is_none() {
+        // What the compute of P51 runs as is not compared (docs/compute-roles.md, Decision 1).
+        if !super::is_compute_type(address.tf_type()) {
             self.runs_as.insert(address.clone());
         }
         if sets.is_empty() {
@@ -1100,7 +1105,9 @@ impl<'a> Pass<'a> {
             .resources
             .iter()
             .filter(|r| {
-                (registry::mapping_of(&r.tf_type).is_none() && !self.compute.folds(&r.address))
+                (registry::mapping_of(&r.tf_type).is_none()
+                    && !self.compute.folds(&r.address)
+                    && !self.compute_gcp.folds(&r.address))
                     || self.unmodeled.contains(&r.address)
             })
             .map(|r| NotModeled {

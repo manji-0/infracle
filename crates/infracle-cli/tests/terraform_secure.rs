@@ -944,7 +944,8 @@ fn firewalls_and_externals_come_after_every_declaration_and_every_note_of_cloudf
         .unwrap();
     assert_eq!(decls.len() - firewalls, 7, "{decls:#?}");
     assert_eq!(decls.last(), Some(&"const External198_51_100_0_24"));
-    let edge_only = import_of(&edge);
+    let out = without_groups(&out);
+    let edge_only = without_groups(&import_of(&edge));
     let last_edge = edge_only
         .lines()
         .rfind(|l| l.starts_with("const ") && !l.contains(": Account = "))

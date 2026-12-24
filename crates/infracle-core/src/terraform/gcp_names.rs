@@ -1,5 +1,5 @@
-//! How a resource of Google Cloud names a secret, a crypto key, a key ring, a Cloud Run service, a
-//! function or an instance (docs/data-policies.md, Implemented (P50e); docs/iam-import.md, Names and
+//! How a resource of Google Cloud names a secret, a crypto key, a key ring, a Cloud Run service or job, a
+//! function, an instance or an instance template (docs/data-policies.md, Implemented (P50e); docs/iam-import.md, Names and
 //! accounts): `projects/P/secrets/S`, `P/L/R/K`, or a short name beside a `project`. The project may stand there by its id or by its number, and the state may not
 //! say which project has a number. So two names are the same, may be the same, or are not.
 
@@ -16,6 +16,9 @@ pub(super) enum Thing {
     Service,
     Function,
     Instance,
+    Job,
+    Template,
+    RegionalTemplate,
 }
 
 impl Thing {
@@ -28,6 +31,9 @@ impl Thing {
             Thing::Service => &["locations", "services"],
             Thing::Function => &["locations", "functions"],
             Thing::Instance => &["zones", "instances"],
+            Thing::Job => &["locations", "jobs"],
+            Thing::Template => &["instanceTemplates"],
+            Thing::RegionalTemplate => &["regions", "instanceTemplates"],
         }
     }
 
@@ -36,6 +42,7 @@ impl Thing {
         match self.collections()[0] {
             "locations" => Some("location"),
             "zones" => Some("zone"),
+            "regions" => Some("region"),
             _ => None,
         }
     }
@@ -46,7 +53,7 @@ impl Thing {
             Thing::Secret | Thing::RegionalSecret => "secret_id",
             Thing::Ring => "key_ring_id",
             Thing::Key => "crypto_key_id",
-            Thing::Service => "name",
+            Thing::Service | Thing::Job | Thing::Template | Thing::RegionalTemplate => "name",
             Thing::Function => "cloud_function",
             Thing::Instance => "instance_name",
         }
@@ -69,6 +76,9 @@ impl Thing {
                 (SERVICE, Thing::Service),
                 (FUNCTION, Thing::Function),
                 (INSTANCE, Thing::Instance),
+                (JOB, Thing::Job),
+                (INSTANCE_TEMPLATES[0], Thing::Template),
+                (INSTANCE_TEMPLATES[1], Thing::RegionalTemplate),
             ]
             .into_iter()
             .find(|(ty, _)| {
@@ -89,6 +99,11 @@ pub(super) const CRYPTO_KEY: &str = "google_kms_crypto_key";
 pub(super) const SERVICE: &str = "google_cloud_run_v2_service";
 pub(super) const FUNCTION: &str = "google_cloudfunctions2_function";
 pub(super) const INSTANCE: &str = "google_compute_instance";
+pub(super) const JOB: &str = "google_cloud_run_v2_job";
+pub(super) const INSTANCE_TEMPLATES: [&str; 2] = [
+    "google_compute_instance_template",
+    "google_compute_region_instance_template",
+];
 
 /// One name of a thing. A part the state does not give is `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -181,8 +196,11 @@ pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
     let mut out: Vec<Name<'_>> = Vec::new();
     if r.tf_type.contains("_iam_") {
         out.extend(short(thing.named_by()));
-    } else if [SERVICE, FUNCTION, INSTANCE].contains(&tf_type) {
+    } else if [SERVICE, FUNCTION, INSTANCE, JOB].contains(&tf_type) {
         out.extend([full("id"), short("name")].into_iter().flatten());
+    } else if INSTANCE_TEMPLATES.contains(&tf_type) {
+        let all = [full("id"), full("self_link"), short("name")];
+        out.extend(all.into_iter().flatten());
     } else if is_thing && thing == Thing::Key {
         out.extend(full("id"));
         let ring = r.attrs.text("key_ring").map(|t| Name::read(Thing::Ring, t));
@@ -220,12 +238,12 @@ pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
     out
 }
 
-fn is_number(project: &str) -> bool {
+pub(super) fn is_number(project: &str) -> bool {
     !project.is_empty() && project.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The number of a project, by a `google_project` of the state.
-fn number_of<'a>(ids: &Ids<'a>, id: &str) -> Option<&'a str> {
+pub(super) fn number_of<'a>(ids: &Ids<'a>, id: &str) -> Option<&'a str> {
     let projects = ids.of_type("google_project").iter();
     projects
         .filter(|p| p.attrs.text("project_id") == Some(id))
@@ -325,4 +343,100 @@ pub(super) fn ring_of<'a>(key: &'a Resource) -> Vec<Name<'a>> {
             n
         })
         .collect()
+}
+
+/// The project a resource lives in, by its id, as any attribute that names it gives it. `None` where none does,
+/// where all are numbers that no `google_project` of the state has, or where two disagree.
+pub(super) fn project_of<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
+    let mut found = projects_written(r)
+        .into_iter()
+        .filter_map(|p| id_of(ids, p));
+    let one = found.next()?;
+    found.all(|p| p == one).then_some(one)
+}
+
+/// The projects the attributes of a resource name, as they are written.
+pub(super) fn projects_written(r: &Resource) -> Vec<&str> {
+    let in_name = |key: &str| {
+        let mut segments = r
+            .attrs
+            .text(key)?
+            .split('/')
+            .skip_while(|s| *s != "projects");
+        segments.nth(1).filter(|p| !p.is_empty())
+    };
+    let own = r.attrs.text("project");
+    let own = own.map(|p| p.strip_prefix("projects/").unwrap_or(p));
+    let all = [own, in_name("id"), in_name("self_link")];
+    let mut out: Vec<&str> = all.into_iter().flatten().collect();
+    out.dedup();
+    out
+}
+
+/// Whether the template `t` is the one that `group` names by `link`: a URL or the end of one, whose last part is
+/// the name of the template or its unique id, with the unique id behind `?uniqueId=` too.
+pub(super) fn is_template<'a>(
+    ids: &Ids<'a>,
+    link: &'a str,
+    group: &'a Resource,
+    t: &'a Resource,
+) -> Same {
+    let (url, asked) = match link.split_once("?uniqueId=") {
+        Some((url, id)) => (url, Some(id)),
+        None => (link, None),
+    };
+    let segments: Vec<&'a str> = url.split('/').filter(|s| !s.is_empty()).collect();
+    let after = |c: &str| {
+        let at = segments.iter().position(|s| *s == c)?;
+        segments.get(at + 1).copied()
+    };
+    let regional = t.tf_type == INSTANCE_TEMPLATES[1];
+    let (region, global) = (after("regions"), segments.contains(&"global"));
+    if (region.is_some() && !regional) || (global && regional) {
+        return Same::No;
+    }
+    // Without either the link does not say which kind it is of.
+    let kind = match region.is_some() || global {
+        true => Same::Yes,
+        false => Same::Maybe,
+    };
+    let name = after("instanceTemplates").or(segments.last().copied());
+    // "must comply with RFC1035": a name starts with a letter, so digits alone are the unique id.
+    let (name, asked) = match name {
+        Some(n) if is_number(n) => (None, Some(n)),
+        n => (n, asked),
+    };
+    let unique = t.attrs.text("numeric_id").or_else(|| {
+        let link = t.attrs.text("self_link_unique")?;
+        Some(link.split_once("?uniqueId=")?.1)
+    });
+    let by_id = match (asked, unique) {
+        (Some(a), Some(b)) if a == b => return Same::Yes,
+        // The one of the name was made again.
+        (Some(_), Some(_)) => return Same::No,
+        (Some(_), None) => Same::Maybe,
+        (None, _) => Same::Yes,
+    };
+    let projects = match after("projects") {
+        Some(p) => vec![p],
+        None => projects_written(group),
+    };
+    let mut parts = vec![name];
+    if regional {
+        parts.insert(0, region);
+    }
+    let these: Vec<Name<'a>> = match projects.is_empty() {
+        true => vec![Name {
+            project: None,
+            parts,
+        }],
+        false => projects
+            .into_iter()
+            .map(|p| Name {
+                project: Some(p),
+                parts: parts.clone(),
+            })
+            .collect(),
+    };
+    same(ids, &these, &names_of(t)).min(kind).min(by_id)
 }

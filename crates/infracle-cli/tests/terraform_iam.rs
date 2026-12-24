@@ -2647,7 +2647,8 @@ fn a_gcp_account_with_no_resource_that_a_component_runs_as_is_an_identity() {
         id.label,
         "serviceAccount:123456789012-compute@developer.gserviceaccount.com"
     );
-    assert_eq!(id.trusts, Some(BTreeSet::new()));
+    // As for an account of the state, the allow of the others says who may act as it.
+    assert_eq!(id.trusts, None);
     assert_eq!(runs_as(&out, "InstanceApp"), set_text(&[name]));
 }
 

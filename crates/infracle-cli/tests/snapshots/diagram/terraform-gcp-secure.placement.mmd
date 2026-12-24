@@ -22,6 +22,7 @@ flowchart TB
     RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
     ForwardingRuleAdmin["ForwardingRuleAdmin<br/>google_compute_forwarding_rule.admin<br/>fulfils ForwardingRuleAdminEntry"]
     ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch<br/>fulfils ForwardingRuleBatchEntry"]
+    RegionInstanceGroupManagerBatch["RegionInstanceGroupManagerBatch<br/>google_compute_region_instance_group_manager.batch"]
   end
   Internet{{"Internet<br/>インターネット"}}
   NetworkOps{{"NetworkOps<br/>google_compute_network.ops"}}
@@ -40,6 +41,7 @@ flowchart TB
   SubnetworkProxy ~~~ SubnetworkWeb
   SubnetworkWeb ~~~ RouterNatNat
   RouterNatNat ~~~ ForwardingRuleAdmin
+  ForwardingRuleBatch ~~~ RegionInstanceGroupManagerBatch
   Internet ~~~ NetworkOps
   NetworkOps ~~~ NetworkShop
   NetworkShop ~~~ GlobalForwardingRuleApp

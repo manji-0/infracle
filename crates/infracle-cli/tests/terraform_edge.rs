@@ -166,10 +166,13 @@ fn import_of_the_edge_state_is_the_expected_file_and_the_generated_half_of_the_s
     ]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     // The prototypes predate P47's accounts: the components' `account` and the `Account`
-    // declarations are left out of that comparison (docs/grant-scope.md, Implemented).
+    // declarations are left out of that comparison (docs/grant-scope.md, Implemented), and so is the
+    // managed group.
     assert_eq!(
-        without_accounts(&run.stdout),
-        read(repo_root().join("crates/infracle-cli/tests/oracle/terraform/edge.entry_import.txt"))
+        without_accounts(&without_groups(&run.stdout)),
+        without_groups(&read(repo_root().join(
+            "crates/infracle-cli/tests/oracle/terraform/edge.entry_import.txt"
+        )))
     );
     assert_eq!(
         run.stdout,

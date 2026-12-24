@@ -1,4 +1,4 @@
 // changes: cannot(ServiceAccountAtk, "hold", ServiceAccountAdmin) to unmet
 // a viewer read as an updater
-const ComputeInstanceGroupManagerWeb: Component = { label: "google_compute_instance_group_manager.web", type: "vm", in: AsiaNortheast1, runsAs: [ServiceAccountAdmin], account: GcpProjectPatternsSynthetic, terraform: "google_compute_instance_group_manager.web" }
-const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [write(ComputeInstanceGroupManagerWeb), delete(ComputeInstanceGroupManagerWeb, InstanceApp)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }
+const InstanceGroupManagerWeb: Component = { label: "google_compute_instance_group_manager.web", type: "vm", in: AsiaNortheast1, runsAs: [ServiceAccountAdmin], account: GcpProjectPatternsSynthetic, terraform: "google_compute_instance_group_manager.web" }
+const ServiceAccountAtk: PermissionSet = { label: "google_service_account.atk", allow: [write(InstanceGroupManagerWeb), delete(InstanceGroupManagerWeb, InstanceApp)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.atk" }

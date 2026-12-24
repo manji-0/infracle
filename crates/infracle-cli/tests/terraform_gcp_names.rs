@@ -1,4 +1,4 @@
-//! A grant on a Cloud Run service, a function or an instance is on the one of its project and its
+//! A grant on a Cloud Run service or job, a function or an instance is on the one of its project and its
 //! location (docs/iam-import.md, Names and accounts): several projects of a state use one name.
 
 mod common;
@@ -9,7 +9,15 @@ const ATK: &str = "serviceAccount:atk@shop-prod.iam.gserviceaccount.com";
 
 /// The types a grant may be on: the type, the attribute of the grant that names one, the collection and
 /// the attribute of its place, an admin role, and the start of the name of its declaration.
-const KINDS: [[&str; 6]; 3] = [
+const KINDS: [[&str; 6]; 4] = [
+    [
+        "google_cloud_run_v2_job",
+        "name",
+        "locations/asia-northeast1/jobs",
+        "location",
+        "roles/run.admin",
+        "CloudRunV2Job",
+    ],
     [
         "google_cloud_run_v2_service",
         "name",
@@ -157,7 +165,7 @@ fn a_grant_on_one_the_state_lacks_is_on_none_and_a_note_says_so() {
             api(kind, "a", "shop-prod"),
             grant(kind, "api", Some("shop-dev")),
         ]);
-        assert!(!out.contains("delete("), "{out}");
+        assert_eq!(deletes(&out, kind, &["A"]), [false], "{out}");
         let note = format!("{}_iam_member.g: the ", kind[0]);
         assert!(out.contains(&note), "{out}");
         assert!(

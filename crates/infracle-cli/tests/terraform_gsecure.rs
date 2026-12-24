@@ -580,6 +580,8 @@ fn the_notes_come_in_the_order_of_the_document() {
             "google_compute_instance.bastion",
             "google_compute_network.ops",
             "google_compute_firewall.allow_batch",
+            // What P51c does not read of the group.
+            "google_compute_region_instance_group_manager.batch",
         ],
         "{out}"
     );
@@ -1249,10 +1251,13 @@ const CASES: &[Case] = &[
         "// note: google_compute_firewall.allow_partner: not-a-cidr is not a CIDR block; it is counted as allowing every source",
     ]),
     ("source sa matches template", &[
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
     ], &[
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
         "// note: google_compute_firewall.allow_reports_from_app: the instances of google_compute_instance_template.batch carry the source service account shop-app@shop-synthetic.iam.gserviceaccount.com and are not in the state; they are not allowed",
-        "// note: google_compute_instance_template.batch: it names google_service_account.app (service_account); whoever may change it may act as that account, and who may is not read",
-        "// note: google_compute_region_instance_group_manager.batch: it names google_service_account.app by way of google_compute_instance_template.batch (version); whoever may change it may act as that account, and who may is not read",
+        "// note: google_compute_region_instance_group_manager.batch: whoever holds compute.instanceGroupManagers.update on it is read as taking over its service account without iam.serviceAccounts.actAs, and with compute.instanceTemplates.create as acting as every service account of its project; no page says whether Compute Engine asks for actAs there, and it was not tested",
+        "// note: google_compute_region_instance_group_manager.batch: a machine made before the last change of its template keeps the service account of the older one, which is not in the state",
+        "// note: google_compute_region_instance_group_manager.batch: it serves google_compute_region_backend_service.batch, and it is no member of that role: a member written by hand needs the runsAs of this one, shop-app@shop-synthetic.iam.gserviceaccount.com",
     ]),
     ("two nics on two networks", &[
         "const InstanceMetrics: GceInstance = { label: \"google_compute_instance.metrics\", in: AsiaNortheast1B, attaches: [SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.metrics\" }",
@@ -1302,12 +1307,15 @@ const CASES: &[Case] = &[
     ("target sa of template", &[
         "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
         "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
     ], &[
         "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
         "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
         "// note: google_compute_firewall.allow_reports_from_app: the instances of google_compute_instance_template.batch carry the source service account shop-app@shop-synthetic.iam.gserviceaccount.com and are not in the state; they are not allowed",
-        "// note: google_compute_instance_template.batch: it names google_service_account.app (service_account); whoever may change it may act as that account, and who may is not read",
-        "// note: google_compute_region_instance_group_manager.batch: it names google_service_account.app by way of google_compute_instance_template.batch (version); whoever may change it may act as that account, and who may is not read",
+        "// note: google_compute_region_instance_group_manager.batch: whoever holds compute.instanceGroupManagers.update on it is read as taking over its service account without iam.serviceAccounts.actAs, and with compute.instanceTemplates.create as acting as every service account of its project; no page says whether Compute Engine asks for actAs there, and it was not tested",
+        "// note: google_compute_region_instance_group_manager.batch: a machine made before the last change of its template keeps the service account of the older one, which is not in the state",
+        "// note: google_compute_region_instance_group_manager.batch: it serves google_compute_region_backend_service.batch, and it is no member of that role: a member written by hand needs the runsAs of this one, shop-app@shop-synthetic.iam.gserviceaccount.com",
     ]),
     ("same external in two rules", &[
         "const FirewallAllowBatch: Firewall = { label: \"google_compute_firewall.allow_batch\", allows: [SubnetworkApp], terraform: \"google_compute_firewall.allow_batch\" }",

@@ -197,3 +197,21 @@ pub fn expect_header(model: &Path) -> Option<String> {
     );
     headers.into_iter().next()
 }
+
+/// An import without the managed instance groups and their templates. The prototypes list them as not modeled;
+/// the import writes them as components for the permission checks (docs/compute-roles.md, Implemented (P51c)).
+#[allow(dead_code)]
+pub fn without_groups(text: &str) -> String {
+    let of_group = |l: &str| {
+        (l.starts_with("const ") && l.contains("_instance_group_manager."))
+            || ["// note: ", "// not modeled: "].iter().any(|start| {
+                l.strip_prefix(start).is_some_and(|rest| {
+                    rest.starts_with("google_compute_instance_group_manager.")
+                        || rest.starts_with("google_compute_region_instance_group_manager.")
+                        || rest.starts_with("google_compute_instance_template.")
+                })
+            })
+    };
+    let kept = text.lines().filter(|l| !of_group(l));
+    kept.map(|l| format!("{l}\n")).collect()
+}

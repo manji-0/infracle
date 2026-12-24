@@ -15,6 +15,7 @@ flowchart LR
     RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat<br/>SPOF"]
     BackendServiceApp(["BackendServiceApp<br/>google_compute_backend_service.app<br/>1 of 2"])
     ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
+    RegionInstanceGroupManagerBatch["RegionInstanceGroupManagerBatch<br/>google_compute_region_instance_group_manager.batch"]
   end
   GlobalForwardingRuleApp["GlobalForwardingRuleApp<br/>google_compute_global_forwarding_rule.app"]
   PayGw["PayGw<br/>payment gateway"]

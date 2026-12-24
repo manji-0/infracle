@@ -7,7 +7,7 @@ use super::super::iam;
 use super::super::iam_sets::{give_anyone, Draft, GuardDraft, Item};
 use super::super::skeleton::{Deed, Grantee, Identity};
 use super::super::state::Resource;
-use super::{bare_id, camel, projects_named, rows, Grant, Kind, Reading, Scope};
+use super::{bare_id, camel, projects_named, rows, Grant, Kind, Reading, Scope, DEFAULT_ACCOUNT};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -392,7 +392,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                             .filter(|i| *i == Self::signing(&r.address)),
                     )
                     .collect(),
-                None => known(&format!("serviceAccount:{email}"), &self.outside.drafts),
+                None => {
+                    let label = format!("serviceAccount:{email}");
+                    let mut sets = known(&label, &self.outside.drafts);
+                    // An exception may be of the default account of a project without a number.
+                    if exception && email.ends_with(DEFAULT_ACCOUNT) {
+                        sets.extend(self.unnumbered(&self.homes_of_member(&label).0));
+                    }
+                    sets
+                }
             });
         }
         if let Some(group) = principal.strip_prefix("principalSet://goog/group/") {
@@ -485,15 +493,22 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map(|d| (d.identity.clone(), d.label.clone()))
             .collect();
         for (identity, label) in outside {
-            if self
-                .projects_of_member(&label)
-                .iter()
-                .any(|p| projects.contains(p))
-            {
+            // A rule binds nobody who only may be of the project; an exception may.
+            let (own, sure) = self.homes_of_member(&label);
+            if (sure || exception) && own.iter().any(|p| projects.contains(p)) {
                 out.push(identity);
             }
         }
+        out.extend(self.unnumbered(&projects));
         out
+    }
+
+    /// The Compute Engine default service accounts of `projects` whose email the state does not give.
+    fn unnumbered(&self, projects: &[String]) -> Vec<Identity> {
+        let all = self.runtime.iter();
+        all.filter(|x| !x.label.starts_with("serviceAccount:") && x.may_be_of(projects))
+            .map(|x| Identity::Credential(x.label.clone()))
+            .collect()
     }
 
     /// The deeds a rule denies under `scope` (Decisions 12, 16): `d` on `X` when every row that
@@ -559,7 +574,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         let mut out = Vec::new();
+        let projects = self.projects_under(scope);
         for ((deed, target), perms) in given {
+            if !self.is_surely_in(&target, &projects) {
+                continue;
+            }
             if perms.values().all(|d| *d) {
                 out.push(Item::on(deed, target));
             } else if perms.values().any(|d| *d) {

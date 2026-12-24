@@ -14,7 +14,7 @@ use super::iam_actions::Target;
 use super::iam_names::{account_in, account_of, joined, may_share_account, Names};
 use super::messaging::Notes;
 use super::skeleton::{Field, Ty};
-use super::state::{Address, Attrs, Resource, State};
+use super::state::{Address, Attrs, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const DEFINITION: &str = "aws_ecs_task_definition";
@@ -1833,14 +1833,7 @@ pub(super) fn component(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError
     Ok(())
 }
 
-/// Whether an address is of one of [`KINDS`].
-pub fn is_compute(address: &str) -> bool {
-    let address = Address::new(address);
-    KINDS.iter().any(|(t, _)| *t == address.tf_type())
-}
-
-/// Whether the state holds a component whose `runsAs` the import writes and `drift` does not compare.
-pub fn runs_unread(state: &State) -> bool {
-    let mut all = state.resources.iter();
-    all.any(|r| KINDS.iter().any(|(t, _)| *t == r.tf_type))
+/// Whether a type is one of [`KINDS`].
+pub(super) fn is_kind(tf_type: &str) -> bool {
+    KINDS.iter().any(|(t, _)| *t == tf_type)
 }

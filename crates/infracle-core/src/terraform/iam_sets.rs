@@ -330,7 +330,8 @@ pub(super) fn run(p: &mut Pass<'_>) {
         }
     }
     p.compute.note(&mut notes);
-    compute::note_roles(ids, p.compute, &mut notes);
+    p.compute_gcp.note(&mut notes);
+    compute::note_roles(ids, p.compute, p.compute_gcp, &mut notes);
     if !aws && !gcp && outside.accounts.list.is_empty() {
         p.set_notes(notes.sorted(ids));
         return;

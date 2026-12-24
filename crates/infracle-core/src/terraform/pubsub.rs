@@ -6,8 +6,10 @@
 //! an instance may publish, and may read a topic.
 
 use super::build::{camel, require, BuildError, Ids, Pass};
+use super::compute_gcp;
 use super::gcp_roles;
 use super::iam_gcp::{self, Member};
+use super::iam_names::joined;
 use super::messaging::{self, Notes, Senders};
 use super::skeleton::{Field, Fulfil, Identity, Preset, Ty};
 use super::state::{Address, Attrs, Resource};
@@ -397,7 +399,7 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     s.declare_services(p, &fulfils)?;
     add_readers_to_parts(p, &fulfils);
     s.declare_principals(p);
-    s.note_unrun();
+    s.note_unrun(p.compute_gcp);
     p.channel_notes(s.notes.sorted(ids));
     Ok(())
 }
@@ -702,18 +704,25 @@ impl<'a> Reading<'a> {
 
     /// The accounts of the state's projects that may publish and that no part runs as: someone
     /// outside the state uses them.
-    fn note_unrun(&mut self) {
+    fn note_unrun(&mut self, compute: &compute_gcp::Computes<'_>) {
         for u in &self.unrun {
+            // What `compute_gcp` declares is no sender yet (docs/compute-roles.md, Decision 10, P51f).
+            let email = u.member.strip_prefix("serviceAccount:");
+            let by = compute.run_as(email.unwrap_or(&u.member));
+            let who = match by.is_empty() {
+                true => format!("no part of the state runs as {}", u.member),
+                false => format!(
+                    "of what runs or may run as {}, {} is not read as a sender yet",
+                    u.member,
+                    joined(&by, "and")
+                ),
+            };
             let mut topics: Vec<&str> = u.topics.iter().map(|a| a.as_str()).collect();
             topics.sort_unstable();
             topics.dedup();
             self.notes.add(
                 &u.owner,
-                format!(
-                    "may publish to {}; no part of the state runs as {}",
-                    topics.join(", "),
-                    u.member
-                ),
+                format!("may publish to {}; {who}", topics.join(", ")),
             );
         }
     }

@@ -5,6 +5,7 @@
 use super::build::{require, BuildError, Pass};
 use super::cloudflare;
 use super::compute_aws;
+use super::compute_gcp;
 use super::datastores;
 use super::gcp;
 use super::hybrid;
@@ -127,8 +128,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
         gcp::backend_service,
     ),
     // An unmanaged group makes its instances fulfil the backend services that send to it. The
-    // instances of a managed group are not in the state: a note says so, and the group and its
-    // template are listed as not modeled, because they run as a service account (P51a).
+    // instances of a managed group are not in the state: a note says so, and the group is a component
+    // of its own, for the permission checks (P51c). A template is read into the group that uses it.
     folded("google_compute_instance_group"),
     declares("google_compute_instance", gcp::instance),
     declares(
@@ -162,6 +163,16 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_glue_job", compute_aws::component),
     declares("aws_batch_job_definition", compute_aws::component),
     declares("aws_sfn_state_machine", compute_aws::component),
+    declares(
+        "google_compute_instance_group_manager",
+        compute_gcp::component,
+    ),
+    declares(
+        "google_compute_region_instance_group_manager",
+        compute_gcp::component,
+    ),
+    declares("google_cloud_run_v2_job", compute_gcp::component),
+    declares("google_composer_environment", compute_gcp::component),
     // ---- the stores only the permission checks read (docs/data-policies.md, Decision 1) ----
     declares("aws_s3_bucket", stores::aws),
     declares("aws_dynamodb_table", stores::aws),
@@ -296,6 +307,9 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("google_pubsub_subscription_iam_policy"),
     folded("google_cloud_run_v2_service_iam_member"),
     folded("google_cloud_run_v2_service_iam_binding"),
+    folded("google_cloud_run_v2_job_iam_member"),
+    folded("google_cloud_run_v2_job_iam_binding"),
+    folded("google_cloud_run_v2_job_iam_policy"),
     folded("google_cloudfunctions2_function_iam_member"),
     folded("google_cloudfunctions2_function_iam_binding"),
     folded("google_compute_instance_iam_member"),

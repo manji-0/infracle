@@ -40,6 +40,7 @@ const SqlDatabaseInstanceCache: Component = { label: "google_sql_database_instan
 const SqlDatabaseInstanceOrders: CloudSqlEnterpriseHa = { label: "google_sql_database_instance.orders", needs: 1, switchover: 60s, replication: "sync", terraform: "google_sql_database_instance.orders" }
 const SqlDatabaseInstanceOrdersPrimary: Component = { label: "google_sql_database_instance.orders (primary)", type: "rdbms", in: AsiaNortheast1A, attaches: [NetworkShop], fulfils: [primary(SqlDatabaseInstanceOrders)], account: GcpProjectShopSynthetic }
 const SqlDatabaseInstanceOrdersStandby: Component = { label: "google_sql_database_instance.orders (standby)", type: "rdbms", in: AsiaNortheast1B, attaches: [NetworkShop], fulfils: [SqlDatabaseInstanceOrders], account: GcpProjectShopSynthetic }
+const RegionInstanceGroupManagerBatch: Component = { label: "google_compute_region_instance_group_manager.batch", type: "vm", in: AsiaNortheast1, account: GcpProjectShopSynthetic, terraform: "google_compute_region_instance_group_manager.batch" }
 const CfZoneShop: BusinessProxy = { label: "cloudflare_zone.shop", scope: "global", attaches: [Internet], forwardsTo: [CfLoadBalancerWww, CfDnsRecordCms], fulfils: [CfZoneShopEdge], terraform: "cloudflare_zone.shop" }
 const CfZoneShopEdge: Role = { label: "cloudflare_zone.shop (edge)", needs: 1 }
 const CfLoadBalancerStatus: Role = { label: "cloudflare_load_balancer.status", needs: 1, requires: [CfZoneShopEdge], terraform: "cloudflare_load_balancer.status" }
@@ -75,6 +76,5 @@ const ServiceAccountReports: PermissionSet = { label: "google_service_account.re
 // note: aws_security_group.cf_only: 104.16.0.0/12 holds IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet as well as what it holds besides
 // note: google_compute_firewall.allow_cloudflare: 162.158.0.0/15, 172.64.0.0/13 are within the IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet
 // note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs
-// not modeled: google_compute_instance_template.batch (google_compute_instance_template)
-// not modeled: google_compute_region_instance_group_manager.batch (google_compute_region_instance_group_manager)
+// note: google_compute_region_instance_group_manager.batch: its network, the environment and the secrets it is given, and who may change its images and startup scripts are not read yet
 // not modeled: cloudflare_dns_record.mail (cloudflare_dns_record)

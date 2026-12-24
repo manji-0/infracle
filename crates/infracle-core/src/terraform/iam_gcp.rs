@@ -7,7 +7,8 @@
 
 use super::build::{camel, Ids, Pass};
 use super::compute_actions;
-use super::gcp_names::{self, Same, Thing, CRYPTO_KEY, FUNCTION, INSTANCE, SECRETS, SERVICE};
+use super::compute_gcp::{self, Runs, DEFAULT_ACCOUNT};
+use super::gcp_names::{self, Same, Thing, CRYPTO_KEY, FUNCTION, INSTANCE, JOB, SECRETS, SERVICE};
 use super::gcp_roles;
 use super::iam_sets::{identity_base, Draft, Item, Outside};
 use super::messaging::Notes;
@@ -57,6 +58,19 @@ enum Kind {
     /// The set of a signing key of each service account of the projects the grant covers
     /// (docs/data-policies.md, Decision 11).
     Signing,
+    /// A managed instance group, by what acts on its manager (docs/compute-roles.md, Decision 4).
+    Group,
+    /// The same, by what acts on one of its machines, which the state does not hold.
+    Machines,
+    /// The same, for every group of the project the grant is on.
+    ProjectMachines,
+    /// Each service account that a new template puts on the machines of a group: those of the projects the
+    /// grant covers that hold a group (Decision 12).
+    Attached,
+    /// A Cloud Run job.
+    Job,
+    /// A Composer environment.
+    Composer,
 }
 
 impl Kind {
@@ -64,16 +78,43 @@ impl Kind {
     fn is_store(self) -> bool {
         matches!(self, Kind::Bucket | Kind::Secret | Kind::Key)
     }
+}
 
-    /// A `write` of this kind takes the compute over, which needs `actAs` on every account it
-    /// runs as (Decision 9).
-    fn needs_act_as(self) -> bool {
-        matches!(
-            self,
-            Kind::Run | Kind::Function | Kind::Instance | Kind::ProjectInstances
-        )
+/// What the same member needs beside a permission of [`ROWS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Need {
+    Nothing,
+    /// `iam.serviceAccounts.actAs` on every account the compute runs as (docs/grant-scope.md, Decision 9),
+    /// or that some machine of a group does.
+    ActAs,
+    /// `compute.instanceTemplates.create`, in any project of the state.
+    Template,
+}
+
+impl Need {
+    fn of(permission: &str, deed: Deed, kind: Kind) -> Need {
+        match (deed, kind) {
+            (
+                Deed::Write,
+                Kind::Run
+                | Kind::Function
+                | Kind::Instance
+                | Kind::ProjectInstances
+                | Kind::Machines
+                | Kind::ProjectMachines,
+            ) => Need::ActAs,
+            (Deed::Write, Kind::Job) if permission == "run.jobs.update" => Need::ActAs,
+            (Deed::Pass, Kind::Attached) => Need::Template,
+            _ => Need::Nothing,
+        }
     }
 }
+
+/// The permission to write a template, beside which `compute.instanceGroupManagers.update` puts any account on
+/// the machines of a group (docs/compute-roles.md, Decision 12).
+const NEW_TEMPLATE: &str = "compute.instanceTemplates.create";
+const ACT_AS: &str = "iam.serviceAccounts.actAs";
+const EDITOR: &str = "roles/editor";
 
 /// `(permission, deed, kind, indirect, source)`: the GCP rows of the action table. An indirect row
 /// is an action the seven do not name, written as the deed with its effect, with a note (Decision
@@ -82,7 +123,7 @@ impl Kind {
 /// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
 /// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
 /// rows table); every permission is in the generated role data.
-const ROWS: [(&str, Deed, Kind, bool, Source); 58] = [
+const ROWS: [(&str, Deed, Kind, bool, Source); 68] = [
     (
         "iam.serviceAccounts.actAs",
         Deed::Pass,
@@ -501,6 +542,79 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 58] = [
         false,
         Source::Inference,
     ),
+    // Managed instance groups, Cloud Run jobs and Composer (docs/compute-roles.md, Decision 4). Which of them
+    // needs a second permission says [`Need::of`].
+    (
+        "compute.instanceGroupManagers.update",
+        Deed::Write,
+        Kind::Group,
+        false,
+        Source::Inference,
+    ),
+    (
+        "compute.instanceGroupManagers.delete",
+        Deed::Delete,
+        Kind::Group,
+        false,
+        Source::Inference,
+    ),
+    (
+        "run.jobs.runWithOverrides",
+        Deed::Write,
+        Kind::Job,
+        false,
+        Source::Page,
+    ),
+    (
+        "run.jobs.update",
+        Deed::Write,
+        Kind::Job,
+        false,
+        Source::Page,
+    ),
+    (
+        "run.jobs.delete",
+        Deed::Delete,
+        Kind::Job,
+        false,
+        Source::Page,
+    ),
+    // The caller gives itself the rows above.
+    (
+        "run.jobs.setIamPolicy",
+        Deed::Write,
+        Kind::Job,
+        false,
+        Source::Inference,
+    ),
+    (
+        "run.services.setIamPolicy",
+        Deed::Delete,
+        Kind::Run,
+        false,
+        Source::Inference,
+    ),
+    (
+        "composer.environments.executeAirflowCommand",
+        Deed::Write,
+        Kind::Composer,
+        false,
+        Source::Page,
+    ),
+    (
+        "composer.environments.update",
+        Deed::Write,
+        Kind::Composer,
+        false,
+        Source::Inference,
+    ),
+    (
+        "composer.environments.delete",
+        Deed::Delete,
+        Kind::Composer,
+        false,
+        Source::Inference,
+    ),
 ];
 
 /// A proposal is of an instance of a project, and not of a key ring.
@@ -556,6 +670,41 @@ fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
             Kind::Secret,
             false,
         ),
+        // To no machine at all: "The number of running instances that the managed instance group should
+        // maintain" (instanceGroupManagers.resize, which asks for `update`).
+        (
+            "compute.instanceGroupManagers.update",
+            Deed::Delete,
+            Kind::Group,
+            false,
+        ),
+        (
+            "compute.instanceGroupManagers.update",
+            Deed::Pass,
+            Kind::Attached,
+            false,
+        ),
+        // What writes an instance writes the machines of a group. One that is deleted is made again.
+        (
+            "compute.instances.setMetadata",
+            Deed::Write,
+            Kind::Machines,
+            false,
+        ),
+        (
+            "compute.instances.setServiceAccount",
+            Deed::Write,
+            Kind::Machines,
+            false,
+        ),
+        (
+            "compute.projects.setCommonInstanceMetadata",
+            Deed::Write,
+            Kind::ProjectMachines,
+            false,
+        ),
+        ("run.jobs.setIamPolicy", Deed::Delete, Kind::Job, false),
+        ("run.services.setIamPolicy", Deed::Write, Kind::Run, false),
     ])
 }
 
@@ -567,6 +716,9 @@ pub(super) fn reads(permission: &str, compute: &str) -> bool {
             Kind::Run => Some("run"),
             Kind::Function => Some("cloud-function"),
             Kind::Instance | Kind::ProjectInstances => Some("compute-instance"),
+            Kind::Group | Kind::Machines | Kind::ProjectMachines => Some("mig"),
+            Kind::Job => Some("run-job"),
+            Kind::Composer => Some("composer"),
             Kind::Account
             | Kind::Topic
             | Kind::Sql
@@ -580,7 +732,8 @@ pub(super) fn reads(permission: &str, compute: &str) -> bool {
             | Kind::DeletedRoleMembers
             | Kind::ApisAgent
             | Kind::BuildAgent
-            | Kind::Signing => None,
+            | Kind::Signing
+            | Kind::Attached => None,
         };
         p == permission && key == Some(compute)
     })
@@ -593,7 +746,7 @@ const OPEN_ID_TOKEN: &str = "iam.serviceAccounts.getOpenIdToken";
 /// give nothing, and the deny admin's (`deny.rs`). The projection of the role data holds these.
 pub(super) fn read_permissions() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = rows().map(|(p, _, _, _)| p).collect();
-    out.extend([CREATE, OPEN_ID_TOKEN]);
+    out.extend([CREATE, OPEN_ID_TOKEN, NEW_TEMPLATE]);
     out.extend(deny::DENY_ADMIN_PERMISSIONS);
     out.sort_unstable();
     out.dedup();
@@ -601,7 +754,7 @@ pub(super) fn read_permissions() -> Vec<&'static str> {
 }
 
 /// The grant resource types the sets are read from.
-pub(super) const GRANTS: [&str; 45] = [
+pub(super) const GRANTS: [&str; 48] = [
     "google_project_iam_member",
     "google_project_iam_binding",
     "google_project_iam_policy",
@@ -623,6 +776,9 @@ pub(super) const GRANTS: [&str; 45] = [
     "google_cloud_run_v2_service_iam_member",
     "google_cloud_run_v2_service_iam_binding",
     "google_cloud_run_v2_service_iam_policy",
+    "google_cloud_run_v2_job_iam_member",
+    "google_cloud_run_v2_job_iam_binding",
+    "google_cloud_run_v2_job_iam_policy",
     "google_cloudfunctions2_function_iam_member",
     "google_cloudfunctions2_function_iam_binding",
     "google_cloudfunctions2_function_iam_policy",
@@ -654,6 +810,8 @@ pub(super) fn has_iam(ids: &Ids<'_>) -> bool {
     !ids.of_type("google_service_account").is_empty()
         || !ids.of_type("google_storage_bucket").is_empty()
         || !ids.of_types(&GRANTS).is_empty()
+        // A default account may hold Editor with no grant in the state.
+        || ids.resources().iter().any(compute_gcp::may_run_by_default)
 }
 
 /// What a member names, read one way by the permission sets and by S3c (Decision 15).
@@ -782,6 +940,8 @@ enum Scope<'a> {
     Each(Vec<&'a Address>),
     /// A key ring, by its keys.
     Ring(Vec<&'a Address>),
+    /// A service account that is not in the state, by its label, and that something of the state runs as.
+    Outside(String),
 }
 
 impl Scope<'_> {
@@ -789,7 +949,11 @@ impl Scope<'_> {
     fn is_on_resource(&self) -> bool {
         matches!(
             self,
-            Scope::Resource(_) | Scope::Subscription(_) | Scope::Each(_) | Scope::Ring(_)
+            Scope::Resource(_)
+                | Scope::Subscription(_)
+                | Scope::Each(_)
+                | Scope::Ring(_)
+                | Scope::Outside(_)
         )
     }
 }
@@ -805,12 +969,11 @@ struct Grant<'a> {
     owner: Cow<'a, Address>,
 }
 
-/// What one grant lets its member do: the item, and for a takeover of compute, the component
-/// whose runtime accounts the member must also act as (Decision 9) and the permission.
-type Gave<'a> = (Item, Option<(&'a Address, &'static str)>);
+/// What one grant lets its member do: the item, the permission, and what else the member needs.
+type Gave = (Item, &'static str, Need);
 
 /// For one (member, component) takeover dropped for want of `actAs`: the permissions that would
-/// have taken it over, and the accounts the component runs as that the member cannot act as.
+/// have taken it over, and the accounts the component runs as, none of which the member can act as.
 type Lacking = (BTreeSet<&'static str>, Vec<Identity>);
 
 pub(super) struct Reading<'p, 'a> {
@@ -819,6 +982,10 @@ pub(super) struct Reading<'p, 'a> {
     notes: &'p mut Notes,
     outside: &'p mut Outside,
     accounts: Vec<&'a Resource>,
+    /// What the compute of the state runs as.
+    runs: Vec<(&'a Resource, Vec<Runs<'a>>)>,
+    /// The accounts that it may run as and that are not in the state.
+    runtime: Vec<RuntimeAccount>,
     by_email: HashMap<&'a str, &'a Resource>,
     /// The declarations a row may name, with their kind and project.
     declared: Vec<(&'a Address, Kind, Option<&'a str>)>,
@@ -883,6 +1050,47 @@ const AGENT_KINDS: [(Kind, &str, &str, &str); 2] = [
     ),
 ];
 
+/// A service account that some compute of the state runs as, or may, and that is not in the state
+/// (docs/compute-roles.md, Implemented (P51c)). The Compute Engine default service account of a project is
+/// one: Google creates it and may grant it Editor (Decision 11).
+#[derive(Clone)]
+struct RuntimeAccount {
+    /// `serviceAccount:` and its email, or what it is where the state does not give the number of its
+    /// project.
+    label: String,
+    base: String,
+    /// The projects it may be of. `sure`: there is one.
+    projects: Vec<String>,
+    sure: bool,
+    /// It is written as a set. One that the state only names as what something runs as is not.
+    written: bool,
+}
+
+impl RuntimeAccount {
+    fn is_default(&self) -> bool {
+        self.label.ends_with(DEFAULT_ACCOUNT) || !self.label.starts_with("serviceAccount:")
+    }
+
+    fn may_be_of(&self, projects: &[String]) -> bool {
+        self.projects.iter().any(|p| projects.contains(p))
+    }
+}
+
+/// The projects a resource may be of: `None` for any. `sure`: the state settles it.
+struct Homes {
+    projects: Option<Vec<String>>,
+    sure: bool,
+}
+
+impl Homes {
+    fn may_be_of(&self, projects: &[String]) -> bool {
+        let Some(own) = &self.projects else {
+            return true;
+        };
+        own.iter().any(|p| projects.contains(p))
+    }
+}
+
 impl<'p, 'a> Reading<'p, 'a> {
     pub(super) fn new(p: &'p Pass<'a>, notes: &'p mut Notes, outside: &'p mut Outside) -> Self {
         let ids: &'a Ids<'a> = p.ids;
@@ -893,6 +1101,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             ("google_cloud_run_v2_service", Kind::Run),
             ("google_cloudfunctions2_function", Kind::Function),
             ("google_compute_instance", Kind::Instance),
+            (compute_gcp::GROUPS[0], Kind::Group),
+            (compute_gcp::GROUPS[1], Kind::Group),
+            (JOB, Kind::Job),
+            (compute_gcp::COMPOSER, Kind::Composer),
             ("google_sql_database_instance", Kind::Sql),
             ("google_storage_bucket", Kind::Bucket),
             (SECRETS[0], Kind::Secret),
@@ -919,6 +1131,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .filter_map(|r| Some((r.attrs.text("email")?, *r)))
                 .collect(),
             accounts,
+            runs: runs_of(p),
+            runtime: Vec::new(),
             declared,
             creates: BTreeMap::new(),
             role_members: Vec::new(),
@@ -1061,6 +1275,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut grants = grants;
         grants.extend(self.list_grants());
         self.assume_places(&grants);
+        self.find_runtime(&grants);
+        grants.extend(self.editor_grants());
         // The accounts Google creates and grants by itself that the rows act as, with the role
         // each holds by default (Decision 12).
         self.find_agents(&grants);
@@ -1096,7 +1312,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         // The roles that hold no permission of the table, by the set they are granted to: the
         // set's address, or an identity's label (P46, the GCP twin of O3).
         let mut silent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut gave: Vec<(Identity, String, Vec<Gave<'a>>)> = Vec::new();
+        let mut gave: Vec<(Identity, String, Vec<Gave>)> = Vec::new();
         for g in &grants {
             let holder = if self.anyone_on_bucket(g) {
                 Some(Identity::Credential("*".to_string()))
@@ -1145,78 +1361,57 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             gave.push((holder, g.member.clone(), items));
         }
-        // A takeover of compute needs `actAs` on every account it runs as, held by the same
-        // member across all its grants (Decision 9).
-        let runs: HashMap<Address, Vec<Identity>> = self.runs_as().into_iter().collect();
+        // A takeover of compute needs `actAs` on an account it runs as, held by the same member across all
+        // its grants (Decision 9), and a new template the permission to write one.
         let mut passes: BTreeMap<Identity, BTreeSet<Identity>> = BTreeMap::new();
         for (holder, _, items) in &gave {
-            for (item, _) in items {
-                if let (Deed::Pass, Grantee::Decl(t)) = (item.deed, &item.target) {
+            for (item, permission, _) in items {
+                if let (&ACT_AS, Grantee::Decl(t)) = (permission, &item.target) {
                     passes.entry(holder.clone()).or_default().insert(t.clone());
                 }
             }
         }
-        // actAs on a project, folder or organization covers every service account of the
-        // projects under it, those of no resource of the state included: a component may run as
-        // one (a Compute Engine default account).
-        let runtime_outside: BTreeSet<String> = runs
-            .values()
-            .flatten()
-            .filter_map(|i| match i {
-                Identity::Credential(label) => Some(label.clone()),
-                _ => None,
-            })
-            .collect();
+        let mut templates: BTreeSet<Identity> = BTreeSet::new();
         for g in &grants {
-            if g.scope.is_on_resource()
-                || !self
-                    .permissions(&g.role, &g.owner)
-                    .contains(&"iam.serviceAccounts.actAs")
+            if !g.scope.is_on_resource()
+                && self.permissions(&g.role, &g.owner).contains(&NEW_TEMPLATE)
             {
-                continue;
-            }
-            let Some(holder) = self.holder(&g.member, &g.owner) else {
-                continue;
-            };
-            let projects = self.projects_under(&g.scope);
-            for label in &runtime_outside {
-                if self
-                    .projects_of_member(label)
-                    .iter()
-                    .any(|p| projects.contains(p))
-                {
-                    passes
-                        .entry(holder.clone())
-                        .or_default()
-                        .insert(Identity::Credential(label.clone()));
-                }
+                templates.extend(self.holder(&g.member, &g.owner));
             }
         }
+        let unwritten: BTreeSet<Identity> = self
+            .runtime
+            .iter()
+            .filter(|x| !x.written)
+            .map(|x| Identity::Credential(x.label.clone()))
+            .collect();
         let mut lacking: BTreeMap<(String, Address), Lacking> = BTreeMap::new();
         for (holder, member, items) in gave {
             let held = passes.get(&holder);
-            let kept: Vec<Item> = items
-                .into_iter()
-                .filter_map(|(item, needs)| {
-                    let Some((component, permission)) = needs else {
-                        return Some(item);
-                    };
-                    let runtime = runs.get(component).cloned().unwrap_or_default();
-                    let missing: Vec<Identity> = runtime
-                        .iter()
-                        .filter(|a| !held.is_some_and(|h| h.contains(a)))
-                        .cloned()
-                        .collect();
-                    if missing.is_empty() {
-                        return Some(item);
+            let mut kept: Vec<Item> = Vec::new();
+            for (item, permission, need) in items {
+                let Grantee::Decl(target) = &item.target else {
+                    continue;
+                };
+                if unwritten.contains(target)
+                    || (need == Need::Template && !templates.contains(&holder))
+                {
+                    continue;
+                }
+                if let (Need::ActAs, Identity::Resource(component)) = (need, target) {
+                    let missing = self.runtime_of(component);
+                    let may = missing.is_empty()
+                        || held.is_some_and(|h| missing.iter().any(|a| h.contains(a)));
+                    if !may {
+                        let e = lacking
+                            .entry((member.clone(), component.clone()))
+                            .or_insert_with(|| (BTreeSet::new(), missing));
+                        e.0.insert(permission);
+                        continue;
                     }
-                    let e = lacking
-                        .entry((member.clone(), component.clone()))
-                        .or_insert_with(|| (BTreeSet::new(), missing));
-                    e.0.insert(permission);
-                    None
-                })
-                .collect();
+                }
+                kept.push(item);
+            }
             match &holder {
                 Identity::Resource(a) => {
                     if let Some(d) = drafts
@@ -1379,6 +1574,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .iter()
                 .filter(|g| {
                     emails.contains(&g.member)
+                        || self.runtime.iter().any(|x| x.label == g.member)
                         || !matches!(member(&g.member), Member::Managed | Member::Unread)
                 })
                 .map(|g| (g.role.clone(), g.scope.clone()))
@@ -1435,16 +1631,30 @@ impl<'p, 'a> Reading<'p, 'a> {
                         agent.default_role()
                     )
                 } else {
-                    format!(
-                        "it is read with {}, which Google grants it by default",
-                        agent.default_role()
-                    )
+                    match agent.kind {
+                        Kind::ApisAgent => format!("it is read with {}", agent.default_role()),
+                        _ => format!(
+                            "it is read with {}, which Google grants it by default",
+                            agent.default_role()
+                        ),
+                    }
                 };
                 self.notes.add(
                     label,
                     format!(
                         "its email needs the number of {p}, which no google_project of the state \
                          gives, so no grant of the state is read as naming it; {default}"
+                    ),
+                );
+            }
+            if agent.kind == Kind::ApisAgent && !self.default_removed(&agent) {
+                self.notes.add(
+                    label,
+                    format!(
+                        "Google grants it {} where the project was created before April 2026 or has the \
+                         Cloud Deployment Manager API enabled, which the state does not say; it is read as \
+                         holding it",
+                        agent.default_role()
                     ),
                 );
             }
@@ -1849,23 +2059,23 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// The projects a service account member outside the state may belong to: the one its email
-    /// names, or for a Compute Engine default account, the project of its number as P46 reads it.
-    fn projects_of_member(&self, label: &str) -> Vec<String> {
-        let Some(who) = label.strip_prefix("serviceAccount:") else {
-            return Vec::new();
-        };
-        let Some((local, domain)) = who.rsplit_once('@') else {
-            return Vec::new();
+    /// The projects a service account member outside the state may belong to, and whether the state settles
+    /// it: the one its email names, or for a Compute Engine default account, the project of its number as P46
+    /// reads it.
+    fn homes_of_member(&self, label: &str) -> (Vec<String>, bool) {
+        let who = label.strip_prefix("serviceAccount:");
+        let Some((local, domain)) = who.and_then(|w| w.rsplit_once('@')) else {
+            return (Vec::new(), false);
         };
         if let Some(p) = domain.strip_suffix(".iam.gserviceaccount.com") {
-            return vec![p.to_string()];
+            return (vec![p.to_string()], true);
         }
         match local.strip_suffix("-compute") {
             Some(number) if domain == "developer.gserviceaccount.com" => {
-                projects_named(self.ids, number).0
+                let (projects, note) = projects_named(self.ids, number);
+                (projects, note.is_none())
             }
-            _ => Vec::new(),
+            _ => (Vec::new(), false),
         }
     }
 
@@ -1918,6 +2128,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         if let Some(agent) = self.agents.iter().find(|a| a.member() == m) {
             return Some(agent.identity.clone());
         }
+        if self.runtime.iter().any(|x| x.label == m) {
+            return Some(Identity::Credential(m.to_string()));
+        }
         match member(m) {
             Member::Anyone | Member::Outside => Some(Identity::Credential(m.to_string())),
             Member::ServiceAccount(who) => Some(match self.by_email.get(who) {
@@ -1957,7 +2170,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// What one grant lets its member do, and whether its role holds no permission of the table.
-    fn items(&mut self, g: &Grant<'a>, holder: &Identity) -> (Vec<Gave<'a>>, bool) {
+    fn items(&mut self, g: &Grant<'a>, holder: &Identity) -> (Vec<Gave>, bool) {
         let (held, active) = self.permissions_of(&g.role, &g.owner);
         let mut items = Vec::new();
         for (permission, deed, kind, indirect) in rows() {
@@ -1982,21 +2195,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                         ),
                     );
                 }
-                let needs = match (&target, deed == Deed::Write && kind.needs_act_as()) {
-                    (Identity::Resource(a), true) => self
-                        .declared
-                        .iter()
-                        .find(|(d, _, _)| *d == a)
-                        .map(|(d, _, _)| (*d, permission)),
-                    _ => None,
-                };
                 items.push((
                     Item {
                         deed,
                         target: Grantee::Decl(target),
                         conditions: Vec::new(),
                     },
-                    needs,
+                    permission,
+                    Need::of(permission, deed, kind),
                 ));
             }
             // The member's own created service accounts in the projects this grant covers: the
@@ -2013,7 +2219,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 ))),
                                 conditions: Vec::new(),
                             },
-                            None,
+                            permission,
+                            Need::Nothing,
                         ));
                     }
                 }
@@ -2087,6 +2294,36 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .filter(|i| self.signing.as_ref().is_none_or(|w| w.contains(i)))
                     .collect();
             }
+            // What the new machines of a group of these projects may run as.
+            Kind::Attached => {
+                if scope.is_on_resource() {
+                    return Vec::new();
+                }
+                let mut projects = self.projects_under(scope);
+                projects.retain(|p| {
+                    let one = std::slice::from_ref(p);
+                    !self.compute_under(Kind::Group, one).is_empty()
+                });
+                return self.accounts_in(|x| x.iter().any(|p| projects.contains(p)));
+            }
+            Kind::Group | Kind::Machines | Kind::ProjectMachines | Kind::Job | Kind::Composer
+                if !scope.is_on_resource() =>
+            {
+                let kind = match kind {
+                    Kind::Machines | Kind::ProjectMachines => Kind::Group,
+                    k => k,
+                };
+                let projects = self.projects_under(scope);
+                return self.compute_under(kind, &projects);
+            }
+            Kind::Account => match scope {
+                Scope::Outside(label) => return vec![Identity::Credential(label.clone())],
+                Scope::Projects(_) | Scope::Folder(_) | Scope::Organization(_) => {
+                    let projects = self.projects_under(scope);
+                    return self.accounts_in(|x| x.iter().any(|p| projects.contains(p)));
+                }
+                _ => {}
+            },
             _ => {}
         }
         let k = match kind {
@@ -2143,7 +2380,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             Scope::Subscription(topic) if permission == "pubsub.subscriptions.consume" => {
                 vec![resource(topic)]
             }
-            Scope::Subscription(_) => Vec::new(),
+            Scope::Subscription(_) | Scope::Outside(_) => Vec::new(),
         }
     }
 
@@ -2185,6 +2422,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             });
             match found {
                 Some(s) => Some(Scope::Resource(&s.address)),
+                None if email.ends_with(DEFAULT_ACCOUNT)
+                    || self.runs.iter().any(|(_, x)| x.contains(&Runs::As(email))) =>
+                {
+                    Some(Scope::Outside(format!("serviceAccount:{email}")))
+                }
                 None => {
                     self.notes.add(
                         &r.address,
@@ -2287,6 +2529,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             Thing::Service => &[SERVICE],
             Thing::Function => &[FUNCTION],
             Thing::Instance => &[INSTANCE],
+            Thing::Job => &[JOB],
+            Thing::Template | Thing::RegionalTemplate => &[],
         };
         let (mut sure, mut maybe): (Vec<&'a Address>, Vec<&'a Address>) = Default::default();
         for x in self.ids.of_types(types) {
@@ -2330,6 +2574,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             Thing::Service => "service",
                             Thing::Function => "function",
                             Thing::Instance => "instance",
+                            Thing::Job => "job",
                             _ => "secret",
                         };
                         format!("the {what} {named} is not in the state; the grant is not read")
@@ -2362,45 +2607,30 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map(|t| &t.address)
     }
 
-    /// The `runsAs` of the instances, the services and the functions: the service account each
-    /// runs as, a set of the state or an identity.
+    /// The `runsAs` of the compute: the service accounts it runs as, or may, each a set of the state or an
+    /// identity.
     pub(super) fn runs_as(&mut self) -> Vec<(Address, Vec<Identity>)> {
         let mut out = Vec::new();
-        let types = [
-            "google_compute_instance",
-            "google_cloud_run_v2_service",
-            "google_cloudfunctions2_function",
-        ];
-        for r in self.ids.of_types(&types) {
-            if !self.p.is_declared(&r.address) {
-                continue;
-            }
-            let emails: Vec<&str> = match r.tf_type.as_str() {
-                "google_compute_instance" => r
-                    .attrs
-                    .blocks("service_account")
-                    .into_iter()
-                    .filter_map(|b| b.text("email"))
-                    .collect(),
-                "google_cloud_run_v2_service" => first(&r.attrs, "template")
-                    .and_then(|t| t.text("service_account"))
-                    .into_iter()
-                    .collect(),
-                _ => first(&r.attrs, "service_config")
-                    .and_then(|c| c.text("service_account_email"))
-                    .into_iter()
-                    .collect(),
-            };
+        for (r, runs) in self.runs.clone() {
             let mut sets = Vec::new();
-            for email in emails {
-                let member = format!("serviceAccount:{email}");
-                match self.holder(&member, &r.address) {
-                    Some(Identity::Credential(label)) => {
-                        let base = member_base(&label);
-                        sets.push(self.outside.get(&label, || base).identity.clone());
+            let all: Vec<Identity> = runs.iter().flat_map(|x| self.accounts_of(x)).collect();
+            for identity in all {
+                if let Identity::Credential(label) = &identity {
+                    let known = self.runtime.iter().find(|x| x.label == *label);
+                    if known.is_some_and(|x| !x.written) {
+                        let email = label.strip_prefix("serviceAccount:").unwrap_or(label);
+                        self.notes.add(
+                            &r.address,
+                            format!(
+                                "it runs as {email}, which is not in the state; what that account may \
+                                 do is not read"
+                            ),
+                        );
+                        continue;
                     }
-                    Some(identity) => sets.push(identity),
-                    None => {}
+                }
+                if !sets.contains(&identity) {
+                    sets.push(identity);
                 }
             }
             out.push((r.address.clone(), sets));
@@ -2408,6 +2638,378 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.place_members();
         out
     }
+
+    /// The accounts of [`Self::runs`] that are not in the state, those that the grants name beside them, and
+    /// the set of each. It is written where the state gives it something, where it is a default account, and
+    /// for the kinds that always had one (P45).
+    fn find_runtime(&mut self, grants: &[Grant<'a>]) {
+        let mut named: BTreeSet<String> = BTreeSet::new();
+        for g in grants {
+            if let Scope::Outside(label) = &g.scope {
+                named.insert(label.clone());
+            }
+            if matches!(member(&g.member), Member::ServiceAccount(_)) {
+                named.insert(g.member.clone());
+            }
+        }
+        let mut found: BTreeMap<String, bool> = BTreeMap::new();
+        for label in &named {
+            if label.ends_with(DEFAULT_ACCOUNT) {
+                found.insert(label.clone(), true);
+            }
+        }
+        let mut more: Vec<RuntimeAccount> = Vec::new();
+        for (r, runs) in self.runs.clone() {
+            let of_p51 = compute_gcp::KINDS.contains(&r.tf_type.as_str());
+            for x in &runs {
+                let defaults_of = match x {
+                    Runs::Nobody => continue,
+                    Runs::As(email) => {
+                        let label = format!("serviceAccount:{email}");
+                        if matches!(member(&label), Member::ServiceAccount(_)) {
+                            let written = !of_p51
+                                || named.contains(&label)
+                                || label.ends_with(DEFAULT_ACCOUNT);
+                            *found.entry(label).or_default() |= written;
+                        }
+                        continue;
+                    }
+                    Runs::Default(of) => {
+                        self.notes.add(
+                            &r.address,
+                            "it names no service account, so it runs as the Compute Engine default \
+                             service account of its project",
+                        );
+                        of
+                    }
+                    Runs::Unknown { of, .. } => {
+                        if !of_p51 {
+                            self.notes.add(
+                                &r.address,
+                                "the state does not give what it runs as; it is read as running as \
+                                 each service account of its project",
+                            );
+                        }
+                        of
+                    }
+                };
+                for d in self.defaults_of(defaults_of) {
+                    match d.label.ends_with(DEFAULT_ACCOUNT) {
+                        true => {
+                            found.insert(d.label, true);
+                        }
+                        false if more.iter().any(|m| m.label == d.label) => {}
+                        false => more.push(d),
+                    }
+                }
+            }
+        }
+        for (label, written) in found {
+            let email = label.strip_prefix("serviceAccount:").unwrap_or(&label);
+            if self.by_email.contains_key(email) {
+                continue;
+            }
+            let (projects, sure) = self.homes_of_member(&label);
+            more.push(RuntimeAccount {
+                base: member_base(&label),
+                label,
+                projects,
+                sure,
+                written,
+            });
+        }
+        for x in more {
+            if x.written {
+                let account = match (x.sure, &x.projects[..]) {
+                    (true, [p]) => Some(self.project(p)),
+                    _ => None,
+                };
+                let base = x.base.clone();
+                let set = self.outside.get(&x.label, || base);
+                // Who may act as it says the grant, as for an account of the state.
+                set.trusts = None;
+                if set.account.is_none() {
+                    set.account = account;
+                }
+            }
+            self.runtime.push(x);
+        }
+    }
+
+    /// The Compute Engine default service account of the project of `r`: by its email where the state gives
+    /// the number of the project, and by what it is where it does not. One for each project that may be its.
+    fn defaults_of(&self, r: &Resource) -> Vec<RuntimeAccount> {
+        let default = |label: String, base: String, project: Option<&str>| RuntimeAccount {
+            label,
+            base,
+            projects: project.into_iter().map(str::to_string).collect(),
+            sure: true,
+            written: true,
+        };
+        let by_number = |n: &str| {
+            let label = format!("serviceAccount:{n}{DEFAULT_ACCOUNT}");
+            default(label, String::new(), None)
+        };
+        let homes = self.homes(r);
+        let written = gcp_names::projects_written(r);
+        let number = written.iter().find(|p| gcp_names::is_number(p));
+        if let (Some(n), true) = (number, homes.sure || written.len() == 1) {
+            return vec![by_number(n)];
+        }
+        let projects = homes.projects.unwrap_or_else(|| {
+            let all = state_projects(self.ids).into_iter();
+            all.map(str::to_string).collect()
+        });
+        let each = projects.iter().map(|p| {
+            if gcp_names::is_number(p) {
+                return by_number(p);
+            }
+            match gcp_names::number_of(self.ids, p) {
+                Some(n) => by_number(n),
+                None => default(
+                    format!("the Compute Engine default service account of {p}"),
+                    format!("IdentityCompute{}", camel(p)),
+                    Some(p),
+                ),
+            }
+        });
+        each.collect()
+    }
+
+    /// The accounts a component runs as, or may, by [`Runs`].
+    fn accounts_of(&self, runs: &Runs<'a>) -> Vec<Identity> {
+        let credential = |x: &RuntimeAccount| Identity::Credential(x.label.clone());
+        match runs {
+            Runs::Nobody => Vec::new(),
+            Runs::As(email) => {
+                let label = format!("serviceAccount:{email}");
+                match (self.by_email.get(email), member(&label)) {
+                    (Some(r), _) => vec![Identity::Resource(r.address.clone())],
+                    (None, Member::ServiceAccount(_)) => vec![Identity::Credential(label)],
+                    _ => Vec::new(),
+                }
+            }
+            Runs::Default(of) => {
+                let mut out: Vec<Identity> = Vec::new();
+                for d in self.defaults_of(of) {
+                    let email = d.label.strip_prefix("serviceAccount:");
+                    if let Some(r) = email.and_then(|e| self.by_email.get(e)) {
+                        out.push(Identity::Resource(r.address.clone()));
+                        continue;
+                    }
+                    out.push(credential(&d));
+                    if email.is_some() {
+                        continue;
+                    }
+                    // One that the state names by a number may be this one.
+                    let others = self
+                        .runtime
+                        .iter()
+                        .filter(|x| !x.sure && x.is_default() && x.may_be_of(&d.projects));
+                    out.extend(others.map(credential));
+                }
+                out
+            }
+            Runs::Unknown { of, .. } => {
+                let homes = self.homes(of);
+                let mut out: Vec<Identity> = self.accounts_in(|x| homes.may_be_of(x));
+                out.extend(self.accounts_of(&Runs::Default(of)));
+                out
+            }
+        }
+    }
+
+    /// The accounts of the state and the runtime accounts whose projects satisfy `is`. An account whose
+    /// project the state does not give is in none.
+    fn accounts_in(&self, is: impl Fn(&[String]) -> bool) -> Vec<Identity> {
+        let own = self.accounts.iter().filter(|r| {
+            let p = project_of_resource(r).map(|p| vec![p.to_string()]);
+            p.is_some_and(|p| is(&p))
+        });
+        let outside = self.runtime.iter().filter(|x| is(&x.projects));
+        own.map(|r| Identity::Resource(r.address.clone()))
+            .chain(outside.map(|x| Identity::Credential(x.label.clone())))
+            .collect()
+    }
+
+    /// The accounts of which a takeover of a component needs one. None where it needs none: some machine of
+    /// it runs as nobody, or the state does not name any account that it may run as.
+    fn runtime_of(&self, component: &Address) -> Vec<Identity> {
+        let runs = self.runs.iter().find(|(r, _)| r.address == *component);
+        let runs = runs.map(|(_, x)| x.clone()).unwrap_or_default();
+        let nobody = |x: &Runs<'_>| matches!(x, Runs::Nobody | Runs::Unknown { nobody: true, .. });
+        if runs.iter().any(nobody) {
+            return Vec::new();
+        }
+        let mut out: Vec<Identity> = Vec::new();
+        for x in &runs {
+            let accounts = self.accounts_of(x);
+            if accounts.is_empty() {
+                return Vec::new();
+            }
+            out.extend(accounts);
+        }
+        out.dedup();
+        out
+    }
+
+    /// The Editor role of each Compute Engine default service account on its project, unless the state shows
+    /// that it was taken away (docs/compute-roles.md, Decision 11).
+    fn editor_grants(&mut self) -> Vec<Grant<'a>> {
+        let mut out = Vec::new();
+        for x in self.runtime.clone().iter().filter(|x| x.is_default()) {
+            for p in &x.projects {
+                if self.editor_removed(p, &x.label) {
+                    self.notes.add(
+                        &x.label,
+                        format!(
+                            "an authoritative binding of {EDITOR} on {p} leaves it out, so it is not \
+                             read as holding what Google may grant it by default"
+                        ),
+                    );
+                    continue;
+                }
+                let may_be = match x.sure {
+                    true => "",
+                    false => ", which may be its project",
+                };
+                self.notes.add(
+                    &x.label,
+                    format!(
+                        "it is read with {EDITOR} on {p}{may_be}: Google grants it by default, unless an \
+                         organization policy (iam.automaticIamGrantsForDefaultServiceAccounts) keeps it \
+                         from that, and the state does not say; a google_project_iam_binding of {EDITOR} \
+                         without it, or an override of its allow, takes it away"
+                    ),
+                );
+                out.push(Grant {
+                    scope: Scope::Projects(vec![p.clone()]),
+                    role: EDITOR.to_string(),
+                    member: x.label.clone(),
+                    condition: None,
+                    owner: Cow::Owned(Address::new(x.label.clone())),
+                });
+            }
+        }
+        out
+    }
+
+    /// Whether an authoritative policy of `project`, or an authoritative binding of Editor on it, leaves the
+    /// default account `label` out. What only may be of the project takes nothing away, and a member that may
+    /// be the account is it.
+    fn editor_removed(&self, project: &str, label: &str) -> bool {
+        let is_it = |m: &str| {
+            m == label
+                || (!label.starts_with("serviceAccount:")
+                    && m.ends_with(DEFAULT_ACCOUNT)
+                    && self.homes_of_member(m).0.iter().any(|p| p == project))
+        };
+        let on = |r: &Resource| {
+            let named = r.attrs.text("project").map(|p| projects_named(self.ids, p));
+            named.is_some_and(|(ps, note)| note.is_none() && ps == [project])
+        };
+        let bindings = self.ids.of_type("google_project_iam_binding").iter();
+        let mut bindings = bindings.filter(|r| {
+            let conditioned = first(&r.attrs, "condition").is_some_and(|c| !c.is_empty());
+            on(r) && !conditioned && r.attrs.text("role") == Some(EDITOR)
+        });
+        let policies = self.ids.of_type("google_project_iam_policy").iter();
+        let mut policies = policies.filter(|r| on(r)).filter_map(|r| {
+            let data = r.attrs.text("policy_data")?;
+            let read = policy_bindings(Some(data));
+            // One that does not parse says nothing.
+            serde_json::from_str::<serde_json::Value>(data).ok()?;
+            Some(read)
+        });
+        bindings.any(|r| r.attrs.has("members") && !r.attrs.texts("members").into_iter().any(is_it))
+            || policies.any(|bindings| {
+                let mut editors = bindings.iter().filter(|(role, _, _)| role == EDITOR);
+                !editors.any(|(_, members, _)| members.iter().any(|m| is_it(m)))
+            })
+    }
+
+    /// The projects a resource may be of. A number that no `google_project` of the state has may be that of
+    /// each project whose number the state does not give.
+    fn homes(&self, r: &Resource) -> Homes {
+        let written = gcp_names::projects_written(r);
+        if written.is_empty() {
+            return Homes {
+                projects: None,
+                sure: false,
+            };
+        }
+        if let Some(p) = gcp_names::project_of(self.ids, r) {
+            return Homes {
+                projects: Some(vec![p.to_string()]),
+                sure: true,
+            };
+        }
+        let mut projects: Vec<String> = Vec::new();
+        for p in written {
+            projects.extend(projects_named(self.ids, p).0);
+        }
+        projects.sort();
+        projects.dedup();
+        Homes {
+            projects: Some(projects),
+            sure: false,
+        }
+    }
+
+    /// The compute of these kinds under `projects`, or that may be.
+    fn compute_under(&self, kind: Kind, projects: &[String]) -> Vec<Identity> {
+        let all = self.declared.iter().filter(|(_, k, _)| *k == kind);
+        let of = |a: &Address| {
+            let mut resources = self.ids.resources().iter();
+            resources.find(|r| r.address == *a)
+        };
+        all.filter(|(a, _, _)| of(a).is_some_and(|r| self.homes(r).may_be_of(projects)))
+            .map(|(a, _, _)| Identity::Resource((*a).clone()))
+            .collect()
+    }
+
+    /// Whether a target of a deed surely lies in one of `projects`, where it is of the compute of P51 or an
+    /// account that it runs as. A deny policy closes nothing on one that only may.
+    fn is_surely_in(&self, target: &Identity, projects: &[String]) -> bool {
+        match target {
+            Identity::Resource(a) if compute_gcp::KINDS.contains(&a.tf_type()) => {
+                let mut resources = self.ids.resources().iter();
+                let r = resources.find(|r| r.address == *a);
+                r.is_some_and(|r| {
+                    let homes = self.homes(r);
+                    homes.sure && homes.may_be_of(projects)
+                })
+            }
+            Identity::Credential(label) => {
+                let x = self.runtime.iter().find(|x| x.label == *label);
+                x.is_none_or(|x| x.sure && x.written && x.may_be_of(projects))
+            }
+            _ => true,
+        }
+    }
+}
+
+/// What the compute of the state that is declared runs as.
+fn runs_of<'a>(p: &Pass<'a>) -> Vec<(&'a Resource, Vec<Runs<'a>>)> {
+    let ids: &'a Ids<'a> = p.ids;
+    let types = [INSTANCE, SERVICE, FUNCTION];
+    let declared = ids.of_types(&types).into_iter();
+    let mut out: Vec<(&'a Resource, Vec<Runs<'a>>)> = declared
+        .filter(|r| p.is_declared(&r.address))
+        .map(|r| {
+            let runs = match r.tf_type.as_str() {
+                INSTANCE => compute_gcp::of_machine(r).unwrap_or(Runs::Unknown {
+                    of: r,
+                    nobody: true,
+                }),
+                _ => compute_gcp::of_service(r),
+            };
+            (r, vec![runs])
+        })
+        .collect();
+    let all = p.compute_gcp.list.iter();
+    out.extend(all.map(|c| (c.of, c.runs.clone())));
+    out
 }
 
 /// What a role holds, as the import reads it (docs/managed-templates.md, Decisions 6 to 9).
@@ -2510,6 +3112,9 @@ fn project_in<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
     let t = r.tf_type.as_str();
     if SECRETS.contains(&t) || t == CRYPTO_KEY {
         gcp_names::home(ids, r)
+    } else if compute_gcp::KINDS.contains(&t) || gcp_names::INSTANCE_TEMPLATES.contains(&t) {
+        let written = gcp_names::projects_written(r);
+        gcp_names::project_of(ids, r).or(written.first().copied())
     } else {
         project_of_resource(r)
     }
@@ -2525,7 +3130,7 @@ fn self_link_project(r: &Resource) -> Option<&str> {
 /// `project` and its `self_link` disagree, as the import cannot tell which holds.
 fn own_project<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
     match (r.attrs.text("project"), self_link_project(r)) {
-        (Some(p), Some(s)) if p != s => None,
+        (Some(p), Some(s)) if p != s && !compute_gcp::KINDS.contains(&r.tf_type.as_str()) => None,
         _ => project_in(ids, r),
     }
 }
@@ -2614,6 +3219,13 @@ mod tests {
             "cloudkms.cryptoKeyVersions.useToDecapsulate",
             "cloudkms.singleTenantHsmInstanceProposals.execute",
             "secretmanager.secrets.enableManagedRotation",
+            // docs/compute-roles.md, Decision 4.
+            "compute.instanceGroupManagers.update",
+            "compute.instanceGroupManagers.delete",
+            "run.jobs.setIamPolicy",
+            "run.services.setIamPolicy",
+            "composer.environments.update",
+            "composer.environments.delete",
         ];
         for (permission, _, _, _, source) in super::ROWS {
             let want = if inference.contains(&permission) {
@@ -2623,7 +3235,7 @@ mod tests {
             };
             assert_eq!(source, want, "{permission}");
         }
-        assert_eq!(super::ROWS.len(), 58);
+        assert_eq!(super::ROWS.len(), 68);
     }
 
     use super::*;

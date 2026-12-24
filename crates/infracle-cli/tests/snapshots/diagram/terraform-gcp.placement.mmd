@@ -17,6 +17,7 @@ flowchart TB
     SubnetworkWeb{{"SubnetworkWeb<br/>google_compute_subnetwork.web"}}
     RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
     ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch<br/>fulfils ForwardingRuleBatchEntry"]
+    RegionInstanceGroupManagerBatch["RegionInstanceGroupManagerBatch<br/>google_compute_region_instance_group_manager.batch"]
   end
   Internet{{"Internet<br/>インターネット"}}
   NetworkShop{{"NetworkShop<br/>google_compute_network.shop"}}
@@ -30,6 +31,7 @@ flowchart TB
   SubnetworkApp ~~~ SubnetworkWeb
   SubnetworkWeb ~~~ RouterNatNat
   RouterNatNat ~~~ ForwardingRuleBatch
+  ForwardingRuleBatch ~~~ RegionInstanceGroupManagerBatch
   Internet ~~~ NetworkShop
   NetworkShop ~~~ GlobalForwardingRuleApp
   GlobalForwardingRuleApp ~~~ PayGw

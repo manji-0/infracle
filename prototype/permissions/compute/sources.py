@@ -120,7 +120,8 @@ def completeness(rows, google, roles, memo):
 
 
 # What a caller may do to a kind with a row of each deed, where the row says no more.
-WHAT = {"write": "run code in it as its role", "delete": "stop or delete it", "read": "read its settings and the values in them"}
+WHAT = {"write": "run code in it as its role", "delete": "stop or delete it", "read": "read its settings and the values in them",
+        "pass": "run its machines as another role"}
 SPECIAL = {
     "ec2:CreateLaunchTemplateVersion": "give its instances another image or another role",
     "ec2:ModifyLaunchTemplate": "give its instances another image or another role",

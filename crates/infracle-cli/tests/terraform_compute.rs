@@ -348,24 +348,10 @@ fn an_action_the_policy_names_is_listed_beside_a_star() {
 }
 
 #[test]
-fn a_managed_group_leads_to_the_service_account_of_its_template() {
-    let url = "https://www.googleapis.com/compute/v1/projects/p-1/global/instanceTemplates/web";
+fn a_resource_of_google_cloud_that_only_mentions_an_account_gets_no_note() {
     let email = "admin@p-1.iam.gserviceaccount.com";
     let out = import_of(vec![
         account("admin"),
-        res(
-            "google_compute_instance_template.web",
-            json!({"id": "projects/p-1/global/instanceTemplates/web", "self_link": url,
-                   "service_account": [{"email": email, "scopes": []}]}),
-        ),
-        res(
-            "google_compute_instance_group_manager.web",
-            json!({"version": [{"instance_template": format!("{url}?uniqueId=42")}]}),
-        ),
-        res(
-            "google_cloud_run_v2_job.job",
-            json!({"creator": email, "template": [{"template": [{"service_account": email}]}]}),
-        ),
         res(
             "google_cloud_run_v2_job.other",
             json!({"creator": email, "last_modifier": email}),
@@ -379,26 +365,13 @@ fn a_managed_group_leads_to_the_service_account_of_its_template() {
             json!({"member": format!("serviceAccount:{email}"), "x": email}),
         ),
     ]);
-    let end = "; whoever may change it may act as that account, and who may is not read";
-    assert_eq!(
-        notes(&out, "google_compute_instance_group_manager.web"),
-        [format!(
-            "it names google_service_account.admin by way of \
-             google_compute_instance_template.web (version){end}"
-        )]
-    );
-    assert_eq!(
-        notes(&out, "google_cloud_run_v2_job.job"),
-        [format!(
-            "it names google_service_account.admin (template){end}"
-        )]
-    );
     for quiet in [
         "google_cloud_run_v2_job.other",
         "google_bigquery_dataset.d",
         "google_cloud_run_v2_job_iam_member.m",
     ] {
-        assert!(notes(&out, quiet).is_empty(), "{quiet}\n{out}");
+        let n = notes(&out, quiet);
+        assert!(n.iter().all(|n| !n.contains("it names")), "{quiet}\n{out}");
     }
 }
 
@@ -586,10 +559,10 @@ fn a_grant_of_google_cloud_is_read_by_its_role_and_its_project() {
                    "member": "serviceAccount:ci@p-1.iam.gserviceaccount.com"}),
         )
     };
-    let job = || {
+    let cluster = || {
         res(
-            "google_cloud_run_v2_job.job",
-            json!({"project": "p-1", "name": "job"}),
+            "google_container_cluster.c",
+            json!({"project": "p-1", "name": "c"}),
         )
     };
     let of = |state: Vec<Value>| -> Vec<String> {
@@ -601,24 +574,28 @@ fn a_grant_of_google_cloud_is_read_by_its_role_and_its_project() {
     };
     let n = of(vec![
         account("ci"),
-        job(),
-        grant("roles/run.developer", "p-1"),
+        cluster(),
+        grant("roles/container.developer", "p-1"),
     ]);
     assert_eq!(n.len(), 1, "{n:?}");
     assert!(
         n[0].starts_with(
-            "not read of its run actions: on a Cloud Run job (google_cloud_run_v2_job.job), "
+            "not read of its container actions: on a GKE cluster (google_container_cluster.c), "
         ) && n[0].contains("may run code in it as its service account"),
         "{n:?}"
     );
     assert!(of(vec![
         account("ci"),
-        job(),
-        grant("roles/run.developer", "p-2")
+        cluster(),
+        grant("roles/container.developer", "p-2")
     ])
     .is_empty());
-    assert!(of(vec![account("ci"), grant("roles/run.developer", "p-1")]).is_empty());
-    let n = of(vec![account("ci"), job(), grant("roles/editor", "p-1")]);
+    assert!(of(vec![
+        account("ci"),
+        grant("roles/container.developer", "p-1")
+    ])
+    .is_empty());
+    let n = of(vec![account("ci"), cluster(), grant("roles/editor", "p-1")]);
     assert!(n[0].starts_with("roles/editor also holds "), "{n:?}");
     // A cluster outside the state that a workload identity of the state is of.
     let pool = res(

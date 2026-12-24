@@ -3,7 +3,8 @@
 //! change it may act as that role. Nothing here writes a declaration.
 
 use super::build::{path, Ids};
-use super::compute_aws::Computes;
+use super::compute_aws::{self, Computes};
+use super::compute_gcp;
 use super::iam_names::{account_in, account_of, joined, may_share_account, Names};
 use super::messaging::Notes;
 use super::registry;
@@ -161,6 +162,16 @@ impl<'a> Identities<'a> {
             names: Names::new(ids),
             accounts: ids.of_type("google_service_account"),
         }
+    }
+
+    /// Whether a component of Google Cloud runs as the service account at `account`.
+    fn runs(&self, c: &compute_gcp::Compute<'_>, account: &Address) -> bool {
+        c.runs.iter().any(|r| match r {
+            compute_gcp::Runs::As(email) => {
+                self.exact(email).into_iter().any(|(a, _)| a == account)
+            }
+            _ => false,
+        })
     }
 
     fn roles_named(&self, name: &str, account: Option<&str>) -> Vec<&'a Address> {
@@ -466,18 +477,24 @@ fn roles_text(named: &[&Named<'_>]) -> String {
 
 /// A note on each resource the import does not model whose values name a role, an instance profile or a
 /// service account of the state (Decision 2).
-pub(super) fn note_roles(ids: &Ids<'_>, compute: &Computes<'_>, notes: &mut Notes) {
+pub(super) fn note_roles(
+    ids: &Ids<'_>,
+    compute: &Computes<'_>,
+    google: &compute_gcp::Computes<'_>,
+    notes: &mut Notes,
+) {
     let identities = Identities::new(ids);
     for r in ids.resources() {
-        let modeled = registry::mapping_of(&r.tf_type).is_some() || compute.folds(&r.address);
-        if (modeled && compute.get(&r.address).is_none())
-            || is_about_access(&r.tf_type)
-            || r.is_data()
-        {
+        let modeled = registry::mapping_of(&r.tf_type).is_some()
+            || compute.folds(&r.address)
+            || google.folds(&r.address);
+        let component = compute.get(&r.address);
+        let of_google = google.get(&r.address);
+        let is_component = component.is_some() || of_google.is_some();
+        if (modeled && !is_component) || is_about_access(&r.tf_type) || r.is_data() {
             continue;
         }
-        let component = compute.get(&r.address);
-        let mut named = identities.named_by(r, component.is_none());
+        let mut named = identities.named_by(r, !is_component);
         for d in component.into_iter().flat_map(|c| &c.definitions) {
             named.extend(identities.named_by(d, false).into_iter().map(|mut n| {
                 n.by.insert(0, &d.address);
@@ -487,8 +504,15 @@ pub(super) fn note_roles(ids: &Ids<'_>, compute: &Computes<'_>, notes: &mut Note
         }
         let (execution, mut own): (Vec<&Named>, Vec<&Named>) =
             named.iter().partition(|n| n.execution);
-        if let Some(c) = component {
-            own.retain(|n| !c.roles.iter().any(|x| &x.address == n.role));
+        if is_component {
+            own.retain(|n| {
+                let by_role = |c: &compute_aws::Compute<'_>| {
+                    let mut roles = c.roles.iter();
+                    roles.any(|x| &x.address == n.role)
+                };
+                !component.is_some_and(by_role)
+                    && !of_google.is_some_and(|c| identities.runs(c, n.role))
+            });
             if !own.is_empty() {
                 notes.add(
                     &r.address,

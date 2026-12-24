@@ -790,7 +790,7 @@ mod tests {
                 "{action} {deed} {kind}: noted {noted}, read {read}"
             );
         }
-        assert_eq!(wanted, 68 + 83);
+        assert_eq!(wanted, 68 + 89);
         assert_eq!(table().iter().filter(|a| a.deed == "gap").count(), 94);
         for a in table() {
             assert!(KINDS.iter().any(|k| k.key == a.kind), "{a:?}");

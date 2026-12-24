@@ -380,7 +380,7 @@ def gcp(*roles, extra=()):
     return G.scene(*[G.project(r, G.ATK) for r in roles], *extra)
 
 
-M_ = "ComputeInstanceGroupManagerWeb"
+M_ = "InstanceGroupManagerWeb"
 MIG_LINES = (r"google_compute_instance_group_manager\.web", r"google_compute_instance_template\.web")
 case("c-mig-01", gcp("roles/compute.instanceAdmin.v1", extra=mig()),
      (GHOLD, "met", "unmet", "D4"), (cannot(GATK, "write", M_), "none", "unmet", "D4"), cloud="gcp", absent=MIG_LINES)
@@ -451,7 +451,6 @@ case("c-pull-03", A.standard(A.allow("s3:PutObject", "arn:aws:s3:::src/*"), admi
 # notes of a case, by the family of its name. Until it lands they are listed and do not fail the run, and
 # one that passes fails it. A stage removes its line. P51f has none: availability.py shows its effect.
 STAGES = {
-    "mig": "P51c", "job": "P51c", "dag": "P51c",
     "eks": "P51d", "gke": "P51d",
     "env": "P51e", "c-gr-05": "P51e",
     "pull": "P51g",
