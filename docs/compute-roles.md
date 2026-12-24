@@ -29,7 +29,7 @@ The permission import knows three kinds of compute: instances, functions, and Cl
 | 9 | Cost | The P49 budgets, also for models with a deployer; three rows fail today and are fixed before P51b | no |
 | 10 | Order | A first stage of notes, then six stages | the audit's single P51 |
 | 11 | Google's default accounts | The conditional Editor role of the two default accounts is read as granted, with a note | **P48 Decision 12: its quoted sentence is no longer the whole of the documentation** |
-| 12 | Managed instance groups without `actAs` | Read as a takeover, with a note, until a live test says otherwise | **P47 Decision 9, for this one route** |
+| 12 | Managed instance groups without `actAs` | Read as a takeover, with a note. The user skipped the live test (2026-12-25) | **P47 Decision 9, for this one route** |
 | 13 | A cluster's administrators whom the state cannot show | A note, and not reachable. **This asks the user to waive the house rule that the unknown is reachable** | no |
 
 The language gains one field, `codeFrom` (Decision 7). It is monotone: a larger attacker never reaches less. Everything else is the syntax of today.
@@ -473,7 +473,7 @@ I found no page that settles it, and I did not test it.
 | **(a) `write` without `actAs`, with a note that names the open question** | `c-mig-01` becomes `unmet`. If Google checks, it is a false alarm with its reason beside it |
 | (b) `actAs` needed, as P47 Decision 9 has it for an instance | If Google does not check, a false `met` |
 
-**Recommended and taken (2026-12-24): (a), and a live test before P51c lands.** One project, one member with the role, one group. **Strongest argument against:** P47 already chose the other reading for instances on the strength of a page, and the role's description leans the same way here.
+**Taken: (a) (2026-12-24), without a live test (2026-12-25).** The recommendation asked for a test before P51c lands, with one project, one member with the role and one group. The user skipped it, so the reading and its note stay, and the question stays [open](#open-questions). If Google checks `actAs`, the `unmet` is too wide. This reading makes no false `met`. **Strongest argument against:** P47 already chose the other reading for instances on the strength of a page, and the role's description leans the same way here.
 
 ### Decision 13: a cluster's unknown administrators
 
