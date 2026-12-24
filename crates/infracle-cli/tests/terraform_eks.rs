@@ -1174,3 +1174,71 @@ fn a_name_in_the_map_is_a_role_of_its_account() {
         out.out
     );
 }
+
+/// The map may be of the other cluster, whose nodes it shows. Those of this one are not in the state then.
+#[test]
+fn a_map_shows_the_nodes_of_one_cluster_alone() {
+    let own = role("own", EC2);
+    let other = role("other", EC2);
+    let map = || map("kubernetes_config_map", lets_in("own", "system:nodes"));
+    let mut next = cluster_in("next", R, A, "TWO");
+    next["values"]["name"] = json!("next");
+    next["values"]["arn"] = json!(arn("eks", R, A, "cluster/next"));
+    let access = json!([{"authentication_mode": MODES}]);
+    next["values"]["access_config"] = access.clone();
+    let main = || {
+        let mut main = cluster_in("main", R, A, "ONE");
+        main["values"]["access_config"] = access.clone();
+        main
+    };
+    let one = import(vec![vec![main(), own.clone(), other.clone(), map()]]);
+    assert_eq!(one.runs_as("EksClusterMain"), "IamRoleOwn", "{}", one.out);
+    let two = import(vec![vec![main(), next, own, other, map()]]);
+    for name in ["EksClusterMain", "EksClusterNext"] {
+        assert_eq!(two.runs_as(name), "IamRoleOther, IamRoleOwn", "{}", two.out);
+    }
+}
+
+/// Each way is a `write` of its own on the cluster and on the node group. A verdict would not show one that is
+/// missing: whoever writes the one holds the role of the nodes, which writes the other.
+#[test]
+fn each_way_in_is_an_item_on_the_cluster_and_on_its_node_group() {
+    for actions in [
+        json!(["eks:AssociateAccessPolicy"]),
+        json!(["eks:CreateAccessEntry"]),
+        json!(["eks:UpdateAccessEntry"]),
+        json!(["eks:AssociateIdentityProviderConfig"]),
+        json!(["eks:UpdateCapability"]),
+        json!(["eks:CreateAddon"]),
+        json!(["eks:UpdateAddon"]),
+        json!([
+            "eks:UpdateNodegroupVersion",
+            "ec2:CreateLaunchTemplateVersion"
+        ]),
+        json!(["ssm:SendCommand"]),
+        json!(["ssm:StartSession"]),
+        json!(["ssm:ResumeSession"]),
+        json!(["ssm:CreateAssociation"]),
+        json!(["ssm:UpdateAssociation"]),
+        json!(["ssm:CreateAssociationBatch"]),
+        json!(["ssm:RegisterTaskWithMaintenanceWindow"]),
+        json!(["ssm:UpdateMaintenanceWindowTask"]),
+        json!(["ec2-instance-connect:SendSSHPublicKey"]),
+        json!(["ec2-instance-connect:SendSerialConsoleSSHPublicKey"]),
+        json!(["ec2:ModifyInstanceAttribute"]),
+        json!(["ec2:CreateReplaceRootVolumeTask"]),
+    ] {
+        // Nodes that are in no node group are machines of the cluster itself.
+        let own = entry(&role_arn(A, "own"), "EC2_LINUX", json!([]));
+        let import = import(vec![
+            cluster(),
+            vec![role("own", EC2), own],
+            atk(json!([allow(actions.clone(), "*")])),
+        ]);
+        let line = import.line("IamRoleAtk");
+        assert!(
+            line.contains("write(EksClusterMain, EksNodeGroupWeb)"),
+            "{actions}: {line}"
+        );
+    }
+}
