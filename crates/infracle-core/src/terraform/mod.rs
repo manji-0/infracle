@@ -11,6 +11,7 @@ mod channels;
 mod cloudflare;
 mod compute;
 mod compute_actions;
+mod compute_aws;
 mod datastores;
 mod drift;
 mod gcp;
@@ -39,6 +40,7 @@ mod tables;
 mod tgw;
 
 pub use build::{build, build_after, BuildError, Previous};
+pub use compute_aws::{is_compute, runs_unread};
 pub use drift::{drift, Finding};
 pub use render::render;
 pub use skeleton::Skeleton;

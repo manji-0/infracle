@@ -257,6 +257,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         )
         // A data store of the permission model (docs/data-policies.md, Decision 1).
         .chain(stores(model))
+        .chain(compute(model))
         .chain(model.compromise.iter().filter_map(|c| match c.target {
             Asset::Component(c) => Some(c),
             Asset::Role(_) => None,
@@ -347,9 +348,6 @@ fn stores(model: &Model) -> Vec<ComponentId> {
                 .flat_map(|c| c.encrypted_with.iter().map(|k| k.key)),
         )
         .collect();
-    let plain = |f: &Figures| {
-        f.sla.is_none() && f.estimate.is_none() && f.mtbf_hours.is_none() && f.mttr_hours.is_none()
-    };
     model
         .components
         .iter()
@@ -367,6 +365,24 @@ fn stores(model: &Model) -> Vec<ComponentId> {
         })
         .map(|(id, _)| id)
         .collect()
+}
+
+/// The services, groups and jobs the Terraform import writes for the permission checks, with no figure
+/// (docs/compute-roles.md, Decision 1). They fulfil no role on purpose: what stands for them in the
+/// availability model is written by hand.
+fn compute(model: &Model) -> Vec<ComponentId> {
+    let all = model.components.iter().enumerate();
+    all.filter(|(_, c)| plain(&c.figures))
+        .filter(|(_, c)| {
+            let address = c.terraform.as_ref();
+            address.is_some_and(|t| crate::terraform::is_compute(&t.address))
+        })
+        .map(|(i, _)| ComponentId(i as u32))
+        .collect()
+}
+
+fn plain(f: &Figures) -> bool {
+    f.sla.is_none() && f.estimate.is_none() && f.mtbf_hours.is_none() && f.mttr_hours.is_none()
 }
 
 /// A relay (`forwardsTo`) passes requests on in its own name; a route hop carries packets as

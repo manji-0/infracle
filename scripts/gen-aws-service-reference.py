@@ -26,8 +26,9 @@ import sys
 import urllib.request
 
 SOURCE = "https://servicereference.us-east-1.amazonaws.com/v1/"
-SERVICES = ["dynamodb", "ec2", "ec2-instance-connect", "elasticache", "iam", "kms", "lambda", "rds",
-            "rds-data", "rds-db", "s3", "secretsmanager", "sns", "sqs", "ssm", "sts"]
+SERVICES = ["autoscaling", "batch", "cloudformation", "codebuild", "dynamodb", "ec2", "ec2-instance-connect",
+            "ecs", "elasticache", "glue", "iam", "kms", "lambda", "rds", "rds-data", "rds-db", "s3",
+            "secretsmanager", "sns", "sqs", "ssm", "states", "sts"]
 DEFAULT_OUT = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
     "..", "crates", "infracle-core", "src", "terraform", "aws_service_reference.tsv",

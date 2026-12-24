@@ -1114,6 +1114,10 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// derived set only its caller assumes.
     pub(super) fn counts(&self, row: &Row) -> bool {
         use Target::*;
+        if let RowReading::Way(_) = row.reading {
+            // A role that a launch template puts on an instance is written by name.
+            return row.deed != Deed::Pass && self.live(row);
+        }
         match row.target {
             KeyGrantee | AccessGrants | DatabaseCopy => false,
             t if t.has_policy() && row.deed == Deed::Grant => self

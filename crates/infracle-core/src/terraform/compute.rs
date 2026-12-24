@@ -3,6 +3,7 @@
 //! change it may act as that role. Nothing here writes a declaration.
 
 use super::build::{path, Ids};
+use super::compute_aws::Computes;
 use super::iam_names::{account_in, account_of, joined, may_share_account, Names};
 use super::messaging::Notes;
 use super::registry;
@@ -465,15 +466,41 @@ fn roles_text(named: &[&Named<'_>]) -> String {
 
 /// A note on each resource the import does not model whose values name a role, an instance profile or a
 /// service account of the state (Decision 2).
-pub(super) fn note_roles(ids: &Ids<'_>, notes: &mut Notes) {
+pub(super) fn note_roles(ids: &Ids<'_>, compute: &Computes<'_>, notes: &mut Notes) {
     let identities = Identities::new(ids);
     for r in ids.resources() {
-        if registry::mapping_of(&r.tf_type).is_some() || is_about_access(&r.tf_type) || r.is_data()
+        let modeled = registry::mapping_of(&r.tf_type).is_some() || compute.folds(&r.address);
+        if (modeled && compute.get(&r.address).is_none())
+            || is_about_access(&r.tf_type)
+            || r.is_data()
         {
             continue;
         }
-        let named = identities.named_by(r, true);
-        let (execution, own): (Vec<&Named>, Vec<&Named>) = named.iter().partition(|n| n.execution);
+        let component = compute.get(&r.address);
+        let mut named = identities.named_by(r, component.is_none());
+        for d in component.into_iter().flat_map(|c| &c.definitions) {
+            named.extend(identities.named_by(d, false).into_iter().map(|mut n| {
+                n.by.insert(0, &d.address);
+                n.attribute = "task_definition".to_string();
+                n
+            }));
+        }
+        let (execution, mut own): (Vec<&Named>, Vec<&Named>) =
+            named.iter().partition(|n| n.execution);
+        if let Some(c) = component {
+            own.retain(|n| !c.roles.iter().any(|x| &x.address == n.role));
+            if !own.is_empty() {
+                notes.add(
+                    &r.address,
+                    format!(
+                        "it names {} too, which its code is not read as running as; who may use a \
+                         role through it is not read",
+                        roles_text(&own)
+                    ),
+                );
+                own.clear();
+            }
+        }
         if !own.is_empty() {
             let whom: BTreeSet<&Address> = own.iter().map(|n| n.role).collect();
             let noun = if r.tf_type.starts_with("google_") {

@@ -6,12 +6,14 @@
 use super::skeleton::Deed;
 
 /// The kinds of declaration an AWS row applies to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Target {
     Queue,
     Topic,
     Function,
     Instance,
+    /// A Step Functions state machine.
+    StateMachine,
     /// An RDS instance or an Aurora cluster.
     Database,
     Cache,
@@ -78,6 +80,7 @@ pub(super) fn compute_kind(target: Target) -> Option<&'static str> {
     match target {
         Target::Function => Some("function"),
         Target::Instance => Some("instance"),
+        Target::StateMachine => Some("states"),
         Target::Queue
         | Target::Topic
         | Target::Database
@@ -169,6 +172,10 @@ pub(super) enum Reading {
     /// (docs/data-policies.md, Decision 2), and so are the maintenance windows, their tasks and the
     /// sessions that may act on an instance (docs/compute-roles.md, Implemented (P51a)).
     Copies(&'static [&'static str]),
+    /// The analysis of the compute gives the ARNs it is on, of these resource types of the service
+    /// reference, for each declaration ([`Way`](super::compute_aws::Way)): the row does nothing to one
+    /// that has none (docs/compute-roles.md, Decision 4).
+    Way(&'static [&'static str]),
 }
 
 #[derive(Debug)]
@@ -189,6 +196,22 @@ const fn row(action: &'static str, deed: Deed, target: Target, source: Source) -
         target,
         source,
         reading: Reading::Plain,
+    }
+}
+
+const fn way(
+    action: &'static str,
+    deed: Deed,
+    target: Target,
+    types: &'static [&'static str],
+    source: Source,
+) -> Row {
+    Row {
+        action,
+        deed,
+        target,
+        source,
+        reading: Reading::Way(types),
     }
 }
 
@@ -355,6 +378,22 @@ pub(super) const ROWS: &[Row] = &[
         source: Inference,
         reading: Reading::Copies(&["snapshot"]),
     },
+    // ---- compute that runs as a role (docs/compute-roles.md, Decision 4): data/rows.tsv of the
+    // prototype has the page and the sentence of each, and `compute_aws.rs` the conditions ----
+    way(
+        "states:UpdateStateMachine",
+        Write,
+        StateMachine,
+        &["statemachine"],
+        Inference,
+    ),
+    way(
+        "states:DeleteStateMachine",
+        Delete,
+        StateMachine,
+        &["statemachine"],
+        Page,
+    ),
     // ---- RDS, Aurora, ElastiCache ----
     // Logging in as a database user reads and writes what that user may (an inference). The
     // resource form is the RDS page's: a database user, not the instance (P46).
@@ -699,16 +738,8 @@ pub(super) const WINDOWS: [&str; 3] = ["maintenancewindow", "windowtask", "sessi
 
 /// Whether the row writes an instance through one of [`WINDOWS`].
 pub(super) fn through_window(row: &Row) -> bool {
-    matches!(row.reading, Reading::Copies(types) if types.iter().all(|t| WINDOWS.contains(t)))
-}
-
-/// The service prefixes the rows name, for the note on an unknown action.
-pub(super) fn has_rows(service: &str) -> bool {
-    ROWS.iter().any(|r| {
-        r.action
-            .split_once(':')
-            .is_some_and(|(s, _)| s.eq_ignore_ascii_case(service))
-    })
+    matches!(row.reading, Reading::Copies(types) | Reading::Way(types)
+        if types.iter().all(|t| WINDOWS.contains(t)))
 }
 
 #[cfg(test)]
@@ -748,6 +779,7 @@ mod tests {
                 "windowtask",
                 "session",
             ],
+            StateMachine => &["statemachine"],
             Database => &[
                 "db",
                 "cluster",
@@ -779,7 +811,9 @@ mod tests {
             Table => &["table", "index", "stream", "backup"],
             Secret => &["Secret"],
             Key => &["key"],
-            Role | RoleInline | RoleAttached | RoleBoundary => &["role"],
+            // A launch template puts a role on an instance.
+            Role => &["role", "launch-template"],
+            RoleInline | RoleAttached | RoleBoundary => &["role"],
             User | UserInline | UserAttached | UserBoundary => &["user"],
             // iam:AddUserToGroup acts on the group the user joins.
             EveryUser | GroupMembers | GroupInline | GroupAttached | GroupCopies => &["group"],
@@ -808,7 +842,7 @@ mod tests {
                 r.action,
                 types_of(r.target)
             );
-            if let Reading::Copies(copies) = r.reading {
+            if let Reading::Copies(copies) | Reading::Way(copies) = r.reading {
                 for c in copies {
                     assert!(types.contains(c), "{} has no type {c}", r.action);
                 }

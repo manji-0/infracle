@@ -8,6 +8,7 @@ use super::channels::{
     account_label, admits, open_to_anyone, policy_owners, policy_unknown, Admits,
 };
 use super::compute_actions;
+use super::compute_aws::{own_arn, some_of, Way, Ways};
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_names::{account_in, may_share_account, Group, Names, On};
@@ -71,9 +72,12 @@ struct Declared<'a> {
     /// for the Region" (Secrets Manager, Replicate secrets). Each holds its value, behind a policy of
     /// its own.
     replicas: Vec<String>,
+    /// The ways of the rows of [`RowReading::Way`]: into compute that runs as a role, onto an instance
+    /// that may be a host of ECS tasks, and a role onto the instances of a group.
+    ways: Option<&'a Ways>,
 }
 
-impl Declared<'_> {
+impl<'a> Declared<'a> {
     /// The ARNs that give `deed` on it: its own, and the replicas' for what reads its value. One the
     /// state does not give is a [`Template`].
     fn names(&self, deed: Deed) -> Vec<&str> {
@@ -106,6 +110,12 @@ impl Declared<'_> {
         } else {
             names.iter().all(one)
         }
+    }
+
+    /// The ways of a row of [`RowReading::Way`]; none when the row does not act on this declaration.
+    fn ways_of(&self, row: &iam_actions::Row) -> &'a [Way] {
+        let ways = self.ways.and_then(|w| w.get(&(row.action, row.target)));
+        ways.map_or(&[], Vec::as_slice)
     }
 
     /// The templates of the copies of its data that a row of `action` with these resource types
@@ -573,6 +583,9 @@ pub(super) struct Reading<'p, 'a> {
     data_api: HashSet<(&'a Address, &'a Address)>,
     /// A ceiling is being read: what it allows is no request of a set.
     in_ceiling: bool,
+    /// What the statements of each set allow of the actions that are the second half of a row
+    /// ([`Way::also`]).
+    seconds: HashMap<&'a Address, Vec<Statement>>,
 }
 
 /// One `Allow` of a channel's resource policy that lets a principal of another account take an
@@ -652,6 +665,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             copies: Vec::new(),
             data_api: HashSet::new(),
             in_ceiling: false,
+            seconds: HashMap::new(),
             channel_accounts: ids
                 .of_types(&["aws_sqs_queue", "aws_sns_topic"])
                 .iter()
@@ -735,6 +749,20 @@ impl<'p, 'a> Reading<'p, 'a> {
             ("aws_iam_user", Target::User),
         ];
         let types: Vec<&str> = kinds.iter().map(|(t, _)| *t).collect();
+        let compute = self.p.compute;
+        let more = compute.list.iter().map(|c| Declared {
+            address: &c.of.address,
+            target: c.target,
+            arn: &c.arn,
+            dbuser: None,
+            db_instance: false,
+            tenants: false,
+            lists: false,
+            multi_region: false,
+            copies: Vec::new(),
+            replicas: Vec::new(),
+            ways: Some(&c.ways),
+        });
         self.ids
             .of_types(&types)
             .into_iter()
@@ -753,8 +781,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                     multi_region: r.attrs.flag("multi_region") == Some(true),
                     copies: copy_templates(self.ids, r, arn),
                     replicas: replicas_of(r, arn),
+                    ways: match target {
+                        Target::Instance => compute.instances.get(&r.address).map(|(_, w)| w),
+                        Target::Role => compute.passed.get(&r.address),
+                        _ => None,
+                    },
                 })
             })
+            .chain(more)
             .collect()
     }
 
@@ -849,6 +883,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.find_copies(&principals, &policies);
         self.read_policies(&policies);
         self.find_data_api(&principals, &policies);
+        self.find_seconds(&principals, &policies);
         self.read_cross_admissions();
         for (i, r) in principals.iter().enumerate() {
             for policy in std::mem::take(&mut policies[i]) {
@@ -1014,7 +1049,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 (*r, services)
             });
-        let compute = compute_actions::Aws::new(self.ids, trusts);
+        let compute = compute_actions::Aws::new(self.ids, self.p.compute, trusts);
         for (r, policies) in principals.iter().zip(policies) {
             let mut allows = Vec::new();
             let mut denies = Vec::new();
@@ -1414,7 +1449,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             trust.service |= !service.is_empty();
             trust.services.extend(service.iter().cloned());
             for s in &service {
-                if !MODELED_SERVICES.contains(&s.as_str()) {
+                if !MODELED_SERVICES.contains(&s.as_str()) && !self.p.compute.runs(&role.address, s)
+                {
                     self.notes.add(
                         &role.address,
                         format!("{s} may run code as the role; that is not modeled"),
@@ -1813,7 +1849,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if patterns.contains(&r.deed) && !elsewhere {
                     continue;
                 }
+                // What the statement that allows the second action of the row asks, for each that does.
+                let mut second: Vec<Vec<Condition>> = Vec::new();
                 let hit = match (r.target, x.target) {
+                    _ if matches!(r.reading, RowReading::Way(_)) => {
+                        let notes;
+                        (second, notes) = self.way_in(st, x, r, who);
+                        for note in notes {
+                            self.notes.add(owner, note);
+                        }
+                        !second.is_empty()
+                    }
                     (Target::GroupMembers, Target::User) => self
                         .groups_of_user(x.address)
                         .iter()
@@ -2076,11 +2122,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                         e.1.insert(x.address);
                     }
                 }
-                items.push(Item {
-                    deed: r.deed,
-                    target,
-                    conditions: conditions.clone(),
-                });
+                if second.is_empty() {
+                    second.push(Vec::new());
+                }
+                for more in second {
+                    let mut both = conditions.clone();
+                    both.extend(more);
+                    both.sort();
+                    both.dedup();
+                    items.push(Item {
+                        deed: r.deed,
+                        target: target.clone(),
+                        conditions: both,
+                    });
+                }
             }
         }
         if only.is_none() {
@@ -2214,6 +2269,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                         (!arns.is_empty()).then(|| arns.iter().all(|a| by.covers(r.action, a)))
                     };
                     let covered = match (r.target, x.target) {
+                        _ if matches!(r.reading, RowReading::Way(_)) => {
+                            let ways = x.ways_of(r);
+                            let acts = !ways.is_empty()
+                                && (r.deed != Deed::Pass
+                                    || self.account_of_set(x.address) == self.account_of(who));
+                            acts.then(|| {
+                                ways.iter().all(|w| {
+                                    by.covers_every(r.action, &Template(&w.on))
+                                        || w.also.as_ref().is_some_and(|(action, on)| {
+                                            by.covers_every(action, &Template(on))
+                                        })
+                                })
+                            })
+                        }
                         (Target::GroupMembers, Target::User) => all(self
                             .groups_of_user(x.address)
                             .iter()
@@ -2419,6 +2488,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let mut deeds: BTreeSet<Deed> = BTreeSet::new();
             for r in ROWS {
                 if r.target == kind
+                    && !matches!(r.reading, RowReading::Way(_))
                     && matches!(r.deed, Deed::Assume | Deed::Pass | Deed::Grant)
                     && st.action.covers(r.action, false)
                 {
@@ -2466,7 +2536,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             let template = c.template();
             let kind = if c.role { Target::Role } else { Target::User };
             for deed in [Deed::Assume, Deed::Pass, Deed::Grant] {
-                let mut rows = ROWS.iter().filter(|r| r.target == kind && r.deed == deed);
+                // A template puts no role on an instance that has no instance profile yet.
+                let mut rows = ROWS.iter().filter(|r| {
+                    r.target == kind && r.deed == deed && !matches!(r.reading, RowReading::Way(_))
+                });
                 let first = rows.next();
                 if first.is_some_and(|f| {
                     std::iter::once(f)
@@ -2536,6 +2609,18 @@ impl<'p, 'a> Reading<'p, 'a> {
                                     && (!iam_actions::WINDOWS.contains(kind)
                                         || writes_through(st, kind))
                             })
+                            || d.ways.is_some_and(|ways| {
+                                ways.iter().any(|((action, _), ways)| {
+                                    let names = |a: &str, on: &str| {
+                                        st.action.covers(a, false)
+                                            && some_of(&one, on)
+                                    };
+                                    ways.iter().any(|w| {
+                                        names(action, &w.on)
+                                            || w.also.as_ref().is_some_and(|(a, on)| names(a, on))
+                                    })
+                                })
+                            })
                     })
                     // The S3 Access Grants of an account, whose credentials are a set.
                     || self.names_derived(&st.action, &one)
@@ -2560,7 +2645,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             if service.is_empty()
                 || service.contains(['*', '?'])
-                || iam_actions::has_rows(service)
+                || self.has_rows(service)
                 || iam_actions::NOTHING.iter().any(|n| iam::glob(n, a, false))
                 // Read as the ways to lift the organization's guardrails (Decision 5).
                 || (service.eq_ignore_ascii_case("organizations") && !self.org_guards.is_empty())
@@ -2599,9 +2684,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                         .nth(2)
                         .is_some_and(|s| s.eq_ignore_ascii_case(service))
             });
-            let known = ROWS.iter().any(|r| r.action.eq_ignore_ascii_case(a))
+            let known = ROWS
+                .iter()
+                .any(|r| r.action.eq_ignore_ascii_case(a) && self.live(r))
+                || self.is_second(a)
                 || iam_actions::NOTHING.iter().any(|n| iam::glob(n, a, false));
-            if named && !known && iam_actions::has_rows(service) {
+            if named && !known && self.has_rows(service) {
                 self.unknown.entry(set).or_default().insert(a.clone());
             }
         }
@@ -2961,11 +3049,140 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             let roles = self.names.roles_run_by(i);
             self.names.note_roles_run_by(i, &roles, self.notes);
-            let sets = roles.iter().map(|r| Identity::Resource(r.address.clone()));
-            let sets: Vec<Identity> = sets.collect();
+            // A host of ECS tasks holds their roles too (docs/compute-roles.md, Decision 3).
+            let hosted = self.p.compute.instances.get(&i.address);
+            let hosted = hosted.into_iter().flat_map(|(tasks, _)| tasks);
+            let mut sets: Vec<Identity> = Vec::new();
+            for r in roles.iter().chain(hosted) {
+                let set = Identity::Resource(r.address.clone());
+                if !sets.contains(&set) {
+                    sets.push(set);
+                }
+            }
             out.push((i.address.clone(), sets));
         }
+        for c in &self.p.compute.list {
+            let sets = c.roles.iter();
+            let sets = sets.map(|r| Identity::Resource(r.address.clone()));
+            out.push((c.of.address.clone(), sets.collect()));
+        }
         out
+    }
+
+    // ---- the ways into compute (docs/compute-roles.md, Decision 4) -------------------------------------
+
+    /// Whether the row acts on something of the state. The rows of [`RowReading::Way`] are not there for
+    /// a state without the compute they are on.
+    fn live(&self, row: &iam_actions::Row) -> bool {
+        !matches!(row.reading, RowReading::Way(_))
+            || self.declared.iter().any(|d| !d.ways_of(row).is_empty())
+    }
+
+    /// Whether some row that acts on something of the state is of the service, for the note on an unknown
+    /// action.
+    fn has_rows(&self, service: &str) -> bool {
+        ROWS.iter().any(|r| {
+            r.action
+                .split_once(':')
+                .is_some_and(|(s, _)| s.eq_ignore_ascii_case(service))
+                && self.live(r)
+        })
+    }
+
+    /// The second actions of the ways, each with what it is on.
+    fn second_actions(&self) -> BTreeSet<(&'static str, &'a str)> {
+        let ways = self.declared.iter().filter_map(|d| d.ways);
+        ways.flat_map(|w| w.values().flatten())
+            .filter_map(|w| w.also.as_ref())
+            .map(|(action, on)| (*action, on.as_str()))
+            .collect()
+    }
+
+    fn is_second(&self, action: &str) -> bool {
+        let mut all = self.second_actions().into_iter();
+        all.any(|(a, _)| a.eq_ignore_ascii_case(action))
+    }
+
+    /// The statements of each set that may allow the second action of some way.
+    fn find_seconds(&mut self, principals: &[&'a Resource], policies: &[Vec<Policy>]) {
+        let actions: BTreeSet<&str> = self.second_actions().iter().map(|(a, _)| *a).collect();
+        if actions.is_empty() {
+            return;
+        }
+        for (r, policies) in principals.iter().zip(policies) {
+            let statements = policies.iter().flat_map(|p| &p.statements);
+            let kept = statements.filter(|st| {
+                st.effect == Effect::Allow
+                    && actions
+                        .iter()
+                        .any(|a| gives(st, a) && st.action.covers(a, false))
+            });
+            self.seconds.insert(&r.address, kept.cloned().collect());
+        }
+    }
+
+    /// Whether `st` names what an action is on: for the instances of a group, by more than the id of an
+    /// instance of the state, which is in no group.
+    fn names_way(&self, st: &Statement, on: &str) -> bool {
+        match &st.resource {
+            None => true,
+            Some(Match::Is(patterns)) if on.ends_with(":instance/?*") => {
+                let known = |p: &str| self.p.compute.names_instance(p);
+                let rest = patterns.iter().filter(|p| !known(p));
+                some_of(&Match::Is(rest.cloned().collect()), on)
+            }
+            Some(m) => some_of(m, on),
+        }
+    }
+
+    /// The ways of the row on `x` that the Allow `st` opens for `who`: for each, the conditions of the
+    /// statement of the set that allows its second action, none where it needs none. "Both allowed to the
+    /// caller": what two sets hold together opens nothing.
+    fn way_in(
+        &self,
+        st: &Statement,
+        x: &Declared<'_>,
+        row: &iam_actions::Row,
+        who: Who<'a>,
+    ) -> (Vec<Vec<Condition>>, Vec<String>) {
+        let mut out: Vec<Vec<Condition>> = Vec::new();
+        let (mut notes, mut missing) = (Vec::new(), Vec::new());
+        for w in x.ways_of(row).iter().filter(|w| self.names_way(st, &w.on)) {
+            let (Some((action, on)), Who::Set(set), false) = (&w.also, who, self.in_ceiling) else {
+                return (vec![Vec::new()], notes);
+            };
+            let own = self.seconds.get(set).into_iter().flatten();
+            let own: Vec<&Statement> = own
+                .filter(|s| gives(s, action) && s.action.covers(action, false))
+                .filter(|s| self.names_way(s, on))
+                .collect();
+            if own.is_empty() {
+                missing.push(format!(
+                    "{} on {} needs {action} too, which no policy of the set allows; read as giving \
+                     nothing",
+                    row.action, x.address
+                ));
+            }
+            for s in own {
+                let (conditions, unread) = self.conditions(s);
+                if !unread.is_empty() {
+                    notes.push(format!(
+                        "the condition on {} is not read; the Allow is read without it",
+                        unread.join(", ")
+                    ));
+                }
+                if conditions.is_empty() {
+                    return (vec![Vec::new()], notes);
+                }
+                if !out.contains(&conditions) {
+                    out.push(conditions);
+                }
+            }
+        }
+        if out.is_empty() {
+            notes.extend(missing);
+        }
+        (out, notes)
     }
 }
 
@@ -3161,7 +3378,7 @@ fn aws_principals(st: &Statement) -> Vec<String> {
 /// account too). None when it has neither, or when the two disagree:
 /// the import cannot tell, and no account leaves it in every pattern's scope.
 fn own_account(r: &Resource) -> Option<&str> {
-    let arn = r.arn().and_then(Reading::arn_account);
+    let arn = own_arn(r).and_then(Reading::arn_account);
     let owner = r.attrs.text("owner_id").filter(|o| !o.is_empty());
     match (arn, owner) {
         (Some(a), Some(o)) if a != o => None,

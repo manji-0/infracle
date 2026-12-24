@@ -96,8 +96,14 @@ pub fn bounds_line(
 }
 
 /// The first line of `infracle drift`.
-pub fn drift_bounds_line() -> String {
-    "bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, entersAt, the routes the state proves, the zones and attachments of a role's parts, the target groups a component fulfils and the targets a load balancer requires; no figure is read\n".to_string()
+/// `runs_unread`: the state holds compute whose `runsAs` the import writes and `drift` does not compare.
+pub fn drift_bounds_line(runs_unread: bool) -> String {
+    let runs = if runs_unread {
+        ", and the runsAs of a container, a group, a stack or a job is not compared"
+    } else {
+        ""
+    };
+    format!("bounds: declarations with a `terraform` address, compared on in, partOf, attaches, between, entersAt, the routes the state proves, the zones and attachments of a role's parts, the target groups a component fulfils and the targets a load balancer requires; no figure is read{runs}\n")
 }
 
 /// Errors first, then in source order.

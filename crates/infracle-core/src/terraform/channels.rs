@@ -5,8 +5,9 @@
 //! are declared, because it names them.
 
 use super::build::{require, BuildError, Ids, Pass};
+use super::compute_aws::Computes;
 use super::iam::{self, Effect, Principal, Statement, SOURCE_KEYS};
-use super::iam_names::{Names, On};
+use super::iam_names::{joined, Names, On};
 use super::messaging::{self, Notes, Senders};
 use super::skeleton::{Field, Fulfil, Identity, Preset, Target, Ty};
 use super::state::{Address, Resource};
@@ -244,7 +245,7 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     let takers = takers(ids, &iam);
     find_readers(ids, &mut channels, functions, &mut notes);
     find_senders(ids, &mut channels, &takers, &mut iam, &mut notes);
-    note_untaken_roles(&channels, &takers, &mut iam, &mut notes);
+    note_untaken_roles(&channels, &takers, p.compute, &mut iam, &mut notes);
     let fulfils = messaging::readers_fulfils(
         channels
             .iter()
@@ -642,6 +643,7 @@ fn writes(st: &Statement, kind: Kind, arn: &str) -> bool {
 fn note_untaken_roles<'a>(
     channels: &[Channel<'a>],
     takers: &Takers<'a>,
+    compute: &Computes<'a>,
     iam: &mut Iam<'a>,
     notes: &mut Notes,
 ) {
@@ -654,12 +656,24 @@ fn note_untaken_roles<'a>(
             .map(|c| c.resource.address.as_str())
             .collect();
         if !reach.is_empty() {
+            // What `compute_aws` declares is no sender yet (docs/compute-roles.md, Decision 10, P51f).
+            let by: Vec<String> = compute
+                .list
+                .iter()
+                .filter(|c| c.roles.iter().any(|r| r.address == role.address))
+                .map(|c| c.of.address.to_string())
+                .collect();
+            let who = if by.is_empty() {
+                "no part of the state takes the role".to_string()
+            } else {
+                format!(
+                    "of what runs as it, {} is not read as a sender yet",
+                    joined(&by, "and")
+                )
+            };
             notes.add(
                 &role.address,
-                format!(
-                    "may send to {}; no part of the state takes the role",
-                    reach.join(", ")
-                ),
+                format!("may send to {}; {who}", reach.join(", ")),
             );
         }
     }

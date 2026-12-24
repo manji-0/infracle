@@ -98,70 +98,24 @@ fn a_group_leads_to_the_role_by_its_template_and_the_instance_profile() {
                 json!({"id": "lt-1", "name": "web", "arn": format!("arn:aws:ec2:r:{A}:launch-template/lt-1"),
                        "iam_instance_profile": [{"name": "app", "arn": ""}]}),
             ),
-            res("aws_autoscaling_group.app", group),
+            res("aws_eks_node_group.app", group),
         ]
     };
-    let arn = format!("arn:aws:autoscaling:r:{A}:autoScalingGroup:x:autoScalingGroupName/g");
-    let mixed = |spec: Value, over: Value| {
-        json!({"arn": arn, "mixed_instances_policy": [{"launch_template": [{
-            "launch_template_specification": [spec],
-            "override": [{"launch_template_specification": [over]}]}]}]})
-    };
-    for (group, attribute) in [
-        (
-            json!({"arn": arn, "launch_template": [{"id": "lt-1"}]}),
-            "launch_template",
-        ),
-        (
-            json!({"arn": arn, "launch_template": [{"name": "web"}]}),
-            "launch_template",
-        ),
-        (
-            mixed(json!({"launch_template_id": "lt-1"}), json!({})),
-            "mixed_instances_policy",
-        ),
-        (
-            mixed(json!({}), json!({"launch_template_name": "web"})),
-            "mixed_instances_policy",
-        ),
-    ] {
-        let out = import_of(base(group));
+    for template in [json!([{"id": "lt-1"}]), json!([{"name": "web"}])] {
+        let out = import_of(base(json!({"launch_template": template})));
         assert_eq!(
-            notes(&out, "aws_autoscaling_group.app"),
+            notes(&out, "aws_eks_node_group.app"),
             [format!(
-                "it names aws_iam_role.admin {by} ({attribute}){ONE}"
+                "it names aws_iam_role.admin {by} (launch_template){ONE}"
             )],
             "{out}"
         );
     }
     // A group that names another template, or one by a name that is no template's.
     let out = import_of(base(
-        json!({"arn": arn, "name": "web", "launch_template": [{"id": "lt-2"}]}),
+        json!({"name": "web", "launch_template": [{"id": "lt-2"}]}),
     ));
-    assert!(notes(&out, "aws_autoscaling_group.app").is_empty(), "{out}");
-}
-
-#[test]
-fn a_launch_configuration_leads_there_by_its_name() {
-    let out = import_of(vec![
-        role("admin", "ec2.amazonaws.com"),
-        profile_in(A, "aws_iam_instance_profile.app", "app", "admin"),
-        res(
-            "aws_launch_configuration.old",
-            json!({"id": "old-1", "name": "old-1", "iam_instance_profile": "app"}),
-        ),
-        res(
-            "aws_autoscaling_group.app",
-            json!({"launch_configuration": "old-1"}),
-        ),
-    ]);
-    assert_eq!(
-        notes(&out, "aws_autoscaling_group.app"),
-        [format!(
-            "it names aws_iam_role.admin by way of aws_launch_configuration.old and \
-             aws_iam_instance_profile.app (launch_configuration){ONE}"
-        )]
-    );
+    assert!(notes(&out, "aws_eks_node_group.app").is_empty(), "{out}");
 }
 
 #[test]
@@ -269,43 +223,16 @@ fn json_in_a_value_is_read_and_its_secrets_are_not_written() {
         ),
     ]);
     // An environment value only tells the code which role to ask for.
+    let task = notes(&out, "aws_ecs_task_definition.app").join("\n");
+    assert!(!task.contains("admin"), "{out}");
     assert!(
-        notes(&out, "aws_ecs_task_definition.app").is_empty(),
+        notes(&out, "aws_batch_job_definition.job").contains(
+            &"its containers are started with aws_iam_role.pull (container_properties), which they \
+              do not get themselves; the secrets it may give them are not read"
+        ),
         "{out}"
     );
-    assert_eq!(
-        notes(&out, "aws_batch_job_definition.job"),
-        [
-            format!("it names aws_iam_role.admin (container_properties){ONE}"),
-            "its containers are started with aws_iam_role.pull (container_properties), which they \
-             do not get themselves; the secrets it may give them are not read"
-                .to_string()
-        ]
-    );
     assert!(!out.contains("hunter2"), "{out}");
-}
-
-#[test]
-fn a_service_names_the_role_of_its_task_definition() {
-    let task = format!("arn:aws:ecs:r:{A}:task-definition/app:3");
-    for name in [task.as_str(), "app:3", "app"] {
-        let out = import_of(vec![
-            role("admin", "ecs-tasks.amazonaws.com"),
-            res(
-                "aws_ecs_task_definition.app",
-                json!({"family": "app", "revision": 3, "arn": task, "task_role_arn": role_arn("admin")}),
-            ),
-            res("aws_ecs_service.app", json!({"task_definition": name})),
-        ]);
-        assert_eq!(
-            notes(&out, "aws_ecs_service.app"),
-            [format!(
-                "it names aws_iam_role.admin by way of aws_ecs_task_definition.app \
-                 (task_definition){ONE}"
-            )],
-            "{name}\n{out}"
-        );
-    }
 }
 
 #[test]
@@ -400,23 +327,22 @@ fn a_template_of_cloudformation_is_read_and_a_list_of_resources_is_not() {
             role("admin", "ec2.amazonaws.com"),
             res("aws_cloudformation_stack.x", values),
         ]);
-        assert_eq!(
-            notes(&out, "aws_cloudformation_stack.x").len(),
-            count,
-            "{out}"
-        );
+        let n = notes(&out, "aws_cloudformation_stack.x");
+        let named = n.iter().filter(|n| n.contains("aws_iam_role.admin"));
+        assert_eq!(named.count(), count, "{out}");
     }
 }
 
 #[test]
 fn an_action_the_policy_names_is_listed_beside_a_star() {
     let n = unread(
-        batch(json!([allow(json!(["*", "ecs:ExecuteCommand"]), "*")])),
-        vec![service_in(A, "app")],
+        batch(json!([allow(json!(["*", "eks:UpdateAccessEntry"]), "*")])),
+        vec![cluster_in(A, "app")],
     );
     assert_eq!(n.len(), 2, "{n:?}");
     assert!(
-        n.iter().any(|n| n.contains("ecs:ExecuteCommand may run")),
+        n.iter()
+            .any(|n| n.contains("eks:UpdateAccessEntry may run")),
         "{n:?}"
     );
 }
@@ -494,6 +420,13 @@ fn allow(action: Value, resource: &str) -> Value {
     json!({"Effect": "Allow", "Action": action, "Resource": resource})
 }
 
+fn cluster_in(account: &str, name: &str) -> Value {
+    res(
+        &format!("aws_eks_cluster.{name}"),
+        json!({"name": name, "arn": format!("arn:aws:eks:r:{account}:cluster/{name}")}),
+    )
+}
+
 fn service_in(account: &str, name: &str) -> Value {
     res(
         &format!("aws_ecs_service.{name}"),
@@ -516,21 +449,20 @@ fn unread(mut state: Vec<Value>, more: Vec<Value>) -> Vec<String> {
 fn a_set_s_actions_on_a_kind_of_the_state_are_one_note_for_each_service() {
     let set = batch(json!([allow(
         json!([
-            "ecs:UpdateService",
-            "ecs:DeleteService",
-            "ecs:ExecuteCommand",
+            "eks:DeleteCluster",
+            "eks:DeleteFargateProfile",
+            "eks:UpdateAccessEntry",
             "glue:StartJobRun"
         ]),
         "*"
     )]));
-    let on = "aws_ecs_service.app";
     assert_eq!(
-        unread(set, vec![service_in(A, "app")]),
-        [format!(
-            "not read of its ecs actions: on an ECS service or task ({on}), ecs:ExecuteCommand may run \
-             code in it as its role; ecs:UpdateService and \
-             ecs:DeleteService may stop or delete it"
-        )]
+        unread(set, vec![cluster_in(A, "app")]),
+        [
+            "not read of its eks actions: on an EKS cluster (aws_eks_cluster.app), \
+             eks:UpdateAccessEntry may run code in it as its role; eks:DeleteCluster and \
+             eks:DeleteFargateProfile may stop or delete it"
+        ]
     );
 }
 
@@ -560,26 +492,26 @@ fn an_action_on_a_kind_the_state_shows_nothing_of_has_no_note() {
 
 #[test]
 fn a_note_names_only_what_the_statements_reach() {
-    let app = format!("arn:aws:ecs:r:{A}:service/c/app");
-    let both = || vec![service_in(A, "app"), service_in(A, "web")];
-    let update = json!("ecs:UpdateService");
+    let app = format!("arn:aws:eks:r:{A}:cluster/app");
+    let both = || vec![cluster_in(A, "app"), cluster_in(A, "web")];
+    let update = json!("eks:DeleteCluster");
     let n = unread(batch(json!([allow(update.clone(), &app)])), both());
-    assert!(n[0].contains("(aws_ecs_service.app)"), "{n:?}");
+    assert!(n[0].contains("(aws_eks_cluster.app)"), "{n:?}");
     let denied = json!([allow(update.clone(), "*"),
-                        {"Effect": "Deny", "Action": "ecs:*", "Resource": app}]);
+                        {"Effect": "Deny", "Action": "eks:*", "Resource": app}]);
     let n = unread(batch(denied), both());
-    assert!(n[0].contains("(aws_ecs_service.web)"), "{n:?}");
+    assert!(n[0].contains("(aws_eks_cluster.web)"), "{n:?}");
     let all = json!([allow(update.clone(), "*"),
-                     {"Effect": "Deny", "Action": "ecs:*", "Resource": "*"}]);
+                     {"Effect": "Deny", "Action": "eks:*", "Resource": "*"}]);
     assert!(unread(batch(all), both()).is_empty());
     // A Deny under a condition does not always hold.
     let some = json!([allow(update.clone(), "*"),
-        {"Effect": "Deny", "Action": "ecs:*", "Resource": "*",
+        {"Effect": "Deny", "Action": "eks:*", "Resource": "*",
          "Condition": {"Bool": {"aws:MultiFactorAuthPresent": "false"}}}]);
     assert_eq!(unread(batch(some), both()).len(), 1);
     // A condition on iam:PassedToService leaves iam:PassRole alone.
-    let pass = json!([{"Effect": "Allow", "Action": ["iam:PassRole", "ecs:UpdateService"],
-        "Resource": "*", "Condition": {"StringEquals": {"iam:PassedToService": "ecs.amazonaws.com"}}}]);
+    let pass = json!([{"Effect": "Allow", "Action": ["iam:PassRole", "eks:DeleteCluster"],
+        "Resource": "*", "Condition": {"StringEquals": {"iam:PassedToService": "eks.amazonaws.com"}}}]);
     assert!(unread(batch(pass), both()).is_empty());
 }
 
@@ -588,16 +520,16 @@ fn a_permissions_boundary_takes_out_what_it_does_not_allow() {
     let boundary = |action: &str| {
         let arn = format!("arn:aws:iam::{A}:policy/edge");
         let policy = json!({"Statement": [allow(json!(action), "*")]}).to_string();
-        let mut state = batch(json!([allow(json!("ecs:UpdateService"), "*")]));
+        let mut state = batch(json!([allow(json!("eks:DeleteCluster"), "*")]));
         state[0]["values"]["permissions_boundary"] = json!(arn);
         state.push(res(
             "aws_iam_policy.edge",
             json!({"name": "edge", "arn": arn, "policy": policy}),
         ));
-        unread(state, vec![service_in(A, "app")])
+        unread(state, vec![cluster_in(A, "app")])
     };
     assert!(boundary("s3:*").is_empty());
-    assert_eq!(boundary("ecs:*").len(), 1);
+    assert_eq!(boundary("eks:*").len(), 1);
 }
 
 #[test]
@@ -633,25 +565,6 @@ fn a_pattern_is_counted_and_a_star_is_one_note() {
         );
         assert!(n[0].len() < 300, "{n:?}");
     }
-}
-
-#[test]
-fn a_host_of_tasks_is_one_only_with_capacity_of_the_account() {
-    let run = || batch(json!([allow(json!("ecs:RunTask"), "*")]));
-    let service = |values: Value| {
-        let mut r = service_in(A, "app");
-        for (k, v) in values.as_object().unwrap() {
-            r["values"][k] = v.clone();
-        }
-        unread(run(), vec![r]).join("")
-    };
-    let host = "a host of ECS tasks (aws_ecs_service.app)";
-    assert!(!service(json!({})).contains(host));
-    // "Defaults to `EC2`" (the provider).
-    assert!(service(json!({"launch_type": null})).contains(host));
-    let strategy = |p: &str| json!({"launch_type": "", "capacity_provider_strategy": [{"capacity_provider": p}]});
-    assert!(!service(strategy("FARGATE_SPOT")).contains(host));
-    assert!(service(strategy("mine")).contains(host));
 }
 
 #[test]

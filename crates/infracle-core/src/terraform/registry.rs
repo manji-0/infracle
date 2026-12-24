@@ -4,6 +4,7 @@
 
 use super::build::{require, BuildError, Pass};
 use super::cloudflare;
+use super::compute_aws;
 use super::datastores;
 use super::gcp;
 use super::hybrid;
@@ -151,6 +152,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_elasticache_replication_group", datastores::elasticache),
     folded("aws_elasticache_subnet_group"),
     declares("google_redis_instance", datastores::memorystore),
+    // ---- the compute that runs as a role (docs/compute-roles.md, Decision 1) ----
+    declares("aws_sfn_state_machine", compute_aws::component),
     // ---- the stores only the permission checks read (docs/data-policies.md, Decision 1) ----
     declares("aws_s3_bucket", stores::aws),
     declares("aws_dynamodb_table", stores::aws),
