@@ -10,7 +10,7 @@
 <!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. P51b to P51g are not.** "Today" is the release binary of `6bd8de1`.
+Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So is P51b ([below](#implemented-p51b)): the AWS kinds but EKS. P51c to P51g are not.** "Today" is the release binary of `6bd8de1`.
 
 The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
 
@@ -506,7 +506,7 @@ The house rule resolves what the state does not say toward reachable, with a not
 | `python3 prototype/permissions/compute/perf.py B` | Decision 9, small sizes; `--sizes` and `--budget` give its tables |
 | `python3 -I prototype/permissions/compute/sources.py --pages DIR` | Rows against the service reference and the role data, a row or a reason for every writing action, quotes against the pages |
 
-**Terraform attributes.** The states follow the tracked ones for ECS, Auto Scaling, EKS clusters and node groups, managed instance groups and GKE. I wrote the attributes of CodeBuild, CloudFormation, Glue, Batch, Step Functions, SageMaker, capacity providers, access entries, Pod Identity, the EKS `identity` and `access_config` blocks, Cloud Run jobs and Composer from memory. The implementation must check each against the provider's documentation.
+**Terraform attributes.** The states follow the tracked ones for ECS, Auto Scaling, EKS clusters and node groups, managed instance groups and GKE. I wrote the attributes of CodeBuild, CloudFormation, Glue, Batch, Step Functions, SageMaker, capacity providers, access entries, Pod Identity, the EKS `identity` and `access_config` blocks, Cloud Run jobs and Composer from memory. The implementation must check each against the provider's documentation. P51b did for its kinds ([result](#the-providers-attributes)).
 
 ## Implemented (P51a)
 
@@ -593,6 +593,103 @@ No verdict, set, component or figure changes by the notes. `import --check` turn
 ### Found on the way, not changed
 
 - `google_cloud_run_v2_job_iam_*`, `google_cloud_run_service_iam_*` and the like are not read as grants. They are listed as not modeled, and a set that holds a role only through them gets no note on its actions.
+
+## Implemented (P51b)
+
+<!-- constrained-by #decision-3-what-each-one-runs-as -->
+<!-- constrained-by #decision-4-the-rows -->
+<!-- constrained-by #decision-8-guardrails-accounts-messages-and-networks -->
+<!-- constrained-by ./iam-import.md#names-and-accounts -->
+
+The AWS kinds of [Decision 2](#decision-2-which-kinds-are-in-scope) but EKS are components, with the role they run as and the rows of [Decision 4](#decision-4-the-rows). `compute_aws.rs` finds them once for the whole state.
+
+| Terraform | `type` | Its rows are on |
+|---|---|---|
+| `aws_ecs_service`, `aws_ecs_express_gateway_service`, `aws_ecs_task_definition` that no service of the state names | `container` | its tasks, its ARN, its task sets, its cluster |
+| `aws_autoscaling_group` | `vm` | some instance of its account and Region, its launch template, its ARN |
+| `aws_codebuild_project` | `container` | its ARN, a sandbox of its account and Region |
+| `aws_cloudformation_stack` | `stack` | its ARN, which is its `id` |
+| `aws_glue_job` | `job` | its ARN, a trigger of its account and Region |
+| `aws_batch_job_definition` | `container` | its ARN, with a revision and without |
+| `aws_sfn_state_machine` | `workflow` | its ARN |
+
+- **Read into another component, and no longer `not modeled`:** a task definition into its service, a task set into its service, a launch template or configuration into the group that uses it, and a capacity provider into its group. A template that no group uses stays listed.
+- **An ARN that the state does not give** is every ARN it may have, by the parts the state shows. An Allow covers it when it matches some, a Deny only when it matches all.
+- **An unknown part of an ARN holds no colon.** So `arn:aws:ecs:*:*:service/*` matches no task, although a `*` at the end of a segment "can expand to match beyond the colon boundaries" ([IAM, Resource](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_resource.html)). The name of a Glue trigger is the exception, because the caller chooses it. `glue:CreateTrigger` on `arn:aws:glue:*:*:job/x` therefore reaches each job, by a trigger named `z:job/x`.
+- **An `aws_instance` that may be a host** of ECS tasks, because the state does not tie them to one, has their roles in its `runsAs` too.
+- **An instance of the state is in no group.** A policy on `instance/i-0abc`, where `aws_instance.app` has that id, does not write a group.
+- **A second action** ("with …" in Decision 4) has to be allowed by the same set, by any of its policies. The conditions of both statements hold together. A Deny of either closes the way.
+- **`write("*")`** needs the new actions only where the state holds something they act on. A role by way of a launch template is written by its name and never as a pattern.
+
+### Names, accounts and Regions
+
+A task definition by its family, a cluster, a capacity provider, a launch template and a launch configuration by their names are those of the account and the Region of what names them. Where the state does not show both, each that may be the one is read. `aws_ecs_cluster_capacity_providers` has no account at all, so its cluster may be of each account of the Region. In an account where the state does not hold a provider that it lists, a task of the caller's gets onto each group and instance that has a role. A default strategy settles the hosts of a service only where the state has as many of these resources for the cluster name as it shows accounts there.
+
+### What the state does not say
+
+Each line is read toward reachable, and a note says so.
+
+| Missing | Read as |
+|---|---|
+| The task definition of a service, or its revision | Running as each role of the account that ECS tasks may take |
+| The launch template of a group, or the version it uses. The provider gives a template's **latest** version ([`ec2_launch_template.go`](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/ec2/ec2_launch_template.go)), so another number, or a `$Default` that is not the latest, is missing | Running as each role that instances of the account may take |
+| The instance profile that a group or a machine names | The same |
+| The hosts of a service on EC2, of a task definition on EC2, or of a Batch job where no compute environment is on EC2 | The same, and each group and instance there may be a host |
+| A provider that a cluster lists | A task of the caller's gets onto each group and instance there that has a role |
+| The role of a project, a job or a machine | Each role of the account that trusts the service. A stack without one runs as its caller, and needs none |
+| `enable_execute_command` | On |
+| `min_size` of a group | Zero |
+
+**A role that is named and is not in the state** leaves `runsAs` without it and a note with its ARN (Decision 3).
+
+### Where this departs from the Decisions
+
+- **A role that EC2 may take and that has no instance profile in the state counts as having one outside it.** Decisions 3 and 4 say "every role of an instance profile". A profile made in another state, or by the console, would then be a false `met`. `hosts.py` found it.
+- **`batch:SubmitJob` on EC2 also gives the job roles of the other definitions there.** Decision 3 names the instance's role only. The host of a job is an ECS container instance, and the sentence that Decision 3 relies on for ECS is the same.
+- **`aws_ecs_express_gateway_service` is a component.** Decision 2 does not list it, and Decision 4 has its row. `ecs:UpdateExpressGatewayService` writes it alone and no other service.
+- **Where no host is a component**, what writes the hosts (`ecs:RunTask` and the others) writes the service or the task definition itself, which runs as the hosts' roles.
+- **The expected file of `c-gr-04`** denies `write(AutoscalingGroupApp)`. The import does not: a Deny of the template action alone leaves the ways through an instance. Both give the verdict `met`.
+
+### What it still gets wrong
+
+A false `met`:
+
+- **One half of a pair in each of two sets.** `ecs:UpdateService` in one role and `ecs:RegisterTaskDefinition` in another reach a host together. Decision 4 asks for both in the caller, and nothing joins them.
+- **A cluster on whose machines nothing of the state says a word**: no provider, no service and no task definition on EC2. A group whose user data registers it there is not a host.
+- **An `aws_instance` whose instance profile is not in the state** still runs as nobody, with a note, as since P47. A group of the same kind runs as each role that it may.
+- **An older revision** of a Batch job definition that stays active (`deregister_on_new_revision = false`) may have another role. A note says so.
+- **`senders`, the network, the environment, injected secrets, the code that is pulled**: the later stages. Each component has a note on its network and environment, and a role that may send has one on what runs as it.
+
+An `unmet` that is too wide:
+
+- Tasks on EC2 hold the roles of the host and of their neighbours although the metadata service may be closed to them.
+- In a state of several accounts, a cluster whose providers' account the state does not settle has the machines of each as its hosts.
+- A task definition on EC2 that no service names may be on every group and instance of its account and Region.
+- A Deny of one action leaves the deed while another action gives it, even one that the caller does not hold (Decision 16).
+- A permissions boundary or an SCP that allows the first action of a pair and not the second does not close it.
+
+### Notes and `drift`
+
+- The notes of P51a on a component's own actions and on the role it runs as are gone. They stay for what is not a component (`aws_ecs_daemon`), for compute that runs outside the state, for the `read` rows and for the gaps.
+- A role that a component names and does not run as gets a note: `iam_role` of a service, `resource_access_role` of a project. So does an execution role, as before.
+- A service or a group behind a target group of the state has a note that asks for its `runsAs` on a member written by hand (Decision 1).
+- `drift` does not compare the `runsAs` of these components, so an `override` that narrows it stays. The `bounds:` line says so when the state holds one of them.
+- A model generated before P51b gets `DriftUnmodeled` for each new component, until it is generated again.
+
+- `check` gives such a component no `OrphanComponent`, with a role or without, as for the stores of P50. One with a figure still gets it, because it is meant for an availability check.
+
+### The provider's attributes
+
+Every attribute that the check states set is in the schema of the AWS provider 6.75.0 (`terraform providers schema -json`). Three things they do not show. A stack has no `arn`; its `id` is one. An Express service has `service_arn`. A launch template's attributes are those of its latest version. `aws_ecs_service.cluster` and `task_definition` are kept as a name or as an ARN, whichever the configuration gives.
+
+### Checked
+
+| Check | What it shows |
+|---|---|
+| `checks.py` | The flips of the ECS, Auto Scaling, CodeBuild, CloudFormation, Glue, Batch and Step Functions cases, and of `c-gr-01`, `c-gr-03` |
+| `hosts.py` | Random states with two accounts and two Regions, judged by a second reading of these rules: no false `met` |
+| `mutants.py` | Each row taken out, and each condition broken, is seen by one of them or by the tests of the CLI |
+| The 30 tracked states | Two differ: `aws-3tier-asg` and `aws-ecs-aurora-redis`, each by its group or service, the notes on it, and the `not modeled` lines that go. `samples/terraform-aurora-redis/` is generated from the second, so it and two of its diagrams are regenerated. The other tracked models give the same `check`, `verify` and `cost`, but for the `OrphanComponent` warnings that the expected files here lose |
 
 ## Left out
 

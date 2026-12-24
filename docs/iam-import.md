@@ -74,8 +74,9 @@ Not read, or not readable:
 | `google_compute_instance` | `service_account.email` |
 | `google_cloud_run_v2_service` | `template.service_account` (the state value, the Compute Engine default included, as S3c reads it) |
 | `google_cloudfunctions2_function` | `service_config.service_account_email` |
+| `aws_ecs_service`, `aws_ecs_express_gateway_service`, `aws_ecs_task_definition`, `aws_autoscaling_group`, `aws_codebuild_project`, `aws_cloudformation_stack`, `aws_glue_job`, `aws_batch_job_definition`, `aws_sfn_state_machine` | Since P51b, the roles their code runs as, with those of the hosts of a container ([compute-roles.md](./compute-roles.md#implemented-p51b)) |
 
-Anything else that runs code as a role (ECS tasks, EKS pods through IRSA, CodeBuild, Glue) has no component today. It leaves a `// note:` on the role. The role is still written, and it can be the subject of a `cannot`.
+Anything else that runs code as a role (EKS pods through IRSA, a SageMaker notebook) has no component today. It leaves a `// note:` on the role. The role is still written, and it can be the subject of a `cannot`.
 
 ### Trust policies (AWS)
 
@@ -140,8 +141,15 @@ The table maps provider actions to deeds, by the kind of the target. It lives in
 | function | `lambda:AddPermission` is `grant` of the function (P50, [Decision 8](./data-policies.md#decision-8-a-functions-resource-policy)): the function's policy may allow `GetFunction`, `UpdateFunctionCode` and `DeleteFunction` to a principal the caller names. `lambda:PutResourcePolicy` alone gives nothing and keeps its note: on a function it is "additionally requiring lambda:AddPermission and lambda:RemovePermission" | | | *inference*, from [Lambda, "Supported API actions"](https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html) and the [Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html) |
 | instance (`aws_instance`) | `ec2:CreateSnapshot` (its volumes), `ec2:ModifySnapshotAttribute` (P48, *inference*) | `ssm:SendCommand`, `ssm:StartSession`, `ssm:CreateAssociation` (P48), `ec2-instance-connect:SendSSHPublicKey` (page since P48); `ssm:UpdateAssociation`, `ec2-instance-connect:SendSerialConsoleSSHPublicKey` (P48), `ec2:ModifyInstanceAttribute` (user data): *inference*; since P51a `ec2:CreateReplaceRootVolumeTask` and `ssm:CreateAssociationBatch` (page), and `ssm:RegisterTaskWithMaintenanceWindow`, `ssm:UpdateMaintenanceWindowTask` and `ssm:ResumeSession` (*inference*, matched against the maintenance windows and the sessions of the instance's account and Region, [compute-roles.md](./compute-roles.md#five-rows-on-an-instance)) | `ec2:TerminateInstances` (page since P48) | SSM page (levels), the API references |
 | RDS, Aurora, ElastiCache | `rds-db:connect`, `rds:ModifyDBInstance`, `rds:ModifyDBCluster` (a new master password), `rds:ModifyTenantDatabase` (the same for a tenant database, only on an Oracle CDB that may be in the multi-tenant configuration), `rds:CreateDBSnapshot`, `rds:StartExportTask`; the restores, `rds:ModifyDBSnapshotAttribute`, `ModifyDBClusterSnapshotAttribute`, `CopyDBSnapshot` (P48, *inference*, matched against the database's snapshots and backups; since P50d a restore makes a copy and is no `read` on its own, [Decision 10](./data-policies.md#decision-10-restore-and-the-data-api)); `rds-data:ExecuteStatement` (P48, clusters only; since P50d with a secret the caller may read); `elasticache:Connect`, `elasticache:ModifyReplicationGroup` | the same, except snapshots, exports, restores and copies | `rds:DeleteDBInstance`, `rds:DeleteDBCluster`, `rds:DeleteTenantDatabase` (where `ModifyTenantDatabase` counts), `elasticache:DeleteReplicationGroup` | `rds:ModifyDBInstance`, `StartExportTask`, the deletes: page since P48; the rest *inference* |
+| ECS service, task definition (P51b; the sources of these rows are in `data/rows.tsv` of `prototype/permissions/compute/`, and the conditions in [Decision 4](./compute-roles.md#decision-4-the-rows)) | none | `ecs:ExecuteCommand`, `ssm:StartSession`; `ecs:RegisterContainerInstance` on EC2; `ecs:UpdateExpressGatewayService` | `ecs:UpdateService`, `ecs:DeleteService`, `ecs:UpdateTaskSet`, `ecs:DeleteTaskSet` | page and *inference* |
+| Auto Scaling group (P51b), and an instance that may be a host for the `ecs` actions | none | the actions that write an instance; `ecs:RunTask`, `ecs:StartTask`, `ecs:UpdateService`, `ecs:CreateService`, `ecs:CreateTaskSet`, `ecs:CreateDaemon`, `ecs:UpdateDaemon` on its cluster; `ec2:CreateLaunchTemplateVersion`, `ec2:ModifyLaunchTemplate`, which are also `pass` of each role that EC2 may take | `autoscaling:UpdateAutoScalingGroup`, `DeleteAutoScalingGroup`, `SetDesiredCapacity`, `PutScheduledUpdateGroupAction`, `BatchPutScheduledUpdateGroupAction` | the same |
+| CodeBuild project (P51b) | none | `codebuild:StartBuild`, `StartBuildBatch`, `StartSandbox`, `StartCommandExecution`, `StartSandboxConnection`, `UpdateProject` | `codebuild:DeleteProject` | the same |
+| CloudFormation stack (P51b) | none | `cloudformation:UpdateStack`, `cloudformation:ExecuteChangeSet` | `cloudformation:DeleteStack` | the same |
+| Glue job (P51b) | none | `glue:StartJobRun`, `UpdateJob`, `UpdateJobFromSourceControl`, `CreateTrigger`, `UpdateTrigger` | `glue:DeleteJob` | the same |
+| Batch job definition (P51b) | none | `batch:SubmitJob` | `batch:DeregisterJobDefinition` | the same |
+| Step Functions machine (P51b) | none | `states:UpdateStateMachine` | `states:DeleteStateMachine` | the same |
 
-The actions on compute that have no row here (ECS, EKS, Auto Scaling groups, CodeBuild, GKE and others) give nothing, and since P51a a note says what they may do ([compute-roles.md](./compute-roles.md#a-note-on-the-actions-a-set-holds)).
+The actions on compute that have no row (EKS, GKE and others) give nothing, and since P51a a note says what they may do ([compute-roles.md](./compute-roles.md#a-note-on-the-actions-a-set-holds)).
 
 Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions, `lambda:InvokeFunction` and (P48) `ssm:StartAutomationExecution` map to nothing. Invoking runs the function's own code, and a tag changes no data. Writing them as `write` on compute would make every `ec2:CreateTags` a takeover.
 
@@ -188,8 +196,8 @@ The P45 reading of `iam:PassedToService` (not limiting, no note) is replaced by 
 - An unread condition (above), an unread trust condition.
 - A managed policy not in the table ([D-managed](#decision-d-managed-managed-policies-not-in-the-table)), a custom GCP role not in the state.
 - A permissions boundary, a `NotResource` on a deny ([D-not](#decision-d-not-notaction-notresource-boundaries-scps)).
-- A role nothing in the state runs as or assumes (CI, a person): no note. The set is written and is the natural subject of `cannot`. S3b's note "no part of the state takes the role" stays, since it concerns `senders`.
-- A component kind that runs as a role but is not modeled (ECS task role, EKS IRSA).
+- A role nothing in the state runs as or assumes (CI, a person): no note. The set is written and is the natural subject of `cannot`. S3b's note "no part of the state takes the role" stays, since it concerns `senders`. Since P51b that note says of a role that an ECS service or other compute runs as: "of what runs as it, `aws_ecs_service.app` is not read as a sender yet".
+- A component kind that runs as a role but is not modeled (EKS IRSA; the ECS task role until P51b).
 - A policy that is not JSON, as S3b reads it today.
 
 Note sentences follow the S3b and S3c style. Their text is fixed by the implementation, as S3b's were by its prototype.
@@ -452,7 +460,7 @@ Measured:
 - `drift` on 41 model and state pairs: the two differences above (`aws-eks`, `gcp-cloudrun-sql`).
 - Mutants, each caught: a deny that writes `"*"` (a test added after the first run), no `assume(T)` from a same-account trust, `pass` on a role no service trusts, `drift` comparing permissions without a `cannot`, `StringNotEquals` read as `from`, a GCP project grant reaching every project.
 
-Left open: ECS tasks, EKS pods through IRSA and other compute that runs as a role (a note); trust conditions, CEL conditions, permissions boundaries and SCPs (notes, as designed); resource policies other than queues' and topics' (read since P50, [data-policies.md](./data-policies.md#implemented-p50a-and-p50b)); the regeneration of the two stale experiment files; and joining an outside identity with S3b's or S3c's external component, which P44 Decision 5 leaves to a later stage.
+Left open: EKS pods through IRSA and other compute that runs as a role (a note; ECS tasks and other AWS kinds are read since P51b, [compute-roles.md](./compute-roles.md#implemented-p51b)); trust conditions, CEL conditions, permissions boundaries and SCPs (notes, as designed); resource policies other than queues' and topics' (read since P50, [data-policies.md](./data-policies.md#implemented-p50a-and-p50b)); the regeneration of the two stale experiment files; and joining an outside identity with S3b's or S3c's external component, which P44 Decision 5 leaves to a later stage.
 
 ## Follow-ups to P47 (2026-12-21)
 

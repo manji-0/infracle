@@ -2,7 +2,7 @@
 
 <!-- derived-from ../../../docs/compute-roles.md#checks -->
 
-These checks were written before any implementation, from [compute-roles.md](../../../docs/compute-roles.md) alone. Its Decisions are open: the expected verdicts are those of the recommended options. Run every command from the repository root. `B` is the binary under test (default `target/release/infracle`).
+These checks were written before any implementation, from [compute-roles.md](../../../docs/compute-roles.md) alone. The user took every recommended option on 2026-12-24, and the expected verdicts are those of the recommended options. P51a and P51b are implemented. Run every command from the repository root. `B` is the binary under test (default `target/release/infracle`).
 
 | File | What it checks | Run |
 |---|---|---|
@@ -14,11 +14,13 @@ These checks were written before any implementation, from [compute-roles.md](../
 | `perf.py` | The P49 models with compute added | `python3 prototype/permissions/compute/perf.py B [--sizes \| --budget [--all] [--only COLUMNS]]` |
 | `sources.py`, `data/` | `--table` writes the table that the import's notes come from (`crates/infracle-core/src/terraform/compute_actions.tsv`), and every run fails when it is not what the data gives; `data/gaps.tsv` says what each gap lets a caller do. The 68 AWS rows against the service reference and the 83 Google rows against P48's role data and the deny-policy list. Every writing action of these services and kinds has a row or one reason in `data/no-row.tsv`; `--gaps` lists those that reach compute and are not read. With the downloaded pages, every quote | `python3 -I prototype/permissions/compute/sources.py [--gaps] [--pages DIR]` |
 | `names.py` | One name of IAM in two or three accounts ([Names and accounts](../../../docs/iam-import.md#names-and-accounts)): random states with roles, users, groups, instance profiles, instances, functions, policies, boundaries and access keys, some without their ARN or left out, against AWS's rules written out a second time. It fails on a wrong `met`, on an `unmet` that no other world of the same state explains and the rule does not give, on an import that `verify` refuses, and on a `drift` against its own import | `python3 prototype/permissions/compute/names.py B [COUNT [SEED]]` |
+| `hosts.py` | P51b: random states of two accounts and two Regions with one set of names in each: ECS services on Fargate and on hosts, Auto Scaling groups with their launch templates, the build and job kinds, one caller with allows and denies. The rules of Decisions 3, 4 and 8 are written out a second time. It fails on a wrong `met`, and in a state that says all, on any verdict that the rules do not give | `python3 prototype/permissions/compute/hosts.py B [COUNT [SEED]]` |
+| `mutants.py` | P51b: each row on this compute taken out and each condition broken, one at a time. It fails when no check sees the mistake | `python3 prototype/permissions/compute/mutants.py [--jobs N] [NAME...]` |
 | `sweep.py` | Which tracked states hold such compute | `python3 prototype/permissions/compute/sweep.py` |
 
-`STAGES` in `checks.py` gives each family of cases the sub-stage of Decision 10 that answers it. A flip or a note of a later stage is listed and does not fail. One that passes already fails the run, so a stage has to remove its line. P51f has no case here: the exposed service of `availability.py` shows its effect.
+`STAGES` in `checks.py` gives each family of cases the sub-stage of Decision 10 that answers it. A flip or a note of a later stage is listed and does not fail. One that passes already fails the run, so a stage has to remove its line, as P51b did for `ecs`, `asg`, `cb`, `cf`, `glue`, `batch`, `sfn` and `gr` (but `c-gr-05`). P51f has no case here: the exposed service of `availability.py` shows its effect.
 
-The compute has no declaration on today's binary, so a check on it has no verdict there (`none`). `--today` also asserts the lines of the import that state the premise: the resource is `not modeled`, the action has no row, or, for managed instance groups, no line names the resource.
+The compute has no declaration on the binary of `6bd8de1`, which `--today` is for, so a check on it has no verdict there (`none`). `--today` also asserts the lines of the import that state the premise: the resource is `not modeled`, the action has no row, or, for managed instance groups, no line names the resource.
 
 Where an expected file uses no `codeFrom`, `--selfcheck` evaluates it with `load.py` and with the binary, and the two must agree. So today's evaluator already gives every verdict of P51 but those of Decision 7, once the import writes the declarations.
 
