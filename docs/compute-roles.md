@@ -10,7 +10,7 @@
 <!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So is P51b ([below](#implemented-p51b)): the AWS kinds but EKS. P51c to P51g are not.** "Today" is the release binary of `6bd8de1`.
+Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, and P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts. P51d to P51g are not.** "Today" is the release binary of `6bd8de1`.
 
 The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
 
@@ -21,7 +21,7 @@ The permission import knows three kinds of compute: instances, functions, and Cl
 | 1 | What it is in the model | A plain `Component` with `runsAs`, attached to its network, never a member of a target group | **the `ignored` rows of T1 and T3; the `runsAs` table of P45** |
 | 2 | Which kinds | 15 resource kinds as components; every other resource that names a role gets a note | **P45: a service with no row is a note about the service** |
 | 3 | What each one runs as | The task role, plus the host's role where there is a host; an execution role only through what it injects | no |
-| 4 | The rows | 68 AWS rows and 83 Google rows, 57 with a page and 94 inferences; every other writing action has a stated reason | adds rows to P45; **widens Decision 16's groups** |
+| 4 | The rows | 68 AWS rows and 83 Google rows, 57 with a page and 94 inferences; every other writing action has a stated reason. [P51c](#the-rows-and-their-second-conditions) adds 6 Google rows | adds rows to P45; **widens Decision 16's groups** |
 | 5 | Kubernetes | One component per cluster, which runs as its nodes and its workload identities; `write` is its administration | **P45: a `sub` condition is a note** |
 | 6 | What compute is given | Injected secrets and login values are read, in a sub-stage of their own | **P50: environment secrets were left out** |
 | 7 | Code that is pulled | A new field `codeFrom` | no |
@@ -506,7 +506,7 @@ The house rule resolves what the state does not say toward reachable, with a not
 | `python3 prototype/permissions/compute/perf.py B` | Decision 9, small sizes; `--sizes` and `--budget` give its tables |
 | `python3 -I prototype/permissions/compute/sources.py --pages DIR` | Rows against the service reference and the role data, a row or a reason for every writing action, quotes against the pages |
 
-**Terraform attributes.** The states follow the tracked ones for ECS, Auto Scaling, EKS clusters and node groups, managed instance groups and GKE. I wrote the attributes of CodeBuild, CloudFormation, Glue, Batch, Step Functions, SageMaker, capacity providers, access entries, Pod Identity, the EKS `identity` and `access_config` blocks, Cloud Run jobs and Composer from memory. The implementation must check each against the provider's documentation. P51b did for its kinds ([result](#the-providers-attributes)).
+**Terraform attributes.** The states follow the tracked ones for ECS, Auto Scaling, EKS clusters and node groups, managed instance groups and GKE. I wrote the attributes of CodeBuild, CloudFormation, Glue, Batch, Step Functions, SageMaker, capacity providers, access entries, Pod Identity, the EKS `identity` and `access_config` blocks, Cloud Run jobs and Composer from memory. The implementation must check each against the provider's documentation. P51b did for its kinds ([result](#the-providers-attributes)), and P51c for its own ([result](#checked-1)).
 
 ## Implemented (P51a)
 
@@ -592,7 +592,7 @@ No verdict, set, component or figure changes by the notes. `import --check` turn
 
 ### Found on the way, not changed
 
-- `google_cloud_run_v2_job_iam_*`, `google_cloud_run_service_iam_*` and the like are not read as grants. They are listed as not modeled, and a set that holds a role only through them gets no note on its actions.
+- `google_cloud_run_v2_job_iam_*`, `google_cloud_run_service_iam_*` and the like are not read as grants. They are listed as not modeled, and a set that holds a role only through them gets no note on its actions. **Since P51c the first is read.** `google_cloud_run_service` is not a component, so its grants still are not.
 
 ## Implemented (P51b)
 
@@ -690,6 +690,135 @@ Every attribute that the check states set is in the schema of the AWS provider 6
 | `hosts.py` | Random states with two accounts and two Regions, judged by a second reading of these rules: no false `met` |
 | `mutants.py` | Each row taken out, and each condition broken, is seen by one of them or by the tests of the CLI |
 | The 30 tracked states | Two differ: `aws-3tier-asg` and `aws-ecs-aurora-redis`, each by its group or service, the notes on it, and the `not modeled` lines that go. `samples/terraform-aurora-redis/` is generated from the second, so it and two of its diagrams are regenerated. The other tracked models give the same `check`, `verify` and `cost`, but for the `OrphanComponent` warnings that the expected files here lose |
+
+## Implemented (P51c)
+
+<!-- constrained-by #decision-3-what-each-one-runs-as -->
+<!-- constrained-by #decision-4-the-rows -->
+<!-- constrained-by #decision-8-guardrails-accounts-messages-and-networks -->
+<!-- constrained-by #decision-11-googles-default-accounts -->
+<!-- constrained-by #decision-12-managed-instance-groups-without-actas -->
+<!-- constrained-by ./iam-import.md#names-and-accounts -->
+
+Managed instance groups, Cloud Run jobs and Composer environments are components, with the accounts they run as and the rows of [Decision 4](#decision-4-the-rows). `compute_gcp.rs` finds them once for the whole state. `iam_gcp.rs` holds the rows.
+
+| Terraform | `type` | Runs as |
+|---|---|---|
+| `google_compute_instance_group_manager`, `google_compute_region_instance_group_manager` | `vm` | the account of the template of each of its versions |
+| `google_cloud_run_v2_job` | `container` | the account of its task template |
+| `google_composer_environment` | `workflow`, `compromisable: true` | the account of its nodes |
+
+- **`google_cloud_run_job` is not a resource** of the `google` or the `google-beta` provider (8.12.0). There is nothing to read.
+- **Templates are read into the group** that uses them, and are no longer `not modeled`. A template that no group uses stays listed. A template is found by its `id`, its `self_link`, its `self_link_unique`, its unique number or its name, within the project and the region that the link or the group gives. The project may stand there by its id or by its number.
+- **A component without a region** in the state is in no region, with a note.
+
+### Which account runs when none is named
+
+<!-- constrained-by #decision-11-googles-default-accounts -->
+
+| Kind | No account named | Source |
+|---|---|---|
+| Instance and instance template, no `service_account` block | **Nobody.** The default account is attached "to all VMs that you created by using the Google Cloud CLI or the Google Cloud console". Terraform calls the API, whose list of accounts is then empty | [Service accounts](https://docs.cloud.google.com/compute/docs/access/service-accounts). That the API attaches none is an inference from that sentence and from the provider's code |
+| Instance and instance template, a block without `email` | The default account: "If not given, the default Google Compute Engine service account is used." | [The provider's page](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_instance) |
+| Cloud Run service | The default account: "If you don't specify a service account when the Cloud Run resource is created, Cloud Run uses this service account." | [Service identity](https://docs.cloud.google.com/run/docs/securing/service-identity) |
+| Cloud Run job | "If not provided, the task will use the project's default service account." | [TaskTemplate](https://docs.cloud.google.com/run/docs/reference/rest/v2/TaskTemplate) |
+| Function (second generation) | "If empty, defaults to {project_number}-compute@developer.gserviceaccount.com." | [Functions API](https://docs.cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions) |
+| Composer environment | the "default" Compute Engine service account | [Environments API](https://docs.cloud.google.com/composer/docs/reference/rest/v1/projects.locations.environments) |
+
+This holds for the instances, the functions and the Cloud Run services that the import already had. Before, one without an account ran as nobody.
+
+**The default account** is an identity of its project. It has its email where the state gives the number of the project. Otherwise its label is `the Compute Engine default service account of <project>`. It holds `roles/editor` on its project (Decision 11), with a note. It does not hold it where a `google_project_iam_binding` of `roles/editor` or a `google_project_iam_policy` on that project leaves it out. A binding with a condition, one without members, or one that may be of another project takes nothing away. P51d can use the same identity for node pools.
+
+**The default account exists whether something of the state runs as it or not.** It is "added to your project when you enable the Compute Engine API" ([Service accounts](https://docs.cloud.google.com/compute/docs/access/service-accounts)). So whoever may act as every account of a project reaches it, and with it Editor. A state without Compute Engine does not say that the API is off, so the account is read there too, with a note. The memo did not foresee this. `groups.py` found it as a false `met`.
+
+**The Google APIs Service Agent** keeps its reading of P48. Its note now gives the two conditions: the project was created before April 2026, or has the Cloud Deployment Manager API enabled.
+
+### The rows and their second conditions
+
+| Permission | Deed | Also needed |
+|---|---|---|
+| `compute.instanceGroupManagers.update` | `write` and `delete` group | nothing ([Decision 12](#decision-12-managed-instance-groups-without-actas)) |
+| | `pass` of every account of the group's project | `compute.instanceTemplates.create`, in some project |
+| `compute.instanceGroupManagers.delete` | `delete` group | |
+| `compute.instances.setMetadata`, `compute.instances.setServiceAccount`, `compute.projects.setCommonInstanceMetadata` | `write` group | `actAs` on an account of the group, as for an instance |
+| `run.jobs.runWithOverrides`, `run.jobs.setIamPolicy` | `write` job | |
+| `run.jobs.update` | `write` job | `actAs` on its account |
+| `run.jobs.delete`, `run.jobs.setIamPolicy` | `delete` job | |
+| `run.services.setIamPolicy` | `write` service | `actAs` on its account |
+| | `delete` service | |
+| `composer.environments.executeAirflowCommand`, `composer.environments.update` | `write` environment | |
+| `composer.environments.delete` | `delete` environment | |
+
+Six rows are not in Decision 4, so the Google rows are 89 and not 83. One of the six has a page, and five are inferences:
+
+- `compute.instanceGroupManagers.update` as `delete`: `resize` asks for this permission alone, and may set the size to zero.
+- `compute.instanceGroupManagers.update` as `pass`: a new template may name any account of the project. Decision 12 says so in its text and not in the table.
+- The three permissions on an instance, for the machines of a group. A machine that is deleted is made again, so `compute.instances.delete` is no `delete` of the group. A grant on one instance reaches no group.
+- `run.services.setIamPolicy` as `write`: the caller gives itself `run.services.update`, and still needs `actAs`.
+
+**`actAs`** may come from another grant of the same member. Where a group runs as several accounts, `actAs` on one of them is enough, because it takes over the machines that run as that one. Where some machine may run as nobody, none is needed.
+
+**Grants** count on the project, the folder and the organization, and on a job by its `_iam_member`, `_iam_binding` and `_iam_policy` resources.
+
+**Decision 16.** A deny policy closes `write` of a group only when it denies all four permissions that give it. The groups of the other deeds are the rows above.
+
+### What the state does not say
+
+Each line is read toward reachable, and a note says so.
+
+| Missing | Read as |
+|---|---|
+| The template of a group, one of its versions, or the `service_account` attribute of the template | Running as each account of the group's project, its default account included, or as nobody |
+| A template that only may be the one a link names | The same, and as the account of that template |
+| The `service_account` attribute of an instance, or the block of a service, a function, a job or an environment that holds it | The same. Such a service never runs as nobody |
+| The project of a component, or the number by which it names one | Lying in each project that it may. A grant on any of them reaches it, and no deny policy closes it |
+| Whether an account that only a grant names is the one of a lost template | It may be |
+
+**An account that is named and is not in the state** leaves `runsAs` without it and a note with its email (Decision 3). Where a grant of the state names the account, it has a set of its own and stays in `runsAs`.
+
+An unknown template is read within the project of the group: attaching an account of another project is off by default. The constraint `iam.disableCrossProjectServiceAccountUsage` "is enforced by default" ([Attach service accounts](https://docs.cloud.google.com/iam/docs/attach-service-accounts)).
+
+### What it still gets wrong
+
+A false `met`:
+
+- **`compute.instanceGroupManagers.update` with `compute.instanceTemplates.useReadOnly` and without `create`** puts another template that exists on the group. The import does not give the account of that template. `roles/compute.networkAdmin` holds the first alone. I did not check every predefined role for the pair.
+- **A lost template that names an account of another project.** The state shows neither.
+- **An older template.** A group that is not `PROACTIVE` keeps machines with the account of the template before. A note says so.
+- **An account that is not in the state and that nothing here runs as.** A right on every account of its project does not reach it, as before P51c. Its own grants are written, so its rights are in the output.
+- **One half of a pair in each of two sets**, as in P51b.
+- **`storage.hmacKeys.create`** gives a key of an account that is in the state, and not of the default account.
+- **A project-level grant on a Cloud Run service, a function, an instance or a Cloud SQL instance** whose project the state gives only by an unknown number. The kinds of P51c are read as lying in each project they may, and these older kinds are not yet.
+- **`senders`, the network, the environment, injected secrets, images and the bucket of the DAGs**: the later stages. Each component has a note.
+
+An `unmet` that is too wide:
+
+- `write` of a group without `actAs`, if Compute Engine does check it (Decision 12).
+- Editor of the default account in an organization that enforces `iam.automaticIamGrantsForDefaultServiceAccounts`. "If you created your organization after May 3, 2024, this constraint is enforced by default." ([Change the service account](https://docs.cloud.google.com/compute/docs/instances/change-service-account)).
+- The default account of a project where the Compute Engine API is off, and one whose Editor `google_project_default_service_accounts` took away. That resource is not read.
+- Each account of a project, where the template of a group is not in the state.
+- A default account that a grant names by a number the state does not explain is Editor on each project that it may be of.
+- The Google APIs Service Agent keeps Editor under a `google_project_iam_policy` that has no binding of Editor at all, as since P48. The default account does not.
+- A deny of `actAs` leaves `pass` where a group is in the project, because `compute.instanceGroupManagers.update` also gives it (Decision 16).
+
+### Notes and `drift`
+
+- The notes of P51a on a component's own actions, and on the account it runs as, are gone. They stay for the `read` rows, for the gaps, and for a template that no group uses.
+- A group has a note that names the open question of Decision 12. One behind a backend service of the state has a note that asks for its `runsAs` on a member written by hand.
+- A Composer environment has a note that names its bucket: whoever may write it runs code there. That is P51g.
+- `drift` does not compare the `runsAs` of these components, and the `bounds:` line says so.
+- `check` gives such a component no `OrphanComponent`.
+
+### Checked
+
+Every attribute that is read here, and every one that the check states set, is in the schema of the provider 8.12.0 (`terraform providers schema -json`). Nothing was run against a cloud.
+
+| Check | What it shows |
+|---|---|
+| `checks.py` | The flips of `c-mig-*`, `c-job-*` and `c-dag-01` |
+| `groups.py` | Random states with two projects, by id, by number and unknown, judged by a second reading of these rules: no false `met` |
+| `mutants.py --google` | Each row taken out, and each condition broken, is seen by one of them or by the tests of the CLI |
+| The 30 tracked states | TRACKED |
 
 ## Left out
 

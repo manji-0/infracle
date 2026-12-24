@@ -328,7 +328,7 @@ The deeds of a snapshot row are `read`, not `delete`. `DeleteDBInstance`'s page 
 
 **Google's default grants.** Two of these rows act as an account Google creates and grants by itself, outside any state:
 
-- "The Google APIs Service Agent is automatically granted the Editor role at the project level". Its email is `[PROJECT_NUMBER]@cloudservices.gserviceaccount.com`.
+- "The Google APIs Service Agent is automatically granted the Editor role at the project level". Its email is `[PROJECT_NUMBER]@cloudservices.gserviceaccount.com`. A later page gives a condition: "if your project was created before April 2026 or if you enable the Cloud Deployment Manager API". The reading stays, and since P51c its note gives the condition ([compute-roles.md, Decision 11](./compute-roles.md#decision-11-googles-default-accounts)).
 - "If your project settings allow the use of the legacy Cloud Build service account, the legacy service account is granted the Cloud Build Service Account role (roles/cloudbuild.builds.builder) for the resources in the project." Its email is `PROJECT_NUMBER@cloudbuild.gserviceaccount.com`.
 
 | Option | Effect |

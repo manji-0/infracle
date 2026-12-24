@@ -174,6 +174,9 @@ def reach(w, rule):
             grants.append(((p, "default"), "roles/editor", ("project", p)))
             # The Google APIs Service Agent (P48, Decision 12).
             grants.append(((p, "agent"), "roles/editor", ("project", p)))
+        elif rule and w["editor"][p] == "policy" and not w["editors"][p]:
+            # P48 takes the role from the agent by a binding of it, and not by a policy that has none.
+            grants.append(((p, "agent"), "roles/editor", ("project", p)))
         for a in w["editors"][p] if w["editor"][p] != "open" else []:
             grants.append((a, "roles/editor", ("project", p)))
     grouped = {k[1] for k in w["things"] if k[0] == "group"}
@@ -513,7 +516,7 @@ def one(i):
 
 def main():
     total, seen, failures, ran = Counter(), Counter(), 0, 0
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(int(os.environ.get("THREADS", 8))) as pool:
         for i, (count, bad, branches) in enumerate(pool.map(one, range(COUNT))):
             ran += 1
             total += count

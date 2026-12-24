@@ -585,7 +585,7 @@ def one(i):
 
 def main():
     total, failures = Counter(), 0
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(int(os.environ.get("THREADS", 8))) as pool:
         for i, (count, bad) in enumerate(pool.map(one, range(COUNT))):
             total += count
             for b in bad:

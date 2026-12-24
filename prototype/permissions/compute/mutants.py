@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""mutants.py [--jobs N] [NAME...]: does some check see a mistake in the rows and the conditions of P51b?
+"""mutants.py [--jobs N] [--google | --aws] [NAME...]: does some check see a mistake in the rows and the
+conditions of P51b and P51c?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): each row of
 `iam_actions.rs` on compute that runs as a role is taken out, and each condition of MISTAKES is broken. A
 mistake is seen when `hosts.py` fails over 600 states, or `checks.py`, or the tests `terraform_compute_aws`
-and `terraform_compute`. Fails when a mistake goes unseen, or when the code it replaces is gone.
+and `terraform_compute`. The rows of `iam_gcp.rs` on the compute of P51c and the conditions of GOOGLE are
+broken the same way, with `groups.py` over 1,500 states and the tests of GOOGLE_TESTS. Fails when a mistake
+goes unseen, or when the code it replaces is not there exactly once.
 
-Run from the repository root (about an hour with 5 jobs).
+Run from the repository root (about an hour and a half with 5 jobs).
 """
 import os
 import re
@@ -98,20 +101,112 @@ MISTAKES = {
     "deny: of some ARNs is of all": (I, "by.covers_every(r.action, &Template(&w.on))", "by.covers_some(r.action, &Template(&w.on))"),
     "pattern: the rows of compute that is not there count": (I, "!matches!(row.reading, RowReading::Way(_))\n            ||", "true ||"),
     "pattern: a template's pass counts": ("iam_aws/resource.rs", "return row.deed != Deed::Pass && self.live(row);", "return self.live(row);"),
-    "note: runsAs is compared by drift": ("build.rs", "if self.compute.get(address).is_none() {", "if true {"),
+    "note: runsAs is compared by drift": ("build.rs", "if !super::is_compute_type(address.tf_type()) {", "if true {"),
     "note: the trust of a role that runs is not modeled": (I, "&& !self.p.compute.runs(&role.address, s)", ""),
     "note: an action that is read is noted": (N, "mine.retain(|r| !self.compute.reads(r));", ""),
     "note: what is outside the state is not": (N, "a.read = a.deed != \"read\" && reading_of(a).is_some();", "a.read = true;"),
     "note: a target group is not named": (C, "if groups.is_empty() || roles.is_empty() {", "if true {"),
 }
 
+R, T, G, D = "compute_gcp.rs", "gcp_names.rs", "iam_gcp.rs", "iam_gcp/deny.rs"
+GOOGLE_TESTS = ["terraform_compute_gcp", "terraform_gcp_names", "terraform_compute", "terraform_pgsecure"]
+GOOGLE = {
+    "need: a group asks for actAs": (G, "            _ => Need::Nothing,\n", "            (Deed::Write, Kind::Group) => Need::ActAs,\n            _ => Need::Nothing,\n"),
+    "need: a job is updated without actAs": (G, '            (Deed::Write, Kind::Job) if permission == "run.jobs.update" => Need::ActAs,\n', "            _ if permission.is_empty() => Need::ActAs,\n"),
+    "need: a job is run with actAs": (G, '(Deed::Write, Kind::Job) if permission == "run.jobs.update" => Need::ActAs,', '(Deed::Write, Kind::Job) if !permission.is_empty() => Need::ActAs,'),
+    "need: the machines are written without actAs": (G, "                | Kind::ProjectInstances\n                | Kind::Machines\n                | Kind::ProjectMachines,", "                | Kind::ProjectInstances,"),
+    "need: a new template is not asked for": (G, "            (Deed::Pass, Kind::Attached) => Need::Template,\n", ""),
+    "need: actAs on some account is not enough": (G, "held.is_some_and(|h| missing.iter().any(|a| h.contains(a)))", "held.is_some_and(|h| missing.iter().all(|a| h.contains(a)))"),
+    "need: a template by a grant on one resource": (G, "            if !g.scope.is_on_resource()\n                && self.permissions(&g.role, &g.owner).contains(&NEW_TEMPLATE)", "            if self.permissions(&g.role, &g.owner).contains(&NEW_TEMPLATE)"),
+    "need: nobody asks for actAs of some account": (G, "        if runs.iter().any(nobody) {", "        if false && runs.iter().any(nobody) {"),
+    "email: default is an account": (R, '(bare != "default").then_some(bare)', "Some(bare)"),
+    "email: the full name is not read": (R, "value.rsplit('/').next().unwrap_or(value);\n    (bare", "value;\n    (bare"),
+    "machine: a missing block is nobody": (R, '    if !r.attrs.has("service_account") {\n        return None;', '    if !r.attrs.has("service_account") {\n        return Some(Runs::Nobody);'),
+    "machine: no block is the default account": (R, "block.map_or(Runs::Nobody, |b|", "block.map_or(Runs::Default(r), |b|"),
+    "email: none is nobody": (R, "email(value).map_or(Runs::Default(of), Runs::As)", "email(value).map_or(if of.is_data() { Runs::Default(of) } else { Runs::Nobody }, Runs::As)"),
+    "service: a missing block is nobody": (R, "        None => Runs::Unknown {\n            of: r,\n            nobody: false,\n        },", "        None => Runs::Nobody,"),
+    "service: a missing block is the default account": (R, "        None => Runs::Unknown {\n            of: r,\n            nobody: false,\n        },", "        None => Runs::Default(r),"),
+    "analysis: a group alone does not start it": (R, "        t => GROUPS.contains(&t),\n", "        _ => false,\n"),
+    "analysis: an account that is not given does not start it": (R, "            matches!(of_service(r), Runs::Default(_) | Runs::Unknown { .. })", "            false"),
+    "version: none is nobody": (R, "        if versions.is_empty() {", "        if false && versions.is_empty() {"),
+    "version: without a template is nobody": (R, '                lacks.push("the template of a version".to_string());\n', ""),
+    "version: only the first is read": (R, "        for v in versions {", "        for v in versions.into_iter().take(1) {"),
+    "version: a template that may be the one is not read": (R, "                if same == Same::No {", "                if same != Same::Yes {"),
+    "version: a template that may be the one is it": (R, "                if same == Same::Yes {", "                if same != Same::No {"),
+    "version: a missing template is nobody": (R, "            if !sure {\n                lacks", "            if !sure && false {\n                lacks"),
+    "version: a template without the block is nobody": (R, '                    None => lacks.push(format!("the service account of {}", t.address)),', "                    None => {}"),
+    "version: some machine of an unknown template has an account": (R, "                of: group,\n                nobody: true,", "                of: group,\n                nobody: false,"),
+    "version: the default account is the template's": (R, "                        add(Runs::Default(group));\n", ""),
+    "version: the default account is the group's": (R, "                            add(Runs::Default(t));\n", ""),
+    "note: an older template": (R, 'if policy != Some("PROACTIVE") {', "if policy.is_none() && false {"),
+    "note: the backend service": (R, "        if serves.is_empty() {", "        if true || serves.is_empty() {"),
+    "note: a template that is read is not modeled": (R, "        self.folded.contains(address)", "        self.folded.contains(address) && false"),
+    "note: what is no sender yet": ("pubsub.rs", "let who = match by.is_empty() {", "let who = match true || by.is_empty() {"),
+    "note: the condition of the agent": (G, "where the project was created before April 2026", "where the project was created"),
+    "note: the state shows no Compute Engine": (G, "if x.sure && !self.shows_machines(p) {", "if false && !self.shows_machines(p) {"),
+    "component: Composer is not compromisable": (R, 'COMPOSER => ("workflow", true)', 'COMPOSER => ("workflow", false)'),
+    "component: the zone gives no region": (R, "(letter.len() == 1).then_some(region)", "(letter.len() == 0).then_some(region)"),
+    "component: the full name gives no region": (R, 'find("regions").or_else(', 'find("x").or_else('),
+    "template: the unique id is not read": (T, "        (Some(a), Some(b)) if a == b => return Same::Yes,\n", ""),
+    "template: another unique id is the one": (T, "        (Some(_), Some(_)) => return Same::No,", "        (Some(_), Some(_)) => Same::Yes,"),
+    "template: an unknown unique id is the one": (T, "        (Some(_), None) => Same::Maybe,", "        (Some(_), None) => Same::Yes,"),
+    "template: a number is a name": (T, "Some(n) if is_number(n) => (None, Some(n)),", 'Some(n) if n == "x" => (None, Some(n)),'),
+    "template: the unique link is not read": (T, "Some(link.split_once(\"?uniqueId=\")?.1)", "Some(link.split_once(\"?x=\")?.1)"),
+    "template: a regional one is a global one": (T, "    if (region.is_some() && !regional) || (global && regional) {", "    if region.is_some() && !regional {"),
+    "template: a global one is a regional one": (T, "    if (region.is_some() && !regional) || (global && regional) {", "    if global && regional {"),
+    "template: a bare name is of either kind": (T, "    let kind = match region.is_some() || global {", "    let kind = match true {"),
+    "template: of any region": (T, "        parts.insert(0, region);", "        parts.insert(0, None);"),
+    "template: of any project": (T, '    let projects = match after("projects") {\n        Some(p) => vec![p],', '    let projects = match after("projects") {\n        Some(_) => vec![],'),
+    "template: a short name is of any project": (T, "        None => projects_written(group),", "        None => Vec::new(),"),
+    "project: the first name settles it": (T, "    found.all(|p| p == one).then_some(one)", "    found.all(|p| p == one || true).then_some(one)"),
+    "project: only the attribute gives it": (T, 'let all = [own, in_name("id"), in_name("self_link")];', "let all = [own, None, None];\n    let _ = in_name;"),
+    "project: an unknown one is none": (G, "        let Some(own) = &self.projects else {\n            return true;", "        let Some(own) = &self.projects else {\n            return false;"),
+    "project: an unknown number is of none": (G, "        for p in written {\n            projects.extend(projects_named(self.ids, p).0);", "        for p in written.into_iter().take(0) {\n            projects.extend(projects_named(self.ids, p).0);"),
+    "accounts: one that only a grant names is nobody's": (G, "if open || label.ends_with(DEFAULT_ACCOUNT) {", "if label.ends_with(DEFAULT_ACCOUNT) {"),
+    "accounts: open is for a group alone": (G, "                || runs.iter().any(|x| matches!(x, Runs::Unknown { .. }))\n", ""),
+    "accounts: a right on them does not reach the default one": (G, "        let reached = self.accounts_reached(grants);", "        let reached = self.accounts_reached(&grants[..0]);"),
+    "accounts: a grant that names one does not write it": (G, "                                || named.contains(&label)\n", ""),
+    "accounts: every one is written": (G, "                            let written = !of_p51\n", "                            let written = true || !of_p51\n"),
+    "accounts: an unknown one is no default one": (G, "                out.extend(self.accounts_of(&Runs::Default(of)));\n", ""),
+    "accounts: an unknown one is the default one alone": (G, "self.accounts_in(|x| homes.may_be_of(x));", "self.accounts_in(|x| homes.may_be_of(x) && false);"),
+    "accounts: a number names another default one": (G, "                    out.extend(others.map(credential));\n", "                    let _ = others.map(credential);\n"),
+    "accounts: those outside the state are not of a project": (G, "        let outside = self.runtime.iter().filter(|x| is(&x.projects));", "        let outside = self.runtime.iter().filter(|x| is(&x.projects) && false);"),
+    "attached: where there is no group": (G, "                    !self.compute_under(Kind::Group, one).is_empty()", "                    !self.compute_under(Kind::Group, one).is_empty() || true"),
+    "editor: the default account has none": (G, "        for x in self.runtime.clone().iter().filter(|x| x.is_default()) {", "        for x in self.runtime.clone().iter().filter(|x| x.is_default() && false) {"),
+    "editor: a binding takes nothing away": (G, "                if self.editor_removed(p, &x.label) {", "                if false && self.editor_removed(p, &x.label) {"),
+    "editor: a binding with a condition takes it away": (G, "on(r) && !conditioned && r.attrs.text(\"role\") == Some(EDITOR)", "on(r) && (!conditioned || true) && r.attrs.text(\"role\") == Some(EDITOR)"),
+    "editor: a binding that may be another project's takes it away": (G, "named.is_some_and(|(ps, note)| note.is_none() && ps == [project])", "named.is_some_and(|(ps, _)| ps.iter().any(|p| p == project))"),
+    "editor: a binding without members takes it away": (G, 'bindings.any(|r| r.attrs.has("members") && ', "bindings.any(|r| "),
+    "editor: a policy takes nothing away": (G, "                !editors.any(|(_, members, _)| members.iter().any(|m| is_it(m)))", "                false && !editors.any(|(_, members, _)| members.iter().any(|m| is_it(m)))"),
+    "editor: a member by a number is another account": (G, "                    && m.ends_with(DEFAULT_ACCOUNT)\n                    && self", "                    && m.is_empty()\n                    && self"),
+    "grant: a job that may be of the project is not": (G, "self.homes(r).may_be_of(projects)))\n            .map(|(a, _, _)|", "self.homes(r).sure && self.homes(r).may_be_of(projects)))\n            .map(|(a, _, _)|"),
+    "deny: one that may be of the project is closed": (G, "                    homes.sure && homes.may_be_of(projects)", "                    homes.may_be_of(projects)"),
+    "deny: an account that may be of the project is closed": (G, "x.is_none_or(|x| x.sure && x.written && x.may_be_of(projects))", "x.is_none_or(|x| x.written && x.may_be_of(projects))"),
+    "deny: it binds who may be of the project": (D, "if (sure || exception) && own", "if (sure || exception || true) && own"),
+    "deny: it excepts only who surely is": (D, "if (sure || exception) && own", "if sure && own"),
+    "deny: it excepts no account by its number": (D, "if exception && email.ends_with(DEFAULT_ACCOUNT) {", "if false && exception && email.ends_with(DEFAULT_ACCOUNT) {"),
+    "deny: it binds no account without a number": (D, "        out.extend(self.unnumbered(&projects));\n", ""),
+}
+ROW = re.compile(r'^ +\(\s*"([^"]+)",\s*Deed::(\w+),\s*Kind::(\w+),\s*(?:true|false),?\s*(?:Source::\w+,\s*)?\),\n', re.M)
+OF_P51C = ("Group", "Machines", "ProjectMachines", "Attached", "Job", "Composer")
 
-def mutants():
-    out = {k: (f, code, mistake) for k, (f, code, mistake) in MISTAKES.items()}
+
+def mutants(google=None):
+    """Each mistake by its name, those of Google Cloud alone, or those of AWS."""
+    aws = {k: (*x, False) for k, x in MISTAKES.items()}
+    ours = {f"Google: {k}": (*x, True) for k, x in GOOGLE.items()}
+    text = open(os.path.join(ROOT, CODE, G)).read()
+    for m in ROW.finditer(text):
+        if m[3] in OF_P51C or m[1] == "run.services.setIamPolicy":
+            # The array of the rows has a length.
+            ours[f"Google row: {m[1]} {m[2]} {m[3]}"] = (G, m[0], m[0].replace(m[1], "x.y.z"), True)
     text = open(os.path.join(ROOT, CODE, A)).read()
     for m in re.finditer(r'^    way\(\s*"([^"]+)",\s*(\w+),\s*(\w+),.*?\),\n', text, re.M | re.S):
-        out[f"row: {m[1]} {m[2]} {m[3]}"] = (A, m[0], "")
-    return out
+        aws[f"row: {m[1]} {m[2]} {m[3]}"] = (A, m[0], "", False)
+    rows = sum(k.startswith("Google row") for k in ours)
+    if rows != 17:
+        sys.exit(f"mutants.py: {rows} rows of P51c in {G}, not 17")
+    return {None: {**aws, **ours}, True: ours, False: aws}[google]
 
 
 # A mistake is built for one short run.
@@ -122,7 +217,7 @@ def run(*cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, env=FAST, **kw)
 
 
-def seen(name, file, code, mistake, dst):
+def seen(name, file, code, mistake, google, dst):
     """What sees the mistake, or None."""
     os.makedirs(dst, exist_ok=True)
     # The scripts too: each writes beside itself, and two runs would write over each other.
@@ -142,14 +237,18 @@ def seen(name, file, code, mistake, dst):
     if build.returncode:
         sys.exit(f"mutants.py: {name} does not build\n{build.stderr[-2500:]}")
     b, by = os.path.join(dst, "target", "release", "infracle"), []
-    hosts = run(sys.executable, os.path.join(here, "hosts.py"), b, "600", "77")
-    if hosts.returncode:
-        lines = hosts.stdout.splitlines()
-        by.append("hosts.py (" + ("a wrong met" if any("false met" in x for x in lines) else "too wide or too narrow") + ")")
+    script = ("groups.py", "1500") if google else ("hosts.py", "600")
+    states = run(sys.executable, os.path.join(here, script[0]), b, script[1], "77")
+    if f" {script[1]} states (" not in states.stdout:
+        sys.exit(f"mutants.py: {name}: {script[0]} did not run\n{states.stdout[-500:]}{states.stderr[-1500:]}")
+    if states.returncode:
+        lines = states.stdout.splitlines()
+        by.append(script[0] + " (" + ("a wrong met" if any("false met" in x for x in lines) else "too wide or too narrow") + ")")
     if not by and run(sys.executable, os.path.join(here, "checks.py"), b).returncode:
         by.append("checks.py")
     if not by:
-        test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", "--test", "terraform_compute_aws", "--test", "terraform_compute")
+        tests = [x for t in (GOOGLE_TESTS if google else ["terraform_compute_aws", "terraform_compute"]) for x in ("--test", t)]
+        test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", *tests)
         failed = re.findall(r"^test (\w+) \.\.\. FAILED|^    (\w+)$", test.stdout, re.M)
         if test.returncode:
             by.append("the CLI tests: " + ", ".join(sorted({a or b for a, b in failed})[:2]))
@@ -159,22 +258,25 @@ def seen(name, file, code, mistake, dst):
 def main():
     args = sys.argv[1:]
     jobs = int(args.pop(args.index("--jobs") + 1)) if "--jobs" in args else 4
-    args = [a for a in args if a != "--jobs"]
+    # Eight at once in all: each job builds and runs its states with its share.
+    FAST["THREADS"] = FAST["CARGO_BUILD_JOBS"] = FAST["RUST_TEST_THREADS"] = str(max(1, 8 // jobs))
+    google = {"--google": True, "--aws": False}.get(next((a for a in args if a in ("--google", "--aws")), None))
+    args = [a for a in args if a not in ("--jobs", "--google", "--aws")]
     free = Queue()
     for n in range(jobs):
         free.put(os.path.join(HERE, "out", f"mutant-{n}"))
 
     def one(item):
-        name, (file, code, mistake) = item
+        name, (file, code, mistake, of_google) = item
         dst = free.get()
         try:
-            return name, seen(name, file, code, mistake, dst)
+            return name, seen(name, file, code, mistake, of_google, dst)
         except SystemExit as e:
             return name, e
         finally:
             free.put(dst)
 
-    todo = [m for m in mutants().items() if not args or m[0] in args]
+    todo = [m for m in mutants(google).items() if not args or m[0] in args]
     unseen = 0
     with ThreadPoolExecutor(jobs) as pool:
         for name, by in pool.map(one, todo):

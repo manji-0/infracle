@@ -84,8 +84,8 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Need {
     Nothing,
-    /// `iam.serviceAccounts.actAs` on every account the compute runs as (docs/grant-scope.md, Decision 9),
-    /// or that some machine of a group does.
+    /// `iam.serviceAccounts.actAs` on an account that the compute runs as, or may (docs/grant-scope.md,
+    /// Decision 9).
     ActAs,
     /// `compute.instanceTemplates.create`, in any project of the state.
     Template,
