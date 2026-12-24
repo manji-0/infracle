@@ -256,7 +256,53 @@ impl Import {
 /// Each kind: its resource, its declaration, the service its role trusts, and an action that writes it
 /// with what it is on.
 fn kinds() -> Vec<(Value, &'static str, &'static str, &'static str, String)> {
+    let job = json!({"image": "x", "jobRoleArn": role_arn(A, "run")});
     vec![
+        (
+            res(
+                "aws_codebuild_project.x",
+                json!({"name": "x", "region": R, "service_role": role_arn(A, "run"),
+                       "arn": arn("codebuild", R, A, "project/x")}),
+            ),
+            "CodebuildProjectX: Component = { label: \"aws_codebuild_project.x\", type: \"container\", in: ApNortheast1, runsAs",
+            "codebuild.amazonaws.com",
+            "codebuild:StartBuild",
+            arn("codebuild", R, A, "project/x"),
+        ),
+        (
+            res(
+                "aws_cloudformation_stack.x",
+                json!({"name": "x", "id": arn("cloudformation", R, A, "stack/x/1"),
+                       "iam_role_arn": role_arn(A, "run")}),
+            ),
+            "CloudformationStackX: Component = { label: \"aws_cloudformation_stack.x\", type: \"stack\", in: ApNortheast1, compromisable: true, runsAs",
+            "cloudformation.amazonaws.com",
+            "cloudformation:UpdateStack",
+            arn("cloudformation", R, A, "stack/x/*"),
+        ),
+        (
+            res(
+                "aws_glue_job.x",
+                json!({"name": "x", "region": R, "role_arn": role_arn(A, "run"),
+                       "arn": arn("glue", R, A, "job/x")}),
+            ),
+            "GlueJobX: Component = { label: \"aws_glue_job.x\", type: \"job\", in: ApNortheast1, compromisable: true, runsAs",
+            "glue.amazonaws.com",
+            "glue:StartJobRun",
+            arn("glue", R, A, "job/x"),
+        ),
+        (
+            res(
+                "aws_batch_job_definition.x",
+                json!({"name": "x", "region": R, "type": "container", "revision": 4,
+                       "platform_capabilities": ["FARGATE"], "container_properties": job.to_string(),
+                       "arn": arn("batch", R, A, "job-definition/x:4")}),
+            ),
+            "BatchJobDefinitionX: Component = { label: \"aws_batch_job_definition.x\", type: \"container\", in: ApNortheast1, runsAs",
+            TASKS,
+            "batch:SubmitJob",
+            arn("batch", R, A, "job-definition/x"),
+        ),
         (
             res(
                 "aws_sfn_state_machine.x",
@@ -853,6 +899,47 @@ fn an_express_service_is_a_service_on_fargate() {
     );
 }
 
+/// The machines of an unmanaged environment are its owner's, and what a definition may still run is said.
+#[test]
+fn a_batch_job_says_what_the_state_leaves_open() {
+    let state = |values: Value| {
+        import(vec![vec![
+            role("web", TASKS),
+            role("host", EC2),
+            role("other", EC2),
+            profile_as("host", A, "host", "host"),
+            with(kinds().remove(3).0, json!({"container_properties": json!({"jobRoleArn": role_arn(A, "web")}).to_string()})),
+            res(
+                "aws_batch_compute_environment.e",
+                json!({"region": R, "type": "UNMANAGED", "arn": arn("batch", R, A, "compute-environment/e")}),
+            ),
+        ]
+        .into_iter()
+        .map(|r| match r["address"].as_str() {
+            Some("aws_batch_job_definition.x") => with(r, values.clone()),
+            _ => r,
+        })
+        .collect()])
+    };
+    let on = "aws_batch_job_definition.x";
+    let out = state(json!({"platform_capabilities": ["EC2"], "deregister_on_new_revision": false}));
+    assert_eq!(
+        out.runs_as("BatchJobDefinitionX"),
+        "IamRoleHost, IamRoleOther, IamRoleWeb"
+    );
+    out.noted(on, "its older revisions stay active");
+    let out =
+        state(json!({"eks_properties": [{"pod_properties": []}], "container_properties": null}));
+    assert_eq!(out.runs_as("BatchJobDefinitionX"), "");
+    out.noted(on, "whose roles are not read");
+    // One whose properties are missing or are not JSON may run as any task role.
+    for bad in [json!(null), json!("{")] {
+        let out = state(json!({"container_properties": bad}));
+        assert_eq!(out.runs_as("BatchJobDefinitionX"), "IamRoleWeb");
+        out.noted(on, "the state does not give what its jobs run");
+    }
+}
+
 /// What a policy names and the import reads is not said to name nothing; the rest is, as before.
 #[test]
 fn a_policy_that_names_a_task_or_a_template_is_read() {
@@ -879,6 +966,40 @@ fn a_policy_that_names_a_task_or_a_template_is_read() {
         there,
     );
     assert!(!n.contains("map to no deed"), "{n}");
+}
+
+/// What reads the values in a project, or changes who starts its builds, has no row yet and a note.
+#[test]
+fn an_action_on_a_component_that_is_not_read_keeps_its_note() {
+    let actions = json!([
+        "codebuild:BatchGetProjects",
+        "codebuild:UpdateWebhook",
+        "codebuild:StartBuild"
+    ]);
+    let out = import(vec![
+        vec![kinds().remove(0).0],
+        atk(json!([allow(actions, "*")])),
+    ]);
+    out.noted(
+        "aws_iam_role.atk",
+        "codebuild:BatchGetProjects may read its settings",
+    );
+    let notes = out.notes("aws_iam_role.atk").join("\n");
+    assert!(notes.contains("codebuild:UpdateWebhook may"), "{notes}");
+    assert!(!notes.contains("StartBuild"), "{notes}");
+}
+
+/// The rows on compute are there where the state has some.
+#[test]
+fn a_service_without_compute_in_the_state_has_no_row() {
+    let start = json!([allow(json!("glue:StartJobRun"), "*")]);
+    let notes = |more: Vec<Value>| {
+        let out = import(vec![more, atk(start.clone())]);
+        out.notes("aws_iam_role.atk").join("\n")
+    };
+    let none = "the actions of glue have no row in the action table";
+    assert!(notes(vec![]).contains(none));
+    assert!(!notes(vec![kinds().remove(2).0]).contains("have no row"));
 }
 
 /// `aws_ecs_cluster_capacity_providers` gives no account, so another account that has the provider does not
@@ -1033,6 +1154,33 @@ fn a_profile_whose_account_is_not_shown_may_be_another() {
         "aws_autoscaling_group.web",
         "does not show the account of the instance profile",
     );
+}
+
+/// "it can expand to match beyond the colon boundaries": the caller names the trigger `z:job/x`. A part
+/// that AWS makes holds no colon.
+#[test]
+fn a_wildcard_goes_over_a_colon_only_where_the_caller_chooses_the_name() {
+    let job = res(
+        "aws_glue_job.etl",
+        json!({"name": "etl", "region": R, "arn": arn("glue", R, A, "job/etl"),
+               "role_arn": role_arn(A, "etl")}),
+    );
+    let glue = import(vec![
+        atk(json!([allow(
+            json!("glue:CreateTrigger"),
+            "arn:aws:glue:*:*:job/x"
+        )])),
+        vec![role("etl", "glue.amazonaws.com"), job],
+    ]);
+    assert!(glue.may("write", "GlueJobEtl"));
+    let task = import(vec![
+        atk(json!([allow(
+            json!("ecs:ExecuteCommand"),
+            "arn:aws:ecs:*:*:service/*"
+        )])),
+        vec![role("web", TASKS), definition("web"), service()],
+    ]);
+    assert!(!task.may("write", "EcsServiceApp"));
 }
 
 /// What it may send is for the network stage, and is said.
@@ -1286,6 +1434,96 @@ fn a_group_whose_launch_configuration_is_not_in_the_state_may_run_as_any_instanc
 
 // ---- jobs ------------------------------------------------------------------------------------------------
 
+#[test]
+fn a_stack_without_a_role_runs_as_its_caller() {
+    let stack = arn("cloudformation", R, A, "stack/x/1");
+    let state = |role_of: Value, statements: Value| {
+        import(vec![
+            vec![
+                role("admin", "cloudformation.amazonaws.com"),
+                res(
+                    "aws_cloudformation_stack.x",
+                    json!({"name": "x", "id": stack, "iam_role_arn": role_of}),
+                ),
+            ],
+            atk(statements),
+        ])
+    };
+    let update = json!([allow(json!("cloudformation:UpdateStack"), &stack)]);
+    let out = state(json!(null), update);
+    assert_eq!(out.runs_as("CloudformationStackX"), "");
+    assert!(!out.holds("IamRoleAdmin"));
+    // A change set is made, then run.
+    let run = allow(json!("cloudformation:ExecuteChangeSet"), &stack);
+    let make = allow(json!("cloudformation:CreateChangeSet"), "*");
+    let admin = json!(role_arn(A, "admin"));
+    assert!(!state(admin.clone(), json!([run])).holds("IamRoleAdmin"));
+    assert!(state(admin, json!([run, make])).holds("IamRoleAdmin"));
+}
+
+#[test]
+fn a_batch_job_on_ec2_holds_the_role_of_its_hosts() {
+    let state = |capability: Value, environment: Value| {
+        let mut more = vec![
+            role("web", TASKS),
+            role("host", EC2),
+            role("other", EC2),
+            profile_as("host", A, "host", "host"),
+            profile_as("other", A, "other", "other"),
+            res(
+                "aws_batch_job_definition.x",
+                json!({"name": "x", "region": R, "type": "container", "revision": 1,
+                       "platform_capabilities": capability,
+                       "ecs_properties": json!({"taskProperties": [{"taskRoleArn": role_arn(A, "web")}]}).to_string(),
+                       "arn": arn("batch", R, A, "job-definition/x:1")}),
+            ),
+        ];
+        if !environment.is_null() {
+            more.push(res(
+                "aws_batch_compute_environment.e",
+                json!({"arn": arn("batch", R, A, "compute-environment/e"), "region": R,
+                       "type": "MANAGED", "compute_resources": [environment]}),
+            ));
+        }
+        let out = import(vec![
+            more,
+            atk(json!([allow(json!("batch:SubmitJob"), "*")])),
+        ]);
+        assert!(out.holds("IamRoleWeb"), "{}", out.out);
+        out.runs_as("BatchJobDefinitionX").to_string()
+    };
+    let profile = format!("arn:aws:iam::{A}:instance-profile/host");
+    let on_ec2 = json!({"type": "EC2", "instance_role": profile});
+    assert_eq!(state(json!(["FARGATE"]), on_ec2.clone()), "IamRoleWeb");
+    assert_eq!(
+        state(json!(["EC2"]), on_ec2.clone()),
+        "IamRoleHost, IamRoleWeb"
+    );
+    // "If no value is specified, it defaults to `EC2`."
+    assert_eq!(state(json!(null), on_ec2), "IamRoleHost, IamRoleWeb");
+    // No machine of the state: any that has a role.
+    let all = "IamRoleHost, IamRoleOther, IamRoleWeb";
+    assert_eq!(state(json!(["EC2"]), json!({"type": "FARGATE"})), all);
+    assert_eq!(state(json!(["EC2"]), json!(null)), all);
+}
+
+/// A job is submitted by the name of its definition, with a revision or without.
+#[test]
+fn a_deny_of_a_job_covers_it_only_by_every_name() {
+    let state = |on: Value| {
+        let (r, _, service, ..) = kinds().remove(3);
+        import(vec![
+            vec![r, role("run", service)],
+            atk(json!([allow(json!("batch:SubmitJob"), "*"),
+                       {"Effect": "Deny", "Action": "batch:SubmitJob", "Resource": on}])),
+        ])
+    };
+    let base = arn("batch", R, A, "job-definition/x");
+    assert!(state(json!(format!("{base}:4"))).holds("IamRoleRun"));
+    assert!(state(json!(base)).holds("IamRoleRun"));
+    assert!(!state(json!([base, format!("{base}:*")])).holds("IamRoleRun"));
+}
+
 // ---- Decision 16 -------------------------------------------------------------------------------------------
 
 /// A Deny takes a deed away only when it covers every action that gives it.
@@ -1313,6 +1551,19 @@ fn a_deny_of_one_way_into_a_task_leaves_the_other() {
 // ---- notes -------------------------------------------------------------------------------------------------
 
 #[test]
+fn a_role_outside_the_state_and_one_that_runs_nothing_are_notes() {
+    let gone = role_arn(A, "gone");
+    let mut project = kinds().remove(0).0;
+    project["values"]["service_role"] = json!(gone);
+    project["values"]["resource_access_role"] = json!(role_arn(A, "logs"));
+    let out = import(vec![vec![project, role("logs", "codebuild.amazonaws.com")]]);
+    assert_eq!(out.runs_as("CodebuildProjectX"), "");
+    let on = "aws_codebuild_project.x";
+    out.noted(on, &format!("it runs as {gone}, which is not in the state"));
+    out.noted(on, "it names aws_iam_role.logs (resource_access_role) too");
+}
+
+#[test]
 fn a_service_behind_a_target_group_asks_for_the_runs_as_of_a_member() {
     let group = arn("elasticloadbalancing", R, A, "targetgroup/web/1");
     let out = import(vec![vec![
@@ -1332,5 +1583,53 @@ fn a_service_behind_a_target_group_asks_for_the_runs_as_of_a_member() {
         "aws_ecs_service.app",
         "it serves aws_lb_target_group.web, and it is no member of that role: a member written by \
          hand needs the runsAs of this one, aws_iam_role.admin",
+    );
+}
+
+#[test]
+fn no_value_of_a_container_is_written() {
+    let secret = json!([{"name": "app", "environment": [{"name": "PASSWORD", "value": "hunter2"}],
+                         "secrets": [{"name": "K", "valueFrom": "arn:hunter3"}]}]);
+    let job = json!({"jobRoleArn": role_arn(A, "admin"),
+                     "environment": [{"name": "PASSWORD", "value": "hunter2"}]});
+    let out = import(vec![vec![
+        role("admin", TASKS),
+        with(
+            definition("admin"),
+            json!({"container_definitions": secret.to_string()}),
+        ),
+        service(),
+        res(
+            "aws_batch_job_definition.x",
+            json!({"name": "x", "container_properties": job.to_string()}),
+        ),
+    ]]);
+    assert!(!out.out.contains("hunter"), "{}", out.out);
+    let (_dir, path) = fixture(&out.out);
+    let run = infracle(&["drift", &path, &out.state]);
+    assert!(!run.stdout.contains("hunter"));
+}
+
+/// Decision 1: a hand-written `runsAs` stays, and `drift` says that it does not look at it.
+#[test]
+fn drift_does_not_compare_what_the_compute_runs_as() {
+    let out = import(vec![vec![
+        role("admin", TASKS),
+        definition("admin"),
+        service(),
+    ]]);
+    let narrowed = out.out.replace("runsAs: [IamRoleAdmin], ", "");
+    assert_ne!(narrowed, out.out);
+    // What a set may do is compared only in a model with a `cannot`.
+    let checked = format!("{narrowed}\ncannot(IamRoleAdmin, \"write\", EcsServiceApp)\n");
+    let (_dir, path) = fixture(&checked);
+    let run = infracle(&["drift", &path, &out.state]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let bounds = run.stdout.lines().next().unwrap();
+    assert!(
+        bounds.starts_with("bounds: ")
+            && bounds
+                .ends_with("the runsAs of a container, a group, a stack or a job is not compared"),
+        "{bounds}"
     );
 }

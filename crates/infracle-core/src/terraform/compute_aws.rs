@@ -27,11 +27,15 @@ const TASKS: &str = "ecs-tasks.amazonaws.com";
 const EC2: &str = "ec2.amazonaws.com";
 
 /// The resource types that are components here, with what their rows are on.
-const KINDS: [(&str, Target); 5] = [
+const KINDS: [(&str, Target); 9] = [
     ("aws_ecs_service", Target::Ecs),
     (EXPRESS, Target::Ecs),
     (DEFINITION, Target::Ecs),
     (GROUP, Target::Group),
+    ("aws_codebuild_project", Target::Project),
+    ("aws_cloudformation_stack", Target::Stack),
+    ("aws_glue_job", Target::GlueJob),
+    ("aws_batch_job_definition", Target::BatchJob),
     ("aws_sfn_state_machine", Target::StateMachine),
 ];
 
@@ -1249,6 +1253,77 @@ impl<'a> Reader<'a> {
     // ---- builds, stacks and jobs -----------------------------------------------------------------------
 
     fn jobs(&self, out: &mut Computes<'a>) {
+        for r in self.ids.of_type("aws_codebuild_project") {
+            let at = Place::of(r);
+            let name = r.attrs.text("name").unwrap_or("?*");
+            let arn = own_or(r, at.arn("codebuild", &format!("project/{name}")));
+            let mut ways = Ways::new();
+            for action in [
+                "codebuild:StartBuild",
+                "codebuild:StartBuildBatch",
+                "codebuild:StartSandbox",
+                "codebuild:UpdateProject",
+                "codebuild:DeleteProject",
+            ] {
+                way(&mut ways, action, Target::Project, arn.clone());
+            }
+            for action in [
+                "codebuild:StartCommandExecution",
+                "codebuild:StartSandboxConnection",
+            ] {
+                let on = at.arn("codebuild", "sandbox/?*");
+                way(&mut ways, action, Target::Project, on);
+            }
+            self.simple(r, arn, ways, "service_role", "codebuild.amazonaws.com", out);
+        }
+        for r in self.ids.of_type("aws_cloudformation_stack") {
+            let at = Place::of(r);
+            let name = r.attrs.text("name").unwrap_or("?*");
+            let arn = own_or(r, at.arn("cloudformation", &format!("stack/{name}/?*")));
+            let mut ways = Ways::new();
+            for action in ["cloudformation:UpdateStack", "cloudformation:DeleteStack"] {
+                way(&mut ways, action, Target::Stack, arn.clone());
+            }
+            way_with(
+                &mut ways,
+                "cloudformation:ExecuteChangeSet",
+                Target::Stack,
+                arn.clone(),
+                Some(("cloudformation:CreateChangeSet", arn.clone())),
+            );
+            // "If no role is available, CloudFormation uses a temporary session that is generated from your
+            // user credentials": a stack without one runs as its caller.
+            let own = r.attrs.text("iam_role_arn");
+            let own = own.map(|v| self.role(v, at.account)).unwrap_or_default();
+            let c = Compute {
+                of: r,
+                target: Target::Stack,
+                arn,
+                ways,
+                roles: own.found.clone(),
+                definitions: Vec::new(),
+            };
+            out.push(c, &own, "cloudformation.amazonaws.com");
+        }
+        for r in self.ids.of_type("aws_glue_job") {
+            let at = Place::of(r);
+            let name = r.attrs.text("name").unwrap_or("?*");
+            let arn = own_or(r, at.arn("glue", &format!("job/{name}")));
+            let mut ways = Ways::new();
+            for action in [
+                "glue:StartJobRun",
+                "glue:UpdateJob",
+                "glue:UpdateJobFromSourceControl",
+                "glue:DeleteJob",
+            ] {
+                way(&mut ways, action, Target::GlueJob, arn.clone());
+            }
+            for action in ["glue:CreateTrigger", "glue:UpdateTrigger"] {
+                let on = at.arn("glue", "trigger/?*");
+                way(&mut ways, action, Target::GlueJob, on);
+            }
+            self.simple(r, arn, ways, "role_arn", "glue.amazonaws.com", out);
+        }
         for r in self.ids.of_type("aws_sfn_state_machine") {
             let at = Place::of(r);
             let name = r.attrs.text("name").unwrap_or("?*");
@@ -1259,6 +1334,7 @@ impl<'a> Reader<'a> {
             }
             self.simple(r, arn, ways, "role_arn", "states.amazonaws.com", out);
         }
+        self.batch(out);
     }
 
     /// A component whose role is one attribute it always has.
@@ -1287,6 +1363,163 @@ impl<'a> Reader<'a> {
         };
         out.push(c, &own, service);
     }
+
+    fn batch(&self, out: &mut Computes<'a>) {
+        let all = self.ids.of_type("aws_batch_job_definition");
+        let own: Vec<Roles<'a>> = all.iter().map(|r| self.job_role(r)).collect();
+        // "If no value is specified, it defaults to `EC2`" (the AWS provider).
+        let on_hosts = |r: &Resource| {
+            let on = r.attrs.texts("platform_capabilities");
+            !r.attrs.is_set("eks_properties")
+                && (on.is_empty() || on.iter().any(|c| *c != "FARGATE"))
+        };
+        for (i, r) in all.iter().enumerate() {
+            let at = Place::of(r);
+            let name = r.attrs.text("name").unwrap_or("?*");
+            let revision = r.attrs.int("revision");
+            let revision = revision.map_or("?*".to_string(), |n| n.to_string());
+            let arn = own_or(
+                r,
+                at.arn("batch", &format!("job-definition/{name}:{revision}")),
+            );
+            let bare = match arn.rsplit_once(':') {
+                Some((front, _)) if front.contains(":job-definition/") => front.to_string(),
+                _ => arn.clone(),
+            };
+            let mut ways = Ways::new();
+            // A job is submitted by the name of its definition, with a revision or without.
+            for on in [arn.clone(), bare.clone(), format!("{bare}:?*")] {
+                way(&mut ways, "batch:SubmitJob", Target::BatchJob, on);
+            }
+            let revision = arn.clone();
+            way(
+                &mut ways,
+                "batch:DeregisterJobDefinition",
+                Target::BatchJob,
+                revision,
+            );
+            let mut roles = own[i].found.clone();
+            if on_hosts(r) {
+                let (hosts, tied) = self.batch_hosts(&at, out);
+                extend(&mut roles, &hosts);
+                // The host of a job is an ECS container instance, whose containers "can potentially access
+                // credentials for other tasks on the same container instance".
+                for (n, o) in all.iter().enumerate() {
+                    if n != i && on_hosts(o) && Place::of(o).near(&at) {
+                        extend(&mut roles, &own[n].found);
+                    }
+                }
+                let more: Vec<&'a Resource> = roles
+                    .iter()
+                    .copied()
+                    .filter(|r| !own[i].found.iter().any(|o| o.address == r.address))
+                    .collect();
+                if !more.is_empty() {
+                    let whose = if tied {
+                        "of the compute environments of the state"
+                    } else {
+                        "that instances of its account may take, as the state holds no compute \
+                         environment on EC2"
+                    };
+                    out.notes.push((
+                        &r.address,
+                        format!(
+                            "its jobs may run on EC2, where a container may take the credentials of the \
+                             host and of the jobs beside it: it is read as running as {} too, the roles \
+                             {whose} and of the other jobs there; a setting that keeps containers from \
+                             the metadata service is not read",
+                            addresses(&more)
+                        ),
+                    ));
+                }
+            }
+            if r.attrs.is_set("eks_properties") {
+                out.notes.push((
+                    &r.address,
+                    "its jobs run in an EKS cluster, whose roles are not read".to_string(),
+                ));
+            }
+            if r.attrs.flag("deregister_on_new_revision") == Some(false) {
+                out.notes.push((
+                    &r.address,
+                    "its older revisions stay active, and a job may be submitted as one of them; \
+                     their roles are not in the state"
+                        .to_string(),
+                ));
+            }
+            let c = Compute {
+                of: r,
+                target: Target::BatchJob,
+                arn,
+                ways,
+                roles,
+                definitions: Vec::new(),
+            };
+            out.push(c, &own[i], TASKS);
+        }
+    }
+
+    /// The roles in the properties of a job definition: `jobRoleArn` of a container or of a node, and
+    /// `taskRoleArn` of ECS properties.
+    fn job_role(&self, r: &'a Resource) -> Roles<'a> {
+        let account = Place::of(r).account;
+        let mut out = Roles::default();
+        let mut read = r.attrs.is_set("eks_properties");
+        for key in ["container_properties", "ecs_properties", "node_properties"] {
+            let Some(text) = r.attrs.text(key) else {
+                continue;
+            };
+            match serde_json::from_str::<serde_json::Value>(text) {
+                Ok(json) => {
+                    read = true;
+                    let mut found = BTreeSet::new();
+                    roles_in(&json, &mut found);
+                    for role in &found {
+                        out.add(self.role(role, account));
+                    }
+                }
+                Err(_) => {
+                    read = false;
+                    break;
+                }
+            }
+        }
+        if !read {
+            out.add(self.unknown("the state does not give what its jobs run", TASKS, account));
+        }
+        out
+    }
+
+    /// The roles of the machines of the compute environments of the account and Region, and whether the
+    /// state holds one on EC2.
+    fn batch_hosts(&self, at: &Place<'a>, out: &mut Computes<'a>) -> (Vec<&'a Resource>, bool) {
+        let mut roles = Vec::new();
+        let mut tied = false;
+        for e in self.ids.of_type("aws_batch_compute_environment") {
+            if !Place::of(e).near(at) {
+                continue;
+            }
+            for c in e.attrs.blocks("compute_resources") {
+                // One on Fargate has none.
+                if let Some(p) = c.text("instance_role") {
+                    let of = self.profile(p, Place::of(e).account.or(at.account));
+                    out.notes
+                        .extend(of.notes.into_iter().map(|n| (&e.address, n)));
+                    extend(&mut roles, &of.found);
+                    tied = true;
+                }
+            }
+            // The machines of an unmanaged environment are its owner's.
+            if e.attrs.text("type") == Some("UNMANAGED") {
+                return (self.of_profiles(at.account), false);
+            }
+        }
+        if tied {
+            (roles, true)
+        } else {
+            (self.of_profiles(at.account), false)
+        }
+    }
 }
 
 /// Whether the trust of a role lets a service in, or the state does not give it.
@@ -1305,6 +1538,27 @@ fn lets_in(role: &Resource, service: &str) -> bool {
                 .any(|s| s.strip_suffix(".cn").unwrap_or(s) == service),
             Principal::None => false,
         })
+}
+
+fn roles_in<'j>(json: &'j serde_json::Value, out: &mut BTreeSet<&'j str>) {
+    match json {
+        serde_json::Value::Object(o) => {
+            for (key, value) in o {
+                match value.as_str() {
+                    Some(role)
+                        if !role.is_empty()
+                            && (key.eq_ignore_ascii_case("jobRoleArn")
+                                || key.eq_ignore_ascii_case("taskRoleArn")) =>
+                    {
+                        out.insert(role);
+                    }
+                    _ => roles_in(value, out),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|i| roles_in(i, out)),
+        _ => {}
+    }
 }
 
 fn own_or(r: &Resource, template: String) -> String {
@@ -1466,6 +1720,8 @@ pub(super) fn component(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError
     };
     let (word, compromisable) = match c.target {
         Target::Group => ("vm", false),
+        Target::Stack => ("stack", true),
+        Target::GlueJob => ("job", true),
         Target::StateMachine => ("workflow", true),
         _ => ("container", false),
     };

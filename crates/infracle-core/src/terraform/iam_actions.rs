@@ -18,6 +18,13 @@ pub(super) enum Target {
     EcsHost,
     /// An Auto Scaling group with its instances.
     Group,
+    /// A CodeBuild project.
+    Project,
+    /// A CloudFormation stack.
+    Stack,
+    GlueJob,
+    /// A Batch job definition.
+    BatchJob,
     /// A Step Functions state machine.
     StateMachine,
     /// An RDS instance or an Aurora cluster.
@@ -89,6 +96,10 @@ pub(super) fn compute_kind(target: Target) -> Option<&'static str> {
         Target::Ecs => Some("ecs"),
         Target::EcsHost => Some("ecs-host"),
         Target::Group => Some("asg"),
+        Target::Project => Some("codebuild"),
+        Target::Stack => Some("stack"),
+        Target::GlueJob => Some("glue"),
+        Target::BatchJob => Some("batch"),
         Target::StateMachine => Some("states"),
         Target::Queue
         | Target::Topic
@@ -546,6 +557,90 @@ pub(super) const ROWS: &[Row] = &[
         &["autoScalingGroup"],
         Inference,
     ),
+    way("codebuild:StartBuild", Write, Project, &["project"], Page),
+    way(
+        "codebuild:StartBuildBatch",
+        Write,
+        Project,
+        &["project"],
+        Page,
+    ),
+    way(
+        "codebuild:StartSandbox",
+        Write,
+        Project,
+        &["project"],
+        Inference,
+    ),
+    way(
+        "codebuild:StartCommandExecution",
+        Write,
+        Project,
+        &["sandbox"],
+        Page,
+    ),
+    way(
+        "codebuild:StartSandboxConnection",
+        Write,
+        Project,
+        &["sandbox"],
+        Inference,
+    ),
+    way(
+        "codebuild:UpdateProject",
+        Write,
+        Project,
+        &["project"],
+        Inference,
+    ),
+    way(
+        "codebuild:DeleteProject",
+        Delete,
+        Project,
+        &["project"],
+        Page,
+    ),
+    way("cloudformation:UpdateStack", Write, Stack, &["stack"], Page),
+    way(
+        "cloudformation:ExecuteChangeSet",
+        Write,
+        Stack,
+        &["stack"],
+        Page,
+    ),
+    way(
+        "cloudformation:DeleteStack",
+        Delete,
+        Stack,
+        &["stack"],
+        Page,
+    ),
+    way("glue:StartJobRun", Write, GlueJob, &["job"], Page),
+    way("glue:UpdateJob", Write, GlueJob, &["job"], Inference),
+    way(
+        "glue:UpdateJobFromSourceControl",
+        Write,
+        GlueJob,
+        &["job"],
+        Page,
+    ),
+    way("glue:CreateTrigger", Write, GlueJob, &["trigger"], Page),
+    way("glue:UpdateTrigger", Write, GlueJob, &["trigger"], Page),
+    way("glue:DeleteJob", Delete, GlueJob, &["job"], Page),
+    way(
+        "batch:SubmitJob",
+        Write,
+        BatchJob,
+        &["job-definition", "job-definition-revision"],
+        Page,
+    ),
+    way(
+        "batch:DeregisterJobDefinition",
+        Delete,
+        BatchJob,
+        &["job-definition-revision"],
+        Page,
+    ),
     way(
         "states:UpdateStateMachine",
         Write,
@@ -955,6 +1050,10 @@ mod tests {
                 "windowtask",
                 "session",
             ],
+            Project => &["project", "sandbox"],
+            Stack => &["stack"],
+            GlueJob => &["job", "trigger"],
+            BatchJob => &["job-definition", "job-definition-revision"],
             StateMachine => &["statemachine"],
             Database => &[
                 "db",

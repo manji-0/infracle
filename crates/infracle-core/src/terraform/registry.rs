@@ -157,6 +157,10 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_ecs_express_gateway_service", compute_aws::component),
     declares("aws_ecs_task_definition", compute_aws::component),
     declares("aws_autoscaling_group", compute_aws::component),
+    declares("aws_codebuild_project", compute_aws::component),
+    declares("aws_cloudformation_stack", compute_aws::component),
+    declares("aws_glue_job", compute_aws::component),
+    declares("aws_batch_job_definition", compute_aws::component),
     declares("aws_sfn_state_machine", compute_aws::component),
     // ---- the stores only the permission checks read (docs/data-policies.md, Decision 1) ----
     declares("aws_s3_bucket", stores::aws),
