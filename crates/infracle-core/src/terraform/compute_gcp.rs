@@ -1,11 +1,13 @@
 //! The compute of Google Cloud that runs as a service account and is neither an instance, a Cloud Run service
-//! nor a function (docs/compute-roles.md, Decisions 1 to 4, 11 and 12, P51c): managed instance groups, Cloud
-//! Run jobs and Composer environments. What each runs as is found here once for the whole state, by the emails
+//! nor a function (docs/compute-roles.md, Decisions 1 to 5, 11 and 12): managed instance groups, Cloud Run
+//! jobs and Composer environments (P51c), and in [`gke`] GKE clusters and node pools (P51d). What each runs as is found here once for the whole state, by the emails
 //! the state gives; [`iam_gcp`](super::iam_gcp) makes sets of them and holds the rows.
 //!
 //! A template is resolved within the project and the region of the group that names it. One that only may be
 //! the one is read, and beside it what the state may not hold. What the state does not say is read toward
 //! reachable, with a note.
+
+pub(super) mod gke;
 
 use super::build::{path, BuildError, Ids, Pass};
 use super::gcp_names::{self, Same, INSTANCE_TEMPLATES, JOB};
@@ -26,7 +28,14 @@ pub(super) const DEFAULT_ACCOUNT: &str = "-compute@developer.gserviceaccount.com
 pub(super) const COMPOSER: &str = "google_composer_environment";
 
 /// The resource types that are components here.
-pub(super) const KINDS: [&str; 4] = [GROUPS[0], GROUPS[1], JOB, COMPOSER];
+pub(super) const KINDS: [&str; 6] = [
+    GROUPS[0],
+    GROUPS[1],
+    JOB,
+    COMPOSER,
+    gke::CLUSTER,
+    gke::NODES,
+];
 
 /// What some machine or task of a component runs as.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +50,8 @@ pub(super) enum Runs<'a> {
         of: &'a Resource,
         nobody: bool,
     },
+    /// Each identity of a workload identity pool, or of every one where the state does not give it.
+    Pool(Option<&'a str>),
 }
 
 /// A component of these kinds.
@@ -48,6 +59,8 @@ pub(super) struct Compute<'a> {
     pub of: &'a Resource,
     /// Each version of a group runs as its own account.
     pub runs: Vec<Runs<'a>>,
+    /// Whoever gets onto a machine of it is in it.
+    pub machines: bool,
 }
 
 /// The compute of a state.
@@ -115,14 +128,15 @@ pub(super) fn may_run_by_default(r: &Resource) -> bool {
         gcp_names::SERVICE | gcp_names::FUNCTION | JOB | COMPOSER => {
             matches!(of_service(r), Runs::Default(_) | Runs::Unknown { .. })
         }
-        t => GROUPS.contains(&t),
+        t => GROUPS.contains(&t) || [gke::CLUSTER, gke::NODES].contains(&t),
     }
 }
 
 impl<'a> Computes<'a> {
     pub(super) fn analyze(ids: &'a Ids<'a>) -> Self {
         let mut out = Computes::default();
-        for r in ids.of_types(&KINDS).into_iter().filter(|r| !r.is_data()) {
+        let types = [GROUPS[0], GROUPS[1], JOB, COMPOSER];
+        for r in ids.of_types(&types).into_iter().filter(|r| !r.is_data()) {
             let mut code = "the images it runs";
             let runs = if GROUPS.contains(&r.tf_type.as_str()) {
                 code = "its images and startup scripts";
@@ -156,16 +170,25 @@ impl<'a> Computes<'a> {
                 );
             }
             out.say(r, unread);
-            if gcp_names::project_of(ids, r).is_none() {
-                out.say(
-                    r,
-                    "the state does not settle its project; a grant on any project that may be the one \
-                     is read as reaching it, and no deny policy as closing it",
-                );
-            }
-            out.list.push(Compute { of: r, runs });
+            out.settle(ids, r);
+            out.list.push(Compute {
+                of: r,
+                runs,
+                machines: GROUPS.contains(&r.tf_type.as_str()),
+            });
         }
+        out.gke(ids);
         out
+    }
+
+    fn settle(&mut self, ids: &'a Ids<'a>, r: &'a Resource) {
+        if gcp_names::project_of(ids, r).is_none() {
+            self.say(
+                r,
+                "the state does not settle its project; a grant on any project that may be the one is read \
+                 as reaching it, and no deny policy as closing it",
+            );
+        }
     }
 
     fn say(&mut self, of: &'a Resource, text: impl Into<String>) {
@@ -303,7 +326,7 @@ impl<'a> Computes<'a> {
     /// The components that run as `email`, or that may.
     pub(super) fn run_as(&self, email: &str) -> Vec<String> {
         let may_be = |r: &Runs<'_>| match r {
-            Runs::Nobody => false,
+            Runs::Nobody | Runs::Pool(_) => false,
             Runs::As(e) => *e == email,
             Runs::Default(_) => email.ends_with(DEFAULT_ACCOUNT),
             Runs::Unknown { .. } => true,
@@ -330,10 +353,15 @@ fn region_of(r: &Resource) -> Option<&str> {
     let last = |v: &'_ str| v.len() - v.rsplit('/').next().map_or(0, str::len);
     for key in ["region", "location"] {
         if let Some(v) = r.attrs.text(key) {
-            return Some(&v[last(v)..]);
+            let v = &v[last(v)..];
+            // A cluster may be in one zone, by its `location`.
+            return match v.rsplit_once('-') {
+                Some((region, letter)) if letter.len() == 1 && region.contains('-') => Some(region),
+                _ => Some(v),
+            };
         }
     }
-    let names = ["id", "self_link"];
+    let names = ["id", "self_link", "cluster"];
     let find = |c: &str| names.iter().find_map(|k| in_name(k, c));
     find("regions").or_else(|| find("locations")).or_else(|| {
         let zone = r.attrs.text("zone").map(|v| &v[last(v)..]);
@@ -351,6 +379,7 @@ pub(super) fn component(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError
     let (word, compromisable) = match r.tf_type.as_str() {
         JOB => ("container", false),
         COMPOSER => ("workflow", true),
+        gke::CLUSTER | gke::NODES => ("kubernetes", true),
         _ => ("vm", false),
     };
     let place = match region_of(r) {

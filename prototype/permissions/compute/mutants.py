@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mutants.py [--jobs N] [--aws] [--eks] [--google] [NAME...]: does some check see a mistake in the rows and the
+"""mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [NAME...]: does some check see a mistake in the rows and the
 conditions of P51b, P51c and P51d?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): each row of
@@ -7,7 +7,8 @@ Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): 
 mistake is seen when `hosts.py` fails over 600 states, or `checks.py`, or the tests `terraform_compute_aws`
 and `terraform_compute`. The rows of `iam_gcp.rs` on the compute of P51c and the conditions of GOOGLE are
 broken the same way, with `groups.py` over 1,500 states and the tests of GOOGLE_TESTS, and those of EKS
-with `eks.py` over 1,500 states and the tests `terraform_eks`. Fails when a mistake
+with `eks.py` over 1,500 states and the tests `terraform_eks`, and those of GKE with `gke.py` over 1,500 states
+and the tests `terraform_gke`. Fails when a mistake
 goes unseen, when the code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root (about an hour and a half with 5 jobs).
@@ -105,7 +106,7 @@ MISTAKES = {
     "note: runsAs is compared by drift": ("build.rs", "if !super::is_compute_type(address.tf_type()) {", "if true {"),
     "note: the trust of a role that runs is not modeled": (I, "&& !self.p.compute.runs(&role.address, s)", ""),
     "note: an action that is read is noted": (N, "mine.retain(|r| !self.compute.reads(r));", ""),
-    "note: what is outside the state is not": (N, "a.read = a.deed != \"read\" && reading_of(a).is_some();", "a.read = true;"),
+    "note: what is outside the state is not": (N, "a.read = a.deed != \"read\" && (reading_of(a).is_some() || is_read_of_clusters(a));", "a.read = true;"),
     "note: a target group is not named": (C, "if groups.is_empty() || roles.is_empty() {", "if true {"),
 }
 
@@ -188,12 +189,66 @@ EKS = {
     "IAM: an SCP keeps out whom the cluster lets in": ("iam_aws/org.rs", "allow.get_or_insert_with(Vec::new).extend(writes);", "let _ = writes;"),
 }
 
+K, X = "compute_gcp/gke.rs", "iam_gcp/gke.rs"
+GKE = {
+    "node: null is nobody the state names": (K, 'None if !config.is_null("service_account") && !config.has("service_account") => {', "None => {"),
+    "node: a missing account is the default one": (K, 'None if !config.is_null("service_account") && !config.has("service_account") => {', "None if false => {"),
+    "node: an empty account is one": (K, 'config.text("service_account").filter(|v| !v.is_empty())', 'config.text("service_account")'),
+    "node: a node pool without its nodes runs as nobody": (K, "    if out.is_empty() {", "    if false {"),
+    "member: the form serviceAccount is not read": (K, 'let who = member.strip_prefix("serviceAccount:")?;', 'let who = member.strip_prefix("x:")?;'),
+    "member: the form principalSet is not read": (K, ' || member.starts_with("principalSet://")', ""),
+    "member: every pool is one of GKE": (K, "return pool.ends_with(POOL).then_some(pool);", "return Some(pool);"),
+    "cluster: an id that is only its name is enough": (K, 'c.id() == Some(text) && c.attrs.text("name") != Some(text)', "c.id() == Some(text)"),
+    "cluster: an id is not read": (K, 'c.id() == Some(text) && c.attrs.text("name") != Some(text)', "false"),
+    "cluster: one without a name is no node pool's": (K, "        return Same::Maybe;", "        return Same::No;"),
+    "cluster: its own node pools are not read": (K, "        for (n, _) in &own {", "        for (n, _) in own.iter().take(0) {"),
+    "cluster: a node pool that may be its is not read": (K, ".filter(|(_, same)| *same != Same::No)", ".filter(|(_, same)| *same == Same::Yes)"),
+    "cluster: the listed node pools are not read": (K, '                add(&mut c.runs, node(config, r));\n            }\n        }\n        // "For responses', '                let _ = config;\n            }\n        }\n        // "For responses'),
+    "cluster: a listed node pool without its nodes runs as nobody": (K, "            if configs.is_empty() {", "            if false {"),
+    "cluster: the first node pool is not read": (K, 'for config in r.attrs.blocks("node_config") {', 'for config in r.attrs.blocks("x") {'),
+    "cluster: the deleted node pool is read": (K, "if !(deleted && others) {", "if true {"),
+    "cluster: a deleted node pool is alone": (K, "if !(deleted && others) {", "if !deleted {"),
+    "cluster: auto-provisioning that is off is on": (K, 'if auto.flag("enabled") == Some(false) && !c.autopilot {', "if false {"),
+    "cluster: auto-provisioning is not read for Autopilot": (K, 'if auto.flag("enabled") == Some(false) && !c.autopilot {', 'if auto.flag("enabled") == Some(false) {'),
+    "cluster: auto-provisioning without an account is nobody": (K, "            if defaults.is_empty() {", "            if false {"),
+    "cluster: Autopilot runs as nobody": (K, "        if c.autopilot && c.runs.is_empty() {\n            add(&mut c.runs, Runs::Default(r));", "        if c.autopilot && c.runs.is_empty() {\n            add(&mut c.runs, Runs::Nobody);"),
+    "cluster: node pools that it does not list are none": (K, 'if !r.attrs.has("node_pool") || c.runs.is_empty() {', "if c.runs.is_empty() {"),
+    "cluster: no nodes at all is nobody": (K, 'if !r.attrs.has("node_pool") || c.runs.is_empty() {', 'if !r.attrs.has("node_pool") {'),
+    "cluster: Autopilot has machines": (K, "machines: !c.autopilot,", "machines: true,"),
+    "cluster: nodes are no machines": (K, "machines: !c.autopilot,", "machines: false,"),
+    "pool: the cluster's own is not read": (K, ".map(|p| Runs::Pool(Some(p)))", ".map(|_| Runs::Nobody)"),
+    "pool: the cluster's own is each": (K, ".map(|p| Runs::Pool(Some(p)))", ".map(|p| Runs::Pool(Some(p).filter(|_| false)))"),
+    "pool: none that is stated is unknown": (K, "if r.attrs.has(CONFIG) && configs.is_empty() && !autopilot {", "if false {"),
+    "pool: one that is not stated is none": (K, "if r.attrs.has(CONFIG) && configs.is_empty() && !autopilot {", "if configs.is_empty() && !autopilot {"),
+    "pool: a config without its pool is none": (K, "if r.attrs.has(CONFIG) && configs.is_empty() && !autopilot {", "if r.attrs.has(CONFIG) && !autopilot {"),
+    "pool: Autopilot may have none": (K, "if r.attrs.has(CONFIG) && configs.is_empty() && !autopilot {", "if r.attrs.has(CONFIG) && configs.is_empty() {"),
+    "node pool: it does not run as its cluster": (K, "        for one in of.iter().flat_map(|c| &c.runs) {", "        for one in of.iter().take(0).flat_map(|c| &c.runs) {"),
+    "node pool: the cluster that may be its is it": (K, ".find(|(_, s)| *s == Same::Yes)", ".find(|(_, s)| *s != Same::No)"),
+    "node pool: one without its cluster runs as its own account alone": (K, "        if sure.is_none() {\n            add(\n                &mut runs,\n                Runs::Unknown {\n                    of: n,\n                    nobody: false,\n                },\n            );\n            add(&mut runs, Runs::Pool(None));", "        if sure.is_none() {"),
+    "node pool: that of an Autopilot cluster has machines": (K, "machines: !sure.is_some_and(|c| c.autopilot),", "machines: true,"),
+    "second: it is not asked for": (X, "        some => Need::Beside(some),", "        some => { let _ = Need::Beside(some); Need::Nothing }"),
+    "second: it counts on another cluster": (G, "seconds.contains(&(holder.clone(), *p, target.clone()))", "seconds.iter().any(|(h, q, _)| *h == holder && q == p)"),
+    "second: each is needed": (G, "if !one_of.iter().any(has) {", "if !one_of.iter().all(has) {"),
+    "create: it asks for no actAs": (G, "|| (need == Need::ActAsAny && held.is_none())", ""),
+    "create: it gives the identities of each pool": (X, "project.is_some_and(|p| projects.iter().any(|x| x == p))", "project.is_some()"),
+    "update: it gives the identities where no cluster is": (G, "if kind == Kind::PoolsOfClusters {", "if false {"),
+    "identities: nobody may take one": (G, "self.outside.get(&label, || base).trusts = None;", "self.outside.get(&label, || base);"),
+    "identities: a deny over the project protects them": (G, "Identity::Credential(label) if self.pools.contains(label) => false,", "Identity::Credential(label) if self.pools.contains(label) => true,"),
+    "identities: actAs on one is asked for": (G, "runs.iter().filter(|x| !matches!(x, Runs::Pool(_)))", "runs.iter()"),
+    "nodes: they are written without actAs": (G, "            (Deed::Write, Kind::Nodes) if permission != \"compute.instanceGroupManagers.update\" => {\n                Need::ActAs", "            (Deed::Write, Kind::Nodes) if permission != \"compute.instanceGroupManagers.update\" => {\n                Need::Nothing"),
+    "nodes: a new template puts no account on them": (G, "let kinds = [Kind::Group, Kind::Nodes];", "let kinds = [Kind::Group, Kind::Group];"),
+    "place: a zone is a region": (R, "if letter.len() == 1 && region.contains('-')", "if letter.is_empty() && region.contains('-')"),
+    "note: a cluster of another project is there": (N, 'k.key == "gke" && on.is_empty()', 'k.key == "gke" && of_kind.is_empty()'),
+    "note: what is read has its note still": (N, "        if act.read {\n            on.clear();", "        if false {\n            on.clear();"),
+}
+
 GOOGLE_TESTS = ["terraform_compute_gcp", "terraform_gcp_names", "terraform_compute", "terraform_pgsecure"]
 # What looks for a mistake of each family: a random check, its states, and the tests.
 FAMILIES = {
     "aws": ("hosts.py", "600", ["terraform_compute_aws", "terraform_compute"]),
     "eks": ("eks.py", "1500", ["terraform_eks", "terraform_compute"]),
     "google": ("groups.py", "1500", GOOGLE_TESTS),
+    "gke": ("gke.py", "1500", ["terraform_gke", "terraform_compute", "terraform_compute_gcp"]),
 }
 GOOGLE = {
     "need: a group asks for actAs": (G, "            _ => Need::Nothing,\n", "            (Deed::Write, Kind::Group) => Need::ActAs,\n            _ => Need::Nothing,\n"),
@@ -212,7 +267,7 @@ GOOGLE = {
     "email: none is nobody": (R, "email(value).map_or(Runs::Default(of), Runs::As)", "email(value).map_or(if of.is_data() { Runs::Default(of) } else { Runs::Nobody }, Runs::As)"),
     "service: a missing block is nobody": (R, "        None => Runs::Unknown {\n            of: r,\n            nobody: false,\n        },", "        None => Runs::Nobody,"),
     "service: a missing block is the default account": (R, "        None => Runs::Unknown {\n            of: r,\n            nobody: false,\n        },", "        None => Runs::Default(r),"),
-    "analysis: a group alone does not start it": (R, "        t => GROUPS.contains(&t),\n", "        _ => false,\n"),
+    "analysis: a group alone does not start it": (R, "        t => GROUPS.contains(&t) ||", "        t => false ||"),
     "analysis: an account that is not given does not start it": (R, "            matches!(of_service(r), Runs::Default(_) | Runs::Unknown { .. })", "            false"),
     "version: none is nobody": (R, "        if versions.is_empty() {", "        if false && versions.is_empty() {"),
     "version: without a template is nobody": (R, '                lacks.push("the template of a version".to_string());\n', ""),
@@ -245,7 +300,7 @@ GOOGLE = {
     "template: of any project": (T, '    let projects = match after("projects") {\n        Some(p) => vec![p],', '    let projects = match after("projects") {\n        Some(_) => vec![],'),
     "template: a short name is of any project": (T, "        None => projects_written(group),", "        None => Vec::new(),"),
     "project: the first name settles it": (T, "    found.all(|p| p == one).then_some(one)", "    found.all(|p| p == one || true).then_some(one)"),
-    "project: only the attribute gives it": (T, 'let all = [own, in_name("id"), in_name("self_link")];', "let all = [own, None, None];\n    let _ = in_name;"),
+    "project: only the attribute gives it": (T, 'let all = [own, in_name("id"), in_name("self_link"), cluster];', "let all = [own, None, None, cluster];"),
     "project: an unknown one is none": (G, "        let Some(own) = &self.projects else {\n            return true;", "        let Some(own) = &self.projects else {\n            return false;"),
     "project: an unknown number is of none": (G, "        for p in written {\n            projects.extend(projects_named(self.ids, p).0);", "        for p in written.into_iter().take(0) {\n            projects.extend(projects_named(self.ids, p).0);"),
     "accounts: one that only a grant names is nobody's": (G, "if open || label.ends_with(DEFAULT_ACCOUNT) {", "if label.ends_with(DEFAULT_ACCOUNT) {"),
@@ -258,7 +313,7 @@ GOOGLE = {
     "accounts: an unknown one is the default one alone": (G, "self.accounts_in(|x| homes.may_be_of(x));", "self.accounts_in(|x| homes.may_be_of(x) && false);"),
     "accounts: a number names another default one": (G, "                    out.extend(others.map(credential));\n", "                    let _ = others.map(credential);\n"),
     "accounts: those outside the state are not of a project": (G, "        let outside = self.runtime.iter().filter(|x| is(&x.projects));", "        let outside = self.runtime.iter().filter(|x| is(&x.projects) && false);"),
-    "attached: where there is no group": (G, "                    !self.compute_under(Kind::Group, one).is_empty()", "                    !self.compute_under(Kind::Group, one).is_empty() || true"),
+    "attached: where there is no group": (G, ".any(|k| !self.compute_under(*k, one).is_empty())", ".any(|k| !self.compute_under(*k, one).is_empty() || true)"),
     "editor: the default account has none": (G, "        for x in self.runtime.clone().iter().filter(|x| x.is_default()) {", "        for x in self.runtime.clone().iter().filter(|x| x.is_default() && false) {"),
     "editor: a binding takes nothing away": (G, "                if self.editor_removed(p, &x.label) {", "                if false && self.editor_removed(p, &x.label) {"),
     "editor: a binding with a condition takes it away": (G, "on(r) && !conditioned && r.attrs.text(\"role\") == Some(EDITOR)", "on(r) && (!conditioned || true) && r.attrs.text(\"role\") == Some(EDITOR)"),
@@ -288,11 +343,15 @@ def mutants():
         if m[3] in OF_P51C or m[1] == "run.services.setIamPolicy":
             # The array of the rows has a length.
             out[f"Google row: {m[1]} {m[2]} {m[3]}"] = (G, m[0], m[0].replace(m[1], "x.y.z"), "google")
+    out |= {f"GKE: {k}": (*x, "gke") for k, x in GKE.items()}
+    # Each array has a length.
+    for m in re.finditer(r'^    \(\s*"((?:container|compute)\.[\w.]+)",(.*?)\),\n', open(os.path.join(ROOT, CODE, X)).read(), re.M | re.S):
+        out[f"GKE row: {m[1]} {' '.join(m[2].split())}"] = (X, m[0], m[0].replace(m[1], "x.y.z"), "gke")
     text = open(os.path.join(ROOT, CODE, A)).read()
     for m in re.finditer(r'^    way\(\s*"([^"]+)",\s*(\w+),\s*(\w+),.*?\),\n', text, re.M | re.S):
         eks = m[3] in ("Eks", "Nodegroup")
         out[f"{'EKS ' if eks else ''}row: {m[1]} {m[2]} {m[3]}"] = (A, m[0], "", "eks" if eks else "aws")
-    for front, want in (("Google row", 17), ("EKS row", 49)):
+    for front, want in (("Google row", 17), ("EKS row", 49), ("GKE row", 76)):
         rows = sum(k.startswith(front) for k in out)
         if rows != want:
             sys.exit(f"mutants.py: {rows} rows of {front}, not {want}")

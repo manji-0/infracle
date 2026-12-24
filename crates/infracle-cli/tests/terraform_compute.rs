@@ -588,7 +588,8 @@ fn a_grant_of_google_cloud_is_read_by_its_role_and_its_project() {
     assert!(
         n[0].starts_with(
             "not read of its container actions: on a GKE cluster (google_container_cluster.c), "
-        ) && n[0].contains("may run code in it as its service account"),
+        ) && n[0].contains("container.clusters.connect may connect to it")
+            && !n[0].contains("container.pods.create"),
         "{n:?}"
     );
     assert!(of(vec![

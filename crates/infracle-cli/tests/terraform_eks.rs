@@ -1084,3 +1084,93 @@ fn the_creator_and_who_only_connects_get_a_note() {
         "its map aws-auth may let sets in, and the state holds none",
     );
 }
+
+// ---- what the random states do not single out ------------------------------------------------------------
+
+/// "an alternate host for the same discovery document and keys".
+#[test]
+fn a_provider_by_the_other_host_is_the_cluster_s() {
+    let other = format!("oidc-eks.{R}.api.aws/id/ONE");
+    let import = import(vec![
+        cluster(),
+        vec![irsa("app", &other)],
+        atk(json!([allow(json!("eks:CreateAddon"), "*")])),
+    ]);
+    assert!(import.holds("IamRoleApp"), "{}", import.out);
+}
+
+#[test]
+fn what_names_no_cluster_is_read_on_each() {
+    let mut next = cluster_in("next", R, A, "TWO");
+    next["values"]["name"] = json!("next");
+    next["values"]["arn"] = json!(arn("eks", R, A, "cluster/next"));
+    let addon = |name: Value| {
+        let values = json!({"cluster_name": name, "service_account_role_arn": role_arn(A, "x"),
+                            "arn": arn("eks", R, A, "addon/main/coredns/7")});
+        let import = import(vec![
+            cluster(),
+            vec![
+                next.clone(),
+                role("x", PODS),
+                of_cluster("addon", "a", values),
+            ],
+        ]);
+        ["EksClusterMain", "EksClusterNext"].map(|c| import.runs_as(c).contains("IamRoleX"))
+    };
+    assert_eq!(addon(json!("main")), [true, false]);
+    assert_eq!(addon(json!(null)), [true, true]);
+}
+
+#[test]
+fn a_node_group_of_a_cluster_elsewhere_may_run_as_a_capability() {
+    let role = role("ack", "capabilities.eks.amazonaws.com");
+    let import = import(vec![vec![
+        nodes_in("web", R, A, "node"),
+        self::role("node", EC2),
+        role,
+    ]]);
+    assert!(
+        import.runs_as("EksNodeGroupWeb").contains("IamRoleAck"),
+        "{}",
+        import.out
+    );
+}
+
+#[test]
+fn what_is_off_is_not_read() {
+    let auto = |enabled: Value| {
+        let mut all = cluster();
+        all[0]["values"]["compute_config"] =
+            json!([{"enabled": enabled, "node_role_arn": role_arn(A, "x")}]);
+        import(vec![all, vec![role("x", EC2)]])
+            .runs_as("EksClusterMain")
+            .contains("IamRoleX")
+    };
+    assert!(!auto(json!(false)));
+    assert!(auto(json!(true)) && auto(json!(null)));
+}
+
+/// The map gives a role by its name alone, and the state may lack the ARN of the one it means.
+#[test]
+fn a_name_in_the_map_is_a_role_of_its_account() {
+    let deep = |label: &str, account: &str| {
+        let role = role_as(label, account, "own", "events.amazonaws.com");
+        with(role, json!({"arn": role_arn(account, "team/own")}))
+    };
+    let mode = || in_mode(json!([{"authentication_mode": MODES}]));
+    let map = || map("kubernetes_config_map", lets_in("own", "system:masters"));
+    let out = import(vec![mode(), vec![deep("near", A), deep("far", B), map()]]);
+    let writes = |name: &str| out.line(name).contains("write(EksClusterMain");
+    assert!(
+        writes("IamRoleNear") && !writes("IamRoleFar"),
+        "{}",
+        out.out
+    );
+    let bare = with(role("own", "events.amazonaws.com"), json!({"arn": null}));
+    let out = import(vec![mode(), vec![bare, map()]]);
+    assert!(
+        out.line("IamRoleOwn").contains("write(EksClusterMain"),
+        "{}",
+        out.out
+    );
+}

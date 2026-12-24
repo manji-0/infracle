@@ -281,7 +281,7 @@ fn table() -> &'static [Act] {
         }
         out.retain(|a| !is_read(a));
         for a in &mut out {
-            a.read = a.deed != "read" && reading_of(a).is_some();
+            a.read = a.deed != "read" && (reading_of(a).is_some() || is_read_of_clusters(a));
         }
         out
     })
@@ -291,9 +291,15 @@ fn table() -> &'static [Act] {
 /// memo's table and has no note any more.
 fn is_read(a: &Act) -> bool {
     if a.arn.is_empty() {
-        return iam_gcp::reads(a.action, a.kind);
+        return iam_gcp::reads(a.action, a.kind) && a.kind != "gke";
     }
     reading_of(a).is_some_and(|r| !matches!(r, iam_actions::Reading::Way(_)))
+}
+
+/// Whether a row reads the permission on the GKE clusters of the state. It keeps its note for one that the state
+/// does not hold.
+fn is_read_of_clusters(a: &Act) -> bool {
+    a.kind == "gke" && a.arn.is_empty() && iam_gcp::reads(a.action, a.kind)
 }
 
 /// How a row of the import reads the action on the kind.
@@ -735,14 +741,17 @@ pub(super) fn add_google<'a>(
             .find(|k| k.key == act.kind)
             .expect("a test asks for each kind of the table");
         let of_kind: Vec<&'a Resource> = ids.resources().iter().filter(|r| k.has(r)).collect();
-        let on: Vec<&'a Address> = of_kind
+        let mut on: Vec<&'a Address> = of_kind
             .iter()
             .filter(|r| covers(r))
             .map(|r| &r.address)
             .collect();
         let outside = pool
-            .filter(|_| k.key == "gke" && of_kind.is_empty())
+            .filter(|_| k.key == "gke" && on.is_empty())
             .map(|m| format!("none in the state, which names the workload identity {m}"));
+        if act.read {
+            on.clear();
+        }
         if !on.is_empty() || outside.is_some() {
             held.add(act, via.clone(), on, outside);
         }

@@ -4,6 +4,7 @@
 //! say which project has a number. So two names are the same, may be the same, or are not.
 
 use super::build::Ids;
+use super::compute_gcp::gke::{CLUSTER, NODES};
 use super::state::Resource;
 
 /// What is named, by the collections of its full name after the project.
@@ -19,6 +20,7 @@ pub(super) enum Thing {
     Job,
     Template,
     RegionalTemplate,
+    Cluster,
 }
 
 impl Thing {
@@ -32,6 +34,7 @@ impl Thing {
             Thing::Function => &["locations", "functions"],
             Thing::Instance => &["zones", "instances"],
             Thing::Job => &["locations", "jobs"],
+            Thing::Cluster => &["locations", "clusters"],
             Thing::Template => &["instanceTemplates"],
             Thing::RegionalTemplate => &["regions", "instanceTemplates"],
         }
@@ -56,6 +59,7 @@ impl Thing {
             Thing::Service | Thing::Job | Thing::Template | Thing::RegionalTemplate => "name",
             Thing::Function => "cloud_function",
             Thing::Instance => "instance_name",
+            Thing::Cluster => "cluster",
         }
     }
 
@@ -77,6 +81,8 @@ impl Thing {
                 (FUNCTION, Thing::Function),
                 (INSTANCE, Thing::Instance),
                 (JOB, Thing::Job),
+                (CLUSTER, Thing::Cluster),
+                (NODES, Thing::Cluster),
                 (INSTANCE_TEMPLATES[0], Thing::Template),
                 (INSTANCE_TEMPLATES[1], Thing::RegionalTemplate),
             ]
@@ -198,7 +204,10 @@ pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
         out.extend(short(thing.named_by()));
     } else if [SERVICE, FUNCTION, INSTANCE, JOB].contains(&tf_type) {
         out.extend([full("id"), short("name")].into_iter().flatten());
-    } else if INSTANCE_TEMPLATES.contains(&tf_type) {
+    } else if tf_type == NODES {
+        // By the cluster it is of.
+        out.extend(short("cluster"));
+    } else if INSTANCE_TEMPLATES.contains(&tf_type) || tf_type == CLUSTER {
         let all = [full("id"), full("self_link"), short("name")];
         out.extend(all.into_iter().flatten());
     } else if is_thing && thing == Thing::Key {
@@ -367,7 +376,8 @@ pub(super) fn projects_written(r: &Resource) -> Vec<&str> {
     };
     let own = r.attrs.text("project");
     let own = own.map(|p| p.strip_prefix("projects/").unwrap_or(p));
-    let all = [own, in_name("id"), in_name("self_link")];
+    let cluster = (r.tf_type == NODES).then(|| in_name("cluster")).flatten();
+    let all = [own, in_name("id"), in_name("self_link"), cluster];
     let mut out: Vec<&str> = all.into_iter().flatten().collect();
     out.dedup();
     out

@@ -175,6 +175,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     ),
     declares("google_cloud_run_v2_job", compute_gcp::component),
     declares("google_composer_environment", compute_gcp::component),
+    declares("google_container_cluster", compute_gcp::component),
+    declares("google_container_node_pool", compute_gcp::component),
     // ---- the stores only the permission checks read (docs/data-policies.md, Decision 1) ----
     declares("aws_s3_bucket", stores::aws),
     declares("aws_dynamodb_table", stores::aws),

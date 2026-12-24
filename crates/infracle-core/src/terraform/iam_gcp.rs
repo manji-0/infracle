@@ -7,6 +7,7 @@
 
 use super::build::{camel, Ids, Pass};
 use super::compute_actions;
+use super::compute_gcp::gke::{pool_of, project_of_pool, CLUSTER, NODES};
 use super::compute_gcp::{self, Runs, DEFAULT_ACCOUNT};
 use super::gcp_names::{self, Same, Thing, CRYPTO_KEY, FUNCTION, INSTANCE, JOB, SECRETS, SERVICE};
 use super::gcp_roles;
@@ -19,6 +20,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod deny;
+mod gke;
 mod storage;
 
 /// The kinds of declaration a GCP row applies to.
@@ -71,6 +73,18 @@ enum Kind {
     Job,
     /// A Composer environment.
     Composer,
+    /// A GKE cluster (docs/compute-roles.md, Decision 5).
+    Cluster,
+    /// A node pool of its own resource.
+    NodePool,
+    /// Each of the two: a node pool runs as its cluster does.
+    Kubernetes,
+    /// The same, where whoever gets onto a node is in it.
+    Nodes,
+    /// Each identity of the workload pools of the projects the grant covers.
+    Pools,
+    /// The same, of those projects that hold a cluster.
+    PoolsOfClusters,
 }
 
 impl Kind {
@@ -89,6 +103,10 @@ enum Need {
     ActAs,
     /// One of [`TEMPLATES`], in any project of the state.
     Template,
+    /// `iam.serviceAccounts.actAs` on some account: a new cluster has nodes.
+    ActAsAny,
+    /// One of these on the same cluster.
+    Beside(&'static [&'static str]),
 }
 
 impl Need {
@@ -105,6 +123,11 @@ impl Need {
             ) => Need::ActAs,
             (Deed::Write, Kind::Job) if permission == "run.jobs.update" => Need::ActAs,
             (Deed::Pass, Kind::Attached) => Need::Template,
+            (Deed::Assume, Kind::Pools) => Need::ActAsAny,
+            (Deed::Write, Kind::Kubernetes) => gke::beside(permission),
+            (Deed::Write, Kind::Nodes) if permission != "compute.instanceGroupManagers.update" => {
+                Need::ActAs
+            }
             _ => Need::Nothing,
         }
     }
@@ -664,7 +687,8 @@ const CREATE: &str = "iam.serviceAccounts.create";
 /// each give both; an IAM database login reads and writes what its user may, as `rds-db:connect`
 /// does (docs/managed-templates.md, Decision 13).
 fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
-    ROWS.iter().map(|(p, d, k, i, _)| (*p, *d, *k, *i)).chain([
+    let own = ROWS.iter().map(|(p, d, k, i, _)| (*p, *d, *k, *i));
+    own.chain(gke::rows()).chain([
         ("cloudsql.users.create", Deed::Write, Kind::Sql, false),
         ("cloudsql.users.update", Deed::Read, Kind::Sql, false),
         ("cloudsql.instances.login", Deed::Write, Kind::Sql, false),
@@ -723,6 +747,12 @@ pub(super) fn reads(permission: &str, compute: &str) -> bool {
             Kind::Group | Kind::Machines | Kind::ProjectMachines => Some("mig"),
             Kind::Job => Some("run-job"),
             Kind::Composer => Some("composer"),
+            Kind::Cluster
+            | Kind::NodePool
+            | Kind::Kubernetes
+            | Kind::Nodes
+            | Kind::Pools
+            | Kind::PoolsOfClusters => Some("gke"),
             Kind::Account
             | Kind::Topic
             | Kind::Sql
@@ -752,6 +782,7 @@ pub(super) fn read_permissions() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = rows().map(|(p, _, _, _)| p).collect();
     out.extend([CREATE, OPEN_ID_TOKEN]);
     out.extend(TEMPLATES);
+    out.extend(gke::seconds());
     out.extend(deny::DENY_ADMIN_PERMISSIONS);
     out.sort_unstable();
     out.dedup();
@@ -1003,6 +1034,8 @@ pub(super) struct Reading<'p, 'a> {
     agents: Vec<Agent>,
     /// The sets of signing keys that were written, once they are: a rule names no other.
     signing: Option<Vec<Identity>>,
+    /// The members of the policies that are of the workload identity pool of a GKE cluster.
+    pools: Vec<String>,
     /// The projects and folders the state does not place, each with a folder or an organization that a
     /// grant is on and that may be above it.
     assumed: BTreeSet<(Identity, Identity)>,
@@ -1110,6 +1143,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             (compute_gcp::GROUPS[1], Kind::Group),
             (JOB, Kind::Job),
             (compute_gcp::COMPOSER, Kind::Composer),
+            (CLUSTER, Kind::Cluster),
+            (NODES, Kind::NodePool),
             ("google_sql_database_instance", Kind::Sql),
             ("google_storage_bucket", Kind::Bucket),
             (SECRETS[0], Kind::Secret),
@@ -1143,6 +1178,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             role_members: Vec::new(),
             agents: Vec::new(),
             signing: None,
+            pools: Vec::new(),
             assumed: BTreeSet::new(),
         }
     }
@@ -1280,6 +1316,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut grants = grants;
         grants.extend(self.list_grants());
         self.assume_places(&grants);
+        self.find_pools(&grants);
         self.find_runtime(&grants);
         grants.extend(self.editor_grants());
         // The accounts Google creates and grants by itself that the rows act as, with the role
@@ -1383,6 +1420,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 templates.extend(self.holder(&g.member, &g.owner));
             }
         }
+        let seconds = self.seconds_held(&grants);
         let unwritten: BTreeSet<Identity> = self
             .runtime
             .iter()
@@ -1390,6 +1428,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map(|x| Identity::Credential(x.label.clone()))
             .collect();
         let mut lacking: BTreeMap<(String, Address), Lacking> = BTreeMap::new();
+        let mut halves: BTreeSet<(Address, String)> = BTreeSet::new();
+        let mut taken: BTreeSet<String> = BTreeSet::new();
         for (holder, member, items) in gave {
             let held = passes.get(&holder);
             let mut kept: Vec<Item> = Vec::new();
@@ -1399,8 +1439,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 if unwritten.contains(target)
                     || (need == Need::Template && !templates.contains(&holder))
+                    || (need == Need::ActAsAny && held.is_none())
                 {
                     continue;
+                }
+                if let (Need::Beside(one_of), Identity::Resource(on)) = (need, target) {
+                    let has =
+                        |p: &&'static str| seconds.contains(&(holder.clone(), *p, target.clone()));
+                    if !one_of.iter().any(has) {
+                        let text = format!(
+                            "{member} holds {permission} but not {}; read as not writing it",
+                            one_of.join(" or ")
+                        );
+                        halves.insert((on.clone(), text));
+                        continue;
+                    }
                 }
                 if let (Need::ActAs, Identity::Resource(component)) = (need, target) {
                     let missing = self.runtime_of(component);
@@ -1412,6 +1465,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                             .or_insert_with(|| (BTreeSet::new(), missing));
                         e.0.insert(permission);
                         continue;
+                    }
+                }
+                if let (Deed::Assume, Identity::Credential(label)) = (item.deed, target) {
+                    if self.pools.contains(label) {
+                        taken.insert(label.clone());
                     }
                 }
                 kept.push(item);
@@ -1436,6 +1494,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                 _ => {}
             }
         }
+        // Who may act as a workload identity says the right on the clusters of its project.
+        for label in taken {
+            let base = member_base(&label);
+            self.outside.get(&label, || base).trusts = None;
+        }
         for ((member, component), (permissions, missing)) in lacking {
             let names: Vec<String> = missing.iter().map(|i| self.name_of(i)).collect();
             self.notes.add(
@@ -1447,6 +1510,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     names.join(", ")
                 ),
             );
+        }
+        for (on, text) in halves {
+            self.notes.add(&on, text);
         }
         for (owner, roles) in silent {
             let roles: Vec<String> = roles.into_iter().collect();
@@ -1495,13 +1561,10 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// (docs/compute-roles.md, Implemented (P51a)). A condition of the grant is not read.
     fn note_compute_actions(&mut self, grants: &[Grant<'a>]) {
         // A cluster the state does not hold, by a member of its workload identity pool.
-        let pools: Vec<(&str, &str)> = grants
+        let pools: Vec<(String, String)> = self
+            .pools
             .iter()
-            .filter_map(|g| {
-                let (_, rest) = g.member.split_once(':')?;
-                let (pool, _) = rest.split_once(".svc.id.goog[")?;
-                Some((pool, g.member.as_str()))
-            })
+            .filter_map(|m| Some((project_of_pool(pool_of(m)?).to_string(), m.clone())))
             .collect();
         let permissions = compute_actions::permissions();
         let mut held: BTreeMap<String, compute_actions::Held<'a>> = BTreeMap::new();
@@ -1543,7 +1606,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let pool = pools
                 .iter()
                 .find(|(p, _)| projects.iter().any(|x| x == p))
-                .map(|(_, m)| *m);
+                .map(|(_, m)| m.as_str());
             let e = held.entry(key).or_default();
             compute_actions::add_google(e, self.ids, &has, &via, &covers, pool);
         }
@@ -2306,11 +2369,41 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let mut projects = self.projects_under(scope);
                 projects.retain(|p| {
                     let one = std::slice::from_ref(p);
-                    !self.compute_under(Kind::Group, one).is_empty()
+                    let kinds = [Kind::Group, Kind::Nodes];
+                    kinds
+                        .iter()
+                        .any(|k| !self.compute_under(*k, one).is_empty())
                 });
                 return self.accounts_in(|x| x.iter().any(|p| projects.contains(p)));
             }
-            Kind::Group | Kind::Machines | Kind::ProjectMachines | Kind::Job | Kind::Composer
+            Kind::Pools | Kind::PoolsOfClusters => {
+                if scope.is_on_resource() {
+                    return Vec::new();
+                }
+                let mut projects = self.projects_under(scope);
+                if kind == Kind::PoolsOfClusters {
+                    projects.retain(|p| {
+                        let one = std::slice::from_ref(p);
+                        !self.compute_under(Kind::Kubernetes, one).is_empty()
+                    });
+                }
+                return self.of_pools_in(&projects);
+            }
+            // No policy is on a cluster.
+            Kind::Cluster | Kind::NodePool | Kind::Kubernetes | Kind::Nodes
+                if scope.is_on_resource() =>
+            {
+                return Vec::new();
+            }
+            Kind::Group
+            | Kind::Machines
+            | Kind::ProjectMachines
+            | Kind::Job
+            | Kind::Composer
+            | Kind::Cluster
+            | Kind::NodePool
+            | Kind::Kubernetes
+            | Kind::Nodes
                 if !scope.is_on_resource() =>
             {
                 let kind = match kind {
@@ -2534,7 +2627,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             Thing::Function => &[FUNCTION],
             Thing::Instance => &[INSTANCE],
             Thing::Job => &[JOB],
-            Thing::Template | Thing::RegionalTemplate => &[],
+            Thing::Template | Thing::RegionalTemplate | Thing::Cluster => &[],
         };
         let (mut sure, mut maybe): (Vec<&'a Address>, Vec<&'a Address>) = Default::default();
         for x in self.ids.of_types(types) {
@@ -2652,7 +2745,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             if let Scope::Outside(label) = &g.scope {
                 named.insert(label.clone());
             }
-            if matches!(member(&g.member), Member::ServiceAccount(_)) {
+            if matches!(member(&g.member), Member::ServiceAccount(_))
+                && pool_of(&g.member).is_none()
+            {
                 named.insert(g.member.clone());
             }
         }
@@ -2673,7 +2768,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let of_p51 = compute_gcp::KINDS.contains(&r.tf_type.as_str());
             for x in &runs {
                 let defaults_of = match x {
-                    Runs::Nobody => continue,
+                    Runs::Nobody | Runs::Pool(_) => continue,
                     Runs::As(email) => {
                         let label = format!("serviceAccount:{email}");
                         if matches!(member(&label), Member::ServiceAccount(_)) {
@@ -2687,8 +2782,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Runs::Default(of) => {
                         self.notes.add(
                             &r.address,
-                            "it names no service account, so it runs as the Compute Engine default \
-                             service account of its project",
+                            match [CLUSTER, NODES].contains(&r.tf_type.as_str()) {
+                                true => {
+                                    "some of its nodes name no service account, so they run as the \
+                                     Compute Engine default service account of its project"
+                                }
+                                false => {
+                                    "it names no service account, so it runs as the Compute Engine \
+                                     default service account of its project"
+                                }
+                            },
                         );
                         of
                     }
@@ -2811,6 +2914,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let credential = |x: &RuntimeAccount| Identity::Credential(x.label.clone());
         match runs {
             Runs::Nobody => Vec::new(),
+            Runs::Pool(pool) => self.of_pool(*pool),
             Runs::As(email) => {
                 let label = format!("serviceAccount:{email}");
                 match (self.by_email.get(email), member(&label)) {
@@ -2872,7 +2976,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             return Vec::new();
         }
         let mut out: Vec<Identity> = Vec::new();
-        for x in &runs {
+        // An identity of a pool is on no machine.
+        for x in runs.iter().filter(|x| !matches!(x, Runs::Pool(_))) {
             let accounts = self.accounts_of(x);
             if accounts.is_empty() {
                 return Vec::new();
@@ -3005,7 +3110,14 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The compute of these kinds under `projects`, or that may be.
     fn compute_under(&self, kind: Kind, projects: &[String]) -> Vec<Identity> {
-        let all = self.declared.iter().filter(|(_, k, _)| *k == kind);
+        let all = self.declared.iter().filter(|(a, k, _)| match kind {
+            Kind::Kubernetes => matches!(k, Kind::Cluster | Kind::NodePool),
+            Kind::Nodes => {
+                let of = self.p.compute_gcp.get(a);
+                matches!(k, Kind::Cluster | Kind::NodePool) && of.is_some_and(|c| c.machines)
+            }
+            kind => *k == kind,
+        });
         let of = |a: &Address| {
             let mut resources = self.ids.resources().iter();
             resources.find(|r| r.address == *a)
@@ -3027,6 +3139,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     homes.sure && homes.may_be_of(projects)
                 })
             }
+            // It lives in its pool, and no guardrail over the project protects what is outside it.
+            Identity::Credential(label) if self.pools.contains(label) => false,
             Identity::Credential(label) => {
                 let x = self.runtime.iter().find(|x| x.label == *label);
                 x.is_none_or(|x| x.sure && x.written && x.may_be_of(projects))
@@ -3283,6 +3397,27 @@ mod tests {
             assert_eq!(source, want, "{permission}");
         }
         assert_eq!(super::ROWS.len(), 68);
+        // docs/compute-roles.md, Decision 4, by the data of its checks.
+        let memo = include_str!("../../../../prototype/permissions/compute/data/gcp-rows.tsv");
+        let writes = gke::WRITES
+            .iter()
+            .map(|(p, beside, s)| (*p, "write", beside.join(" or "), *s));
+        let deletes = gke::DELETES
+            .iter()
+            .map(|(p, s)| (*p, "delete", String::new(), *s));
+        let ours: Vec<_> = writes.chain(deletes).collect();
+        let mut theirs = 0;
+        for line in memo.lines().filter(|l| l.starts_with("container.")) {
+            let f: Vec<&str> = line.split('\t').collect();
+            if !["write", "delete"].contains(&f[1]) {
+                continue;
+            }
+            theirs += 1;
+            let source = if f[3] == "page" { Page } else { Inference };
+            let want = (f[0], f[1], f.get(6).unwrap_or(&"").to_string(), source);
+            assert!(ours.contains(&want), "{want:?}");
+        }
+        assert_eq!(ours.len(), theirs);
     }
 
     use super::*;
