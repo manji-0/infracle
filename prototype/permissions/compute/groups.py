@@ -336,7 +336,8 @@ def state_of(rng, w, whole, seen):
             for t in v["versions"]:
                 if near(p, w["templates"][t]) and lost(0.08):
                     seen["version without a template"] += 1
-                    versions += rng.choice([[], [{"instance_template": None}]])
+                    # A list that is shorter than the versions would be a wrong state, not a silent one.
+                    versions += [] if len(v["versions"]) == 1 and rng.random() < 0.5 else [{"instance_template": None}]
                 else:
                     versions.append({"instance_template": link(k, t)})
             seen["two versions"] += len(v["versions"]) == 2

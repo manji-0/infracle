@@ -671,7 +671,7 @@ fn an_account_that_is_not_in_the_state_is_a_note_until_a_grant_names_it() {
 }
 
 #[test]
-fn a_right_on_the_accounts_of_a_project_with_machines_reaches_the_default_account() {
+fn a_right_on_the_accounts_of_a_project_reaches_the_default_account_nothing_runs_as() {
     let token = ["iam.serviceAccounts.getAccessToken"];
     let deletes = |parts: Vec<Vec<Value>>| {
         let out = import([vec![vec![topic(P)]], parts].concat());
@@ -681,12 +681,23 @@ fn a_right_on_the_accounts_of_a_project_with_machines_reaches_the_default_accoun
     assert!(deletes(vec![group(), atk(&token)]));
     assert!(deletes(vec![group(), atk(&["iam.serviceAccounts.actAs"])]));
     assert!(!deletes(vec![group(), atk(&["compute.instances.list"])]));
-    // The machines of another project say nothing of this one.
-    let there = vec![
-        template_in("web", Q, runs("run")),
-        group_in(Q, &[&format!("projects/{Q}/global/instanceTemplates/web")]),
-    ];
-    assert!(!deletes(vec![there, atk(&token)]));
+    // A state without Compute Engine does not say that the project has none.
+    let out = import(vec![vec![topic(P)], atk(&token)]);
+    assert!(out.may("delete", "PubsubTopicShop"), "{}", out.out);
+    out.noted(
+        DEFAULT_AT,
+        "the state shows nothing of Compute Engine in shop",
+    );
+    let out = import(vec![group(), atk(&token)]);
+    assert!(!out.out.contains("shows nothing of Compute Engine"));
+    // The accounts of another project are not this one's.
+    let on = json!({"project": Q});
+    let out = import(vec![
+        vec![topic(P)],
+        group(),
+        holds("n", &token, "project", on),
+    ]);
+    assert!(!out.may("delete", "PubsubTopicShop"), "{}", out.out);
 }
 
 #[test]

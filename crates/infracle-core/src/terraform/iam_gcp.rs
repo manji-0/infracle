@@ -2664,7 +2664,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 found.insert(label.clone(), true);
             }
         }
-        let mut more: Vec<RuntimeAccount> = Vec::new();
+        let mut defaults: Vec<RuntimeAccount> = Vec::new();
         for (r, runs) in self.runs.clone() {
             let of_p51 = compute_gcp::KINDS.contains(&r.tf_type.as_str());
             for x in &runs {
@@ -2699,26 +2699,19 @@ impl<'p, 'a> Reading<'p, 'a> {
                         of
                     }
                 };
-                for d in self.defaults_of(defaults_of) {
-                    match d.label.ends_with(DEFAULT_ACCOUNT) {
-                        true => {
-                            found.insert(d.label, true);
-                        }
-                        false if more.iter().any(|m| m.label == d.label) => {}
-                        false => more.push(d),
-                    }
-                }
+                defaults.extend(self.defaults_of(defaults_of));
             }
         }
-        for r in self.machines_reached(grants) {
-            for d in self.defaults_of(r) {
-                match d.label.ends_with(DEFAULT_ACCOUNT) {
-                    true => {
-                        found.insert(d.label, true);
-                    }
-                    false if more.iter().any(|m| m.label == d.label) => {}
-                    false => more.push(d),
+        let reached = self.accounts_reached(grants);
+        defaults.extend(reached.iter().map(|p| self.default_of(p)));
+        let mut more: Vec<RuntimeAccount> = Vec::new();
+        for d in defaults {
+            match d.label.ends_with(DEFAULT_ACCOUNT) {
+                true => {
+                    found.insert(d.label, true);
                 }
+                false if more.iter().any(|m| m.label == d.label) => {}
+                false => more.push(d),
             }
         }
         for (label, written) in found {
@@ -2753,21 +2746,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// The resources of Compute Engine in each project where a grant gives a right on the service accounts. The
-    /// project has a default account, which such a right reaches whether something runs as it or not.
-    fn machines_reached(&mut self, grants: &[Grant<'a>]) -> Vec<&'a Resource> {
-        let types = [
-            INSTANCE,
-            compute_gcp::GROUPS[0],
-            compute_gcp::GROUPS[1],
-            gcp_names::INSTANCE_TEMPLATES[0],
-            gcp_names::INSTANCE_TEMPLATES[1],
-        ];
-        let machines = self.ids.of_types(&types);
-        if machines.is_empty() {
-            return Vec::new();
-        }
-        let mut projects: BTreeSet<String> = BTreeSet::new();
+    /// The projects where a grant gives a right on the service accounts. Each may have a default account, which
+    /// such a right reaches whether something of the state runs as it or not.
+    fn accounts_reached(&mut self, grants: &[Grant<'a>]) -> BTreeSet<String> {
+        let mut projects = BTreeSet::new();
         for g in grants.iter().filter(|g| !g.scope.is_on_resource()) {
             let held = self.permissions(&g.role, &g.owner);
             if rows().any(|(p, _, k, _)| {
@@ -2776,50 +2758,48 @@ impl<'p, 'a> Reading<'p, 'a> {
                 projects.extend(self.projects_under(&g.scope));
             }
         }
-        let projects: Vec<String> = projects.into_iter().collect();
-        let mut out = machines;
-        out.retain(|r| !r.is_data() && self.homes(r).may_be_of(&projects));
-        out
+        projects
     }
 
-    /// The Compute Engine default service account of the project of `r`: by its email where the state gives
-    /// the number of the project, and by what it is where it does not. One for each project that may be its.
-    fn defaults_of(&self, r: &Resource) -> Vec<RuntimeAccount> {
-        let default = |label: String, base: String, project: Option<&str>| RuntimeAccount {
+    /// The Compute Engine default service account of a project: by its email where the state gives the number
+    /// of the project, and by what it is where it does not.
+    fn default_of(&self, project: &str) -> RuntimeAccount {
+        let number = match gcp_names::is_number(project) {
+            true => Some(project),
+            false => gcp_names::number_of(self.ids, project),
+        };
+        let (label, base) = match number {
+            Some(n) => (
+                format!("serviceAccount:{n}{DEFAULT_ACCOUNT}"),
+                String::new(),
+            ),
+            None => (
+                format!("the Compute Engine default service account of {project}"),
+                format!("IdentityCompute{}", camel(project)),
+            ),
+        };
+        RuntimeAccount {
             label,
             base,
-            projects: project.into_iter().map(str::to_string).collect(),
+            projects: vec![project.to_string()],
             sure: true,
             written: true,
-        };
-        let by_number = |n: &str| {
-            let label = format!("serviceAccount:{n}{DEFAULT_ACCOUNT}");
-            default(label, String::new(), None)
-        };
+        }
+    }
+
+    /// The Compute Engine default service account of each project that may be the one of `r`.
+    fn defaults_of(&self, r: &Resource) -> Vec<RuntimeAccount> {
         let homes = self.homes(r);
         let written = gcp_names::projects_written(r);
         let number = written.iter().find(|p| gcp_names::is_number(p));
         if let (Some(n), true) = (number, homes.sure || written.len() == 1) {
-            return vec![by_number(n)];
+            return vec![self.default_of(n)];
         }
         let projects = homes.projects.unwrap_or_else(|| {
             let all = state_projects(self.ids).into_iter();
             all.map(str::to_string).collect()
         });
-        let each = projects.iter().map(|p| {
-            if gcp_names::is_number(p) {
-                return by_number(p);
-            }
-            match gcp_names::number_of(self.ids, p) {
-                Some(n) => by_number(n),
-                None => default(
-                    format!("the Compute Engine default service account of {p}"),
-                    format!("IdentityCompute{}", camel(p)),
-                    Some(p),
-                ),
-            }
-        });
-        each.collect()
+        projects.iter().map(|p| self.default_of(p)).collect()
     }
 
     /// The accounts a component runs as, or may, by [`Runs`].
@@ -2919,6 +2899,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                     true => "",
                     false => ", which may be its project",
                 };
+                if x.sure && !self.shows_machines(p) {
+                    self.notes.add(
+                        &x.label,
+                        format!(
+                            "the state shows nothing of Compute Engine in {p}; a project has this \
+                             account from when that API is enabled, and it is read as having it"
+                        ),
+                    );
+                }
                 self.notes.add(
                     &x.label,
                     format!(
@@ -2938,6 +2927,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         out
+    }
+
+    /// Whether a resource of Compute Engine in the state may be of `project`, which then has the API enabled.
+    fn shows_machines(&self, project: &str) -> bool {
+        let project = [project.to_string()];
+        let mut resources = self.ids.resources().iter().filter(|r| !r.is_data());
+        resources
+            .any(|r| r.tf_type.starts_with("google_compute_") && self.homes(r).may_be_of(&project))
     }
 
     /// Whether an authoritative policy of `project`, or an authoritative binding of Editor on it, leaves the
