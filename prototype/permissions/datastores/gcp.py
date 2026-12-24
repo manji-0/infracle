@@ -14,7 +14,8 @@ written out here, from its pages and the whole role data of ../templates/data, w
     left out, where its condition holds, whatever allows it;
   - who sets the policy of a resource gives any principal of the attacker's any role on it and below;
   - who gets a token, signs, makes a key or sets the policy of a service account acts as it; who builds or
-    deploys acts as the agent of that service; who updates a custom role adds permissions to its members;
+    deploys acts as the agent of that service; who gets a token or the like of every account of a project
+    acts as its Compute Engine default account too, an Editor (docs/compute-roles.md, Decision 11); who updates a custom role adds permissions to its members;
   - who reads a secret holds every credential in its versions: a login of a database, a service account by
     its key, or its deeds on buckets by its signing key;
   - who destroys the versions of a key deletes what is under it. A service agent uses the key, so who reads
@@ -452,7 +453,7 @@ def grant(w, i, g):
 
 # ---- Google's rules ---------------------------------------------------------------------------------------
 
-AGENTS = {("apis", P1), ("apis", P2), ("build", P1), ("build", P2)}
+AGENTS = {(a, p) for a in ("apis", "build", "compute") for p in (P1, P2)}
 
 
 def v1(permission):
@@ -477,7 +478,9 @@ def rule_binds(w, r, p, wide):
             return False
         kind, of = x.split()
         # Whether the set of a project's service accounts holds the agents of Google is not said.
-        home = p[1] if wide and but and isinstance(p, tuple) else SAS.get(p)
+        # The default account of Compute Engine is one of them.
+        google = isinstance(p, tuple) and (p[0] == "compute" or (wide and but))
+        home = p[1] if google else SAS.get(p)
         if home is None:
             return False
         if not wide:
@@ -538,7 +541,7 @@ class Reach:
                 if g["role"] in self.opened or permission in perms(w, g["role"]):
                     return True
         if isinstance(p, tuple) and p[1] in above:
-            role = "roles/editor" if p[0] == "apis" else "roles/cloudbuild.builds.builder"
+            role = "roles/cloudbuild.builds.builder" if p[0] == "build" else "roles/editor"
             # A policy of the project, or a binding of the role on it, leaves out the grant of Google. A
             # binding with a condition is another binding.
             gone = any(g["on"] == p[1] and (g["as"] == "policy" or (g["as"] == "binding" and g["role"] == role and
@@ -600,6 +603,8 @@ class Reach:
                                         ("build", "cloudbuild.builds.create")):
                 if self.has(p, permission, x):
                     self.held.add((service, x))
+            if any(self.has(p, q, x, ACT) for q in ACT):
+                self.held.add(("compute", x))
         for x in (*FOLDERS, "org"):
             if self.wide and x == "org" and self.has(p, SETS["project"], x):
                 self.set.add(x)             # O2: an owner of the organization is read as setting its policy

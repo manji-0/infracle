@@ -162,4 +162,6 @@ The evaluator did not change, so `oracle.py` and `perf.py` have no new figures.
 
 `gcp.py` now draws a second folder, which may lie in the first, and rules that name the service accounts of a folder or of a project by its number. So its worlds differ from those of the figures above. On `1500 5` the binary of `93a2cda` gives 156 false `met`, and the binary with [these changes](../../../docs/data-policies.md#after-p50e) gives 0, with nothing wider than the rules outside its header.
 
+**Since P51c (2026-12-25)** the rules of `gcp.py` hold the Compute Engine default account of each project, an Editor that whoever may act as every account of the project reaches ([Decision 11](../../../docs/compute-roles.md#decision-11-googles-default-accounts)). Without it, about 3,400 `unmet` of each run of 4,000 states had no explanation. With it, `B 4000` with seeds 4242, 7, 99 and 61225 has none, and no false `met`.
+
 `out/` holds the generated files and is not tracked.
