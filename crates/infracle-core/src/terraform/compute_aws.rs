@@ -873,6 +873,13 @@ impl<'a> Reader<'a> {
     fn providers_of(&self, cluster: &str, at: &Place<'a>) -> (Vec<&'a Resource>, bool) {
         let ty = "aws_ecs_cluster_capacity_providers";
         let found = self.named(ty, "cluster_name", cluster, at);
+        let own = self.settles(found.len(), at);
+        (found, own)
+    }
+
+    /// Whether so many resources that give no account surely hold one of the account of `at`: there have to
+    /// be as many as the state shows accounts with ECS in the Region.
+    fn settles(&self, count: usize, at: &Place<'a>) -> bool {
         let anywhere = Place {
             account: None,
             ..*at
@@ -892,8 +899,7 @@ impl<'a> Reader<'a> {
                     .filter_map(|p| p.account),
             );
         }
-        let own = at.account.is_some() && found.len() >= accounts.len();
-        (found, own)
+        at.account.is_some() && count >= accounts.len()
     }
 
     /// Where the tasks of a service or a task set run, by its capacity providers or its launch type.
@@ -949,14 +955,17 @@ impl<'a> Reader<'a> {
     /// Machines outside AWS, which register with the role of an activation of Systems Manager.
     fn external(&self, at: &Place<'a>) -> Hosts<'a> {
         let mut roles = Vec::new();
+        let mut activations = 0;
         for a in self.ids.of_type("aws_ssm_activation") {
             if let Some(role) = a.attrs.text("iam_role").filter(|_| Place::of(a).near(at)) {
+                activations += 1;
                 extend(&mut roles, &self.role(role, at.account).found);
             }
         }
-        let untied = roles.is_empty();
+        // An activation gives no account either.
+        let untied = roles.is_empty() || !self.settles(activations, at);
         if untied {
-            roles = self.of_profiles(at.account);
+            extend(&mut roles, &self.of_profiles(at.account));
         }
         Hosts {
             machines: Vec::new(),
@@ -1467,8 +1476,8 @@ impl<'a> Reader<'a> {
                     let whose = if tied {
                         "of the compute environments of the state"
                     } else {
-                        "that instances of its account may take, as the state holds no compute \
-                         environment on EC2"
+                        "that instances of its account may take, as the state shows no compute \
+                         environment on EC2 there"
                     };
                     out.notes.push((
                         &r.address,
@@ -1540,7 +1549,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The roles of the machines of the compute environments of the account and Region, and whether the
-    /// state holds one on EC2.
+    /// state shows one on EC2 there. One that only may be there leaves room for another.
     fn batch_hosts(&self, at: &Place<'a>, out: &mut Computes<'a>) -> (Vec<&'a Resource>, bool) {
         let mut roles = Vec::new();
         let mut tied = false;
@@ -1555,7 +1564,7 @@ impl<'a> Reader<'a> {
                     out.notes
                         .extend(of.notes.into_iter().map(|n| (&e.address, n)));
                     extend(&mut roles, &of.found);
-                    tied = true;
+                    tied |= Place::of(e).same(at);
                 }
             }
             // The machines of an unmanaged environment are its owner's.
@@ -1563,11 +1572,10 @@ impl<'a> Reader<'a> {
                 return (self.of_profiles(at.account), false);
             }
         }
-        if tied {
-            (roles, true)
-        } else {
-            (self.of_profiles(at.account), false)
+        if !tied {
+            extend(&mut roles, &self.of_profiles(at.account));
         }
+        (roles, tied)
     }
 }
 

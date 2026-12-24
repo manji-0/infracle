@@ -1576,6 +1576,99 @@ fn a_batch_job_on_ec2_holds_the_role_of_its_hosts() {
     assert_eq!(state(json!(["EC2"]), json!(null)), all);
 }
 
+/// A compute environment of another account, or one that may be, is not the one its jobs run on.
+#[test]
+fn a_batch_job_whose_environment_may_be_elsewhere_may_run_on_any_machine() {
+    let state = |job: Value, environment: Value| {
+        let out = import(vec![
+            vec![
+                role("web", TASKS),
+                role("host", EC2),
+                role_as("lent", B, "lent", EC2),
+                profile_as("host", A, "host", "host"),
+                profile_as("lent", B, "lent", "lent"),
+                with(
+                    res(
+                        "aws_batch_job_definition.x",
+                        json!({"name": "x", "region": R, "type": "container", "revision": 1,
+                               "platform_capabilities": ["EC2"],
+                               "container_properties": json!({"jobRoleArn": role_arn(A, "web")}).to_string(),
+                               "arn": arn("batch", R, A, "job-definition/x:1")}),
+                    ),
+                    job,
+                ),
+                with(
+                    res(
+                        "aws_batch_compute_environment.e",
+                        json!({"arn": arn("batch", R, B, "compute-environment/e"), "region": R,
+                               "type": "MANAGED", "compute_resources": [{"type": "EC2",
+                                   "instance_role": format!("arn:aws:iam::{B}:instance-profile/lent")}]}),
+                    ),
+                    environment,
+                ),
+            ],
+            atk(json!([allow(json!("batch:SubmitJob"), "*")])),
+        ]);
+        (
+            out.runs_as("BatchJobDefinitionX").to_string(),
+            out.holds("IamRoleHost"),
+        )
+    };
+    // Another account's is none of its own.
+    let any = ("IamRoleHost, IamRoleWeb".to_string(), true);
+    assert_eq!(state(json!({}), json!({})), any);
+    // The state does not give the account of the definition.
+    let (runs, held) = state(json!({"arn": null}), json!({}));
+    assert_eq!(runs, "IamRoleHost, IamRoleLent, IamRoleWeb");
+    assert!(held);
+    // Nor that of the environment.
+    let (_, held) = state(json!({}), json!({"arn": null}));
+    assert!(held);
+}
+
+/// An activation has no ARN: in a state of two accounts one of them may be of the other.
+#[test]
+fn an_activation_that_may_be_of_another_account_settles_no_host() {
+    let state = |accounts: &[&str]| {
+        let mut parts = vec![
+            role("web", TASKS),
+            role("host", EC2),
+            profile_as("host", A, "host", "host"),
+            role("onprem", "ssm.amazonaws.com"),
+            with(
+                definition("web"),
+                json!({"requires_compatibilities": ["EXTERNAL"]}),
+            ),
+            with(service(), json!({"launch_type": "EXTERNAL"})),
+            res(
+                "aws_ssm_activation.a",
+                json!({"iam_role": "onprem", "region": R}),
+            ),
+        ];
+        for a in accounts {
+            parts.push(with(
+                service_in("more", R, a),
+                json!({"name": "more", "arn": arn("ecs", R, a, "service/shop/more")}),
+            ));
+        }
+        import(vec![
+            parts,
+            atk(json!([allow(json!("ecs:ExecuteCommand"), "*")])),
+        ])
+    };
+    assert_eq!(
+        state(&[]).runs_as("EcsServiceApp"),
+        "IamRoleOnprem, IamRoleWeb"
+    );
+    assert!(!state(&[]).holds("IamRoleHost"));
+    let out = state(&[B]);
+    assert!(
+        out.holds("IamRoleHost") && out.holds("IamRoleOnprem"),
+        "{}",
+        out.out
+    );
+}
+
 /// A job is submitted by the name of its definition, with a revision or without.
 #[test]
 fn a_deny_of_a_job_covers_it_only_by_every_name() {

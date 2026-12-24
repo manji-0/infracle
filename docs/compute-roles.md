@@ -623,7 +623,7 @@ The AWS kinds of [Decision 2](#decision-2-which-kinds-are-in-scope) but EKS are 
 
 ### Names, accounts and Regions
 
-A task definition by its family, a cluster, a capacity provider, a launch template and a launch configuration by their names are those of the account and the Region of what names them. Where the state does not show both, each that may be the one is read. `aws_ecs_cluster_capacity_providers` has no account at all, so its cluster may be of each account of the Region. In an account where the state does not hold a provider that it lists, a task of the caller's gets onto each group and instance that has a role. A default strategy settles the hosts of a service only where the state has as many of these resources for the cluster name as it shows accounts there.
+A task definition by its family, a cluster, a capacity provider, a launch template and a launch configuration by their names are those of the account and the Region of what names them. Where the state does not show both, each that may be the one is read. `aws_ecs_cluster_capacity_providers` has no account at all, so its cluster may be of each account of the Region. In an account where the state does not hold a provider that it lists, a task of the caller's gets onto each group and instance that has a role. A default strategy settles the hosts of a service only where the state has as many of these resources for the cluster name as it shows accounts there. `aws_ssm_activation` has no account either, and settles the machines of tasks outside AWS by the same count.
 
 ### What the state does not say
 
@@ -634,7 +634,7 @@ Each line is read toward reachable, and a note says so.
 | The task definition of a service, or its revision | Running as each role of the account that ECS tasks may take |
 | The launch template of a group, or the version it uses. The provider gives a template's **latest** version ([`ec2_launch_template.go`](https://github.com/hashicorp/terraform-provider-aws/blob/v6.75.0/internal/service/ec2/ec2_launch_template.go)), so another number, or a `$Default` that is not the latest, is missing | Running as each role that instances of the account may take |
 | The instance profile that a group or a machine names | The same |
-| The hosts of a service on EC2, of a task definition on EC2, or of a Batch job where no compute environment is on EC2 | The same, and each group and instance there may be a host |
+| The hosts of a service on EC2, of a task definition on EC2, or of a Batch job where the state shows no compute environment on EC2 in its account and Region | The same, and each group and instance there may be a host |
 | A provider that a cluster lists | A task of the caller's gets onto each group and instance there that has a role |
 | The role of a project, a job or a machine | Each role of the account that trusts the service. A stack without one runs as its caller, and needs none |
 | `enable_execute_command` | On |
