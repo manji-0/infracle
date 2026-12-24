@@ -834,13 +834,14 @@ impl<'a> Reader<'a> {
                 hosts.bare = true;
             }
             for g in p.attrs.blocks("auto_scaling_group_provider") {
-                match self.group_of(g, &Place::of(p), groups) {
-                    Some(g) => {
-                        out.folded.insert(&p.address);
-                        extend(&mut hosts.machines, &[g]);
-                        hosts.open = true;
-                    }
-                    None => hosts.add(self.untied(at, groups)),
+                let (found, sure) = self.group_of(g, &Place::of(p), groups);
+                if !found.is_empty() {
+                    out.folded.insert(&p.address);
+                }
+                extend(&mut hosts.machines, &found);
+                hosts.open = true;
+                if !sure {
+                    hosts.add(self.untied(at, groups));
                 }
             }
         }
@@ -850,22 +851,25 @@ impl<'a> Reader<'a> {
         hosts
     }
 
-    /// The group of an `auto_scaling_group_provider` block.
+    /// The groups an `auto_scaling_group_provider` block may name, and whether the state shows which: one
+    /// whose ARN the state does not give may be of another account or Region.
     fn group_of(
         &self,
         block: &'a Attrs,
         at: &Place<'a>,
         groups: &[Group<'a>],
-    ) -> Option<&'a Resource> {
-        let arn = block.text("auto_scaling_group_arn")?;
+    ) -> (Vec<&'a Resource>, bool) {
+        let Some(arn) = block.text("auto_scaling_group_arn") else {
+            let near = groups.iter().filter(|g| g.at.near(at));
+            return (near.map(|g| g.of).collect(), false);
+        };
         if let Some(g) = groups.iter().find(|g| g.of.arn() == Some(arn)) {
-            return Some(g.of);
+            return (vec![g.of], true);
         }
-        // One whose ARN the state does not give, by its name.
-        let name = arn.split_once("autoScalingGroupName/")?.1;
-        let mut found = self.named(GROUP, "name", name, &Place::in_arn(arn));
+        let name = arn.split_once("autoScalingGroupName/").map(|x| x.1);
+        let mut found = self.named(GROUP, "name", name.unwrap_or_default(), &Place::in_arn(arn));
         found.retain(|g| g.arn().is_none() && Place::of(g).near(at));
-        found.first().copied()
+        (found, false)
     }
 
     /// The `aws_ecs_cluster_capacity_providers` that may be of a cluster, and whether its own is surely one:
@@ -873,18 +877,31 @@ impl<'a> Reader<'a> {
     fn providers_of(&self, cluster: &str, at: &Place<'a>) -> (Vec<&'a Resource>, bool) {
         let ty = "aws_ecs_cluster_capacity_providers";
         let found = self.named(ty, "cluster_name", cluster, at);
-        let own = self.settles(found.len(), at);
+        let own = self.settles(&found, at);
         (found, own)
     }
 
-    /// Whether so many resources that give no account surely hold one of the account of `at`: there have to
-    /// be as many as the state shows accounts with ECS in the Region.
-    fn settles(&self, count: usize, at: &Place<'a>) -> bool {
+    /// Whether resources that give no account, at most one of them in each, surely hold one of the account
+    /// of `at`: there have to be as many in the Region as the state shows accounts there.
+    fn settles(&self, found: &[&'a Resource], at: &Place<'a>) -> bool {
+        let there = found
+            .iter()
+            .filter(|r| at.region.is_some() && Place::of(r).region == at.region);
+        at.account.is_some() && there.count() >= self.accounts_at(at).len()
+    }
+
+    /// The accounts the state shows something of in the Region of `at`, its own with them.
+    fn accounts_at(&self, at: &Place<'a>) -> BTreeSet<&'a str> {
         let anywhere = Place {
             account: None,
             ..*at
         };
         let mut accounts: BTreeSet<&str> = at.account.into_iter().collect();
+        let all = self.ids.resources().iter().map(Place::of);
+        accounts.extend(
+            all.filter(|p| p.region.is_some() && p.region == at.region)
+                .filter_map(|p| p.account),
+        );
         for ty in [
             "aws_ecs_cluster",
             "aws_ecs_service",
@@ -899,7 +916,7 @@ impl<'a> Reader<'a> {
                     .filter_map(|p| p.account),
             );
         }
-        at.account.is_some() && count >= accounts.len()
+        accounts
     }
 
     /// Where the tasks of a service or a task set run, by its capacity providers or its launch type.
@@ -955,15 +972,16 @@ impl<'a> Reader<'a> {
     /// Machines outside AWS, which register with the role of an activation of Systems Manager.
     fn external(&self, at: &Place<'a>) -> Hosts<'a> {
         let mut roles = Vec::new();
-        let mut activations = 0;
+        let mut there = false;
         for a in self.ids.of_type("aws_ssm_activation") {
             if let Some(role) = a.attrs.text("iam_role").filter(|_| Place::of(a).near(at)) {
-                activations += 1;
+                there |= at.region.is_some() && Place::of(a).region == at.region;
                 extend(&mut roles, &self.role(role, at.account).found);
             }
         }
-        // An activation gives no account either.
-        let untied = roles.is_empty() || !self.settles(activations, at);
+        // An activation gives no account either, and an account may have several.
+        let sure = there && at.account.is_some() && self.accounts_at(at).len() == 1;
+        let untied = roles.is_empty() || !sure;
         if untied {
             extend(&mut roles, &self.of_profiles(at.account));
         }
@@ -1009,26 +1027,36 @@ impl<'a> Reader<'a> {
         for p in self.ids.of_type("aws_ecs_capacity_provider") {
             let at = Place::of(p);
             for block in p.attrs.blocks("auto_scaling_group_provider") {
-                let Some(g) = self.group_of(block, &at, groups) else {
+                let (mut machines, sure) = self.group_of(block, &at, groups);
+                if machines.is_empty() {
                     continue;
-                };
+                }
+                if !sure {
+                    extend(&mut machines, &self.untied(&at, groups).machines);
+                }
                 out.folded.insert(&p.address);
                 let name = p.attrs.text("name").unwrap_or_default();
-                let clusters = self
-                    .ids
-                    .of_type("aws_ecs_cluster_capacity_providers")
-                    .iter();
-                let clusters: Vec<&'a str> = clusters
-                    .filter(|c| c.attrs.texts("capacity_providers").contains(&name))
-                    .filter(|c| Place::of(c).near(&at))
-                    .filter_map(|c| c.attrs.text("cluster_name"))
-                    .collect();
-                let (_, ways) = on.entry(&g.address).or_default();
-                if clusters.is_empty() {
-                    onto_hosts(ways, &at, None);
+                let listing = self.ids.of_type("aws_ecs_cluster_capacity_providers");
+                let listing = listing
+                    .iter()
+                    .copied()
+                    .filter(|c| c.attrs.texts("capacity_providers").contains(&name));
+                let mut clusters: BTreeMap<&'a str, Vec<&'a Resource>> = BTreeMap::new();
+                for c in listing.filter(|c| Place::of(c).near(&at)) {
+                    if let Some(n) = c.attrs.text("cluster_name") {
+                        clusters.entry(n).or_default().push(c);
+                    }
                 }
-                for c in clusters {
-                    onto_hosts(ways, &at, Some(c));
+                // None of them may be of its account: the one that is may then be outside the state.
+                let own = clusters.values().any(|c| self.settles(c, &at));
+                for m in machines {
+                    let (_, ways) = on.entry(&m.address).or_default();
+                    if !own {
+                        onto_hosts(ways, &at, None);
+                    }
+                    for c in clusters.keys() {
+                        onto_hosts(ways, &at, Some(c));
+                    }
                 }
             }
         }
@@ -1180,8 +1208,12 @@ impl<'a> Reader<'a> {
                 && on.rsplit('/').next() == Some(cluster)
                 && Place::of(t).near(&at)
         });
-        let mut from: Vec<&'a Attrs> = sets.map(|t| &t.attrs).collect();
-        if from.is_empty() || s.attrs.text("task_definition").is_some() {
+        let sets: Vec<&'a Resource> = sets.copied().collect();
+        // One that only may be of the service leaves room for one that the state does not hold.
+        let named = |t: &Resource| own_arn(s).is_some() && t.attrs.text("service") == own_arn(s);
+        let sure = sets.iter().any(|t| named(t) || Place::of(t).same(&at));
+        let mut from: Vec<&'a Attrs> = sets.iter().map(|t| &t.attrs).collect();
+        if !sure || s.attrs.text("task_definition").is_some() {
             from.push(&s.attrs);
         }
         let mut hosts = Hosts::default();

@@ -1669,6 +1669,130 @@ fn an_activation_that_may_be_of_another_account_settles_no_host() {
     );
 }
 
+/// What may be of another account or Region settles nothing: the one that is meant may be outside the state.
+#[test]
+fn what_may_be_elsewhere_settles_no_host() {
+    let own = with(service(), json!({"launch_type": null}));
+    let runs = |own: &Value, more: Vec<Value>| {
+        let base = vec![
+            role("web", TASKS),
+            role("host", EC2),
+            profile_as("host", A, "host", "host"),
+            definition("web"),
+            own.clone(),
+        ];
+        let out = import(vec![base, more]);
+        out.runs_as("EcsServiceApp").to_string()
+    };
+    let any = "IamRoleHost, IamRoleWeb";
+    // The default strategy of a cluster of the name whose Region the state does not give.
+    let mut shop = capacity().remove(1);
+    shop["values"]["capacity_providers"] = json!(["FARGATE"]);
+    shop["values"]["default_capacity_provider_strategy"] =
+        json!([{"capacity_provider": "FARGATE"}]);
+    assert_eq!(runs(&own, vec![shop.clone()]), "IamRoleWeb");
+    let nowhere = with(shop.clone(), json!({"region": null}));
+    assert_eq!(runs(&own, vec![nowhere]), any);
+    // An account that the state shows by something else than ECS may have the cluster.
+    let queue = res(
+        "aws_sqs_queue.q",
+        json!({"name": "q", "region": R, "arn": arn("sqs", R, B, "q"), "url": "https://sqs/q"}),
+    );
+    assert_eq!(runs(&own, vec![shop, queue.clone()]), any);
+    // One account may have several activations.
+    let external = with(service(), json!({"launch_type": "EXTERNAL"}));
+    let activation = |label: &str| {
+        res(
+            &format!("aws_ssm_activation.{label}"),
+            json!({"iam_role": "onprem", "region": R}),
+        )
+    };
+    let more = vec![
+        role("onprem", "ssm.amazonaws.com"),
+        activation("a"),
+        activation("b"),
+    ];
+    let onprem = "IamRoleHost, IamRoleOnprem, IamRoleWeb";
+    assert_eq!(runs(&external, more.clone()), "IamRoleOnprem, IamRoleWeb");
+    assert_eq!(runs(&external, [more, vec![queue]].concat()), onprem);
+}
+
+/// A group without its ARN has the name that a provider asks for, and may be another account's.
+#[test]
+fn a_group_without_its_arn_may_not_be_the_one_of_the_provider() {
+    let runs = |group: Value| {
+        let mut own = group_as("host", "1");
+        own[2] = with(own[2].clone(), group);
+        let on = json!({"launch_type": null, "capacity_provider_strategy": [{"capacity_provider": "cp"}]});
+        let out = import(vec![
+            vec![role("web", TASKS), role("host", EC2), role("other", EC2)],
+            vec![profile_as("other", A, "other", "other")],
+            vec![definition("web"), with(service(), on)],
+            own,
+            capacity(),
+            atk(json!([allow(json!("ecs:RunTask"), "*")])),
+        ]);
+        assert!(out.holds("IamRoleHost"), "{}", out.out);
+        out.runs_as("EcsServiceApp").to_string()
+    };
+    assert_eq!(runs(json!({})), "IamRoleHost, IamRoleWeb");
+    assert_eq!(
+        runs(json!({"arn": null})),
+        "IamRoleHost, IamRoleOther, IamRoleWeb"
+    );
+}
+
+/// A task set that may be of another account's service does not say what this one runs.
+#[test]
+fn a_task_set_that_may_be_elsewhere_leaves_the_service_open() {
+    let runs = |set: Value| {
+        let t = res(
+            "aws_ecs_task_set.t",
+            json!({"service": "web", "cluster": "shop", "launch_type": "FARGATE", "region": R,
+                   "task_definition": arn("ecs", R, A, "task-definition/app:3"),
+                   "arn": arn("ecs", R, A, "task-set/shop/web/ecs-svc/1")}),
+        );
+        let out = import(vec![vec![
+            role("web", TASKS),
+            role("admin", TASKS),
+            definition("web"),
+            with(
+                service(),
+                json!({"task_definition": null, "launch_type": null}),
+            ),
+            with(t, set),
+        ]]);
+        out.runs_as("EcsServiceApp").to_string()
+    };
+    assert_eq!(runs(json!({})), "IamRoleWeb");
+    assert_eq!(runs(json!({"arn": null})), "IamRoleAdmin, IamRoleWeb");
+    // The ARN of the service settles it.
+    let by_arn = json!({"arn": null, "service": arn("ecs", R, A, "service/shop/web")});
+    assert_eq!(runs(by_arn), "IamRoleWeb");
+}
+
+/// A cluster that lists the provider and may be another account's leaves room for one of its own.
+#[test]
+fn a_cluster_that_may_be_elsewhere_is_not_the_only_one_of_a_provider() {
+    let holds = |more: Vec<Value>| {
+        let on = arn("ecs", R, A, "service/own/*");
+        let register = arn("ecs", R, A, "task-definition/*");
+        import(vec![
+            group_as("host", "1"),
+            vec![role("host", EC2)],
+            capacity(),
+            more,
+            atk(json!([
+                allow(json!("ecs:UpdateService"), &on),
+                allow(json!("ecs:RegisterTaskDefinition"), &register)
+            ])),
+        ])
+        .holds("IamRoleHost")
+    };
+    assert!(!holds(vec![]));
+    assert!(holds(vec![service_in("other", R, B)]));
+}
+
 /// A job is submitted by the name of its definition, with a revision or without.
 #[test]
 fn a_deny_of_a_job_covers_it_only_by_every_name() {

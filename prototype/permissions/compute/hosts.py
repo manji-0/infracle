@@ -277,7 +277,8 @@ def ways(w, at, what):
         onto([c for c, v in p["clusters"].items() if v["vm"]])
     if kind in ("service", "def"):
         s = p["services"].get(name, {})
-        clusters = [s["cluster"]] if s else ["c1", "c2"]
+        # Nothing says where the task of a definition alone runs: it may be a cluster that the state does not show.
+        clusters = [s["cluster"]] if s else ["c1", "c2", "c-other"]
         own = here("ecs", [f"service/{clusters[0]}/{name}"])
         off = [("ecs:UpdateService", own)] if s and not s["exec"] else []
         for act in ("ecs:ExecuteCommand", "ssm:StartSession"):
@@ -511,7 +512,7 @@ def silent(w):
         here = [w["place"][a, r] for a in ACCOUNTS if (a, r) in w["place"]]
         if len(here) == 2 and any(s["cap"] in ("EC2", "none") for p in here for s in p["services"].values()):
             return True
-        lent = [{g for c in p["clusters"].values() for g in c["on"]} for p in here]
+        lent = [{(n, g) for n, c in p["clusters"].items() for g in c["on"]} for p in here]
         if len(here) == 2 and lent[0] != lent[1]:
             return True
     return False
