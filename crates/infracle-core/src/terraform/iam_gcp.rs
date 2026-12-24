@@ -2653,8 +2653,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         let mut found: BTreeMap<String, bool> = BTreeMap::new();
+        // Where the state does not settle what something runs as, or may put a new template on a group, an
+        // account that only a grant names may be the one.
+        let open = self.runs.iter().any(|(r, runs)| {
+            compute_gcp::GROUPS.contains(&r.tf_type.as_str())
+                || runs.iter().any(|x| matches!(x, Runs::Unknown { .. }))
+        });
         for label in &named {
-            if label.ends_with(DEFAULT_ACCOUNT) {
+            if open || label.ends_with(DEFAULT_ACCOUNT) {
                 found.insert(label.clone(), true);
             }
         }
@@ -2704,6 +2710,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
+        for r in self.machines_reached(grants) {
+            for d in self.defaults_of(r) {
+                match d.label.ends_with(DEFAULT_ACCOUNT) {
+                    true => {
+                        found.insert(d.label, true);
+                    }
+                    false if more.iter().any(|m| m.label == d.label) => {}
+                    false => more.push(d),
+                }
+            }
+        }
         for (label, written) in found {
             let email = label.strip_prefix("serviceAccount:").unwrap_or(&label);
             if self.by_email.contains_key(email) {
@@ -2734,6 +2751,35 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             self.runtime.push(x);
         }
+    }
+
+    /// The resources of Compute Engine in each project where a grant gives a right on the service accounts. The
+    /// project has a default account, which such a right reaches whether something runs as it or not.
+    fn machines_reached(&mut self, grants: &[Grant<'a>]) -> Vec<&'a Resource> {
+        let types = [
+            INSTANCE,
+            compute_gcp::GROUPS[0],
+            compute_gcp::GROUPS[1],
+            gcp_names::INSTANCE_TEMPLATES[0],
+            gcp_names::INSTANCE_TEMPLATES[1],
+        ];
+        let machines = self.ids.of_types(&types);
+        if machines.is_empty() {
+            return Vec::new();
+        }
+        let mut projects: BTreeSet<String> = BTreeSet::new();
+        for g in grants.iter().filter(|g| !g.scope.is_on_resource()) {
+            let held = self.permissions(&g.role, &g.owner);
+            if rows().any(|(p, _, k, _)| {
+                matches!(k, Kind::Account | Kind::Attached) && held.contains(&p)
+            }) {
+                projects.extend(self.projects_under(&g.scope));
+            }
+        }
+        let projects: Vec<String> = projects.into_iter().collect();
+        let mut out = machines;
+        out.retain(|r| !r.is_data() && self.homes(r).may_be_of(&projects));
+        out
     }
 
     /// The Compute Engine default service account of the project of `r`: by its email where the state gives

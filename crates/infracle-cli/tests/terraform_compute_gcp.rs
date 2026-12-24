@@ -670,6 +670,43 @@ fn an_account_that_is_not_in_the_state_is_a_note_until_a_grant_names_it() {
     assert!(out.may("write", "PubsubTopicShop"), "{}", out.out);
 }
 
+#[test]
+fn a_right_on_the_accounts_of_a_project_with_machines_reaches_the_default_account() {
+    let token = ["iam.serviceAccounts.getAccessToken"];
+    let deletes = |parts: Vec<Vec<Value>>| {
+        let out = import([vec![vec![topic(P)]], parts].concat());
+        out.may("delete", "PubsubTopicShop")
+    };
+    // Nothing runs as it, and Editor of the project comes with it.
+    assert!(deletes(vec![group(), atk(&token)]));
+    assert!(deletes(vec![group(), atk(&["iam.serviceAccounts.actAs"])]));
+    assert!(!deletes(vec![group(), atk(&["compute.instances.list"])]));
+    // The machines of another project say nothing of this one.
+    let there = vec![
+        template_in("web", Q, runs("run")),
+        group_in(Q, &[&format!("projects/{Q}/global/instanceTemplates/web")]),
+    ];
+    assert!(!deletes(vec![there, atk(&token)]));
+}
+
+#[test]
+fn an_account_that_only_a_grant_names_may_be_the_one_a_lost_template_names() {
+    let grant = res(
+        "google_pubsub_topic_iam_member.g",
+        json!({"topic": "t", "project": P, "role": "roles/pubsub.admin", "condition": [],
+               "member": format!("serviceAccount:{}", email("lost", P))}),
+    );
+    let update = atk(&["compute.instanceGroupManagers.update"]);
+    let state = |templates: Vec<Value>| {
+        let more = vec![group_in(P, &[&link("web")]), topic(P), grant.clone()];
+        import(vec![templates, more, update.clone()])
+    };
+    let out = state(vec![]);
+    assert!(out.may("delete", "PubsubTopicShop"), "{}", out.out);
+    let out = state(vec![template_in("web", P, runs("run"))]);
+    assert!(!out.may("delete", "PubsubTopicShop"), "{}", out.out);
+}
+
 // ---- projects, folders and deny policies -------------------------------------------------------------
 
 #[test]

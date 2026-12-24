@@ -3204,7 +3204,14 @@ fn a_project_named_by_its_number_is_read_through_google_project() {
     project(&mut state, "123456789012");
     let out = import_of(&state);
     assert!(reaches(&out), "{out}");
-    assert!(!has_note(&out, "123456789012"), "{out}");
+    assert!(!has_note(&out, "is named by its number"), "{out}");
+    // The number also gives the email of the Compute Engine default service account of the project.
+    assert!(
+        set_of(&out, "ServiceAccountReports")
+            .allow
+            .contains("assume(Identity123456789012ComputeDeveloper)"),
+        "{out}"
+    );
 
     let mut state = state_at(GCP);
     grant(&mut state);
@@ -3571,6 +3578,11 @@ fn an_open_id_token_gives_nothing_and_an_access_token_assumes() {
 
 #[test]
 fn creating_service_accounts_in_a_project_writes_the_created_account() {
+    // Accounts with roles/editor of the project that its token creator reaches.
+    let editors = [
+        "IdentityCloudservicesPatternsSynthetic",
+        "IdentityComputePatternsSynthetic",
+    ];
     let create = |role: &str| {
         let mut state = state_at(GCP);
         values(&mut state, "google_project_iam_member.reports_logs")["role"] = json!(role);
@@ -3581,9 +3593,9 @@ fn creating_service_accounts_in_a_project_writes_the_created_account() {
     };
     assert_eq!(
         create("roles/iam.serviceAccountAdmin"),
-        Some(set_text(&["ServiceAccountReports"]))
+        Some(set_text(&["ServiceAccountReports", editors[0], editors[1]]))
     );
-    assert_eq!(create("roles/logging.logWriter"), None);
+    assert_eq!(create("roles/logging.logWriter"), Some(set_text(&editors)));
 }
 
 #[test]
