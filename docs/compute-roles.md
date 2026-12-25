@@ -1196,20 +1196,21 @@ Each attribute below is in the schema of its provider (`hashicorp/aws` 6.75.0, `
 |---|---|---|---|
 | ECS service, task set, `awsvpc` | `network_configuration.subnets` | `.security_groups` | The block null or absent: unknown, and its hosts. `[]` with `awsvpc`: unknown. `security_groups: []`: the default group of the VPC, and unknown where the state does not name that |
 | The same with `bridge`, `host`, or null | Those of its hosts, assumed | Those of its hosts | `network_mode` null is `bridge`. Hosts that the state does not show: unknown |
+| The same, started by something else | What a target of an EventBridge rule, a schedule, a pipe or an `ecs:runTask` of a state machine gives, assumed, beside its own | The same | A network that is not given, or that a run gives (`$.` or `{% %}`): unknown. A definition that is not given: any service of the account and Region |
 | Task definition that no service runs | Unknown, and its hosts | Unknown | Always, by its kind |
 | Express service | `network_configuration` | The same, and `UnknownRules` for the load balancer that ECS makes | Null or `[]`: the default VPC, which no attribute names: unknown |
 | Auto Scaling group | `vpc_zone_identifier` | `vpc_security_group_ids` or `network_interfaces.security_groups` of the template; `security_groups` of the configuration | Without subnets, by `availability_zones` alone: the default VPC, unknown. The subnet of a template is not read: Auto Scaling "ignores the subnets defined in the launch template". A version that the state does not hold, `security_group_names`, or an existing interface: unknown groups |
 | Batch job definition | Each compute environment of the account and Region, and unknown | The same; the template where the environment gives none | Always unknown too: the queue is named by `SubmitJob`, not by the definition. Fargate and EC2 are read alike. On EKS: unknown |
-| CodeBuild project | `vpc_config` | `vpc_config.security_group_ids`, and the groups of `docker_server` | `[]`: outside every VPC, which reaches the Internet and is reached by nobody. Null or absent: unknown |
+| CodeBuild project | `vpc_config` | `vpc_config.security_group_ids`, and the groups of `docker_server`. On a fleet (`environment.fleet`), those of its `vpc_config` | `[]`: outside every VPC, which reaches the Internet and is reached by nobody. Null or absent: unknown. So is a fleet that the state does not hold, or a state that does not say whether there is one |
 | Glue job | `connections`, then `physical_connection_requirements` of each | `security_group_id_list` | `connections` null or `[]`: outside every VPC. Absent, or a connection that the state does not hold: unknown |
 | CloudFormation stack, Step Functions machine | None | None | A note says that `resistsCompromise` has no verdict on it |
 | EKS cluster | `vpc_config.subnet_ids`; the Internet where the public endpoint is on; the places of its nodes, assumed | `security_group_ids`, `cluster_security_group_id`, and a firewall for the endpoint with `public_access_cidrs` | `endpoint_public_access` null: on. Ranges null or `[]`: everybody. Auto Mode: its nodes are anywhere in the VPC |
 | EKS node group | `subnet_ids` | The groups of its template, or the cluster's group, and a firewall for `remote_access` | A key without groups opens SSH to everybody. A cluster that the state does not hold: its group is unknown |
 | Fargate profile, on its cluster | `subnet_ids` | The cluster's group | The same |
-| Managed instance group | `network_interface` of its template | The firewall rules of the network that match `tags` or the account of the template | Tags null: none. Tags absent: every rule, and `UnknownRules`. A template or an interface that the state does not give: every network of the project |
+| Managed instance group | `network_interface` of its template | The firewall rules of the network that match `tags` or the account of the template | An external address is that of `access_config`, of `ipv6_access_config`, of `stateful_external_ip` of the group, or of `preserved_state.external_ip` of one instance. Null or absent for one of them: it may have one. Tags null: none. Tags absent: every rule, and `UnknownRules`. A template or an interface that the state does not give: every network of the project |
 | Cloud Run job | `vpc_access`, by `network_interfaces` or `connector` | `NoConnection`: a job only sends | `[]`: the Internet alone. Null or absent: unknown. `egress` other than `ALL_TRAFFIC`: the Internet too |
 | Composer environment | `node_config` | The rules by its tags, and a firewall for the web server with `allowed_ip_range` | Third generation, all three attributes null: a network of Google's, and a note. No range: everybody |
-| GKE cluster | `network`, `subnetwork`, the subnetworks of its pools | The rules by its tags; the rules that GKE makes for its nodes; its endpoints with their authorized networks | `private_cluster_config` null: public. Authorized networks null or `[]`: everybody. Ranges count only where `gcp_public_cidrs_access_enabled` is false, as they otherwise admit every address of Google Cloud. The endpoint by DNS name lets in everybody where `allow_external_traffic` is true or not known |
+| GKE cluster | `network`, `subnetwork`, the subnetworks of its pools | The rules by its tags and by its accounts, that of `auto_provisioning_defaults` among them; the rules that GKE makes for its nodes; its endpoints with their authorized networks | `private_cluster_config` null: public. Authorized networks null or `[]`: everybody. Ranges count only where `gcp_public_cidrs_access_enabled` is false, as they otherwise admit every address of Google Cloud. The endpoint by DNS name lets in everybody where `allow_external_traffic` is true or not known |
 | GKE node pool | `network_config.subnetwork`, or the cluster's | The same rules | `enable_private_nodes` null: public where the cluster is, and on the Internet by assumption where not: the provider writes what the API gives, so null is not "as the cluster" |
 
 **`assign_public_ip`, `map_public_ip_on_launch` and `associate_public_ip_address` narrow nothing.** A task without a public address in a public subnet is still read as reached from the Internet, as an `aws_instance` is. This is an `unmet` that is too wide. The flag may differ between a subnet, a template and a service, and an Elastic IP may be added outside Terraform.
@@ -1270,6 +1271,16 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | The tracked models | 1,644 models on `check`, `verify`, `cost` and `compromise`: no verdict changes. `samples/terraform-gcp-secure` and `samples/terraform-pubsub-secure` gain one minimal set, `{InstanceBastion, RegionInstanceGroupManagerBatch}`, on `resistsCompromise(BatchA, 1)`, which was `unmet` before |
 
 `net.py` found several false `met`s in the first versions of this stage. Two components in a network that the state does not hold did not reach each other. A node group whose cluster is not in the state did not have the cluster's group. A null `enable_private_nodes` was read as "as the cluster". A Batch job was only in the environments that the state shows.
+
+**A review of the finished stage found five more, which `net.py` did not build then.** Each is a place that the state gives in another resource or attribute, and none had a true note:
+
+- A CodeBuild project on a fleet was "outside every VPC". The documentation says to "connect your fleet to a VPC to access private resources during usage". No page says whether the project's own VPC still counts, so both are read.
+- A task that EventBridge, Scheduler, Pipes or Step Functions starts was only where the service of its definition is.
+- A rule by the account of the nodes that a GKE cluster makes by itself did not match the cluster.
+- An external address that a managed group keeps was not read. "For existing instances without external IP addresses, the MIG assigns and reserves static IP addresses". For a new instance the page does not say it, and the reading is the same.
+- A null `ipv6_access_config` was "no address".
+
+A task that a program starts by `RunTask` is in no resource, so its network is not read.
 
 ## Left out
 

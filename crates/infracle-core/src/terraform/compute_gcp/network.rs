@@ -216,11 +216,13 @@ impl<'a> Nets<'a, '_> {
                 "the state does not give the network interfaces of its template",
             );
         }
-        let cards = cards.into_iter().map(|nic| {
+        let cards = cards.into_iter().enumerate().map(|(n, nic)| {
+            let kept = self.keeps_address(group, &format!("nic{n}"));
             let address = match (Block::of(nic, "access_config"), Block::of(nic, "ipv6_access_config")) {
                 (Block::Given(_), _) | (_, Block::Given(_)) => Some(true),
-                (Block::None, _) => Some(false),
-                (Block::Unsaid, _) => None,
+                _ if kept == Some(true) => Some(true),
+                (Block::None, Block::None) => kept,
+                _ => None,
             };
             let mut card = self.card(nic.text("network"), nic.text("subnetwork"), address, t);
             if nic.text("network_attachment").is_some() {
@@ -234,14 +236,40 @@ impl<'a> Nets<'a, '_> {
         let mut machine = Machine::made(group, &t.attrs, "tags");
         machine.template = Some(&t.address);
         match of_machine(t) {
-            Some(Runs::As(email)) => {
-                machine.accounts.insert(email);
-            }
-            Some(Runs::Default(_)) => machine.by_default = true,
-            Some(_) => {}
+            Some(runs) => machine.runs(runs),
             None => machine.unsaid = true,
         }
         self.machine(cards.collect(), machine, sure)
+    }
+
+    /// Whether the group gives the interface `nic` of its machines an external address that the template does not:
+    /// "For existing instances without external IP addresses, the MIG assigns and reserves static IP addresses".
+    fn keeps_address(&self, group: &'a Resource, nic: &str) -> Option<bool> {
+        let names = |of: &Attrs, key: &str| match Block::of(of, key) {
+            Block::None => Some(false),
+            Block::Unsaid => None,
+            Block::Given(_) => {
+                let blocks = of.blocks(key);
+                // "nic0" is the default.
+                let mut named = blocks.iter().map(|b| b.text("interface_name"));
+                Some(named.any(|n| n.unwrap_or("nic0") == nic))
+            }
+        };
+        let mut all = vec![names(&group.attrs, "stateful_external_ip")];
+        for config in self.ids.of_types(&PER_INSTANCE) {
+            if !of_group(config, group) {
+                continue;
+            }
+            all.push(match Block::of(&config.attrs, "preserved_state") {
+                Block::Given(state) => names(state, "external_ip"),
+                Block::None => Some(false),
+                Block::Unsaid => None,
+            });
+        }
+        if all.contains(&Some(true)) {
+            return Some(true);
+        }
+        (!all.contains(&None)).then_some(false)
     }
 
     pub(super) fn lacks_template(&self, group: &'a Resource) -> At<'a> {
@@ -488,12 +516,21 @@ impl<'a> Nets<'a, '_> {
             let made = Machine::made(c, config, "tags");
             machine.tags.extend(made.tags);
             machine.unsaid |= made.unsaid;
-            if let Some(email) = config.text("service_account") {
-                machine.accounts.insert(email);
-            } else {
-                machine.by_default = true;
+            machine.runs(gke::node(config, c));
+        }
+        // The nodes that it makes by itself, as `gke` reads what they run as.
+        let autopilot = c.attrs.flag("enable_autopilot") == Some(true);
+        for auto in c.attrs.blocks("cluster_autoscaling") {
+            if auto.flag("enabled") == Some(false) && !autopilot {
+                continue;
+            }
+            let defaults = auto.blocks("auto_provisioning_defaults");
+            machine.by_default |= defaults.is_empty();
+            for config in defaults {
+                machine.runs(gke::node(config, c));
             }
         }
+        machine.unsaid |= !c.attrs.has("cluster_autoscaling");
         for auto in c.attrs.blocks("node_pool_auto_config") {
             for tags in auto.blocks("network_tags") {
                 machine.tags.extend(tags.texts("tags"));
@@ -640,12 +677,7 @@ impl<'a> Nets<'a, '_> {
             let made = Machine::made(n, config, "tags");
             machine.tags.extend(made.tags);
             machine.unsaid |= made.unsaid;
-            match config.text("service_account") {
-                Some(email) => {
-                    machine.accounts.insert(email);
-                }
-                None => machine.by_default = true,
-            }
+            machine.runs(gke::node(config, n));
         }
         machine.unsaid |= configs.is_empty();
         machine.node_of = Some(c.attrs.text("name").unwrap_or_default());

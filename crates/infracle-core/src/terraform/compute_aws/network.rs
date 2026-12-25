@@ -10,7 +10,32 @@ use super::super::position::{At, Block, Door, From, Guard, Listed, Rest};
 use super::super::skeleton::Stand;
 use super::super::state::{Attrs, Resource};
 use super::{Place, Reader};
+use serde_json::Value;
 use std::collections::BTreeSet;
+
+/// What starts a task of ECS.
+pub(super) struct Start<'a> {
+    by: &'a Resource,
+    /// `None`: any.
+    definition: Option<String>,
+    /// Its subnets and its groups. `None`: the state does not settle them.
+    network: Option<(Listed<'a>, Listed<'a>)>,
+}
+
+impl<'a> Start<'a> {
+    fn unsaid(by: &'a Resource) -> Self {
+        Start {
+            by,
+            definition: None,
+            network: None,
+        }
+    }
+}
+
+/// A text of a state machine that no run of it changes.
+fn stated(v: &Value) -> Option<&str> {
+    v.as_str().filter(|t| !t.starts_with("{%"))
+}
 
 const NARROW_ATTACHES: &str = "an override of its attaches narrows it";
 const NARROW_GUARDS: &str = "an override of its guardedBy narrows it";
@@ -346,7 +371,57 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn build_place(&self, r: &'a Resource, at: &Place<'a>) -> At<'a> {
-        let mut out = match Block::of(&r.attrs, "vpc_config") {
+        let mut out = self.build_vpc(r, at);
+        // "connect your fleet to a VPC to access private resources during usage". No page says that the project's own
+        // VPC is then left out.
+        let environment = Block::of(&r.attrs, "environment");
+        let fleet = match &environment {
+            Block::Given(e) => Block::of(e, "fleet"),
+            _ => Block::Unsaid,
+        };
+        let held = match &fleet {
+            Block::Given(f) => {
+                let all = self.ids.of_type("aws_codebuild_fleet").iter().copied();
+                let mut named = all.filter(|x| x.arn().is_some() && x.arn() == f.text("fleet_arn"));
+                named.next()
+            }
+            _ => None,
+        };
+        let on = match (&fleet, held) {
+            (Block::None, _) => None,
+            (_, Some(fleet)) => Some(self.build_vpc(fleet, &Place::of(fleet))),
+            (Block::Given(_), None) => {
+                Some(self.unknown_place(None, at, "the state does not hold the fleet it runs on"))
+            }
+            (Block::Unsaid, None) => Some(self.unknown_place(
+                None,
+                at,
+                "the state does not say whether it runs on a fleet, which has a network of its own",
+            )),
+        };
+        if let Some(on) = on {
+            if matches!(Block::of(&r.attrs, "vpc_config"), Block::None) {
+                out = on;
+            } else {
+                out.add(on);
+            }
+        }
+        for environment in r.attrs.blocks("environment") {
+            for server in environment.blocks("docker_server") {
+                for id in server.texts("security_group_ids") {
+                    out.behind(Guard::Group(id), true);
+                    if self.group_named(id).is_none() {
+                        out.open();
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The VPC of a project or of a fleet.
+    fn build_vpc(&self, r: &'a Resource, at: &Place<'a>) -> At<'a> {
+        match Block::of(&r.attrs, "vpc_config") {
             Block::Given(block) => {
                 let subnets = Listed::of(block, "subnets").required();
                 let groups = Listed::of(block, "security_group_ids").required();
@@ -365,18 +440,7 @@ impl<'a> Reader<'a> {
                 at,
                 "the state does not say in which VPC it runs, if in any",
             ),
-        };
-        for environment in r.attrs.blocks("environment") {
-            for server in environment.blocks("docker_server") {
-                for id in server.texts("security_group_ids") {
-                    out.behind(Guard::Group(id), true);
-                    if self.group_named(id).is_none() {
-                        out.open();
-                    }
-                }
-            }
         }
-        out
     }
 
     /// The networks of the connections of a Glue job: "If a job doesn't need to run in your virtual private cloud (VPC)
@@ -481,6 +545,182 @@ impl<'a> Reader<'a> {
                 }
             }
             out.add(self.located(&subnets, &groups, None, &place).assumed());
+        }
+        out
+    }
+
+    // ---- what starts a task ------------------------------------------------------------------------------------
+
+    /// What of the state starts tasks of ECS by itself, and the network it gives them.
+    pub(super) fn starts(&self) -> Vec<Start<'a>> {
+        let mut out = Vec::new();
+        for (ty, on, outer, inner) in [
+            ("aws_cloudwatch_event_target", "arn", None, "ecs_target"),
+            (
+                "aws_scheduler_schedule",
+                "arn",
+                Some("target"),
+                "ecs_parameters",
+            ),
+            (
+                "aws_pipes_pipe",
+                "target",
+                Some("target_parameters"),
+                "ecs_task_parameters",
+            ),
+        ] {
+            for r in self.ids.of_type(ty).iter().copied() {
+                let blocks = outer.map_or(vec![&r.attrs], |k| r.attrs.blocks(k));
+                let whole = !blocks.is_empty();
+                let given = blocks.iter().flat_map(|b| b.blocks(inner));
+                let given: Vec<&'a Attrs> = given.collect();
+                // What starts no task has the ARN of something else.
+                let ecs = |a: &Attrs| a.text(on).is_some_and(|t| t.contains(":ecs:"));
+                let ecs = ecs(&r.attrs) || blocks.iter().any(|b| ecs(b));
+                let none = whole
+                    && blocks
+                        .iter()
+                        .all(|b| matches!(Block::of(b, inner), Block::None));
+                if given.is_empty() && ecs && !none {
+                    out.push(Start::unsaid(r));
+                }
+                for g in given {
+                    let mut start = Start::unsaid(r);
+                    start.definition = g.text("task_definition_arn").map(String::from);
+                    let mut nets = g.blocks("network_configuration");
+                    if ty == "aws_pipes_pipe" {
+                        let within = nets.iter().flat_map(|n| n.blocks("aws_vpc_configuration"));
+                        nets = within.collect();
+                    }
+                    if let Some(net) = nets.first() {
+                        let subnets = Listed::of(net, "subnets").required();
+                        start.network = Some((subnets, Listed::of(net, "security_groups")));
+                    }
+                    out.push(start);
+                }
+            }
+        }
+        for r in self.ids.of_type("aws_sfn_state_machine").iter().copied() {
+            let text = r.attrs.text("definition");
+            match text.and_then(|t| serde_json::from_str::<Value>(t).ok()) {
+                Some(json) => self.tasks_of(&json, r, &mut out),
+                None => out.push(Start::unsaid(r)),
+            }
+        }
+        out
+    }
+
+    /// The tasks that the states of a state machine start.
+    fn tasks_of(&self, json: &Value, by: &'a Resource, out: &mut Vec<Start<'a>>) {
+        match json {
+            Value::Object(o) => {
+                let resource = o.get("Resource").and_then(Value::as_str);
+                if resource.is_some_and(|r| r.contains(":ecs:runTask")) {
+                    let given = o.get("Parameters").or(o.get("Arguments"));
+                    let mut start = Start::unsaid(by);
+                    let definition = given.and_then(|g| g.get("TaskDefinition"));
+                    start.definition = definition.and_then(stated).map(String::from);
+                    let net = given.and_then(|g| g.get("NetworkConfiguration"));
+                    if let Some(net) = net.and_then(|n| n.get("AwsvpcConfiguration")) {
+                        let subnets = self.listed(net, "Subnets", |id| self.subnet_named(id));
+                        let groups = self.listed(net, "SecurityGroups", |id| self.group_named(id));
+                        start.network = Some((subnets.required(), groups));
+                    }
+                    out.push(start);
+                }
+                o.values().for_each(|v| self.tasks_of(v, by, out));
+            }
+            Value::Array(items) => items.iter().for_each(|v| self.tasks_of(v, by, out)),
+            _ => {}
+        }
+    }
+
+    /// The resources whose ids a list of `net` gives. One that the state does not hold, or that a run gives, is unsaid.
+    fn listed(
+        &self,
+        net: &Value,
+        key: &str,
+        find: impl Fn(&str) -> Option<&'a Resource>,
+    ) -> Listed<'a> {
+        let mut out = Listed::unsaid();
+        let Some(items) = net.get(key).and_then(Value::as_array) else {
+            if net.get(key).is_none() && net.get(format!("{key}.$")).is_none() {
+                out.rest = Rest::Empty;
+            }
+            return out;
+        };
+        let found = |v: &Value| find(stated(v)?)?.id();
+        out.ids = items.iter().filter_map(found).collect();
+        out.rest = match items.len() {
+            0 => Rest::Empty,
+            n if n == out.ids.len() => Rest::Nothing,
+            _ => Rest::Unsaid,
+        };
+        out
+    }
+
+    /// Whether `start` may start a task of `definitions`, or of one that a service calls `named`.
+    fn may_start(
+        &self,
+        start: &Start<'a>,
+        definitions: &[&'a Resource],
+        named: &[Option<&str>],
+        at: &Place<'a>,
+    ) -> bool {
+        let Some(value) = start.definition.as_deref() else {
+            return Place::of(start.by).near(at);
+        };
+        let (name, place) = match value.split_once(":task-definition/") {
+            Some((_, name)) => (name, Place::in_arn(value)),
+            None => (value, Place::of(start.by)),
+        };
+        if !place.near(at) {
+            return false;
+        }
+        let is_it = |d: &&Resource| d.arn() == Some(value);
+        if self.ids.of_type(super::DEFINITION).iter().any(is_it) {
+            return definitions.iter().any(is_it);
+        }
+        // Another revision may be the one that the service has by now.
+        fn family(name: &str) -> &str {
+            let name = name.rsplit('/').next().unwrap_or(name);
+            name.split(':').next().unwrap_or(name)
+        }
+        let theirs = definitions.iter().map(|d| d.attrs.text("family"));
+        let mut theirs = theirs.chain(named.iter().map(|n| n.map(family)));
+        theirs.any(|f| f.is_none_or(|f| f == family(name)))
+    }
+
+    /// Where the tasks of a service run that something else starts: "This structure specifies the VPC subnets and
+    /// security groups associated with the task" (EventBridge, Pipes and Scheduler).
+    pub(super) fn started_place(
+        &self,
+        starts: &[Start<'a>],
+        definitions: &[&'a Resource],
+        named: &[Option<&str>],
+        at: &Place<'a>,
+    ) -> At<'a> {
+        let mut out = At::default();
+        for start in starts {
+            if !self.may_start(start, definitions, named, at) {
+                continue;
+            }
+            let by = &start.by.address;
+            let of = Place::of(start.by);
+            let place = match &start.network {
+                Some((subnets, groups)) => self.located(subnets, groups, None, &of),
+                None => {
+                    let lack = format!(
+                        "the state does not settle the network of the tasks that {by} starts"
+                    );
+                    self.unknown_place(None, &of, &lack)
+                }
+            };
+            out.add(place.proved_if(false));
+            out.say(format!(
+                "{by} starts a task of its definition, or may, in a network that it gives; it is read as there too; an \
+                 override of its attaches and its guardedBy narrows it"
+            ));
         }
         out
     }

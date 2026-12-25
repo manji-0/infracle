@@ -23,8 +23,8 @@ each of which has to have its note in the import. In a state that says all, any 
 others an `unmet` that `rule` does not reach is counted (`wide`). So fail: a component without `attaches` that is no stack
 and no state machine; a sender of the world that the import does not write; a sender without a set in its `runsAs` that
 may send, and a set that may send in the `runsAs` of what is none; an import that `verify` refuses, or that differs from
-its own state; and, in a run of 4,000 states or more, a kind, an attribute, a form of it or an exception that never came
-up.
+its own state; and, in a run of 12,000 states or more, a kind, an attribute or a form of it that never came up, and in
+one of 40,000 an exception.
 
 Not built, so this run says nothing of them: NAT gateways, VPNs, peerings and Transit Gateways, IPv6, network ACLs,
 prefix lists, ports; deny rules and firewall policies; Shared VPC; proxy-only subnetworks; a component that reads a queue itself, whose
@@ -63,6 +63,11 @@ ATTRIBUTES = {
                             "vpc_security_group_ids": (N, A, P, D), "security_group_names": (A, D)},
     "aws_launch_configuration": {"security_groups": (N, A, P, D)},
     "aws_codebuild_project": {"vpc_config": (N, A), "vpc_config.subnets": (N, A, E, P, D), "vpc_config.security_group_ids": (N, A, E, P, D), "vpc_config.vpc_id": (N, A, E, D)},
+    "aws_codebuild_project.environment": {"": (N, A, E), "fleet": (N, A), "fleet.fleet_arn": (N, A, D)},
+    "aws_codebuild_fleet": {"vpc_config": (N, A), "vpc_config.subnets": (N, A, E, P, D), "vpc_config.security_group_ids": (N, A, E, P, D), "vpc_config.vpc_id": (N, A, E, D)},
+    # A target of a rule, a schedule, a pipe or a state of a state machine.
+    "start of a task": {"": (N, A), "task_definition_arn": (N, A), "network_configuration": (N, A, E), "network_configuration.subnets": (N, A, E, P, D),
+                        "network_configuration.security_groups": (N, A, P, D)},
     "aws_glue_job": {"connections": (A, P, D)},
     "aws_glue_connection": {"physical_connection_requirements": (N, A), "physical_connection_requirements.subnet_id": (N, A, E, D),
                             "physical_connection_requirements.security_group_id_list": (N, A, E, P, D)},
@@ -72,8 +77,10 @@ ATTRIBUTES = {
     "aws_eks_node_group": {"subnet_ids": (N, A, E, P, D), "launch_template": (N, A), "remote_access": (N, A), "remote_access.source_security_group_ids": (N, A, P, D), "cluster_name": (D,)},
     "aws_eks_fargate_profile": {"subnet_ids": (N, A, E, P, D)},
     "aws_subnet": {"route table": (D,)},
-    "instance template": {"network_interface": (N, A, E), "network_interface.network": (N, A, D), "network_interface.subnetwork": (N, A, D), "network_interface.access_config": (N, A), "tags": (A, P)},
-    "instance group manager": {"version": (N, A, E), "version.instance_template": (D,)},
+    "instance template": {"network_interface": (N, A, E), "network_interface.network": (N, A, D), "network_interface.subnetwork": (N, A, D), "network_interface.access_config": (N, A), "network_interface.ipv6_access_config": (N, A),
+                          "tags": (A, P)},
+    "instance group manager": {"version": (N, A, E), "version.instance_template": (D,), "stateful_external_ip": (N, A)},
+    "per instance config": {"preserved_state": (N, A), "preserved_state.external_ip": (N, A)},
     "google_cloud_run_v2_job": {"vpc_access": (N, A), "vpc_access.connector": (D,), "vpc_access.network_interfaces": (N, A), "vpc_access.network_interfaces.network": (N, A, D),
                                 "vpc_access.network_interfaces.subnetwork": (N, A, D), "vpc_access.egress": (N, A), "vpc_access.network_interfaces.tags": (A, P)},
     "google_vpc_access_connector": {"network": (N, A, D), "subnet": (N, A)},
@@ -82,12 +89,14 @@ ATTRIBUTES = {
                                     "config.web_server_network_access_control.allowed_ip_range": (N, A, E)},
     "google_container_cluster": {"network": (N, A, D), "subnetwork": (N, A, D), "private_cluster_config": (N, A), "private_cluster_config.enable_private_nodes": (N, A),
                                  "private_cluster_config.enable_private_endpoint": (N, A), "master_authorized_networks_config": (N, A), "master_authorized_networks_config.cidr_blocks": (N, A),
-                                 "master_authorized_networks_config.gcp_public_cidrs_access_enabled": (N, A), "control_plane_endpoints_config": (N, A), "node_config.tags": (A, P)},
+                                 "master_authorized_networks_config.gcp_public_cidrs_access_enabled": (N, A), "control_plane_endpoints_config": (N, A), "node_config.tags": (A, P),
+                                 "cluster_autoscaling": (N, A), "cluster_autoscaling.auto_provisioning_defaults.service_account": (A,)},
     "google_container_node_pool": {"network_config": (N, A), "network_config.subnetwork": (D,), "network_config.enable_private_nodes": (N, A), "cluster": (D,), "node_config.tags": (A, P)},
 }
-KINDS = ["service awsvpc", "service on hosts", "task set", "express", "definition", "group by a template", "group by a configuration", "build", "build outside", "glue", "glue outside",
+KINDS = ["service awsvpc", "service on hosts", "task set", "express", "definition", "group by a template", "group by a configuration", "build", "build outside", "build on a fleet", "glue", "glue outside",
          "batch", "stack", "machine", "cluster", "cluster with Fargate", "cluster with Auto Mode", "node group",
          "zonal group", "regional group", "job outside", "job in a subnetwork", "job by a connector", "composer 1", "composer 2", "composer 3", "gke", "gke with its nodes", "node pool"]
+OF_AWS = KINDS.index("zonal group")
 # A `met` that is wrong and has its note, as the memo lists it.
 EXCEPTIONS = {
     "a load balancer": r"through a load balancer",
@@ -207,7 +216,7 @@ def make_aws(rng):
             rules.append("all" if may(0.3) else pick([v] + of(v, w["subnets"], "vpc") + of(v, w["in"], "vpc")))
         w["groups"][g] = rules
     for i in range(pick([1, 2, 2, 3])):
-        w["compute"].append(aws_compute(rng, w, pick(KINDS[:18]), i, pick(homes)))
+        w["compute"].append(aws_compute(rng, w, pick(KINDS[:OF_AWS]), i, pick(homes)))
     w["compute"] = [c for c in w["compute"] if c]
     # What the attacker is after: a store behind a group.
     v = pick(list(w["vpcs"]))
@@ -243,7 +252,7 @@ def aws_compute(rng, w, kind, i, at):
         c["machines"] = [{"subnet": "Internet", "groups": None, "address": True}]
     elif kind in ("stack", "machine"):
         c["machines"] = []
-    elif kind == "build":
+    elif kind in ("build", "build on a fleet"):
         x["groups"] = own or [default]
         for m in c["machines"]:
             m["address"] = False
@@ -253,6 +262,11 @@ def aws_compute(rng, w, kind, i, at):
     elif kind == "express":
         # Its load balancer is part of it, and admits whoever gets to it.
         c["machines"] = [{"subnet": s, "groups": own or [default], "address": True, "open": True} for s in where]
+    elif kind == "service awsvpc" and may(0.5):
+        # Something else starts a task of its definition too, and gives it a network of its own.
+        there, theirs = some(subnets), some(groups) if may(0.8) else []
+        x["start"] = {"by": pick(["rule", "schedule", "pipe", "states"]), "subnets": there, "groups": theirs}
+        c["machines"] += [{"subnet": s, "groups": theirs or [default], "address": may(0.6)} for s in there]
     elif kind == "definition":
         x["mode"] = pick(["awsvpc", "bridge", "host"])
     elif kind == "service on hosts":
@@ -502,7 +516,7 @@ def state_aws(rng, w, whole):
         t.res(f"aws_security_group.{g}", {"id": g, "arn": arn("ec2", x["at"], "security-group/" + g), "name": x["name"], "vpc_id": x["vpc"], "ingress": rules, "egress": [], "region": x["at"][1]})
     policy = json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "sqs:SendMessage", "Resource": "*"}]})
     trust = lambda s: json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": f"{s}.amazonaws.com"}}]})
-    service_of = {"stack": "cloudformation", "machine": "states", "build": "codebuild", "build outside": "codebuild", "glue": "glue", "glue outside": "glue"}
+    service_of = {"stack": "cloudformation", "machine": "states", "build": "codebuild", "build outside": "codebuild", "build on a fleet": "codebuild", "glue": "glue", "glue outside": "glue"}
     for c in w["compute"]:
         if c["kind"].startswith(("group", "cluster", "node")):
             service = "ec2"
@@ -653,6 +667,8 @@ def aws_resources(t, w, c, named):
             t.res(f"{ty}.{name}", {"id": "ts-" + name, "service": name, "cluster": "main", "arn": a("ecs", f"task-set/main/{name}/ts-1"), "launch_type": on, "capacity_provider_strategy": [],
                                    "task_definition": a("ecs", f"task-definition/{name}:1"), "network_configuration": config(ty), "load_balancer": [], **place})
         named[name] = f"aws_ecs_service.{name}"
+        if x.get("start"):
+            started(t, c, a)
     elif kind == "service on hosts":
         definition(x["mode"])
         group(name + "g")
@@ -675,12 +691,22 @@ def aws_resources(t, w, c, named):
     elif kind.startswith("group"):
         group(name, x.get("stale", False))
         named[name] = f"aws_autoscaling_group.{name}"
-    elif kind in ("build", "build outside"):
+    elif kind in ("build", "build outside", "build on a fleet"):
         ty, key = "aws_codebuild_project", "vpc_config"
         inside = kind == "build"
         block = {"subnets": f(ty, key + ".subnets", x["subnets"], refs=x["subnets"]), "security_group_ids": f(ty, key + ".security_group_ids", x["groups"], refs=x["groups"]),
                  "vpc_id": f(ty, key + ".vpc_id", c["vpc"], refs=[c["vpc"]])} if inside else {}
-        t.res(f"{ty}.{name}", {"name": name, "id": a("codebuild", "project/" + name), "arn": a("codebuild", "project/" + name), "service_role": role, "environment": [], "source": [],
+        ety, of, on = ty + ".environment", a("codebuild", f"fleet/f-{name}:1"), kind == "build on a fleet"
+        if on:
+            t.hide(name + " fleet")
+            fty = "aws_codebuild_fleet"
+            its = {"subnets": f(fty, key + ".subnets", x["subnets"], refs=x["subnets"]), "security_group_ids": f(fty, key + ".security_group_ids", x["groups"], refs=x["groups"]),
+                   "vpc_id": f(fty, key + ".vpc_id", c["vpc"], refs=[c["vpc"]])}
+            if name + " fleet" not in t.hidden:
+                t.res(f"{fty}.{name}", {"id": of, "arn": of, "name": "f-" + name, "base_capacity": 1, key: f(fty, key, [its]), **place})
+        fleet = [{"fleet_arn": f(ety, "fleet.fleet_arn", of, refs=[name + " fleet"])}] if on else []
+        environment = f(ety, "", [{"image": "app", "fleet": f(ety, "fleet", fleet, on), "docker_server": []}])
+        t.res(f"{ty}.{name}", {"name": name, "id": a("codebuild", "project/" + name), "arn": a("codebuild", "project/" + name), "service_role": role, "environment": environment, "source": [],
                                key: f(ty, key, [block] if inside else [], inside), **place})
         named[name] = f"{ty}.{name}"
     elif kind in ("glue", "glue outside"):
@@ -717,6 +743,44 @@ def aws_resources(t, w, c, named):
         cluster()
 
 
+def started(t, c, a):
+    """What starts a task of the definition of the service `c`, in the network that it gives."""
+    f, ty, name, x = t.form, "start of a task", c["name"], c["extra"]["start"]
+    to, cluster, region = a("ecs", f"task-definition/{name}:1"), a("ecs", "cluster/main"), {"region": c["at"][1]}
+    front = "network_configuration"
+    net = {"subnets": f(ty, front + ".subnets", x["subnets"], refs=x["subnets"]), "security_groups": f(ty, front + ".security_groups", x["groups"], bool(x["groups"]), x["groups"])}
+    if x["by"] == "states":
+        # What a run gives is no text of the definition.
+        def put(o, key, value):
+            if value is None or value is GONE:
+                o[key + ".$"] = "$.given"
+            else:
+                o[key] = ["{% $given %}" if v is None else v for v in value] if isinstance(value, list) else value
+        inner, given = {}, {}
+        put(inner, "Subnets", net["subnets"])
+        put(inner, "SecurityGroups", net["security_groups"])
+        whole = f(ty, front, [inner])
+        if whole != []:
+            put(given, "NetworkConfiguration", {"AwsvpcConfiguration": inner} if whole not in (None, GONE) else None)
+        put(given, "TaskDefinition", f(ty, "task_definition_arn", to))
+        run = {"Type": "Task", "Resource": "arn:aws:states:::ecs:runTask" + t.rng.choice(["", ".sync"]), t.rng.choice(["Parameters", "Arguments"]): given, "End": True}
+        states = {"StartAt": "All", "States": {"All": {"Type": "Parallel", "Branches": [{"StartAt": "Run", "States": {"Run": run}}], "End": True}}}
+        trust = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "states.amazonaws.com"}}]}
+        role = f"arn:aws:iam::{c['at'][0]}:role/start-{name}"
+        t.res(f"aws_iam_role.start-{name}", {"name": "start-" + name, "id": "start-" + name, "arn": role, "assume_role_policy": json.dumps(trust)})
+        machine = a("states", "stateMachine:start-" + name)
+        t.res(f"aws_sfn_state_machine.start-{name}", {"id": machine, "arn": machine, "name": "start-" + name, "role_arn": role, "definition": f(ty, "", json.dumps(states)), **region})
+        return
+    net = [{"aws_vpc_configuration": [net]}] if x["by"] == "pipe" else [net]
+    task = f(ty, "", [{"task_definition_arn": f(ty, "task_definition_arn", to), front: f(ty, front, net)}])
+    if x["by"] == "rule":
+        t.res(f"aws_cloudwatch_event_target.{name}", {"id": "start-" + name, "rule": "r", "arn": cluster, "ecs_target": task, **region})
+    elif x["by"] == "schedule":
+        t.res(f"aws_scheduler_schedule.{name}", {"id": "start-" + name, "name": name, "arn": a("scheduler", "schedule/default/" + name), "target": [{"arn": cluster, "ecs_parameters": task}], **region})
+    else:
+        t.res(f"aws_pipes_pipe.{name}", {"id": "start-" + name, "name": name, "arn": a("pipes", "pipe/" + name), "target": cluster, "target_parameters": [{"ecs_task_parameters": task}], **region})
+
+
 # ---- the world of Google Cloud ------------------------------------------------------------------------------
 EXTERNAL = "203.0.113.0/24"
 
@@ -739,7 +803,12 @@ def make_google(rng):
             sources = pick([["all"], [pick([s for s in w["subnets"] if w["subnets"][s]["net"] == net])], [("tag", pick(tags))]])
             w["rules"].append({"network": net, "for": pick([None, *tags]), "from": sources})
     for i in range(pick([1, 2, 2, 3])):
-        w["compute"].append(google_compute(rng, w, pick(KINDS[18:]), i))
+        w["compute"].append(google_compute(rng, w, pick(KINDS[OF_AWS:]), i))
+    # Rules by the account of the nodes that a cluster makes by itself: `@` marks it among the tags.
+    for c in w["compute"]:
+        if c["extra"].get("auto"):
+            who = "@" + c["name"]
+            w["rules"].append({"network": c["net"], "for": who, "from": pick([["all"], [c["subnet"]]])} if may(0.6) else {"network": c["net"], "for": pick(tags), "from": [("tag", who)]})
     s = pick(list(w["subnets"]))
     w["stores"].append({"name": "store0", "subnet": s, "tags": pick([["db"], ["db", "web"], []]), "address": may(0.2)})
     if may(0.6):
@@ -756,6 +825,10 @@ def google_compute(rng, w, kind, i):
     machine = {"nets": [s], "rules": (net, c["tags"]), "address": may(0.4), "open": False, "from": set()}
     outside = {"nets": [], "rules": None, "address": True, "open": False, "from": set()}
     c["machines"] = [machine]
+    if kind.endswith("group"):
+        # Its external address: of the template, of IPv6, or one that the group or the config of an instance keeps.
+        x["address"] = pick([None, None, None, "template", "template", "ipv6", "group", "instance"])
+        machine["address"] = x["address"] is not None
     if kind == "job outside":
         c["machines"] = [outside]
     elif kind in ("job in a subnetwork", "job by a connector"):
@@ -805,6 +878,9 @@ def google_compute(rng, w, kind, i):
             private = x["private nodes"] if x["pool private"] is None else x["pool private"]
             x["pool"] = {"nets": [pool], "rules": (net, c["tags"]), "address": not private, "open": False, "from": {s, pool}}
             c["machines"] = [x["pool"]] + c["machines"][1:]
+        x["auto"] = may(0.4)
+        if x["auto"]:
+            c["machines"].append({"nets": [s], "rules": (net, ["@" + c["name"]]), "address": not x["private nodes"], "open": False, "from": {s}})
     return c
 
 
@@ -873,14 +949,18 @@ def state_google(rng, w, whole):
         if s not in t.hidden:
             t.res(f"google_compute_subnetwork.s{list(w['subnets']).index(s)}", {"id": s, "self_link": "https://www.googleapis.com/compute/v1/" + s, "name": x["name"], "project": x["project"],
                                                                                "region": GREGION, "network": link(x["net"]), "ip_cidr_range": x["cidr"], "purpose": None})
+    auto = lambda who: f"auto-{who}@{next(c['project'] for c in w['compute'] if c['name'] == who)}.iam.gserviceaccount.com"
+    by = lambda side, xs: {side + "_tags": [x for x in xs if x[0] != "@"], side + "_service_accounts": [auto(x[1:]) for x in xs if x[0] == "@"]}
     for i, r in enumerate(w["rules"]):
         cidrs = ["0.0.0.0/0" if x == "all" else w["subnets"][x]["cidr"] for x in r["from"] if isinstance(x, str)]
         t.res(f"google_compute_firewall.f{i}", {"id": f"f{i}", "name": f"f{i}", "project": w["nets"][r["network"]]["project"], "network": link(r["network"]), "direction": "INGRESS",
-                                                "allow": [{"protocol": "tcp", "ports": []}], "deny": [], "source_ranges": cidrs, "source_tags": [x[1] for x in r["from"] if isinstance(x, tuple)],
-                                                "target_tags": [r["for"]] if r["for"] else []})
+                                                "allow": [{"protocol": "tcp", "ports": []}], "deny": [], "source_ranges": cidrs, **by("source", [x[1] for x in r["from"] if isinstance(x, tuple)]),
+                                                **by("target", [r["for"]] if r["for"] else [])})
     for c in w["compute"]:
         email = f"sa-{c['name']}@{c['project']}.iam.gserviceaccount.com"
         t.res(f"google_service_account.{c['name']}", {"account_id": "sa-" + c["name"], "email": email, "project": c["project"], "id": f"projects/{c['project']}/serviceAccounts/{email}"})
+        if c["extra"].get("auto"):
+            t.res(f"google_service_account.auto-{c['name']}", {"account_id": "auto-" + c["name"], "email": auto(c["name"]), "project": c["project"], "id": f"projects/{c['project']}/serviceAccounts/{auto(c['name'])}"})
         google_resources(t, w, c, email, named, link)
     for s in w["stores"]:
         x = w["subnets"][s["subnet"]]
@@ -913,7 +993,8 @@ def google_resources(t, w, c, email, named, link):
     if kind.endswith("group"):
         ty = "instance template"
         own = f"projects/{p}/global/instanceTemplates/t-{name}"
-        nic = {**nets(ty, "network_interface."), "access_config": f(ty, "network_interface.access_config", [{"nat_ip": ""}] if m["address"] else [], m["address"]), "ipv6_access_config": []}
+        nic = {**nets(ty, "network_interface."), "access_config": f(ty, "network_interface.access_config", [{"nat_ip": ""}] if x["address"] == "template" else [], x["address"] == "template"),
+               "ipv6_access_config": f(ty, "network_interface.ipv6_access_config", [{"network_tier": "PREMIUM"}] if x["address"] == "ipv6" else [], x["address"] == "ipv6")}
         if name + " template" not in t.hidden:
             t.res(f"google_compute_instance_template.{name}", {"id": own, "name": "t-" + name, "self_link": "https://www.googleapis.com/compute/v1/" + own, "project": p,
                                                                "tags": f(ty, "tags", c["tags"] or pick([None, []]) or [], bool(c["tags"])),
@@ -923,7 +1004,13 @@ def google_resources(t, w, c, email, named, link):
         real = "google_compute_instance_group_manager" if zonal else "google_compute_region_instance_group_manager"
         version = [{"name": "v", "instance_template": f(ty, "version.instance_template", link(own), refs=[name + " template"])}]
         where = {"zone": GREGION + "-a"} if zonal else {"region": GREGION}
-        t.res(f"{real}.{name}", {"id": name, "name": name, "project": p, "instance_group": f"projects/{p}/groups/{name}", "version": f(ty, "version", version), "update_policy": [{"type": "PROACTIVE"}], **where})
+        t.res(f"{real}.{name}", {"id": name, "name": name, "project": p, "instance_group": f"projects/{p}/groups/{name}", "version": f(ty, "version", version), "update_policy": [{"type": "PROACTIVE"}],
+                               "stateful_external_ip": f(ty, "stateful_external_ip", [{"interface_name": "nic0", "delete_rule": "NEVER"}] if x["address"] == "group" else [], x["address"] == "group"), **where})
+        if x["address"] == "instance" or t.may(0.1):
+            ty, given = "per instance config", x["address"] == "instance"
+            state = [{"external_ip": f(ty, "preserved_state.external_ip", [{"interface_name": "nic0", "ip_address": [{"address": "a"}]}] if given else [], given), "internal_ip": []}]
+            one_of, key = ("google_compute_per_instance_config", "") if zonal else ("google_compute_region_per_instance_config", "region_")
+            t.res(f"{one_of}.{name}", {"id": "one-" + name, "name": "one", "project": p, key + "instance_group_manager": name, "preserved_state": f(ty, "preserved_state", state), **where})
         named[name] = f"{real}.{name}"
     elif kind.startswith("job"):
         ty, front = "google_cloud_run_v2_job", "vpc_access."
@@ -968,11 +1055,14 @@ def google_resources(t, w, c, email, named, link):
         points = [{"dns_endpoint_config": [{"allow_external_traffic": x["dns"]}], "ip_endpoints_config": [{"enabled": True}]}]
         config = [{"service_account": email, "tags": f(ty, "node_config.tags", c["tags"] or pick([None, []]) or [], bool(c["tags"]))}]
         inline = [{"name": "own", "node_config": config, "network_config": []}] if kind == "gke with its nodes" else []
+        account = f"auto-{name}@{p}.iam.gserviceaccount.com"
+        scaling = [{"enabled": True, "auto_provisioning_defaults": [{"service_account": f(ty, "cluster_autoscaling.auto_provisioning_defaults.service_account", account)}]}] if x["auto"] else []
+        scaling = scaling or [{"enabled": False, "auto_provisioning_defaults": []}]
         if name + " cluster" not in t.hidden or kind != "node pool":
             t.res(f"{ty}.{name}", {"id": own, "name": "k-" + name, "project": p, "location": GREGION, **nets(ty, ""), "private_cluster_config": f(ty, "private_cluster_config", private, bool(private)),
                                    "master_authorized_networks_config": f(ty, "master_authorized_networks_config", auth, bool(auth)),
                                    "control_plane_endpoints_config": f(ty, "control_plane_endpoints_config", points), "remove_default_node_pool": kind == "node pool",
-                                   "node_config": config if kind != "node pool" else [], "node_pool": inline, "cluster_autoscaling": [{"enabled": False, "auto_provisioning_defaults": []}],
+                                   "node_config": config if kind != "node pool" else [], "node_pool": inline, "cluster_autoscaling": f(ty, "cluster_autoscaling", scaling, x["auto"]),
                                    "workload_identity_config": [], "node_pool_auto_config": []})
             named[name] = f"{ty}.{name}"
         if kind == "node pool":
@@ -1140,12 +1230,17 @@ def main():
                 pool.shutdown(cancel_futures=True)
                 print(f"net.py: stopped at the first failure of {COUNT} states (state {i})")
                 sys.exit(1)
-    want = [f"kind {k}" for k in KINDS] + [f"exception {e}" for e in EXCEPTIONS]
+    want = [f"kind {k}" for k in KINDS]
     want += [f"form {ty} {key} {form}" for ty, keys in ATTRIBUTES.items() for key, forms in keys.items() for form in forms]
     never = [b for b in want if not total[b]]
     if never:
         print(f"  never came up: {', '.join(never)}")
-        failures += COUNT >= 4000
+        failures += COUNT >= 12000
+    # The rarest comes up once in a thousand states.
+    unused = [e for e in EXCEPTIONS if not total["exception " + e]]
+    if unused and COUNT >= 40000:
+        print(f"  never came up: exception {', '.join(unused)}")
+        failures += 1
     exceptions = ", ".join(f"{e} {total['exception ' + e]}" for e in EXCEPTIONS)
     forms = [total[x] for x in want if x.startswith("form")]
     print(f"net.py: {COUNT} states ({total['whole']} that say all), {total['checks']} checks: {total['unmet']} unmet, {total['met']} met; "

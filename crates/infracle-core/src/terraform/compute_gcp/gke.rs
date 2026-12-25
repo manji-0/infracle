@@ -31,7 +31,7 @@ fn add<'a>(runs: &mut Vec<Runs<'a>>, one: Runs<'a>) {
 
 /// What the nodes of a configuration run as: "If not specified, the "default" service account is used."
 /// `of`: whose project they are in.
-fn node<'a>(config: &'a Attrs, of: &'a Resource) -> Runs<'a> {
+pub(super) fn node<'a>(config: &'a Attrs, of: &'a Resource) -> Runs<'a> {
     match config.text("service_account") {
         None if !config.is_null("service_account") && !config.has("service_account") => {
             Runs::Unknown { of, nobody: false }

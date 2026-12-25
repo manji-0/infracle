@@ -10,7 +10,7 @@
 //! name is the last segment of the reference.
 
 use super::build::{Ids, Pass};
-use super::compute_gcp::DEFAULT_ACCOUNT;
+use super::compute_gcp::{Runs, DEFAULT_ACCOUNT};
 use super::position::{At, From, Guard};
 use super::security::{whole, Admits, Block, Networks, Sources};
 use super::skeleton::{Field, Identity, Stand, Ty};
@@ -154,6 +154,18 @@ impl<'a> Machine<'a> {
             tags: attrs.texts(key).into_iter().collect(),
             unsaid: attrs.is_partial(key) || !(attrs.has(key) || attrs.is_null(key)),
             ..Machine::unsaid(of)
+        }
+    }
+
+    /// It runs as `runs` too.
+    pub(super) fn runs(&mut self, runs: Runs<'a>) {
+        match runs {
+            Runs::As(email) => {
+                self.accounts.insert(email);
+            }
+            Runs::Default(_) => self.by_default = true,
+            Runs::Unknown { nobody: false, .. } => self.unsaid = true,
+            _ => {}
         }
     }
 

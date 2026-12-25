@@ -47,6 +47,19 @@ const PER_INSTANCE: [&str; 2] = [
     "google_compute_region_per_instance_config",
 ];
 
+/// Whether a config of [`PER_INSTANCE`] is, or may be, of the group.
+fn of_group(config: &Resource, group: &Resource) -> bool {
+    let manager = ["instance_group_manager", "region_instance_group_manager"];
+    let named = manager.iter().find_map(|k| config.attrs.text(k));
+    let own = [
+        group.attrs.text("name"),
+        group.id(),
+        group.attrs.text("self_link"),
+    ];
+    let last = named.map(|n| n.rsplit('/').next().unwrap_or(n));
+    named.is_none() || own.contains(&named) || own.contains(&last)
+}
+
 const USER_WORKLOADS: [&str; 2] = [
     "google_composer_user_workloads_secret",
     "google_composer_user_workloads_config_map",
@@ -317,15 +330,7 @@ impl<'a> Computes<'a> {
             }
         }
         for config in ids.of_types(&PER_INSTANCE) {
-            let manager = ["instance_group_manager", "region_instance_group_manager"];
-            let named = manager.iter().find_map(|k| config.attrs.text(k));
-            let own = [
-                group.attrs.text("name"),
-                group.id(),
-                group.attrs.text("self_link"),
-            ];
-            let last = named.map(|n| n.rsplit('/').next().unwrap_or(n));
-            if named.is_none() || own.contains(&named) || own.contains(&last) {
+            if of_group(config, group) {
                 self.source(group).add_from(config);
             }
         }

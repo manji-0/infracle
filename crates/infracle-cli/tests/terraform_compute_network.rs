@@ -254,7 +254,7 @@ fn of_aws() -> Vec<Kind> {
     let express = json!({"service_name": "x", "cluster": "main", "region": R, "primary_container": [],
         "service_arn": arn("ecs", "service/main/x"), "task_role_arn": run, "network_configuration": within});
     let build = json!({"name": "x", "region": R, "arn": arn("codebuild", "project/x"), "service_role": run,
-        "vpc_config": [{"subnets": ["open"], "security_group_ids": ["web"], "vpc_id": "own"}]});
+        "environment": [{"fleet": [], "docker_server": []}], "vpc_config": [{"subnets": ["open"], "security_group_ids": ["web"], "vpc_id": "own"}]});
     let connection = json!({"name": "link", "region": R, "arn": arn("glue", "connection/link"),
         "physical_connection_requirements": [{"subnet_id": "open", "security_group_id_list": ["web"]}]});
     let glue = json!({"name": "x", "region": R, "arn": arn("glue", "job/x"), "role_arn": run, "connections": ["link"]});
@@ -734,7 +734,7 @@ fn google(t: Vec<Value>) -> Import {
     let manager = res(
         "google_compute_region_instance_group_manager.g",
         json!({"name": "g", "project": P, "region": L, "update_policy": [{"type": "PROACTIVE"}],
-               "version": [{"instance_template": format!("projects/{P}/global/instanceTemplates/t")}]}),
+               "stateful_external_ip": [], "version": [{"instance_template": format!("projects/{P}/global/instanceTemplates/t")}]}),
     );
     import([network(), vec![manager], t].concat())
 }
@@ -1435,4 +1435,247 @@ fn an_override_of_a_managed_group_may_leave_out_what_is_assumed_alone() {
     assert!(!guards(&["FirewallWeb"]));
     assert!(guards(&["Hand"]));
     assert!(guards(&["FirewallWeb", "FirewallDb"]));
+}
+
+// ---- what else of the state says where something runs ------------------------------------------------------
+
+/// A project on a fleet of reserved machines: "connect your fleet to a VPC to access private resources during usage".
+#[test]
+fn a_build_on_a_fleet_is_in_the_vpc_of_the_fleet() {
+    let kind = &of_aws()[3];
+    let of = arn("codebuild", "fleet/f:1");
+    let fleet = |vpc: Value| {
+        res(
+            "aws_codebuild_fleet.f",
+            json!({"name": "f", "region": R, "arn": of, "vpc_config": vpc}),
+        )
+    };
+    let within = json!([{"subnets": ["open"], "security_group_ids": ["web"], "vpc_id": "own"}]);
+    let own = put(&kind.own, "vpc_config", Some(json!([])));
+    let on = put(&own, "environment.fleet", Some(json!([{"fleet_arn": of}])));
+    let run = |own: &Value, more: Vec<Value>| import([state_of(kind, own.clone()), more].concat());
+    assert_eq!(run(&own, vec![]).guards(kind.name), "NoConnection");
+    let out = run(&on, vec![fleet(within)]);
+    assert_eq!(out.attaches(kind.name), "SubnetOpen", "{}", out.out);
+    assert_eq!(out.guards(kind.name), "SecurityGroupWeb");
+    assert!(!out.out.contains("outside every VPC"), "{}", out.out);
+    assert_eq!(
+        run(&on, vec![fleet(json!([]))]).guards(kind.name),
+        "NoConnection"
+    );
+    // A fleet that the state does not hold, or whose network it does not give, and a project of which it does not say
+    // whether it has one.
+    let unsaid = [
+        run(&on, vec![]),
+        run(&on, vec![fleet(Value::Null)]),
+        run(&put(&own, "environment.fleet", None), vec![]),
+        run(&put(&own, "environment.fleet", Some(Value::Null)), vec![]),
+        run(&put(&own, "environment", None), vec![]),
+        run(
+            &put(&on, "environment.fleet.fleet_arn", Some(Value::Null)),
+            vec![],
+        ),
+    ];
+    for out in unsaid {
+        assert_eq!(out.attaches(kind.name), ANY_SUBNET, "{}", out.out);
+        assert!(out.guards(kind.name).contains("UnknownRules"));
+        out.noted("aws_codebuild_project.x", "narrows it");
+    }
+}
+
+const ANY_SUBNET: &str = "Internet SubnetFar SubnetOpen SubnetShut VpcFar VpcOwn";
+
+/// "This structure specifies the VPC subnets and security groups associated with the task": what starts a task says where
+/// it runs, whatever the service of the definition says.
+#[test]
+fn a_task_is_also_where_what_starts_it_says() {
+    let inside = json!([{"subnets": ["shut"], "security_groups": ["db"]}]);
+    let service = service(inside);
+    let named = arn("ecs", "task-definition/app:1");
+    let cluster = arn("ecs", "cluster/main");
+    let open = json!([{"subnets": ["open"], "security_groups": ["web"]}]);
+    let target = |of: Value, net: Value| {
+        res(
+            "aws_cloudwatch_event_target.t",
+            json!({"rule": "r", "arn": cluster, "region": R,
+                   "ecs_target": [{"task_definition_arn": of, "network_configuration": net}]}),
+        )
+    };
+    let schedule = res(
+        "aws_scheduler_schedule.s",
+        json!({"name": "s", "region": R, "arn": arn("scheduler", "schedule/default/s"),
+               "target": [{"arn": cluster, "ecs_parameters": [{"task_definition_arn": named,
+                                                               "network_configuration": open}]}]}),
+    );
+    let pipe = res(
+        "aws_pipes_pipe.p",
+        json!({"name": "p", "region": R, "arn": arn("pipes", "pipe/p"), "target": cluster,
+               "target_parameters": [{"ecs_task_parameters": [{"task_definition_arn": named,
+                   "network_configuration": [{"aws_vpc_configuration": open}]}]}]}),
+    );
+    let machine = |parameters: Value| {
+        let states = json!({"StartAt": "Go", "States": {"Go": {"Type": "Map", "ItemProcessor": {"States": {"Run": {
+            "Type": "Task", "Resource": "arn:aws:states:::ecs:runTask.sync", "Parameters": parameters}}}}}});
+        res(
+            "aws_sfn_state_machine.m",
+            json!({"name": "m", "region": R, "arn": arn("states", "stateMachine:m"), "role_arn": run_arn(),
+                   "definition": states.to_string()}),
+        )
+    };
+    let net = json!({"AwsvpcConfiguration": {"Subnets": ["open"], "SecurityGroups": ["web"]}});
+    let started = machine(json!({"TaskDefinition": named, "NetworkConfiguration": net}));
+    let run = |more: Vec<Value>| {
+        let beside = vec![role(), definition(json!("awsvpc")), service.clone()];
+        import([vpc(), beside, more].concat())
+    };
+    let name = "EcsServiceApp";
+    assert_eq!(run(vec![]).attaches(name), "SubnetShut");
+    assert_eq!(run(vec![]).guards(name), "SecurityGroupDb");
+    // By its family alone, and where the state does not say which definition.
+    let family = json!(arn("ecs", "task-definition/app"));
+    for start in [
+        target(json!(named), open.clone()),
+        target(family, open.clone()),
+        target(Value::Null, open.clone()),
+        schedule,
+        pipe,
+        started,
+    ] {
+        let address = start["address"].as_str().unwrap().to_string();
+        let out = run(vec![start]);
+        assert_eq!(out.attaches(name), "SubnetOpen SubnetShut", "{address}");
+        assert_eq!(
+            out.guards(name),
+            "SecurityGroupDb SecurityGroupWeb",
+            "{address}"
+        );
+        out.noted("aws_ecs_service.app", &format!("{address} starts"));
+    }
+    // Another definition is none of its tasks.
+    let other = target(json!(arn("ecs", "task-definition/other:1")), open.clone());
+    assert_eq!(run(vec![other]).attaches(name), "SubnetShut");
+    // The state does not say where.
+    for start in [
+        target(json!(named), Value::Null),
+        target(json!(named), json!([])),
+        machine(json!({"TaskDefinition": named})),
+        machine(json!({"TaskDefinition.$": "$.task", "NetworkConfiguration.$": "$.net"})),
+        machine(json!({"TaskDefinition": named, "NetworkConfiguration": {
+            "AwsvpcConfiguration": {"Subnets.$": "$.subnets", "SecurityGroups": ["web"]}}})),
+    ] {
+        let out = run(vec![start]);
+        assert!(out.attaches(name).contains("Internet"), "{}", out.out);
+        assert!(out.guards(name).contains("SecurityGroupWeb"), "{}", out.out);
+    }
+}
+
+/// The nodes that a cluster makes by itself run as the account of its `auto_provisioning_defaults`.
+#[test]
+fn a_rule_names_the_nodes_that_a_cluster_makes_by_their_account() {
+    let auto = format!("auto@{P}.iam.gserviceaccount.com");
+    let to = rule(
+        "to",
+        json!({"target_service_accounts": [auto], "source_ranges": ["0.0.0.0/0"]}),
+    );
+    let from = rule(
+        "from",
+        json!({"source_service_accounts": [auto], "target_tags": ["x"]}),
+    );
+    let run = |scaling: Option<Value>, autopilot: bool| {
+        let own = put(&gke(), "cluster_autoscaling", scaling);
+        let own = put(&own, "enable_autopilot", Some(json!(autopilot)));
+        import([network(), vec![to.clone(), from.clone(), own]].concat())
+    };
+    let name = "ContainerClusterC";
+    let by = |enabled: bool| {
+        Some(
+            json!([{"enabled": enabled, "auto_provisioning_defaults": [{"service_account": auto}]}]),
+        )
+    };
+    for (scaling, autopilot, is) in [
+        (by(true), false, true),
+        (by(false), false, false),
+        // "Autopilot has it whatever `enabled` says".
+        (by(false), true, true),
+        (Some(json!([])), false, false),
+        (Some(Value::Null), false, true),
+        (None, false, true),
+    ] {
+        let out = run(scaling, autopilot);
+        assert_eq!(out.guards(name).contains("FirewallTo"), is, "{}", out.out);
+        let lets = out
+            .list("FirewallFrom", "allows")
+            .contains(&name.to_string());
+        assert_eq!(lets, is, "{}", out.out);
+    }
+}
+
+/// "For existing instances without external IP addresses, the MIG assigns and reserves static IP addresses".
+#[test]
+fn a_managed_group_that_keeps_an_external_address_has_one() {
+    let name = "RegionInstanceGroupManagerG";
+    let none = put(
+        &machines(),
+        "network_interface.access_config",
+        Some(json!([])),
+    );
+    let run = |kept: Option<Value>, more: Vec<Value>| {
+        let mut state = vec![none.clone()];
+        state.extend(more);
+        let manager = json!({"name": "g", "project": P, "region": L, "update_policy": [{"type": "PROACTIVE"}],
+            "version": [{"instance_template": format!("projects/{P}/global/instanceTemplates/t")}]});
+        let manager = res("google_compute_region_instance_group_manager.g", manager);
+        state.push(put(&manager, "stateful_external_ip", kept));
+        import([network(), state].concat())
+    };
+    let config = |of: &str, ip: Value| {
+        res(
+            "google_compute_region_per_instance_config.one",
+            json!({"name": "g-1", "project": P, "region": L, "region_instance_group_manager": of,
+                   "preserved_state": [{"external_ip": ip}]}),
+        )
+    };
+    let kept = json!([{"interface_name": "nic0", "delete_rule": "NEVER"}]);
+    let given = json!([{"interface_name": "nic0", "ip_address": [{"address": "x"}]}]);
+    let shut = "SubnetworkApps";
+    let open = "Internet SubnetworkApps";
+    let empty = || Some(json!([]));
+    for (out, want) in [
+        (run(empty(), vec![]), shut),
+        (run(Some(kept), vec![]), open),
+        (run(Some(json!([{"interface_name": "nic1"}])), vec![]), shut),
+        (run(Some(Value::Null), vec![]), open),
+        (run(None, vec![]), open),
+        (run(empty(), vec![config("g", given.clone())]), open),
+        (run(empty(), vec![config("g", json!([]))]), shut),
+        (run(empty(), vec![config("other", given)]), shut),
+    ] {
+        assert_eq!(out.attaches(name), want, "{}", out.out);
+    }
+}
+
+#[test]
+fn a_managed_group_may_have_an_address_of_ipv6() {
+    let name = "RegionInstanceGroupManagerG";
+    let none = put(
+        &machines(),
+        "network_interface.access_config",
+        Some(json!([])),
+    );
+    for (value, want) in [
+        (Some(json!([])), "SubnetworkApps"),
+        (
+            Some(json!([{"network_tier": "PREMIUM"}])),
+            "Internet SubnetworkApps",
+        ),
+        (Some(Value::Null), "Internet SubnetworkApps"),
+        (None, "Internet SubnetworkApps"),
+    ] {
+        let out = google(vec![put(
+            &none,
+            "network_interface.ipv6_access_config",
+            value,
+        )]);
+        assert_eq!(out.attaches(name), want, "{}", out.out);
+    }
 }

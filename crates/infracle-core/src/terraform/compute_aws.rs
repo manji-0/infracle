@@ -24,6 +24,8 @@ use super::messaging::Notes;
 use super::position::{through_a_balancer, At, Block, Listed, Position};
 use super::skeleton::{Field, Ty};
 use super::state::{Address, Attrs, Resource};
+use network::Start;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const DEFINITION: &str = "aws_ecs_task_definition";
@@ -329,6 +331,8 @@ struct Group<'a> {
 struct Reader<'a> {
     ids: &'a Ids<'a>,
     names: Names<'a>,
+    /// What starts tasks of ECS by itself, found once.
+    starts: OnceCell<Vec<Start<'a>>>,
 }
 
 impl<'a> Computes<'a> {
@@ -336,6 +340,7 @@ impl<'a> Computes<'a> {
         let reader = Reader {
             ids,
             names: Names::new(ids),
+            starts: OnceCell::new(),
         };
         let mut out = Computes {
             list: Vec::new(),
@@ -1479,6 +1484,10 @@ impl<'a> Reader<'a> {
             let one = self.tasks_place(from, definitions, &hosts, &t.at);
             out.add(one.proved_if(*of_it));
         }
+        let named = t.runs.iter().map(|(from, ..)| from.text("task_definition"));
+        let named: Vec<Option<&str>> = named.collect();
+        let starts = self.starts.get_or_init(|| self.starts());
+        out.add(self.started_place(starts, &t.definitions, &named, &t.at));
         out
     }
 
