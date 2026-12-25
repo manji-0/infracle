@@ -2003,6 +2003,11 @@ fn what_starts_the_compute_and_is_not_shown_never_gives_nothing() {
             "the state does not say what it launches",
         ),
         (
+            vec![with(service.clone(), json!({"task_definition": null}))],
+            "ecs:ExecuteCommand",
+            "the state does not give its task definition",
+        ),
+        (
             vec![service],
             "ecs:ExecuteCommand",
             "the state does not show its task definition",
