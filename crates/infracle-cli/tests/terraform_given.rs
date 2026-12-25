@@ -2211,3 +2211,31 @@ fn a_password_in_the_word_of_the_address_is_read() {
     assert!(of(format!("{host}:5432:x:app:one;two;3")));
     assert!(!of(format!("{host}:3306/x")));
 }
+
+/// The metadata of one instance is for the group that has the instance.
+#[test]
+fn the_metadata_of_one_instance_is_for_its_group() {
+    let of = |manager: &str| {
+        let (group, name, _) = google_kinds()
+            .into_iter()
+            .find(|k| k.1 == "RegionInstanceGroupManagerX")
+            .unwrap();
+        let template = res(
+            "google_compute_region_instance_template.t",
+            json!({"name": "t", "project": P, "region": "asia-northeast1", "self_link": LINK,
+                   "metadata": {}, "metadata_startup_script": null, "service_account": []}),
+        );
+        let one = res(
+            "google_compute_region_per_instance_config.i",
+            json!({"name": "i", "project": P, "region": "asia-northeast1",
+                   "region_instance_group_manager": manager,
+                   "preserved_state": [{"metadata": {"x": PASSWORD}}]}),
+        );
+        let reader = holds(&["compute.instances.get"]);
+        let out = import(vec![vec![group, template, one], cloud_sql(), reader]);
+        assert!(out.may("ServiceAccountAtk", "read", name), "{}", out.out);
+        out.may("ServiceAccountAtk", "read", SQL)
+    };
+    assert!(of("x"));
+    assert!(!of("y"));
+}
