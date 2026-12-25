@@ -68,8 +68,9 @@ BUCKETS = {
     "outside": "is not in the state; what that holds is not read",
     # A reference that the state does not show may lead to another account, Region or project.
     "elsewhere": "the state does not show every secret it is given",
-    # P50, Decision 9: a credential whose place is known is not looked for in a value that is not.
-    "placed": "",
+    # P50, Decision 9: a credential whose place is known is not looked for in a value that is not. The note is on
+    # the component, or on the secret that is injected and has the value.
+    "placed": "not proved (|not all read|the state does not give its value",
 }
 
 
@@ -896,7 +897,8 @@ def one(i):
                 elif verdict == "met" and misses:
                     for m in misses:
                         count[f"met by {m}"] += 1
-                        said = BUCKETS[m] in " ".join(notes)
+                        text = out if m == "placed" else " ".join(notes)
+                        said = any(words in text for words in BUCKETS[m].split("|"))
                         if not said:
                             bad.append(f"met by {m}, and no note says so: {lines[c, t]}")
                 elif verdict == "unmet" and t not in real:
