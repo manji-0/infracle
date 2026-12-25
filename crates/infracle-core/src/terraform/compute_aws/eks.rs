@@ -214,7 +214,7 @@ impl<'a> Reader<'a> {
             if auto.flag("enabled") == Some(false) {
                 continue;
             }
-            match auto.text("node_role_arn").filter(|a| !a.is_empty()) {
+            match auto.text("node_role_arn") {
                 Some(role) => {
                     self.node_role(&mut c, Some(role), &r.address, out);
                     c.shown = true;
