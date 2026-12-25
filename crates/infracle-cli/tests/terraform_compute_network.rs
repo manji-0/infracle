@@ -969,7 +969,10 @@ fn a_composer_environment_is_its_nodes_and_its_web_server() {
 
 /// What `drift` says where an `override` gives `name` this list.
 fn overridden(out: &Import, name: &str, field: &str, list: &[&str]) -> bool {
-    let more = "const Hand: Firewall = { label: \"by hand\" }\nconst Else: Network = { label: \"by hand\" }\n";
+    let mut more = "const Hand: Firewall = { label: \"by hand\" }\n".to_string();
+    if !out.out.contains("const Internet: ") {
+        more += "const Internet: Network = { label: \"the Internet\" }\n";
+    }
     let text = format!(
         "{more}override {name} {{ {field}: [{}] }}\nresistsCompromise({name}, 1).from(Internet)\n",
         list.join(", ")
@@ -1348,4 +1351,77 @@ fn a_node_pool_is_in_its_additional_networks() {
     for owner in ["google_container_cluster.c", "google_container_node_pool.n"] {
         out.noted(owner, "in the cluster and not in the state");
     }
+}
+
+/// `Internet` has no address, and is compared by its name where the state settles it.
+#[test]
+fn a_model_that_leaves_out_the_internet_differs_where_the_state_proves_it() {
+    let (c, n) = eks();
+    let cluster = |public: Option<Value>| {
+        let c = put(&c, "vpc_config.endpoint_public_access", public);
+        import([vpc(), vec![role(), c, n.clone()]].concat())
+    };
+    let both = ["SubnetShut", "Internet"];
+    let on = cluster(Some(json!(true)));
+    assert!(overridden(&on, "EksClusterC", "attaches", &["SubnetShut"]));
+    assert!(!overridden(&on, "EksClusterC", "attaches", &both));
+    let off = cluster(Some(json!(false)));
+    assert!(overridden(&off, "EksClusterC", "attaches", &both));
+    let unsaid = cluster(None);
+    assert!(!overridden(
+        &unsaid,
+        "EksClusterC",
+        "attaches",
+        &["SubnetShut"]
+    ));
+    assert!(!overridden(&unsaid, "EksClusterC", "attaches", &both));
+
+    let kind = &of_aws()[3];
+    let out = import(state_of(
+        kind,
+        put(&kind.own, "vpc_config", Some(json!([]))),
+    ));
+    assert!(overridden(&out, kind.name, "attaches", &["SubnetShut"]));
+
+    let name = "RegionInstanceGroupManagerG";
+    let out = google(vec![machines()]);
+    assert!(overridden(&out, name, "attaches", &["SubnetworkApps"]));
+    let config =
+        |v: Option<Value>| google(vec![put(&machines(), "network_interface.access_config", v)]);
+    let both = ["SubnetworkApps", "Internet"];
+    assert!(overridden(
+        &config(Some(json!([]))),
+        name,
+        "attaches",
+        &both
+    ));
+    let unsaid = config(None);
+    assert!(!overridden(&unsaid, name, "attaches", &["SubnetworkApps"]));
+    assert!(!overridden(&unsaid, name, "attaches", &both));
+}
+
+#[test]
+fn an_override_of_a_managed_group_may_leave_out_what_is_assumed_alone() {
+    let name = "RegionInstanceGroupManagerG";
+    // Without its template every network and rule is one that it may have.
+    let out = google(vec![]);
+    let attaches = |list: &[&str]| overridden(&out, name, "attaches", list);
+    let guards = |list: &[&str]| overridden(&out, name, "guardedBy", list);
+    assert!(!attaches(&["SubnetworkApps"]));
+    assert!(attaches(&[]));
+    assert!(!guards(&["FirewallDb"]));
+    assert!(guards(&[]));
+    // The subnetwork is proved, and which rules its tags match is not.
+    let out = google(vec![put(&machines(), "tags", None)]);
+    let attaches = |list: &[&str]| overridden(&out, name, "attaches", list);
+    let guards = |list: &[&str]| overridden(&out, name, "guardedBy", list);
+    assert!(attaches(&["SubnetworkJobs", "Internet"]));
+    assert!(!guards(&["FirewallWeb"]));
+    assert!(!guards(&["Hand"]));
+    // All of it is given.
+    let out = google(vec![machines()]);
+    let guards = |list: &[&str]| overridden(&out, name, "guardedBy", list);
+    assert!(!guards(&["FirewallWeb"]));
+    assert!(guards(&["Hand"]));
+    assert!(guards(&["FirewallWeb", "FirewallDb"]));
 }

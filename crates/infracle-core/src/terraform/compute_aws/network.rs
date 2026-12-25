@@ -270,8 +270,8 @@ impl<'a> Reader<'a> {
     // ---- what each kind says -------------------------------------------------------------------------------
 
     /// Where the machines of a group are: `launches` has the groups of each launch template or configuration of it, and
-    /// whether that surely is the one. Without subnets of its own it is in those of the default VPC, or where an
-    /// interface of the template is.
+    /// whether that surely is the one. Without subnets of its own it is in those of the default VPC, which no attribute
+    /// names.
     pub(super) fn group_place(
         &self,
         g: &'a Resource,

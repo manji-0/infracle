@@ -613,6 +613,13 @@ NET = {
     "note: what a balancer sends to it (AWS)": (C, "            .push((&r.address, through_a_balancer(&joined(&all, \"and\"))));", "            .extend(None::<(&Address, String)>);"),
     "note: what a balancer sends to it (Google)": (R, "        if !all.is_empty() {\n            self.say(r, through", "        if false {\n            self.say(r, through"),
     # ---- drift ----
+    "drift: the Internet that the state proves may go": (H, "            p.compare_internet(r);", "            let _ = r;"),
+    "drift: the Internet that is assumed has to stay": (H, "        if at.internet != Some(false) {", "        if true {"),
+    "drift: a known subnetwork may go (Google)": (NG, "out.at.on(&subnet.address, true);", "out.at.on(&subnet.address, false);"),
+    "drift: a subnetwork that is assumed has to stay (Google)": (NG, "                        out.at.on(&s.address, false);\n                    }", "                        out.at.on(&s.address, true);\n                    }"),
+    "drift: a rule by tags that are not given has to stay (Google)": (F, "*sure && !m.unsaid", "*sure"),
+    "drift: a rule by its tags may go (Google)": (F, "*sure && !m.unsaid", "*sure && m.unsaid"),
+    "drift: unknown rules have to stay (Google)": (F, "own.push((stand, false));", "own.push((stand, true));"),
     "drift: an assumed network has to stay": (DR, "                let kept = |a: &Address| !may_go.contains(a) || found.attaches.contains(a);", "                let kept = |a: &Address| !may_go.contains(a) || found.attaches.contains(a) || true;"),
     "drift: a proved network may go": (DR, "                let kept = |a: &Address| !may_go.contains(a) || found.attaches.contains(a);", "                let kept = |a: &Address| found.attaches.contains(a);"),
     "drift: a model may leave every network": (DR, "            if found.placed {", "            if true {"),

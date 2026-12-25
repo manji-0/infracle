@@ -1179,7 +1179,7 @@ The networks and guards follow the same line. What an attribute of the component
 
 - A model has to keep one network and one firewall of its own. `attaches: []` and `guardedBy: []` are differences, because an empty list takes the component out of the search.
 - Where unknown rules are among the guards, a firewall that you write by hand may stand in for them. Where the state gives every guard, it is a difference.
-- `Internet` is compared where the state proves it, or proves that it is not there, on Google Cloud as before. An AWS network list does not compare it ([terraform.md](./terraform.md#drift-check)).
+- `Internet` is compared on both clouds, where the state proves that the component is on it or that it is not. Of the older kinds only those of Google Cloud compare it ([terraform.md](./terraform.md#interpretations-in-t3)).
 
 ### How an unknown network is read
 
