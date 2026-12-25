@@ -924,11 +924,14 @@ def main():
     if not todo or {*args} - {m[0] for m in todo}:
         sys.exit("mutants.py: no such mistake")
     # Where the code fails its checks without a mistake, each mistake would look as if it was seen.
+    one_job = {k: FAST[k] for k in ("THREADS", "CARGO_BUILD_JOBS", "RUST_TEST_THREADS")}
+    FAST.update(dict.fromkeys(one_job, "8"))
     for family in {m[1][3] for m in todo}:
         file, code, _, _ = next(m[1] for m in todo if m[1][3] == family)
         by = seen("no mistake", file, code, code, family, os.path.join(HERE, "out", "mutant-0"))
         if by:
             sys.exit(f"mutants.py: the code without a mistake is seen by {'; '.join(by)}")
+    FAST.update(one_job)
     unseen = 0
     with ThreadPoolExecutor(jobs) as pool:
         for name, by in pool.map(one, todo):

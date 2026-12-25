@@ -535,6 +535,11 @@ def main():
                 failures += 1
                 if failures <= 40:
                     print(f"  state {i}: {b}")
+            # For mutants.py: one failure is enough.
+            if failures and os.environ.get("FIRST"):
+                pool.shutdown(cancel_futures=True)
+                print(f"groups.py: stopped at the first failure of {COUNT} states (state {i})")
+                sys.exit(1)
     never = [b for b in BRANCHES if not seen[b]] if COUNT >= 600 else []
     for b in never:
         failures += 1

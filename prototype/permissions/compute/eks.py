@@ -559,6 +559,11 @@ def main():
                 failures += 1
                 if failures <= int(os.environ.get("SHOW", 40)):
                     print(f"  state {i}: {b}")
+            # For mutants.py: one failure is enough.
+            if failures and os.environ.get("FIRST"):
+                pool.shutdown(cancel_futures=True)
+                print(f"eks.py: stopped at the first failure of {COUNT} states (state {i})")
+                sys.exit(1)
     never = [b for b in BRANCHES if not total[b]]
     if never:
         print(f"  never came up: {', '.join(never)}")

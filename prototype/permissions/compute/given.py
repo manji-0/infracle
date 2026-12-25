@@ -951,6 +951,11 @@ def main():
                 failures += 1
                 if failures <= int(os.environ.get("SHOW", 40)):
                     print(f"  state {i}: {b}")
+            # For mutants.py: one failure is enough.
+            if failures and os.environ.get("FIRST"):
+                pool.shutdown(cancel_futures=True)
+                print(f"given.py: stopped at the first failure of {COUNT} states (state {i})")
+                sys.exit(1)
     every = sorted({f"{p.kind}: {p.name}, {f}" for p in LOCATIONS for f in p.forms()})
     for f in every if COUNT >= 6 * len(FORMS) else []:
         if not seen[f]:

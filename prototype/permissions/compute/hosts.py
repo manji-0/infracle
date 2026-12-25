@@ -592,6 +592,11 @@ def main():
                 failures += 1
                 if failures <= 40:
                     print(f"  state {i}: {b}")
+            # For mutants.py: one failure is enough.
+            if failures and os.environ.get("FIRST"):
+                pool.shutdown(cancel_futures=True)
+                print(f"hosts.py: stopped at the first failure of {COUNT} states (state {i})")
+                sys.exit(1)
     print(f"hosts.py: {COUNT} states ({total['whole']} that say all), {total['checks']} checks: {total['unmet']} unmet, "
           f"{total['met']} met; unmet by the rule of the Deny {total['by the rule of the Deny']}, by the silence of the state "
           f"{total['wide']}; failures {failures}")
