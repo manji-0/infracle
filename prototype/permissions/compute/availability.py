@@ -2,7 +2,8 @@
 """What compute in the generated file does to every other command (docs/compute-roles.md, Decision 1).
 
 1. For every tracked .infra model that `check` accepts: the model against the same model plus a service
-   and a stack that run as a role and that nothing requires, on the nine commands of
+   and a stack that run as a role, and the repository of images and the bucket that the service takes its code
+   from (P51g), which nothing requires, on the nine commands of
    ../datastores/availability.py. Every differing line must be of a known kind.
 2. The options of Decision 1 on the tracked state aws-ecs-aurora-redis, whose generated file has a
    target group with no member: what each makes of a zone loss, and what it adds to the two tasks an
@@ -32,7 +33,9 @@ ROLE = """const ZzAccount: Account = { label: "zz account" }
 const ZzRegion: Region = { label: "zz region" }
 const YyRole: PermissionSet = { label: "yy role", allow: [], trusts: [], account: ZzAccount }
 """
-V.STORES = """const ZzTask: Component = { label: "zz task", type: "container", in: ZzRegion, runsAs: [YyRole], account: ZzAccount }
+V.STORES = """const ZzTask: Component = { label: "zz task", type: "container", in: ZzRegion, runsAs: [YyRole], codeFrom: [ZzImages, ZzCode], account: ZzAccount }
+const ZzImages: Component = { label: "zz images", type: "registry", in: ZzRegion, account: ZzAccount }
+const ZzCode: Component = { label: "zz code", type: "s3", in: ZzRegion, account: ZzAccount }
 const ZzStack: Component = { label: "zz stack", type: "stack", in: ZzRegion, runsAs: [YyRole], compromisable: true, account: ZzAccount }
 """
 V.KINDS.append(("a set that may write everything now holds the role of the compute", re.compile(r"^\s+holds: ")))

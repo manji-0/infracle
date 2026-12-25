@@ -12,7 +12,9 @@ Every action of data/rows.tsv must exist in the service reference with the resou
 name authorizes besides: where it names iam:PassRole, some use of the call checks it.
 Every permission of data/gcp-rows.tsv must be held by a predefined role of P48's data, and must be one
 that a deny policy can name, but for those of NOT_DENIABLE, which must not be.
-Every action the service reference marks as a write, in a service of data/rows.tsv, and every writing permission of
+data/image-rows.tsv has the rows on the repositories of images (P51g), of both clouds. Each has to be a row of the
+import, and each such row has to be there.
+Every action the service reference marks as a write, in a service of data/rows.tsv or image-rows.tsv, and every writing permission of
 Google Cloud on the kinds, must have a row, here or in the import's own tables, or exactly one reason in
 data/no-row.tsv. --gaps lists those whose reason is that they are not read.
 The import says in a note which of the rows and the gaps a set holds. Its table, compute_actions.tsv of the
@@ -34,12 +36,14 @@ MEMO = os.path.join(REPO, "docs/compute-roles.md")
 ROWS, REF = os.path.join(HERE, "data/rows.tsv"), os.path.join(HERE, "data/service-reference.tsv")
 GAPS, ARNS = os.path.join(HERE, "data/gaps.tsv"), os.path.join(HERE, "data/arn-formats.tsv")
 TABLE = os.path.join(REPO, "crates/infracle-core/src/terraform/compute_actions.tsv")
+IMAGES = os.path.join(HERE, "data/image-rows.tsv")
 WRITING, NOROW = os.path.join(HERE, "data/writing-actions.tsv"), os.path.join(HERE, "data/no-row.tsv")
 
 
 # Not in Google's list of the permissions that deny policies support (fetched 2026-12-23).
 # Of `container.*` the list has only clusters and operations, without `clusters.impersonate`.
-NOT_DENIABLE = re.compile(r"container\.(?!clusters\.(?!impersonate)|operations\.)")
+# Of Artifact Registry it has the files and the repositories, and no tag, version or package (looked up 2026-12-26).
+NOT_DENIABLE = re.compile(r"container\.(?!clusters\.(?!impersonate)|operations\.)|artifactregistry\.(?:packages|versions)\.|artifactregistry\.tags\.(?:update|delete)")
 
 
 def table(path):
@@ -57,7 +61,7 @@ def norm(t):
 
 # Verbs of Google permissions that only read. `getCredentials` hands out a credential.
 READS = re.compile(r"(list\w*|get(?!Credentials$)\w*|watch)$")
-GOOGLE = re.compile(r"\b(?:(?:container|run|composer|cloudfunctions)\.\w+|"
+GOOGLE = re.compile(r"\b(?:(?:container|run|composer|cloudfunctions|artifactregistry)\.\w+|"
                     r"compute\.(?:instances|instanceTemplates|instanceGroups|instanceGroupManagers|autoscalers))\.\w+")
 # EC2 has 550 writing actions. Those that act only on other resource types than these are left out unnamed.
 EC2 = {"instance", "launch-template", "fleet", "spot-fleet-request", "spot-instances-request"}
@@ -87,11 +91,21 @@ def completeness(rows, google, roles, memo):
     source = os.path.join(REPO, "crates/infracle-core/src/terraform")
     aws = open(os.path.join(source, "iam_actions.rs")).read()
     gcp = open(os.path.join(source, "iam_gcp.rs")).read()
+    images = open(os.path.join(source, "iam_gcp/repositories.rs")).read()
+    names = dict(re.findall(r'const (\w+): &str = "(artifactregistry[\w.]+)"', images))
+    own = re.search(r"REPOSITORIES: .*?\n\];", images, re.S)[0]
+    coded = {names.get(p, p.strip('"')) for p in re.findall(r'\(\s*("[\w.]+"|[A-Z]+),\s*Deed::', own)}
+    coded |= set(re.findall(r'\b(?:row|way)\(\s*"(ecr(?:-public)?:\w+)"', aws))
     have = {r[0] for r in rows} | {r[0] for r in google}
     have |= set(re.findall(r'(?:\brow\(|\baction:)\s*"([^"]+)"', aws)) | set(re.findall(r'\(\s*"([\w.]+)",\s*Deed::', gcp))
     universe = {ln.strip() for ln in open(WRITING) if not ln.startswith("#")}
     universe |= {p for p in GOOGLE.findall(roles) if not READS.match(p.rsplit(".", 1)[1])}
     reasons, bad = table(NOROW), []
+    # The rows on the repositories of images are the import's, each with its page.
+    named = {r[0] for r in table(IMAGES)}
+    bad += [f"{a} is in image-rows.tsv and has no row" for a in sorted(named - coded)]
+    bad += [f"{a} has a row and is not in image-rows.tsv" for a in sorted(coded - named)]
+    have |= coded
     used, counts, gaps = {p: 0 for p, _, _ in reasons}, dict.fromkeys(sorted(CLASSES), 0), []
     for _, c, why in reasons:
         if c not in CLASSES or not why:
@@ -168,9 +182,9 @@ def notes_table(rows, google, gaps):
 
 def regenerate(directory):
     want = {}
-    for a, *_ in table(ROWS):
+    for a, *_ in table(ROWS) + [r for r in table(IMAGES) if ":" in r[0]]:
         want.setdefault(a.split(":")[0], set()).add(a.split(":")[1])
-    lines = ["# From https://servicereference.us-east-1.amazonaws.com/v1/<service>/<service>.json, fetched 2026-12-23",
+    lines = ["# From https://servicereference.us-east-1.amazonaws.com/v1/<service>/<service>.json, fetched 2026-12-26",
              "# action\tresource types\tIAM actions the operation of that name authorizes (tagging left out)"]
     for service in sorted(want):
         doc = json.load(open(os.path.join(directory, f"{service}.json")))
@@ -200,7 +214,10 @@ def main():
         return regenerate(sys.argv[-1])
     bad, rows = [], table(ROWS)
     ref = {a: set(r.split(",")) for a, r, *_ in table(REF)}
-    for action, _, _, rtype, tag, page, *_ in rows:
+    images = table(IMAGES)
+    of_aws = [(a, d, "", *rest) for a, d, *rest in images if ":" in a]
+    of_google = [(a, d, "", *rest) for a, d, _, *rest in images if ":" not in a]
+    for action, _, _, rtype, tag, page, *_ in rows + of_aws:
         if rtype not in ref.get(action, set()):
             bad.append(f"{action} does not act on `{rtype}` in the service reference")
         if tag not in ("page", "inference") or not page.startswith("https://"):
@@ -208,7 +225,7 @@ def main():
     roles = open(os.path.join(HERE, "../templates/data/gcp-predefined-roles.tsv")).read()
     denies = open(os.path.join(REPO, "crates/infracle-core/src/terraform/gcp_deny_permissions.tsv")).read()
     google = table(os.path.join(HERE, "data/gcp-rows.tsv"))
-    for permission, *_ in google:
+    for permission, *_ in google + of_google:
         service, rest = permission.split(".", 1)
         if not re.search(rf"[\t ,]{re.escape(permission)}[\s,]", roles):
             bad.append(f"{permission}: no predefined role holds it")
@@ -218,10 +235,10 @@ def main():
         if not NOT_DENIABLE.match(permission) and not nameable:
             bad.append(f"{permission}: a deny policy cannot name it")
     memo = open(MEMO).read() if os.path.exists(MEMO) else ""
-    for action, *_ in rows:
+    for action, *_ in rows + of_aws:
         if memo and action.split(":")[1] not in memo:
             bad.append(f"{action} is not in the memo")
-    for permission, *_ in google:
+    for permission, *_ in google + of_google:
         if memo and permission.split(".", 1)[1] not in memo:
             bad.append(f"{permission} is not in the memo")
     for need in {n for r in google for n in re.split(r" or ", r[6] if len(r) > 6 else "") if n}:
@@ -242,11 +259,11 @@ def main():
             for root, _, files in os.walk(d):
                 for f in files:
                     pages[re.sub(r"(\.html|\.md)$", "", f)] = norm(open(os.path.join(root, f), errors="replace").read())
-        for action, _, _, _, _, page, quote, *_ in rows:
+        for action, _, _, _, _, page, quote, *_ in rows + of_aws:
             name = page.split("://")[1].replace("/", "_")
             if norm(quote) not in pages.get(name, ""):
                 bad.append(f"{action}: not on {page}: {quote}")
-        for permission, _, _, _, page, quote, *_ in google:
+        for permission, _, _, _, page, quote, *_ in google + of_google:
             name = page.split("://")[1].replace("/", "_")
             if norm(quote) not in pages.get(name, ""):
                 bad.append(f"{permission}: not on {page}: {quote}")
@@ -263,7 +280,7 @@ def main():
                     bad.append(f"memo quote not found: {q}")
     for b in bad:
         print(f"  {b}")
-    print(f"sources.py: {len(rows)} AWS rows, {len(google)} Google rows, {quotes} memo quotes, problems {len(bad)}")
+    print(f"sources.py: {len(rows)} AWS rows, {len(google)} Google rows, {len(images)} rows of images, {quotes} memo quotes, problems {len(bad)}")
     sys.exit(1 if bad else 0)
 
 

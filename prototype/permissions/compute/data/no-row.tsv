@@ -147,3 +147,21 @@ lambda:(CreateLayer|UpdateLayer|DeleteLayer|PublishLayerVersion|DeleteLayerVersi
 lambda:(\w*Runtime\w*)	gap	a function may take its runtime by an alias or by an automatic update, which is code that is pulled; the pages were not found
 lambda:(\w*Microvm\w*|\w*WebFunction\w*|\w*NetworkConnector)	other	new kinds of Lambda, not modeled
 lambda:(EnableReplication|DisableReplication)	nothing	copies for a content network
+ecr(-public)?:(CompleteLayerUpload|InitiateLayerUpload|UploadLayerPart)	nothing	no image names a layer before ecr:PutImage, which has the row
+ecr(-public)?:CreateRepository	half	a repository that is new holds no image; beside ecr:DeleteRepository and ecr:PutImage it frees a tag, and the rule of immutable tags counts it
+ecr:PutImageTagMutability	half	it lets a push move a tag, and the row of ecr:PutImage asks for it
+ecr:BatchImportUpstreamImage	nothing	it pulls the image that the upstream of a cache holds; who writes that, and who names the upstream, have the rows
+ecr:(DeletePullThroughCacheRule|DeleteLifecyclePolicy|StartLifecyclePolicyPreview)	nothing	it ends or shows a rule
+ecr:(Create|Update|Delete)RepositoryCreationTemplate	other	a template sets the policy and the tags of repositories that ECR makes later, none of which the state holds
+ecr:(StartReplicationBackfill|StopReplicationBackfill)	nothing	it copies the images that a source holds to where the configuration sends them; who writes the source has the row
+ecr:(PutAccountSetting|(Put|Delete)SigningConfiguration|(Register|Deregister)PullTimeUpdateExclusion|PutImageScanningConfiguration|PutRegistryScanningConfiguration|StartImageScan|UpdateImageStorageClass)	nothing	it changes no image and no tag
+ecr-public:(AssociateRepositories|DisassociateRepositories|(Create|Delete)PremiumRepository|DeletePremiumRepositoryPolicy|SetPremiumRepositoryPolicy|PutPremiumRepositoryCatalogData|PutPremiumRepositoryProducts)	other	the provider has no resource of a premium repository
+ecr-public:(PutRegistryCatalogData|PutRepositoryCatalogData|SetImageStatus|SetRepositoryState)	nothing	it changes what the gallery shows of a repository, not its images
+artifactregistry\.(aptartifacts|kfpartifacts|yumartifacts|attachments)\.(create|delete)	nothing	it is of packages of another format, or of what is attached to an image
+artifactregistry\.files\.(delete|update|upload)	nothing	a file of a Docker repository is a layer, which its digest names
+artifactregistry\.(packages|versions)\.update	nothing	it changes the annotations
+artifactregistry\.(projectconfigs|projectsettings)\.update	other	it acts on the project; whether gcr.io is answered by Artifact Registry is read as so
+artifactregistry\.repositories\.(create|createOnPush)	nothing	a repository that is new holds no image
+artifactregistry\.repositories\.(createTagBinding|deleteTagBinding)	nothing	it changes which conditions hold, and a condition on a tag is not read
+artifactregistry\.repositories\.readViaVirtualRepository	half	it reads through a virtual repository, for which the caller needs the read of that one
+artifactregistry\.rules\.(create|update|delete)	nothing	a rule limits downloads

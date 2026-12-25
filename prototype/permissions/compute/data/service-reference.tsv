@@ -1,4 +1,4 @@
-# From https://servicereference.us-east-1.amazonaws.com/v1/<service>/<service>.json, fetched 2026-12-23
+# From https://servicereference.us-east-1.amazonaws.com/v1/<service>/<service>.json, fetched 2026-12-26
 # action	resource types	IAM actions the operation of that name authorizes (tagging left out)
 autoscaling:BatchPutScheduledUpdateGroupAction	autoScalingGroup	autoscaling:BatchPutScheduledUpdateGroupAction
 autoscaling:DeleteAutoScalingGroup	autoScalingGroup	autoscaling:DeleteAutoScalingGroup
@@ -34,6 +34,25 @@ ec2:DescribeInstanceAttribute	instance	ec2:DescribeInstanceAttribute
 ec2:DescribeLaunchTemplateVersions	*	ec2:DescribeLaunchTemplateVersions
 ec2:GetLaunchTemplateData	instance	ec2:GetLaunchTemplateData
 ec2:ModifyLaunchTemplate	launch-template	ec2:ModifyLaunchTemplate
+ecr:BatchDeleteImage	repository	ecr:BatchDeleteImage
+ecr:CreatePullThroughCacheRule	*	ecr:CreatePullThroughCacheRule,iam:PassRole
+ecr:DeleteRegistryPolicy	*	ecr:DeleteRegistryPolicy
+ecr:DeleteRepository	repository	ecr:DeleteRepository
+ecr:DeleteRepositoryPolicy	repository	ecr:DeleteRepositoryPolicy
+ecr:GetDownloadUrlForLayer	repository	ecr:BatchImportUpstreamImage,ecr:GetDownloadUrlForLayer
+ecr:PutImage	repository	ecr:PutImage
+ecr:PutLifecyclePolicy	repository	ecr:PutLifecyclePolicy
+ecr:PutRegistryPolicy	*	ecr:PutRegistryPolicy
+ecr:PutReplicationConfiguration	*	ecr:PutReplicationConfiguration
+ecr:ReplicateImage	repository	
+ecr:ReplicateImageDelete	repository	
+ecr:SetRepositoryPolicy	repository	ecr:SetRepositoryPolicy
+ecr:UpdatePullThroughCacheRule	*	ecr:UpdatePullThroughCacheRule,iam:PassRole
+ecr-public:BatchDeleteImage	premium-repository,repository	ecr-public:BatchDeleteImage
+ecr-public:DeleteRepository	repository	ecr-public:DeleteRepository
+ecr-public:DeleteRepositoryPolicy	repository	ecr-public:DeleteRepositoryPolicy
+ecr-public:PutImage	premium-repository,repository	ecr-public:PutImage
+ecr-public:SetRepositoryPolicy	repository	ecr-public:SetRepositoryPolicy
 ecs:CreateDaemon	daemon	ecs:CreateDaemon,iam:PassRole
 ecs:CreateService	service	ecs:CreateService,iam:PassRole
 ecs:CreateTaskSet	task-set	ecs:CreateTaskSet,iam:PassRole
