@@ -27,8 +27,8 @@ its own state; and, in a run of 4,000 states or more, a kind, an attribute, a fo
 up.
 
 Not built, so this run says nothing of them: NAT gateways, VPNs, peerings and Transit Gateways, IPv6, network ACLs,
-prefix lists, ports; deny rules and firewall policies; Shared VPC; proxy-only subnetworks; readers of a queue; resource
-policies of a queue; groups and users as senders (tests); the versions of a launch template before the latest, but for
+prefix lists, ports; deny rules and firewall policies; Shared VPC; proxy-only subnetworks; a component that reads a queue itself, whose
+readers here are a function of its own; resource policies of a queue; groups and users as senders (tests); the versions of a launch template before the latest, but for
 one that the state does not hold; network attachments of a template; clusters of several subnetworks.
 """
 import json
