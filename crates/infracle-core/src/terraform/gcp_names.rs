@@ -21,6 +21,9 @@ pub(super) enum Thing {
     Template,
     RegionalTemplate,
     Cluster,
+    Network,
+    Subnetwork,
+    Connector,
 }
 
 impl Thing {
@@ -35,6 +38,9 @@ impl Thing {
             Thing::Instance => &["zones", "instances"],
             Thing::Job => &["locations", "jobs"],
             Thing::Cluster => &["locations", "clusters"],
+            Thing::Network => &["networks"],
+            Thing::Subnetwork => &["regions", "subnetworks"],
+            Thing::Connector => &["locations", "connectors"],
             Thing::Template => &["instanceTemplates"],
             Thing::RegionalTemplate => &["regions", "instanceTemplates"],
         }
@@ -42,6 +48,9 @@ impl Thing {
 
     /// The attribute that gives the place in which a short name stands.
     fn place(self) -> Option<&'static str> {
+        if self == Thing::Connector {
+            return Some("region");
+        }
         match self.collections()[0] {
             "locations" => Some("location"),
             "zones" => Some("zone"),
@@ -56,7 +65,13 @@ impl Thing {
             Thing::Secret | Thing::RegionalSecret => "secret_id",
             Thing::Ring => "key_ring_id",
             Thing::Key => "crypto_key_id",
-            Thing::Service | Thing::Job | Thing::Template | Thing::RegionalTemplate => "name",
+            Thing::Service
+            | Thing::Job
+            | Thing::Template
+            | Thing::RegionalTemplate
+            | Thing::Network
+            | Thing::Subnetwork
+            | Thing::Connector => "name",
             Thing::Function => "cloud_function",
             Thing::Instance => "instance_name",
             Thing::Cluster => "cluster",
@@ -66,7 +81,9 @@ impl Thing {
     /// The thing a resource type stands for: its own, its versions' or its grants'.
     pub(super) fn of(tf_type: &str) -> Option<Thing> {
         let is = |front: &str| tf_type.starts_with(front);
-        if is("google_secret_manager_secret") {
+        if let Some((_, thing)) = NETWORKS.iter().find(|(ty, _)| *ty == tf_type) {
+            Some(*thing)
+        } else if is("google_secret_manager_secret") {
             Some(Thing::Secret)
         } else if is("google_secret_manager_regional_secret") {
             Some(Thing::RegionalSecret)
@@ -95,6 +112,13 @@ impl Thing {
         }
     }
 }
+
+/// The networks and what is in them.
+const NETWORKS: [(&str, Thing); 3] = [
+    ("google_compute_network", Thing::Network),
+    ("google_compute_subnetwork", Thing::Subnetwork),
+    ("google_vpc_access_connector", Thing::Connector),
+];
 
 /// The types of the secrets the import declares.
 pub(super) const SECRETS: [&str; 2] = [
@@ -174,6 +198,13 @@ impl<'a> Name<'a> {
         name
     }
 
+    /// Puts it in `place` where its text gives none.
+    pub(super) fn place_if_none(&mut self, place: Option<&'a str>) {
+        if let [first @ None, _, ..] = &mut self.parts[..] {
+            *first = place;
+        }
+    }
+
     /// The location of a regional secret, a ring or a key.
     pub(super) fn location(&self) -> Option<&'a str> {
         match self.parts[..] {
@@ -220,7 +251,10 @@ pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
     } else if tf_type == NODES {
         // By the cluster it is of.
         out.extend(short("cluster"));
-    } else if INSTANCE_TEMPLATES.contains(&tf_type) || tf_type == CLUSTER {
+    } else if INSTANCE_TEMPLATES.contains(&tf_type)
+        || tf_type == CLUSTER
+        || NETWORKS.iter().any(|(ty, _)| *ty == tf_type)
+    {
         let all = [full("id"), full("self_link"), short("name")];
         out.extend(all.into_iter().flatten());
     } else if is_thing && thing == Thing::Key {

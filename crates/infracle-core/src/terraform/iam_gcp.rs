@@ -2639,7 +2639,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             Thing::Function => &[FUNCTION],
             Thing::Instance => &[INSTANCE],
             Thing::Job => &[JOB],
-            Thing::Template | Thing::RegionalTemplate | Thing::Cluster => &[],
+            Thing::Template
+            | Thing::RegionalTemplate
+            | Thing::Cluster
+            | Thing::Network
+            | Thing::Subnetwork
+            | Thing::Connector => &[],
         };
         let (mut sure, mut maybe): (Vec<&'a Address>, Vec<&'a Address>) = Default::default();
         for x in self.ids.of_types(types) {

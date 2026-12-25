@@ -74,7 +74,8 @@ fn is_of<'a>(ids: &Ids<'a>, n: &'a Resource, c: &'a Resource) -> Same {
 }
 
 impl<'a> Computes<'a> {
-    pub(super) fn gke(&mut self, ids: &'a Ids<'a>) {
+    pub(super) fn gke(&mut self, nets: &Nets<'a, '_>) {
+        let ids = nets.ids;
         let of_type = |t: &str| {
             let all = ids.of_types(&[t]).into_iter();
             all.filter(|r| !r.is_data()).collect::<Vec<&'a Resource>>()
@@ -94,15 +95,22 @@ impl<'a> Computes<'a> {
             self.given.insert(&c.of.address, sources);
         }
         for n in &pools {
-            self.node_pool(ids, n, &clusters);
+            self.node_pool(nets, n, &clusters);
         }
         for c in clusters {
             self.settle(ids, c.of);
+            let mut place = nets.cluster_place(c.of);
+            for n in pools.iter().filter(|n| is_of(ids, n, c.of) != Same::No) {
+                place.add(nets.pool_place(n, Some(c.of)).assumed());
+            }
+            self.placed(c.of, &place);
+            self.nodes_behind(ids, c.of);
             self.list.push(Compute {
                 of: c.of,
                 runs: c.runs,
                 proved: c.proved,
                 machines: !c.autopilot,
+                position: Position::new(place),
             });
         }
     }
@@ -253,14 +261,24 @@ impl<'a> Computes<'a> {
     }
 
     fn unread(&mut self, r: &'a Resource) {
-        self.say(
-            r,
-            "its network, and who may change the images it runs, are not read yet",
-        );
+        self.say(r, "who may change the images it runs is not read yet");
     }
 
     /// A node pool runs as its cluster does (Decision 5).
-    fn node_pool(&mut self, ids: &'a Ids<'a>, n: &'a Resource, clusters: &[Cluster<'a>]) {
+    /// GKE makes the instance groups of the nodes; the provider gives their links.
+    fn nodes_behind(&mut self, ids: &'a Ids<'a>, r: &'a Resource) {
+        let mut own: Vec<&'a str> = Vec::new();
+        let mut from = vec![&r.attrs];
+        from.extend(r.attrs.blocks("node_pool"));
+        for a in from {
+            own.extend(a.texts("instance_group_urls"));
+            own.extend(a.texts("managed_instance_group_urls"));
+        }
+        self.behind_balancers(ids, r, &own);
+    }
+
+    fn node_pool(&mut self, nets: &Nets<'a, '_>, n: &'a Resource, clusters: &[Cluster<'a>]) {
+        let ids = nets.ids;
         let mut runs = pool_nodes(n);
         // The workload identities of its cluster are those of whichever pods run on it.
         let mut proved = runs.clone();
@@ -311,11 +329,15 @@ impl<'a> Computes<'a> {
         }
         self.unread(n);
         self.settle(ids, n);
+        let place = nets.pool_place(n, sure.map(|c| c.of));
+        self.placed(n, &place);
+        self.nodes_behind(ids, n);
         self.list.push(Compute {
             of: n,
             runs,
             proved,
             machines: !sure.is_some_and(|c| c.autopilot),
+            position: Position::new(place),
         });
     }
 }

@@ -5,7 +5,8 @@
 //! instances, networks and roles, and its declarations go after every other.
 
 use super::build::Pass;
-use super::skeleton::{Field, Identity, Kind, Target, Ty};
+use super::position::{declare_stands, At, From, Guard};
+use super::skeleton::{Field, Identity, Kind, Stand, Target, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -25,8 +26,22 @@ pub(super) const RULE_TYPES: [&str; 2] = [
 pub(super) fn run(p: &mut Pass<'_>) {
     let mut externals: BTreeSet<String> = BTreeSet::new();
     let mut shared: Vec<String> = Vec::new();
-    let mut notes = aws(p, &mut externals, &mut shared);
-    notes.extend(super::gcp_security::gcp(p, &mut externals, &mut shared));
+    let mut stands: BTreeSet<Stand> = BTreeSet::new();
+    let mut notes = aws(p, &mut externals, &mut shared, &mut stands);
+    notes.extend(super::gcp_security::gcp(
+        p,
+        &mut externals,
+        &mut shared,
+        &mut stands,
+    ));
+    let (aws, gcp) = (p.compute, p.compute_gcp);
+    let placed = (aws.list.iter().map(|c| (&c.of.address, &c.position)))
+        .chain(gcp.list.iter().map(|c| (&c.of.address, &c.position)));
+    let unseen: Vec<Identity> = placed
+        .filter(|(_, position)| position.at().is_some_and(|at| at.unseen))
+        .map(|(address, _)| Identity::Resource(address.clone()))
+        .collect();
+    declare_stands(p, &stands, &unseen);
     notes.extend(super::cloudflare::relays(p));
     if !externals.is_empty() || !shared.is_empty() {
         p.use_internet();
@@ -65,6 +80,7 @@ fn aws(
     p: &mut Pass<'_>,
     externals: &mut BTreeSet<String>,
     shared: &mut Vec<String>,
+    stands: &mut BTreeSet<Stand>,
 ) -> Vec<String> {
     let ids = p.ids;
     let groups: Vec<&Resource> = ids.of_type("aws_security_group").to_vec();
@@ -134,39 +150,77 @@ fn aws(
         }
     }
 
+    let compute = p.compute;
+    let placed: Vec<(&Address, &At<'_>)> = compute
+        .list
+        .iter()
+        .filter_map(|c| Some((&c.of.address, c.position.at()?)))
+        .collect();
+    let mut adrift: Vec<(Identity, &At<'_>)> = Vec::new();
+    let mut unsaid: Vec<Identity> = Vec::new();
+    for (address, at) in &placed {
+        p.compare_guard(address);
+        let identity = Identity::Resource((*address).clone());
+        let mut own: Vec<(Identity, bool)> = Vec::new();
+        for (guard, sure) in &at.guards {
+            match guard {
+                Guard::Group(id) => {
+                    carriers.entry(id).or_default().push(identity.clone());
+                    // What the state does not hold is in the guards by its stand.
+                    if let Some(g) = by_id.get(id) {
+                        own.push((Identity::Resource(g.address.clone()), *sure));
+                    }
+                }
+                Guard::Stand(stand) => own.push((Identity::Stand(*stand), *sure)),
+                Guard::Own(door) => own.push((door.identity(address), *sure)),
+                Guard::Rules(_) | Guard::Source(_) => {}
+            }
+        }
+        p.guard_compute(address, own, stands);
+        adrift.extend(at.adrift.then(|| (identity.clone(), *at)));
+        unsaid.extend(at.unsaid.then_some(identity));
+    }
+
     // ---- the firewalls ----
     let networks = Networks::of(p);
+    let vpcs = p.ids.of_type("aws_vpc");
+    // Who may have an address of `net`, a source of a rule in the VPC `vpc`, that no subnet of the state shows.
+    let others = |net: Block, vpc: Option<&str>| -> Vec<Identity> {
+        let mut subnets = p.ids.of_type("aws_subnet").iter();
+        let theirs = |s: &&&Resource| vpc.is_some() && s.attrs.text("vpc_id") == vpc;
+        if subnets.any(|s| theirs(&s) && net.is_in(s.attrs.text("cidr_block"))) {
+            return Vec::new();
+        }
+        let home = vpcs.iter().find(|v| vpc.is_some() && v.id() == vpc);
+        let holds = |v: &Resource| net.is_in(v.attrs.text("cidr_block"));
+        let local = home.is_some_and(|v| holds(v));
+        let may = |at: &At<'_>| {
+            let on = |v: &Resource| at.networks.iter().any(|(n, _)| **n == v.address);
+            home.is_some_and(|v| on(v))
+                || (!local && (at.unseen || vpcs.iter().any(|v| holds(v) && on(v))))
+        };
+        let may = adrift.iter().filter(|(_, at)| may(at));
+        may.map(|(i, _)| i.clone()).collect()
+    };
     let mut firewalls: Vec<(&Resource, Vec<Field>)> = Vec::new();
     for g in &groups {
-        let mut allows_all = false;
-        let mut allows: Vec<Identity> = Vec::new();
-        let mut cloudflare = Cloudflare::default();
+        let mut admits = Admits::default();
         for rule in rules_of(g, p) {
             for cidr in &rule.cidrs {
-                let cidr = &single_host(cidr);
-                match cloudflare.read(cidr) {
-                    Some(Range::Within) => {
-                        allows.push(Identity::Internet);
-                        continue;
-                    }
-                    Some(Range::Wider) => allows.push(Identity::Internet),
-                    None => {}
-                }
-                match networks.sources(cidr, &g.address, &mut notes) {
-                    Sources::All => allows_all = true,
-                    Sources::These(found) => allows.extend(found),
-                    Sources::External => {
-                        externals.insert(cidr.clone());
-                        allows.push(Identity::External(cidr.clone()));
-                    }
-                }
+                let read =
+                    |cidr: &str, notes: &mut Vec<String>| networks.sources(cidr, &g.address, notes);
+                let others = |net| others(net, g.attrs.text("vpc_id"));
+                admits.cidr(cidr, read, others, &mut notes);
             }
             for s in &rule.groups {
                 match by_id.get(s.as_str()) {
-                    Some(source) => allows.push(Identity::Resource(source.address.clone())),
+                    Some(source) => admits
+                        .allows
+                        .push(Identity::Resource(source.address.clone())),
                     None => {
-                        // A group outside the state: the components that carry it.
-                        allows.extend(carriers.get(s.as_str()).into_iter().flatten().cloned());
+                        // A group outside the state: the components that carry it, or may.
+                        let carry = carriers.get(s.as_str()).into_iter().flatten();
+                        admits.allows.extend(carry.chain(&unsaid).cloned());
                         notes.push(format!(
                             "{}: source security group {s} is no security group of the state; \
                              the components that carry it are allowed",
@@ -176,10 +230,10 @@ fn aws(
                 }
             }
             if rule.itself {
-                allows.push(Identity::Resource(g.address.clone()));
+                admits.allows.push(Identity::Resource(g.address.clone()));
             }
             if !rule.prefix_lists.is_empty() {
-                allows_all = true;
+                admits.all = true;
                 notes.push(format!(
                     "{}: prefix list {} is not read; it is counted as allowing every source",
                     g.address,
@@ -187,16 +241,7 @@ fn aws(
                 ));
             }
         }
-        if !allows_all {
-            cloudflare.notes(&g.address, shared);
-        }
-        let fields = if allows_all {
-            vec![Field::AllowsAll]
-        } else if allows.is_empty() {
-            Vec::new()
-        } else {
-            vec![Field::Allows(allows)]
-        };
+        let fields = admits.fields(&g.address, externals, shared);
         firewalls.push((g, fields));
     }
 
@@ -267,7 +312,104 @@ fn aws(
     for (g, fields) in firewalls {
         p.declare_security(g, Ty::Firewall, fields);
     }
+    for (address, at) in placed {
+        for (guard, _) in &at.guards {
+            let Guard::Own(door) = guard else {
+                continue;
+            };
+            let mut admits = Admits::default();
+            for from in &door.from {
+                match from {
+                    From::Cidr(cidr) => {
+                        let read = |cidr: &str, notes: &mut Vec<String>| {
+                            networks.sources(cidr, address, notes)
+                        };
+                        // AWS takes no private range for a door of these kinds.
+                        admits.cidr(cidr, read, |_| Vec::new(), &mut notes);
+                    }
+                    From::Group(id) => match by_id.get(id) {
+                        Some(g) => {
+                            let group = Identity::Resource(g.address.clone());
+                            admits.allows.push(group);
+                        }
+                        None => {
+                            let carry = carriers.get(id).into_iter().flatten();
+                            admits.allows.extend(carry.chain(&unsaid).cloned());
+                            notes.push(format!(
+                                "{address}: security group {id}, which may connect to it, is no security group of \
+                                 the state; the components that carry it are allowed"
+                            ));
+                        }
+                    },
+                    From::Network(n) => admits.allows.push(Identity::Resource((*n).clone())),
+                }
+            }
+            let fields = admits.fields(address, externals, shared);
+            p.declare_door(address, door, fields);
+        }
+    }
     notes
+}
+
+/// Whom one firewall lets in, as its rules are read.
+#[derive(Default)]
+pub(super) struct Admits {
+    pub all: bool,
+    pub allows: Vec<Identity>,
+    externals: Vec<String>,
+    cloudflare: Cloudflare,
+}
+
+impl Admits {
+    /// A CIDR of a rule. `read` gives what it allows, and `others` who may have an address in it that no network
+    /// of the state shows.
+    pub(super) fn cidr(
+        &mut self,
+        cidr: &str,
+        read: impl Fn(&str, &mut Vec<String>) -> Sources,
+        others: impl Fn(Block) -> Vec<Identity>,
+        notes: &mut Vec<String>,
+    ) {
+        let cidr = &single_host(cidr);
+        match self.cloudflare.read(cidr) {
+            Some(Range::Within) => {
+                self.allows.push(Identity::Internet);
+                return;
+            }
+            Some(Range::Wider) => self.allows.push(Identity::Internet),
+            None => {}
+        }
+        match read(cidr, notes) {
+            Sources::All => self.all = true,
+            Sources::These(found) => self.allows.extend(found),
+            Sources::External => {
+                self.externals.push(cidr.clone());
+                self.allows.push(Identity::External(cidr.clone()));
+            }
+        }
+        if let Some(net) = Block::parse(cidr).filter(|net| net.is_private()) {
+            self.allows.extend(others(net));
+        }
+    }
+
+    /// The field of the firewall of `owner`, with its external sources and the notes of Cloudflare's ranges.
+    pub(super) fn fields(
+        self,
+        owner: &Address,
+        externals: &mut BTreeSet<String>,
+        shared: &mut Vec<String>,
+    ) -> Vec<Field> {
+        externals.extend(self.externals);
+        if self.all {
+            return vec![Field::AllowsAll];
+        }
+        self.cloudflare.notes(owner, shared);
+        if self.allows.is_empty() {
+            Vec::new()
+        } else {
+            vec![Field::Allows(self.allows)]
+        }
+    }
 }
 
 /// `preserve_client_ip` is `"false"`: the target group shows the balancer's address. The provider
@@ -523,6 +665,24 @@ impl Block {
         self.v6 == other.v6
             && self.len >= other.len
             && mask(self.bits, other.len, self.width()) == other.bits
+    }
+
+    /// Whether it is a range of private addresses, which a machine in a network of the user's may have.
+    fn is_private(self) -> bool {
+        const PRIVATE: [&str; 5] = [
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "100.64.0.0/10",
+            "fc00::/7",
+        ];
+        let mut all = PRIVATE.iter().filter_map(|p| Block::parse(p));
+        all.any(|p| self.within(p))
+    }
+
+    /// Whether it lies in the CIDR `outer`.
+    pub(super) fn is_in(self, outer: Option<&str>) -> bool {
+        outer.and_then(Block::parse).is_some_and(|o| self.within(o))
     }
 
     fn is_host(self) -> bool {

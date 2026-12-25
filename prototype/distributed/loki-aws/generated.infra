@@ -20,12 +20,13 @@ const NetworkNatGatewayThisD: NatGateway = { label: "module.network.aws_nat_gate
 const LbTargetGroupGateway: Role = { label: "aws_lb_target_group.gateway", needs: 1, terraform: "aws_lb_target_group.gateway" }
 const LbGateway: Component = { label: "aws_lb.gateway", type: "lb", in: ApNortheast1, attaches: [NetworkSubnetPublicA, NetworkSubnetPublicD, NetworkSubnetPublicC], guardedBy: [SecurityGroupAlb], forwardsTo: [LbTargetGroupGateway], requires: [LbTargetGroupGateway], fulfils: [LbGatewayEntry], account: AwsAccount111111111111, terraform: "aws_lb.gateway" }
 const LbGatewayEntry: Role = { label: "aws_lb.gateway (entry)", needs: 1 }
-const EksClusterThis: Component = { label: "aws_eks_cluster.this", type: "kubernetes", in: ApNortheast1, compromisable: true, runsAs: [IamRoleNode], account: AwsAccount111111111111, terraform: "aws_eks_cluster.this" }
-const EksNodeGroupZoneA: Component = { label: "aws_eks_node_group.zone[\"a\"]", type: "kubernetes", in: ApNortheast1, compromisable: true, runsAs: [IamRoleNode], account: AwsAccount111111111111, terraform: "aws_eks_node_group.zone[\"a\"]" }
-const EksNodeGroupZoneC: Component = { label: "aws_eks_node_group.zone[\"c\"]", type: "kubernetes", in: ApNortheast1, compromisable: true, runsAs: [IamRoleNode], account: AwsAccount111111111111, terraform: "aws_eks_node_group.zone[\"c\"]" }
-const EksNodeGroupZoneD: Component = { label: "aws_eks_node_group.zone[\"d\"]", type: "kubernetes", in: ApNortheast1, compromisable: true, runsAs: [IamRoleNode], account: AwsAccount111111111111, terraform: "aws_eks_node_group.zone[\"d\"]" }
+const EksClusterThis: Component = { label: "aws_eks_cluster.this", type: "kubernetes", in: ApNortheast1, attaches: [NetworkSubnetPrivateA, NetworkSubnetPrivateC, NetworkSubnetPrivateD], compromisable: true, guardedBy: [SecurityGroupAlb, UnknownRules], runsAs: [IamRoleNode], account: AwsAccount111111111111, terraform: "aws_eks_cluster.this" }
+const EksNodeGroupZoneA: Component = { label: "aws_eks_node_group.zone[\"a\"]", type: "kubernetes", in: ApNortheast1, attaches: [NetworkSubnetPrivateA], compromisable: true, guardedBy: [SecurityGroupAlb, UnknownRules], runsAs: [IamRoleNode], account: AwsAccount111111111111, terraform: "aws_eks_node_group.zone[\"a\"]" }
+const EksNodeGroupZoneC: Component = { label: "aws_eks_node_group.zone[\"c\"]", type: "kubernetes", in: ApNortheast1, attaches: [NetworkSubnetPrivateC], compromisable: true, guardedBy: [SecurityGroupAlb, UnknownRules], runsAs: [IamRoleNode], account: AwsAccount111111111111, terraform: "aws_eks_node_group.zone[\"c\"]" }
+const EksNodeGroupZoneD: Component = { label: "aws_eks_node_group.zone[\"d\"]", type: "kubernetes", in: ApNortheast1, attaches: [NetworkSubnetPrivateD], compromisable: true, guardedBy: [SecurityGroupAlb, UnknownRules], runsAs: [IamRoleNode], account: AwsAccount111111111111, terraform: "aws_eks_node_group.zone[\"d\"]" }
 const S3BucketLoki: Component = { label: "aws_s3_bucket.loki", type: "s3", in: ApNortheast1, shareable: true, terraform: "aws_s3_bucket.loki" }
 const SecurityGroupAlb: Firewall = { label: "aws_security_group.alb", allowsAll: true, terraform: "aws_security_group.alb" }
+const UnknownRules: Firewall = { label: "rules that the state does not hold", allowsAll: true }
 const AwsAccount111111111111: Account = { label: "111111111111" }
 const IamRoleCluster: PermissionSet = { label: "aws_iam_role.cluster", allow: [write(EksNodeGroupZoneA, EksNodeGroupZoneC, EksNodeGroupZoneD), delete(EksNodeGroupZoneA, EksNodeGroupZoneC, EksNodeGroupZoneD)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.cluster" }
 const IamRoleNode: PermissionSet = { label: "aws_iam_role.node", allow: [write(EksClusterThis, EksNodeGroupZoneA, EksNodeGroupZoneC, EksNodeGroupZoneD)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.node" }
@@ -37,11 +38,12 @@ const IdentityAnyone: PermissionSet = { label: "*", allow: [read(S3BucketLoki)],
 // note: aws_eks_cluster.this: the state does not give its issuer; no role of the state trusts one that may be its
 // note: aws_eks_cluster.this: a pod of the caller's may be any service account of it, and a container may take the credentials of its node: whoever writes it is read as holding each; a setting that keeps containers from the metadata service, and a policy that limits an association, are not read
 // note: aws_eks_cluster.this: a node acts on it, in the group system:nodes, as aws_iam_role.node, so whoever holds that is read as writing it
-// note: aws_eks_cluster.this: its network is not read yet
+// note: aws_eks_cluster.this: the state does not settle its security groups; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
+// note: aws_eks_cluster.this: what its services and ingresses expose, and the groups that a pod may have of its own, are in the cluster and not in the state
 // note: aws_eks_cluster.this: it names aws_iam_role.cluster (role_arn) too, which its code is not read as running as; who may use a role through it is not read
-// note: aws_eks_node_group.zone["a"]: its network is not read yet
-// note: aws_eks_node_group.zone["c"]: its network is not read yet
-// note: aws_eks_node_group.zone["d"]: its network is not read yet
+// note: aws_eks_node_group.zone["a"]: the state does not settle its security groups; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
+// note: aws_eks_node_group.zone["c"]: the state does not settle its security groups; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
+// note: aws_eks_node_group.zone["d"]: the state does not settle its security groups; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
 // note: aws_iam_role.cluster: eks.amazonaws.com may run code as the role; that is not modeled
 // note: aws_iam_role.cluster: arn:aws:iam::aws:policy/AmazonEKSClusterPolicy is read as v10 (edited February 12, 2026, 17:58 UTC) of the table of managed policies fetched 2026-12-21
 // note: aws_iam_role.cluster: ec2:AttachVolume, ec2:AuthorizeSecurityGroupIngress, ec2:CreateRoute, ec2:CreateSecurityGroup, ec2:CreateVolume, ec2:DeleteNetworkInterface, ec2:DeleteRoute, ec2:DeleteSecurityGroup, ec2:DeleteVolume, ec2:DetachVolume, ec2:ModifyVolume, ec2:RevokeSecurityGroupIngress, iam:CreateServiceLinkedRole map to no deed of the action table; read as giving nothing

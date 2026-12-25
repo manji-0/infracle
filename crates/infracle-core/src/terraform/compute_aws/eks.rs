@@ -10,7 +10,7 @@ use super::aws_auth::{self, Mapping};
 use super::*;
 use crate::terraform::state::Attr;
 
-const CLUSTER: &str = "aws_eks_cluster";
+pub(super) const CLUSTER: &str = "aws_eks_cluster";
 const NODES: &str = "aws_eks_node_group";
 const PODS: &str = "pods.eks.amazonaws.com";
 const CAPABILITIES: &str = "capabilities.eks.amazonaws.com";
@@ -61,6 +61,8 @@ struct Cluster<'a> {
     bare: bool,
     admitted: Vec<(Caller<'a>, &'a Address)>,
     given: Sources<'a>,
+    /// Where its endpoint, its nodes and its pods are.
+    place: At<'a>,
 }
 
 /// The clusters a thing may be of, by their place in the list, and whether the state shows which.
@@ -113,7 +115,13 @@ struct Map<'a> {
     whole: bool,
 }
 
-impl Cluster<'_> {
+impl<'a> Cluster<'a> {
+    /// The id of its VPC.
+    fn vpc(&self) -> Option<&'a str> {
+        let config = self.of?.attrs.blocks("vpc_config");
+        config.first().and_then(|c| c.text("vpc_id"))
+    }
+
     fn arn(&self) -> String {
         let named = self
             .at
@@ -191,6 +199,7 @@ impl<'a> Reader<'a> {
             bare: false,
             admitted: Vec::new(),
             given: Sources::of(given::in_clusters(self.ids)),
+            place: self.cluster_place(r, &at),
         };
         if access.iter().find_map(|a| a.flag(bootstrap)) != Some(false) {
             out.notes.push((
@@ -227,6 +236,8 @@ impl<'a> Reader<'a> {
                     self.any_nodes(&mut c, what, out);
                 }
             }
+            let what = "Auto Mode makes nodes of it, whose subnets and groups a node class in the cluster names";
+            c.place.add(self.unknown_place(c.vpc(), &at, what));
         }
         c
     }
@@ -264,6 +275,7 @@ impl<'a> Reader<'a> {
                 bare: false,
                 admitted: Vec::new(),
                 given: Sources::of(given::in_clusters(self.ids)),
+                place: At::default(),
             });
         }
     }
@@ -353,6 +365,7 @@ impl<'a> Reader<'a> {
     /// the role of any node does.
     fn any_nodes(&self, c: &mut Cluster<'a>, what: &str, out: &mut Computes<'a>) {
         let roles = self.launched(what, &c.at);
+        c.place.add(self.unknown_place(c.vpc(), &c.at, what));
         if !roles.found.is_empty() {
             let text =
                 "each role that its nodes may have is read as writing it too: a cluster lets its \
@@ -408,6 +421,8 @@ impl<'a> Reader<'a> {
             for i in &of.clusters {
                 let c = &mut clusters[*i];
                 self.node_role(c, n.attrs.text("node_role_arn"), &n.address, false, out);
+                let nodes = self.nodes_place(n, &[c.of], &place(n));
+                c.place.add(nodes.assumed());
                 c.given.add_beside(&n.address);
                 c.shown |= of.sure;
             }
@@ -417,6 +432,8 @@ impl<'a> Reader<'a> {
             for i in &of.clusters {
                 let c = &mut clusters[*i];
                 c.shown |= of.sure;
+                c.place
+                    .add(self.fargate_place(f, c.of, &c.at).proved_if(of.sure));
                 let Some(role) = f.attrs.text("pod_execution_role_arn") else {
                     continue;
                 };
@@ -445,7 +462,9 @@ impl<'a> Reader<'a> {
             for name in tags.filter_map(|t| t.text("key")?.strip_prefix(TAG)) {
                 let of = self.clusters_of(clusters, Some(name), &g.at);
                 for i in &of.clusters {
-                    self.joins(&mut clusters[*i], g.of, &g.own.found, of.sure, out);
+                    let c = &mut clusters[*i];
+                    c.place.add(g.place.clone().assumed());
+                    self.joins(c, g.of, &g.own.found, of.sure, out);
                 }
             }
         }
@@ -459,7 +478,9 @@ impl<'a> Reader<'a> {
                 let of = self.clusters_of(clusters, Some(name), &Place::of(i));
                 let roles = self.names.roles_run_by(i);
                 for c in &of.clusters {
-                    self.joins(&mut clusters[*c], i, &roles, of.sure, out);
+                    let c = &mut clusters[*c];
+                    c.place.add(self.instance_place(i).assumed());
+                    self.joins(c, i, &roles, of.sure, out);
                 }
             }
         }
@@ -958,6 +979,7 @@ impl<'a> Reader<'a> {
                 issuers,
                 issuers_proved: c.issuers.is_some(),
                 definitions: Vec::new(),
+                position: Position::new(c.place.clone()),
             },
             // The roles are run by the services that give them to a node or a pod.
             &Roles {
@@ -1028,6 +1050,9 @@ impl<'a> Reader<'a> {
                     out.admit(who, by, &n.address);
                 }
             }
+            let named: Vec<Option<&'a Resource>> =
+                of.clusters.iter().map(|i| clusters[*i].of).collect();
+            let nodes = self.nodes_place(n, &named, &at);
             let name = n.attrs.text("node_group_name").unwrap_or("?*");
             let rest = format!("nodegroup/{}/{name}/?*", cluster.unwrap_or("?*"));
             let arn = own_or(n, at.arn("eks", &rest));
@@ -1041,6 +1066,7 @@ impl<'a> Reader<'a> {
             let made = n.attrs.blocks("resources").into_iter();
             let made = made.flat_map(|r| r.blocks("autoscaling_groups"));
             let mut names: Vec<&str> = made.filter_map(|g| g.text("name")).collect();
+            self.serves(n, &[], &names, &[], out);
             if names.is_empty() {
                 names.push("?*");
             }
@@ -1063,6 +1089,7 @@ impl<'a> Reader<'a> {
                     // Which pods run on its nodes is not in the state.
                     issuers_proved: false,
                     definitions: Vec::new(),
+                    position: Position::new(nodes),
                 },
                 &Roles {
                     notes: own.notes,

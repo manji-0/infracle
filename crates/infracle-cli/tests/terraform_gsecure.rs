@@ -221,7 +221,7 @@ fn the_security_part_is_the_block_of_the_document() {
         .expect("docs/compromise.md has the block of S2b の例");
     let out = generated();
     let lines: Vec<&str> = block.lines().filter(|l| !l.is_empty()).collect();
-    assert_eq!(lines.len(), 26);
+    assert_eq!(lines.len(), 25);
     for line in lines {
         assert!(out.lines().any(|l| l == line), "{line}");
     }
@@ -231,7 +231,7 @@ fn the_security_part_is_the_block_of_the_document() {
 const VERDICTS: [&str; 5] = [
     "resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}",
     "resistsCompromise(InstanceReports, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}",
-    "resistsCompromise(BatchA, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion, InstanceReports}",
+    "resistsCompromise(BatchA, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion, InstanceReports}, {InstanceBastion, RegionInstanceGroupManagerBatch}",
     "resistsCompromise(InstanceMetrics, 0) from Internet: met  sets: (none)",
     "resistsCompromise(SqlDatabaseInstanceCache, 0) from Internet: unmet  sets: {}",
 ];
@@ -579,7 +579,6 @@ fn the_notes_come_in_the_order_of_the_document() {
             "google_compute_firewall.deny_blocklist",
             "google_compute_instance.bastion",
             "google_compute_network.ops",
-            "google_compute_firewall.allow_batch",
             // What the state gives no value for, of what each machine is given (P51e).
             "google_compute_instance.app[\"a\"]",
             "google_compute_instance.app[\"b\"]",
@@ -587,7 +586,9 @@ fn the_notes_come_in_the_order_of_the_document() {
             "google_compute_instance.metrics",
             "google_compute_instance.reports",
             "google_compute_region_instance_group_manager.batch",
-            // What P51c does not read of the group, who may change it, and an older template.
+            // What P51c does not read of the group, who may change it, and an older template; and the balancer that
+            // sends to it (P51f).
+            "google_compute_region_instance_group_manager.batch",
             "google_compute_region_instance_group_manager.batch",
             "google_compute_region_instance_group_manager.batch",
             "google_compute_region_instance_group_manager.batch",
@@ -1117,15 +1118,19 @@ const CASES: &[Case] = &[
         "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], guardedBy: [FirewallAllowFromBastion, FirewallAllowSsh], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.bastion\" }",
         "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.reports\" }",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
     ], &[
         "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
         "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.bastion\" }",
         "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.reports\" }",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, UnknownRules], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
+        "const UnknownRules: Firewall = { label: \"rules that the state does not hold\", allowsAll: true }",
         "// note: google_compute_instance.app[\"a\"]: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.app[\"b\"]: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.bastion: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.reports: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
+        "// note: google_compute_region_instance_group_manager.batch: a firewall policy is associated with google_compute_network.shop and is not read, so its rules are unknown; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it",
         "// not modeled: google_compute_network_firewall_policy_association.p (google_compute_network_firewall_policy_association)",
     ]),
     ("policy association regional", &[
@@ -1133,15 +1138,19 @@ const CASES: &[Case] = &[
         "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], guardedBy: [FirewallAllowFromBastion, FirewallAllowSsh], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.bastion\" }",
         "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowPartner, FirewallAllowProxyOnly, FirewallAllowReportsFromApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.reports\" }",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
     ], &[
         "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
         "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.bastion\" }",
         "const InstanceReports: GceInstance = { label: \"google_compute_instance.reports\", in: AsiaNortheast1A, attaches: [SubnetworkApp], fulfils: [BackendServiceReports, RegionBackendServiceAdmin], runsAs: [ServiceAccountReports], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.reports\" }",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, UnknownRules], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
+        "const UnknownRules: Firewall = { label: \"rules that the state does not hold\", allowsAll: true }",
         "// note: google_compute_instance.app[\"a\"]: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.app[\"b\"]: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.bastion: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
         "// note: google_compute_instance.reports: a firewall policy is associated with google_compute_network.shop and is not read; no guardedBy is written and anyone the routes carry can connect",
+        "// note: google_compute_region_instance_group_manager.batch: a firewall policy is associated with google_compute_network.shop and is not read, so its rules are unknown; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it",
         "// not modeled: google_compute_region_network_firewall_policy_association.p (google_compute_region_network_firewall_policy_association)",
     ]),
     ("target pool", &[
@@ -1260,10 +1269,11 @@ const CASES: &[Case] = &[
         "// note: google_compute_firewall.allow_partner: not-a-cidr is not a CIDR block; it is counted as allowing every source",
     ]),
     ("source sa matches template", &[
-        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
+        "const FirewallAllowReportsFromApp: Firewall = { label: \"google_compute_firewall.allow_reports_from_app\", allows: [InstanceAppA, InstanceAppB], terraform: \"google_compute_firewall.allow_reports_from_app\" }",
     ], &[
-        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
-        "// note: google_compute_firewall.allow_reports_from_app: the instances of google_compute_instance_template.batch carry the source service account shop-app@shop-synthetic.iam.gserviceaccount.com and are not in the state; they are not allowed",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
+        "const FirewallAllowReportsFromApp: Firewall = { label: \"google_compute_firewall.allow_reports_from_app\", allows: [InstanceAppA, InstanceAppB, RegionInstanceGroupManagerBatch], terraform: \"google_compute_firewall.allow_reports_from_app\" }",
         "// note: google_compute_region_instance_group_manager.batch: it serves google_compute_region_backend_service.batch, and it is no member of that role: a member written by hand needs the runsAs of this one, shop-app@shop-synthetic.iam.gserviceaccount.com",
     ]),
     ("two nics on two networks", &[
@@ -1292,34 +1302,39 @@ const CASES: &[Case] = &[
         "const FirewallAllowIap: Firewall = { label: \"google_compute_firewall.allow_iap\", allows: [GlobalForwardingRuleApp], terraform: \"google_compute_firewall.allow_iap\" }",
     ]),
     ("deny and allow", &[
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
         "const FirewallAllowBatch: Firewall = { label: \"google_compute_firewall.allow_batch\", allows: [SubnetworkApp], terraform: \"google_compute_firewall.allow_batch\" }",
-        "// note: google_compute_firewall.allow_batch: it applies to the instances of google_compute_instance_template.batch, which are not in the state",
     ], &[
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
         "// note: google_compute_firewall.allow_batch: a deny rule is not read; every allow rule is counted as if no deny rule took precedence",
     ]),
     ("egress allow", &[
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
         "const FirewallAllowBatch: Firewall = { label: \"google_compute_firewall.allow_batch\", allows: [SubnetworkApp], terraform: \"google_compute_firewall.allow_batch\" }",
-        "// note: google_compute_firewall.allow_batch: it applies to the instances of google_compute_instance_template.batch, which are not in the state",
     ], &[
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
     ]),
     ("no allow no deny", &[
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
         "const FirewallAllowBatch: Firewall = { label: \"google_compute_firewall.allow_batch\", allows: [SubnetworkApp], terraform: \"google_compute_firewall.allow_batch\" }",
-        "// note: google_compute_firewall.allow_batch: it applies to the instances of google_compute_instance_template.batch, which are not in the state",
     ], &[
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
     ]),
     ("source tag matches template", &[
+        "const FirewallAllowFromBastion: Firewall = { label: \"google_compute_firewall.allow_from_bastion\", allows: [InstanceBastion], terraform: \"google_compute_firewall.allow_from_bastion\" }",
     ], &[
-        "// note: google_compute_firewall.allow_from_bastion: the instances of google_compute_instance_template.batch carry the source tag batch and are not in the state; they are not allowed",
+        "const FirewallAllowFromBastion: Firewall = { label: \"google_compute_firewall.allow_from_bastion\", allows: [InstanceBastion, RegionInstanceGroupManagerBatch], terraform: \"google_compute_firewall.allow_from_bastion\" }",
     ]),
     ("target sa of template", &[
         "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
         "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
-        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
+        "const FirewallAllowReportsFromApp: Firewall = { label: \"google_compute_firewall.allow_reports_from_app\", allows: [InstanceAppA, InstanceAppB], terraform: \"google_compute_firewall.allow_reports_from_app\" }",
     ], &[
         "const InstanceAppA: GceInstance = { label: \"google_compute_instance.app[\\\"a\\\"]\", in: AsiaNortheast1A, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"a\\\"]\" }",
         "const InstanceAppB: GceInstance = { label: \"google_compute_instance.app[\\\"b\\\"]\", in: AsiaNortheast1B, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion, FirewallAllowGfe, FirewallAllowIap], fulfils: [BackendServiceApp], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.app[\\\"b\\\"]\" }",
-        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
-        "// note: google_compute_firewall.allow_reports_from_app: the instances of google_compute_instance_template.batch carry the source service account shop-app@shop-synthetic.iam.gserviceaccount.com and are not in the state; they are not allowed",
+        "const RegionInstanceGroupManagerBatch: Component = { label: \"google_compute_region_instance_group_manager.batch\", type: \"vm\", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], runsAs: [ServiceAccountApp], account: GcpProjectShopSynthetic, terraform: \"google_compute_region_instance_group_manager.batch\" }",
+        "const FirewallAllowReportsFromApp: Firewall = { label: \"google_compute_firewall.allow_reports_from_app\", allows: [InstanceAppA, InstanceAppB, RegionInstanceGroupManagerBatch], terraform: \"google_compute_firewall.allow_reports_from_app\" }",
         "// note: google_compute_region_instance_group_manager.batch: it serves google_compute_region_backend_service.batch, and it is no member of that role: a member written by hand needs the runsAs of this one, shop-app@shop-synthetic.iam.gserviceaccount.com",
     ]),
     ("same external in two rules", &[

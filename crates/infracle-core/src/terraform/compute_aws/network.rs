@@ -1,0 +1,660 @@
+//! The networks and the security groups of the compute of AWS (docs/compute-roles.md, Implemented (P51f)).
+//!
+//! A subnet that the state does not settle may be any subnet of the VPC, one that the state does not hold among them,
+//! which may be public: such a component is in the VPC, in each subnet of it that the state holds and on the Internet.
+//! A group that the state does not settle may let anybody in. A subnet is as public as its route table, as for an
+//! instance: whether a machine has a public address is not read.
+
+use super::super::iam_names::joined;
+use super::super::position::{At, Block, Door, From, Guard, Listed, Rest};
+use super::super::skeleton::Stand;
+use super::super::state::{Attrs, Resource};
+use super::{Place, Reader};
+use std::collections::BTreeSet;
+
+const NARROW_ATTACHES: &str = "an override of its attaches narrows it";
+const NARROW_GUARDS: &str = "an override of its guardedBy narrows it";
+
+/// The network interfaces of it have no public address: what the state does not say of their groups lets nobody in
+/// from the Internet.
+fn no_address(at: &mut At<'_>) {
+    for (g, _) in &mut at.guards {
+        if matches!(g, Guard::Stand(Stand::Open)) {
+            *g = Guard::Stand(Stand::Within);
+        }
+    }
+}
+
+impl<'a> Reader<'a> {
+    fn group_named(&self, id: &str) -> Option<&'a Resource> {
+        let mut groups = self.ids.of_type("aws_security_group").iter().copied();
+        groups.find(|g| g.id() == Some(id))
+    }
+
+    fn subnet_named(&self, id: &str) -> Option<&'a Resource> {
+        let mut subnets = self.ids.of_type("aws_subnet").iter().copied();
+        subnets.find(|s| s.id() == Some(id))
+    }
+
+    /// Whether the state shows the route table of a subnet: one that has none of its own has the main one of its
+    /// VPC.
+    fn shows_routes(&self, subnet: &Resource) -> bool {
+        let links = self.ids.of_type("aws_route_table_association").iter();
+        let mut own = links.filter(|l| l.attrs.text("subnet_id") == subnet.id());
+        own.any(|l| {
+            let table = l
+                .attrs
+                .text("route_table_id")
+                .and_then(|t| self.ids.by_id(t));
+            table.is_some_and(|t| t.tf_type == "aws_route_table")
+        })
+    }
+
+    /// In a subnet that the state does not settle: of the VPCs `vpcs`, or of any there.
+    fn anywhere(&self, vpcs: &BTreeSet<&str>, at: &Place<'_>, out: &mut At<'a>) {
+        for v in self.ids.of_type("aws_vpc").iter().copied() {
+            let one = match vpcs.is_empty() {
+                true => Place::of(v).near(at),
+                false => v.id().is_some_and(|id| vpcs.contains(id)),
+            };
+            if one {
+                out.on(&v.address, false);
+            }
+        }
+        for s in self.ids.of_type("aws_subnet").iter().copied() {
+            let one = match s.attrs.text("vpc_id") {
+                Some(of) if !vpcs.is_empty() => vpcs.contains(of),
+                _ => Place::of(s).near(at),
+            };
+            if one {
+                out.on(&s.address, false);
+            }
+        }
+        out.on_internet(false);
+        out.adrift = true;
+        let held = |id: &&str| {
+            self.ids
+                .of_type("aws_vpc")
+                .iter()
+                .any(|v| v.id() == Some(*id))
+        };
+        out.unseen = vpcs.is_empty() || !vpcs.iter().all(held);
+    }
+
+    /// Behind groups that the state does not settle: each there, and one that it does not hold.
+    fn any_group(&self, vpcs: &BTreeSet<&str>, at: &Place<'_>, out: &mut At<'a>) {
+        for g in self.ids.of_type("aws_security_group").iter().copied() {
+            let one = match g.attrs.text("vpc_id") {
+                Some(of) if !vpcs.is_empty() => vpcs.contains(of),
+                _ => Place::of(g).near(at),
+            };
+            if let (true, Some(id)) = (one, g.id()) {
+                out.behind(Guard::Group(id), false);
+            }
+        }
+        out.unsaid = true;
+        out.open();
+    }
+
+    /// Where something with these subnets and groups is, whose VPC another attribute may give. What has no group
+    /// has the default one of the VPC: "If you do not specify a security group, the default security group for the
+    /// VPC is used" (ECS), "Amazon EC2 uses the default security group for the VPC" (launch templates).
+    pub(super) fn located(
+        &self,
+        subnets: &Listed<'a>,
+        groups: &Listed<'a>,
+        vpc: Option<&'a str>,
+        at: &Place<'a>,
+    ) -> At<'a> {
+        let mut out = At::default();
+        // All of them are of one VPC.
+        let mut vpcs: BTreeSet<&str> = vpc.into_iter().collect();
+        let mut missing: Vec<String> = Vec::new();
+        let mut open_routes: Vec<String> = Vec::new();
+        for id in &subnets.ids {
+            match self.subnet_named(id) {
+                Some(s) => {
+                    out.on(&s.address, true);
+                    vpcs.extend(s.attrs.text("vpc_id"));
+                    if !self.shows_routes(s) {
+                        open_routes.push(s.address.to_string());
+                    }
+                }
+                None => {
+                    let other = self.ids.by_id(id);
+                    vpcs.extend(other.and_then(|r| r.attrs.text("vpc_id")));
+                    missing.push((*id).to_string());
+                }
+            }
+        }
+        for g in groups.ids.iter().filter_map(|id| self.group_named(id)) {
+            vpcs.extend(g.attrs.text("vpc_id"));
+        }
+        if !open_routes.is_empty() {
+            out.on_internet(false);
+            out.say(format!(
+                "the state does not show the route table of {}, which may have a route to an internet gateway; it is \
+                 read as on the Internet too; {NARROW_ATTACHES}",
+                joined(&open_routes, "and")
+            ));
+        }
+        let lack = match (&missing[..], subnets.rest) {
+            ([], Rest::Nothing) => None,
+            ([], _) => Some("the state does not give its subnets".to_string()),
+            (ids, _) => Some(format!(
+                "the state does not hold the subnet {}",
+                joined(ids, "nor")
+            )),
+        };
+        if let Some(lack) = lack {
+            self.anywhere(&vpcs, at, &mut out);
+            out.say(format!(
+                "{lack}; it is read as in each subnet there that the state holds, and on the Internet; \
+                 {NARROW_ATTACHES}"
+            ));
+        }
+        self.guarded(groups, &vpcs, at, &mut out);
+        out
+    }
+
+    fn guarded(
+        &self,
+        groups: &Listed<'a>,
+        vpcs: &BTreeSet<&str>,
+        at: &Place<'_>,
+        out: &mut At<'a>,
+    ) {
+        let mut missing: Vec<String> = Vec::new();
+        let mut has = |id: &'a str, sure: bool, out: &mut At<'a>| {
+            out.behind(Guard::Group(id), sure);
+            if self.group_named(id).is_none() {
+                missing.push(id.to_string());
+            }
+        };
+        for id in &groups.ids {
+            has(id, true, out);
+        }
+        let mut unsaid = groups.rest == Rest::Unsaid;
+        if groups.rest == Rest::Empty {
+            let all = self.ids.of_type("aws_vpc").iter().copied();
+            let of: Vec<&'a Resource> = all
+                .filter(|v| v.id().is_some_and(|id| vpcs.contains(id)))
+                .collect();
+            let defaults: Vec<&'a str> = of
+                .iter()
+                .filter_map(|v| v.attrs.text("default_security_group_id"))
+                .collect();
+            unsaid = of.is_empty() || defaults.len() < of.len();
+            for id in &defaults {
+                has(id, of.len() == 1, out);
+            }
+        }
+        if unsaid {
+            self.any_group(vpcs, at, out);
+            out.say(format!(
+                "the state does not settle its security groups; anyone the routes carry is read as able to connect; \
+                 {NARROW_GUARDS}"
+            ));
+        }
+        if !missing.is_empty() {
+            out.open();
+            out.say(format!(
+                "the state does not hold the security group {}, whose rules are then unknown; anyone the routes carry \
+                 is read as able to connect; {NARROW_GUARDS}",
+                joined(&missing, "nor")
+            ));
+        }
+    }
+
+    /// Anywhere there, behind any group.
+    pub(super) fn unknown_place(&self, vpc: Option<&'a str>, at: &Place<'a>, lack: &str) -> At<'a> {
+        let vpcs: BTreeSet<&str> = vpc.into_iter().collect();
+        let mut out = At::default();
+        self.anywhere(&vpcs, at, &mut out);
+        self.any_group(&vpcs, at, &mut out);
+        out.say(format!(
+            "{lack}; it is read as in each subnet there that the state holds and on the Internet, and as open to anyone \
+             the routes carry; an override of its attaches and its guardedBy narrows it"
+        ));
+        out
+    }
+
+    /// Where an instance of the state is.
+    pub(super) fn instance_place(&self, i: &'a Resource) -> At<'a> {
+        let subnets = match i.attrs.text("subnet_id") {
+            Some(id) => Listed {
+                ids: vec![id],
+                rest: Rest::Nothing,
+            },
+            None => Listed::unsaid(),
+        };
+        let groups = Listed::of(&i.attrs, "vpc_security_group_ids").required();
+        self.located(&subnets, &groups, None, &Place::of(i))
+    }
+
+    // ---- launch templates --------------------------------------------------------------------------------
+
+    /// The subnets that a launch template pins, and its groups. `None`: the state does not say. "You can't create a
+    /// launch template that specifies both instance level and network interface security groups" (EKS).
+    pub(super) fn of_template(&self, t: &'a Resource) -> (Listed<'a>, Listed<'a>) {
+        let mut subnets = Listed {
+            ids: Vec::new(),
+            rest: Rest::Nothing,
+        };
+        let (key, names) = ("network_interfaces", "security_group_names");
+        let cards = t.attrs.blocks(key);
+        let mut groups = Listed::of(&t.attrs, "vpc_security_group_ids");
+        if !cards.is_empty() {
+            groups.rest = Rest::Nothing;
+        }
+        // Null is the subnet of the group: the provider writes what the API gives, and most templates pin none.
+        let stated = |a: &Attrs, k: &str| a.has(k) || a.is_null(k);
+        for card in &cards {
+            subnets.ids.extend(card.text("subnet_id"));
+            let own = Listed::of(card, "security_groups");
+            groups.ids.extend(own.ids);
+            groups.rest = groups.rest.max(own.rest);
+            let made = "network_interface_id";
+            if !stated(card, "subnet_id") || !stated(card, made) || card.text(made).is_some() {
+                subnets.rest = Rest::Unsaid;
+                groups.rest = Rest::Unsaid;
+            }
+        }
+        if !t.attrs.has(key) || t.attrs.is_partial(key) {
+            subnets.rest = Rest::Unsaid;
+            groups.rest = Rest::Unsaid;
+        }
+        // By name they are of the default VPC, and no attribute says which VPC that is.
+        let named = !Listed::of(&t.attrs, names).ids.is_empty();
+        if named || !stated(&t.attrs, names) || t.attrs.is_partial(names) {
+            groups.rest = Rest::Unsaid;
+        }
+        (subnets, groups)
+    }
+
+    // ---- what each kind says -------------------------------------------------------------------------------
+
+    /// Where the machines of a group are: `cards` is what each launch template or configuration of it says.
+    pub(super) fn group_place(
+        &self,
+        g: &'a Resource,
+        launches: Vec<(Listed<'a>, Listed<'a>)>,
+        at: &Place<'a>,
+    ) -> At<'a> {
+        let mut out = At::default();
+        for (pinned, groups) in launches {
+            let mut subnets = Listed::of(&g.attrs, "vpc_zone_identifier");
+            subnets.ids.extend(pinned.ids);
+            if subnets.rest == Rest::Nothing {
+                subnets.rest = pinned.rest;
+            }
+            out.add(self.located(&subnets, &groups, None, at));
+        }
+        out
+    }
+
+    /// The place that a block with subnets and security groups gives.
+    pub(super) fn configured(&self, block: &'a Attrs, at: &Place<'a>) -> At<'a> {
+        let subnets = Listed::of(block, "subnets").required();
+        self.located(&subnets, &Listed::of(block, "security_groups"), None, at)
+    }
+
+    /// The network of the tasks that `from`, a service or a task set, runs: its own with the mode `awsvpc`, and that
+    /// of the hosts with each other, "exposed container ports are mapped directly" to the host's.
+    pub(super) fn tasks_place(
+        &self,
+        from: &'a Attrs,
+        definitions: &[&'a Resource],
+        hosts: &Option<At<'a>>,
+        at: &Place<'a>,
+    ) -> At<'a> {
+        let lack = "the state does not settle the network of its tasks";
+        match Block::of(from, "network_configuration") {
+            Block::Given(block) => self.configured(block, at),
+            Block::None => {
+                let own_card = |d: &&Resource| d.attrs.text("network_mode") == Some("awsvpc");
+                match hosts {
+                    Some(hosts) if !definitions.iter().any(own_card) => hosts.clone().assumed(),
+                    _ => self.unknown_place(None, at, lack),
+                }
+            }
+            Block::Unsaid => {
+                let mut out = self.unknown_place(None, at, lack);
+                out.add(hosts.clone().unwrap_or_default().assumed());
+                out
+            }
+        }
+    }
+
+    /// A definition has no network of its own: whoever runs a task of it says where.
+    pub(super) fn definition_place(&self, hosts: &Option<At<'a>>, at: &Place<'a>) -> At<'a> {
+        let mut out = self.unknown_place(
+            None,
+            at,
+            "a task definition does not say in which network a task of it runs, and no service of the state runs it",
+        );
+        out.add(hosts.clone().unwrap_or_default().assumed());
+        out
+    }
+
+    /// "By default, an Express service utilizes subnets and security groups associated with the default VPC", and a
+    /// load balancer that ECS makes for it lets in whoever gets to it.
+    pub(super) fn express_place(&self, s: &'a Resource, at: &Place<'a>) -> At<'a> {
+        let mut out = match Block::of(&s.attrs, "network_configuration") {
+            Block::Given(block) => self.configured(block, at),
+            _ => self.unknown_place(None, at, "the state does not give its network"),
+        };
+        out.behind(Guard::Stand(Stand::Open), true);
+        out.say(
+            "ECS makes a load balancer for it, which is not in the state and serves whoever gets to its subnets; it is \
+             read as open to anyone the routes carry",
+        );
+        out
+    }
+
+    pub(super) fn build_place(&self, r: &'a Resource, at: &Place<'a>) -> At<'a> {
+        let mut out = match Block::of(&r.attrs, "vpc_config") {
+            Block::Given(block) => {
+                let subnets = Listed::of(block, "subnets").required();
+                let groups = Listed::of(block, "security_group_ids").required();
+                // "assigning a … public IP address is not supported by Amazon EC2 for any network interfaces" of it.
+                let mut out = self.located(&subnets, &groups, block.text("vpc_id"), at);
+                no_address(&mut out);
+                out
+            }
+            Block::None => {
+                let mut out = At::outside();
+                out.say("it runs outside every VPC: it gets to the Internet, and nothing connects to it");
+                out
+            }
+            Block::Unsaid => self.unknown_place(
+                None,
+                at,
+                "the state does not say in which VPC it runs, if in any",
+            ),
+        };
+        for environment in r.attrs.blocks("environment") {
+            for server in environment.blocks("docker_server") {
+                for id in server.texts("security_group_ids") {
+                    out.behind(Guard::Group(id), true);
+                    if self.group_named(id).is_none() {
+                        out.open();
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The networks of the connections of a Glue job: "If a job doesn't need to run in your virtual private cloud (VPC)
+    /// subnet", it has none.
+    pub(super) fn glue_place(&self, r: &'a Resource, at: &Place<'a>) -> At<'a> {
+        const LACK: &str = "the state does not settle the network of its connections";
+        let mut out = At::default();
+        let names = r.attrs.texts("connections");
+        let key = "physical_connection_requirements";
+        if !(r.attrs.has("connections") || r.attrs.is_null("connections"))
+            || r.attrs.is_partial("connections")
+        {
+            out.add(self.unknown_place(None, at, LACK));
+        }
+        for name in names {
+            let found = self.named("aws_glue_connection", "name", name, at);
+            let sure = self.is_sure(&found, at);
+            if !sure {
+                out.add(self.unknown_place(None, at, LACK));
+            }
+            for c in found {
+                out.add(match Block::of(&c.attrs, key) {
+                    Block::Given(block) => {
+                        let subnets = match block.text("subnet_id") {
+                            Some(id) => Listed {
+                                ids: vec![id],
+                                rest: Rest::Nothing,
+                            },
+                            None => Listed::unsaid(),
+                        };
+                        let groups = Listed::of(block, "security_group_id_list").required();
+                        // "Each elastic network interface is assigned a private IP address".
+                        let mut one = self.located(&subnets, &groups, None, at).proved_if(sure);
+                        no_address(&mut one);
+                        one
+                    }
+                    Block::None => At::default(),
+                    Block::Unsaid => self.unknown_place(None, at, LACK),
+                });
+            }
+        }
+        if out.networks.is_empty() && out.internet.is_none() {
+            out = At::outside();
+            out.say(
+                "it runs outside every VPC: it gets to the Internet, and nothing connects to it",
+            );
+        }
+        out
+    }
+
+    /// The networks of the compute environments a job may be sent to, and one that the state does not hold.
+    pub(super) fn batch_place(&self, r: &'a Resource, at: &Place<'a>) -> At<'a> {
+        if r.attrs.is_set("eks_properties") {
+            return self.unknown_place(
+                None,
+                at,
+                "its jobs run in an EKS cluster, which it does not name",
+            );
+        }
+        const LACK: &str = "the state does not settle the network of its compute environment";
+        // `SubmitJob` names the queue, "The job queue where the job is submitted", and the queue its environments.
+        let mut out = self.unknown_place(
+            None,
+            at,
+            "a job definition does not say in which compute environment a job of it runs, and the state may not hold \
+             each",
+        );
+        for e in self
+            .ids
+            .of_type("aws_batch_compute_environment")
+            .iter()
+            .copied()
+        {
+            let place = Place::of(e);
+            if !place.near(at) {
+                continue;
+            }
+            let Block::Given(c) = Block::of(&e.attrs, "compute_resources") else {
+                out.add(self.unknown_place(None, &place, LACK));
+                continue;
+            };
+            let subnets = Listed::of(c, "subnets").required();
+            let mut groups = Listed::of(c, "security_group_ids");
+            // "You must specify one or more security groups … or using a launch template". "If security groups are
+            // specified using both …, the values in `securityGroupIds` are used".
+            if groups.rest == Rest::Empty {
+                let mut from: Vec<Listed<'a>> = Vec::new();
+                for spec in c.blocks("launch_template") {
+                    let (id, name) = (
+                        spec.text("launch_template_id"),
+                        spec.text("launch_template_name"),
+                    );
+                    let (found, lacks) = self.templates(id, name, spec.text("version"), &place);
+                    from.extend(found.into_iter().map(|t| self.of_template(t).1.required()));
+                    from.extend((!lacks.is_empty()).then(Listed::unsaid));
+                }
+                groups = Listed::unsaid();
+                if !from.is_empty() {
+                    let whole = from.iter().all(|l| l.rest == Rest::Nothing);
+                    groups.rest = if whole { Rest::Nothing } else { Rest::Unsaid };
+                    groups.ids = from.into_iter().flat_map(|l| l.ids).collect();
+                }
+            }
+            out.add(self.located(&subnets, &groups, None, &place).assumed());
+        }
+        out
+    }
+
+    // ---- EKS -------------------------------------------------------------------------------------------------
+
+    /// The endpoint of a cluster and the network interfaces of its control plane. "By default, this API server endpoint
+    /// is public to the internet"; "The cluster security group doesn't affect the public endpoint."
+    pub(super) fn cluster_place(&self, r: &'a Resource, at: &Place<'a>) -> At<'a> {
+        let Block::Given(c) = Block::of(&r.attrs, "vpc_config") else {
+            return self.unknown_place(None, at, "the state does not give its network");
+        };
+        let subnets = Listed::of(c, "subnet_ids").required();
+        let groups = Listed::of(c, "security_group_ids");
+        let mut out = self.located(&subnets, &groups, c.text("vpc_id"), at);
+        out.add(self.cluster_group(r, at));
+        no_address(&mut out);
+        let public = c.flag("endpoint_public_access");
+        if public != Some(false) {
+            out.on_internet(public == Some(true));
+            let cidrs = Listed::of(c, "public_access_cidrs");
+            if cidrs.rest == Rest::Nothing {
+                let from = cidrs.ids.into_iter().map(From::Cidr).collect();
+                let name = "public endpoint";
+                out.behind(Guard::Own(Door { name, from }), true);
+            } else {
+                out.open();
+            }
+            let sure = match public {
+                Some(_) => "its public endpoint is on",
+                None => "the state does not say whether its public endpoint is on",
+            };
+            let whom = match cidrs.rest {
+                Rest::Nothing => "",
+                _ => ", nor whom it lets in: it is read as letting in everybody",
+            };
+            out.say(format!(
+                "{sure}{whom}; whoever connects to it still has to be let in by the cluster"
+            ));
+        }
+        out.say(
+            "what its services and ingresses expose, and the groups that a pod may have of its own, are in the cluster \
+             and not in the state",
+        );
+        out
+    }
+
+    /// The group EKS makes for a cluster, which "Managed node groups" and the pods on Fargate have.
+    fn cluster_group(&self, r: &'a Resource, at: &Place<'a>) -> At<'a> {
+        let mut out = At::default();
+        let blocks = r.attrs.blocks("vpc_config");
+        let c = blocks.first();
+        let group = c.and_then(|c| c.text("cluster_security_group_id"));
+        let listed = match group {
+            Some(id) => Listed {
+                ids: vec![id],
+                rest: Rest::Nothing,
+            },
+            None => Listed::unsaid(),
+        };
+        let vpcs: BTreeSet<&str> = c.and_then(|c| c.text("vpc_id")).into_iter().collect();
+        self.guarded(&listed, &vpcs, at, &mut out);
+        out
+    }
+
+    /// The pods of a Fargate profile. "A Pod running on Fargate isn't assigned a public IP address, so only private
+    /// subnets … are accepted".
+    pub(super) fn fargate_place(
+        &self,
+        f: &'a Resource,
+        cluster: Option<&'a Resource>,
+        at: &Place<'a>,
+    ) -> At<'a> {
+        let subnets = Listed::of(&f.attrs, "subnet_ids").required();
+        // The group of a cluster that the state does not hold may be any there.
+        let own = Listed {
+            ids: Vec::new(),
+            rest: cluster.map_or(Rest::Unsaid, |_| Rest::Nothing),
+        };
+        let mut out = self.located(&subnets, &own, None, at);
+        if let Some(c) = cluster {
+            out.add(self.cluster_group(c, at));
+        }
+        no_address(&mut out);
+        out
+    }
+
+    /// The nodes of a node group. "If you specify custom security groups in the launch template …, Amazon EKS doesn't
+    /// add the cluster security group."
+    pub(super) fn nodes_place(
+        &self,
+        n: &'a Resource,
+        clusters: &[Option<&'a Resource>],
+        at: &Place<'a>,
+    ) -> At<'a> {
+        let subnets = Listed::of(&n.attrs, "subnet_ids").required();
+        let mut own = Listed {
+            ids: Vec::new(),
+            rest: Rest::Nothing,
+        };
+        let mut with_cluster = false;
+        let key = "launch_template";
+        match Block::of(&n.attrs, key) {
+            Block::None => with_cluster = true,
+            Block::Unsaid => {
+                own = Listed::unsaid();
+                with_cluster = true;
+            }
+            Block::Given(spec) => {
+                let (found, lacks) =
+                    self.templates(spec.text("id"), spec.text("name"), spec.text("version"), at);
+                if !lacks.is_empty() {
+                    own = Listed::unsaid();
+                    with_cluster = true;
+                }
+                for t in found {
+                    let groups = self.of_template(t).1;
+                    match groups.rest {
+                        Rest::Empty => with_cluster = true,
+                        Rest::Unsaid => {
+                            own.rest = Rest::Unsaid;
+                            with_cluster = true;
+                        }
+                        Rest::Nothing => {}
+                    }
+                    own.ids.extend(groups.ids);
+                }
+            }
+        }
+        // The group of a cluster that the state does not hold may be any there.
+        if with_cluster && (clusters.is_empty() || clusters.iter().any(Option::is_none)) {
+            own.rest = Rest::Unsaid;
+        }
+        let mut out = self.located(&subnets, &own, None, at);
+        if with_cluster {
+            let sure = clusters.len() == 1;
+            for c in clusters.iter().flatten() {
+                out.add(self.cluster_group(c, at).proved_if(sure));
+            }
+        }
+        // "If you specify an Amazon EC2 SSH key but do not specify a source security group …, then the port on the
+        // nodes is opened to the internet (0.0.0.0/0)."
+        match Block::of(&n.attrs, "remote_access") {
+            Block::None => {}
+            Block::Given(access) => {
+                let from = Listed::of(access, "source_security_group_ids");
+                let name = "remote access";
+                let sources = match from.rest {
+                    Rest::Nothing => from.ids.into_iter().map(From::Group).collect(),
+                    _ => vec![From::Cidr("0.0.0.0/0")],
+                };
+                out.behind(
+                    Guard::Own(Door {
+                        name,
+                        from: sources,
+                    }),
+                    true,
+                );
+            }
+            Block::Unsaid => {
+                out.open();
+                out.say(format!(
+                    "the state does not say who may connect to its nodes by SSH; everybody is read as able to; \
+                     {NARROW_GUARDS}"
+                ));
+            }
+        }
+        out
+    }
+}

@@ -11,6 +11,7 @@
 
 mod aws_auth;
 mod eks;
+mod network;
 
 pub(super) use eks::{Admitted, Caller};
 
@@ -20,6 +21,7 @@ use super::iam::{self, Match, Principal, Template};
 use super::iam_actions::Target;
 use super::iam_names::{account_in, account_of, joined, may_share_account, Names};
 use super::messaging::Notes;
+use super::position::{through_a_balancer, At, Block, Listed, Position, Rest};
 use super::skeleton::{Field, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -80,6 +82,7 @@ pub(super) struct Compute<'a> {
     pub issuers_proved: bool,
     /// The task definitions it names.
     pub definitions: Vec<&'a Resource>,
+    pub position: Position<'a>,
 }
 
 /// The compute of a state.
@@ -261,6 +264,8 @@ struct Hosts<'a> {
     untied: bool,
     /// A host of the caller's own may join them.
     open: bool,
+    /// Where the hosts that are no component are.
+    place: Option<At<'a>>,
 }
 
 impl<'a> Hosts<'a> {
@@ -274,6 +279,9 @@ impl<'a> Hosts<'a> {
         self.bare |= other.bare;
         self.untied |= other.untied;
         self.open |= other.open;
+        if let Some(place) = other.place {
+            self.place.get_or_insert_default().add(place);
+        }
     }
 }
 
@@ -288,6 +296,9 @@ struct Tasks<'a> {
     /// The task definitions a service names.
     definitions: Vec<&'a Resource>,
     given: Sources<'a>,
+    /// Itself, and each task set of it, by the attributes that say where its tasks run, and whether that is surely
+    /// of it.
+    runs: Vec<(&'a Attrs, Vec<&'a Resource>, bool)>,
 }
 
 /// Which version of a launch template a group launches.
@@ -312,6 +323,7 @@ struct Group<'a> {
     own: Roles<'a>,
     launches: Vec<Launch<'a>>,
     given: Sources<'a>,
+    place: At<'a>,
 }
 
 struct Reader<'a> {
@@ -370,8 +382,15 @@ impl<'a> Computes<'a> {
                         .to_string(),
                 ));
             }
-            out.notes
-                .push((of, "its network is not read yet".to_string()));
+            match &c.position {
+                Position::Nowhere => out.notes.push((
+                    of,
+                    "it runs in no network of yours, and nothing connects to it: resistsCompromise has no verdict on it, \
+                     and who may write it is what a cannot asks"
+                        .to_string(),
+                )),
+                Position::At(at) => out.notes.extend(at.notes.iter().map(|n| (of, n.clone()))),
+            }
         }
         out
     }
@@ -679,6 +698,14 @@ impl<'a> Reader<'a> {
         let mut own = Roles::default();
         let mut launches = Vec::new();
         let mut given = Sources::default();
+        let mut nets: Vec<(Listed<'a>, Listed<'a>)> = Vec::new();
+        let unsaid = || {
+            let subnets = Listed {
+                ids: Vec::new(),
+                rest: Rest::Nothing,
+            };
+            (subnets, Listed::unsaid())
+        };
         let policy = g.attrs.blocks("mixed_instances_policy").into_iter();
         let mixed: Vec<&'a Attrs> = policy.flat_map(|p| p.blocks("launch_template")).collect();
         let overrides = mixed.iter().flat_map(|m| m.blocks("override"));
@@ -719,6 +746,7 @@ impl<'a> Reader<'a> {
             if id.is_none_or(|_| of.is_empty()) && !self.is_sure(&of, &at) {
                 let lack = format!("the state does not show the launch template {called}");
                 own.add(self.launched(&lack, &at));
+                nets.push(unsaid());
                 given.lacks.push(lack);
                 let rest = format!("launch-template/{}", id.unwrap_or("?*"));
                 launches.push(Launch {
@@ -732,8 +760,14 @@ impl<'a> Reader<'a> {
                 out.folded.insert(&t.address);
                 own.add(self.template_role(t, asked, &at).proved_if(sure));
                 match template_held(t, asked) {
-                    Ok(()) => given.add_from(t),
-                    Err(lack) => given.lacks.push(lack),
+                    Ok(()) => {
+                        given.add_from(t);
+                        nets.push(self.of_template(t));
+                    }
+                    Err(lack) => {
+                        given.lacks.push(lack);
+                        nets.push(unsaid());
+                    }
                 }
                 let place = Place::of(t);
                 let rest = format!("launch-template/{}", t.id().unwrap_or("?*"));
@@ -750,12 +784,15 @@ impl<'a> Reader<'a> {
             if !self.is_sure(&found, &at) {
                 let what = format!("the state does not show the launch configuration {name}");
                 own.add(self.launched(&what, &at));
+                nets.push(unsaid());
                 given.lacks.push(what);
             }
             let sure = self.is_sure(&found, &at);
             for c in found {
                 out.folded.insert(&c.address);
                 given.add_from(c);
+                let none = unsaid().0;
+                nets.push((none, Listed::of(&c.attrs, "security_groups")));
                 if let Some(p) = c.attrs.text("iam_instance_profile") {
                     own.add(self.profile(p, at.account).proved_if(sure));
                 }
@@ -763,9 +800,11 @@ impl<'a> Reader<'a> {
         } else if launches.is_empty() {
             let lack = "the state does not say what it launches";
             own.add(self.launched(lack, &at));
+            nets.push(unsaid());
             given.lacks.push(lack.to_string());
         }
         Group {
+            place: self.group_place(g, nets, &at),
             of: g,
             at,
             own,
@@ -910,6 +949,11 @@ impl<'a> Reader<'a> {
             bare: true,
             untied: true,
             open: true,
+            place: Some(self.unknown_place(
+                None,
+                at,
+                "the state does not show every host its tasks run on",
+            )),
         }
     }
 
@@ -940,6 +984,15 @@ impl<'a> Reader<'a> {
                     out.notes
                         .extend(own.notes.into_iter().map(|n| (&p.address, n)));
                     extend(&mut hosts.roles, &own.found);
+                    let place = match Block::of(t, "network_configuration") {
+                        Block::Given(block) => self.configured(block, at),
+                        _ => self.unknown_place(
+                            None,
+                            at,
+                            "the state does not give the network of its hosts",
+                        ),
+                    };
+                    hosts.place.get_or_insert_default().add(place);
                 }
                 hosts.bare = true;
             }
@@ -1101,6 +1154,11 @@ impl<'a> Reader<'a> {
             bare: true,
             untied,
             open: true,
+            place: Some(self.unknown_place(
+                None,
+                at,
+                "its tasks run on machines outside AWS, whose network the state does not show",
+            )),
         }
     }
 
@@ -1130,6 +1188,7 @@ impl<'a> Reader<'a> {
                 hosts,
                 definitions: Vec::new(),
                 given: Sources::of(vec![d]),
+                runs: Vec::new(),
             });
         }
         // What a task gets onto, by machine: the groups of the capacity providers too, whether or not a
@@ -1206,6 +1265,7 @@ impl<'a> Reader<'a> {
         for (i, t) in all.iter().enumerate() {
             let mut roles = t.own.found.clone();
             extend(&mut roles, &t.hosts.roles);
+            let position = Position::new(self.place_of(t, groups));
             let mut given = t.given.clone();
             given
                 .beside
@@ -1250,8 +1310,10 @@ impl<'a> Reader<'a> {
                 issuers: Vec::new(),
                 issuers_proved: false,
                 definitions: t.definitions.clone(),
+                position,
             };
-            self.serves(t.of, &c.roles, out);
+            let from: Vec<&'a Attrs> = t.runs.iter().map(|(a, _, _)| *a).collect();
+            self.serves(t.of, &from, &[], &c.roles, out);
             out.given.insert(&t.of.address, given);
             out.push(c, &t.own, TASKS);
         }
@@ -1269,6 +1331,7 @@ impl<'a> Reader<'a> {
                 issuers: Vec::new(),
                 issuers_proved: false,
                 definitions: Vec::new(),
+                position: Position::new(g.place.clone()),
             };
             if !tasks.is_empty() {
                 out.notes.push((
@@ -1279,7 +1342,8 @@ impl<'a> Reader<'a> {
                     ),
                 ));
             }
-            self.serves(g.of, &c.roles, out);
+            let name: Vec<&str> = g.of.attrs.text("name").into_iter().collect();
+            self.serves(g.of, &[&g.of.attrs], &name, &c.roles, out);
             let mut given = g.given.clone();
             given.beside = tasks_on.remove(&g.of.address).unwrap_or_default();
             out.given.insert(&g.of.address, given);
@@ -1334,6 +1398,7 @@ impl<'a> Reader<'a> {
                 hosts: Hosts::default(),
                 definitions: Vec::new(),
                 given: Sources::of(vec![s]),
+                runs: Vec::new(),
             };
         }
         // With the deployment controller `EXTERNAL` the task sets say what runs, and where.
@@ -1356,6 +1421,7 @@ impl<'a> Reader<'a> {
         let mut hosts = Hosts::default();
         let mut definitions = Vec::new();
         let mut given = Sources::of(vec![s]);
+        let mut runs = Vec::new();
         for (n, f) in from.into_iter().enumerate() {
             // The task sets come first.
             let of_it = sets
@@ -1363,6 +1429,7 @@ impl<'a> Reader<'a> {
                 .is_none_or(|t| named(t) || Place::of(t).same(&at));
             hosts.add(self.hosts(f, cluster, &at, groups, out));
             let Some(value) = f.text("task_definition") else {
+                runs.push((f, Vec::new(), of_it));
                 let lack = "the state does not give its task definition";
                 own.add(self.unknown(lack, TASKS, at.account));
                 given.lacks.push(lack.to_string());
@@ -1378,6 +1445,7 @@ impl<'a> Reader<'a> {
                 }
             }
             extend(&mut definitions, &found);
+            runs.push((f, found, of_it));
             if !held {
                 let what = format!("the state does not show its task definition {value}");
                 own.add(self.unknown(&what, TASKS, at.account));
@@ -1392,7 +1460,32 @@ impl<'a> Reader<'a> {
             hosts,
             definitions,
             given,
+            runs,
         }
+    }
+
+    /// Where the tasks of a service or of a definition run.
+    fn place_of(&self, t: &Tasks<'a>, groups: &[Group<'a>]) -> At<'a> {
+        if t.of.tf_type == EXPRESS {
+            return self.express_place(t.of, &t.at);
+        }
+        let mut hosts = t.hosts.place.clone();
+        for m in &t.hosts.machines {
+            let one = match groups.iter().find(|g| g.of.address == m.address) {
+                Some(g) => g.place.clone(),
+                None => self.instance_place(m),
+            };
+            hosts.get_or_insert_default().add(one);
+        }
+        if t.of.tf_type == DEFINITION {
+            return self.definition_place(&hosts, &t.at);
+        }
+        let mut out = At::default();
+        for (from, definitions, of_it) in &t.runs {
+            let one = self.tasks_place(from, definitions, &hosts, &t.at);
+            out.add(one.proved_if(*of_it));
+        }
+        out
     }
 
     fn ecs_ways(&self, t: &Tasks<'a>) -> Ways {
@@ -1438,39 +1531,68 @@ impl<'a> Reader<'a> {
         ways
     }
 
-    /// A note on the target groups something serves: a member written by hand is the same machines, and the
-    /// file does not tie the two (Decision 1).
-    fn serves(&self, r: &'a Resource, roles: &[&'a Resource], out: &mut Computes<'a>) {
-        let mut arns: Vec<&str> = r.attrs.texts("target_group_arns");
-        for (block, key) in [
-            ("load_balancer", "target_group_arn"),
-            ("traffic_source", "identifier"),
-        ] {
-            arns.extend(r.attrs.blocks(block).iter().filter_map(|b| b.text(key)));
-        }
-        if r.tf_type == GROUP {
-            for ty in [
-                "aws_autoscaling_attachment",
-                "aws_autoscaling_traffic_source_attachment",
-            ] {
-                for a in self.ids.of_type(ty) {
-                    if a.attrs.text("autoscaling_group_name").is_none()
-                        || a.attrs.text("autoscaling_group_name") != r.attrs.text("name")
-                        || !Place::of(a).near(&Place::of(r))
-                    {
-                        continue;
-                    }
-                    arns.extend(a.attrs.text("lb_target_group_arn"));
-                    let sources = a.attrs.blocks("traffic_source");
-                    arns.extend(sources.iter().filter_map(|b| b.text("identifier")));
+    /// The notes on the balancers that send to something: `from` is where it says so itself, and `groups` are the
+    /// names of its Auto Scaling groups. It is no member of a target group (Decision 1), so `resistsCompromise` does
+    /// not see what a balancer lets through to it.
+    fn serves(
+        &self,
+        r: &'a Resource,
+        from: &[&'a Attrs],
+        groups: &[&str],
+        roles: &[&'a Resource],
+        out: &mut Computes<'a>,
+    ) {
+        let mut arns: BTreeSet<&str> = BTreeSet::new();
+        let mut others: BTreeSet<&str> = BTreeSet::new();
+        for a in from {
+            arns.extend(a.texts("target_group_arns"));
+            others.extend(a.texts("load_balancers"));
+            for b in a.blocks("load_balancer") {
+                arns.extend(b.text("target_group_arn"));
+                others.extend(b.text("elb_name").or(b.text("load_balancer_name")));
+                for more in b.blocks("advanced_configuration") {
+                    arns.extend(more.text("alternate_target_group_arn"));
                 }
             }
+            for b in a.blocks("vpc_lattice_configurations") {
+                arns.extend(b.text("target_group_arn"));
+            }
+            for b in a.blocks("traffic_source") {
+                arns.extend(b.text("identifier"));
+            }
         }
-        let groups = self.ids.of_type("aws_lb_target_group").iter().copied();
-        let groups: Vec<&'a Resource> = groups
-            .filter(|g| g.arn().is_some_and(|a| arns.contains(&a)))
+        for ty in [
+            "aws_autoscaling_attachment",
+            "aws_autoscaling_traffic_source_attachment",
+        ] {
+            for a in self.ids.of_type(ty) {
+                let named = a.attrs.text("autoscaling_group_name");
+                if !named.is_some_and(|n| groups.contains(&n)) || !Place::of(a).near(&Place::of(r))
+                {
+                    continue;
+                }
+                arns.extend(a.attrs.text("lb_target_group_arn"));
+                others.extend(a.attrs.text("elb"));
+                let sources = a.attrs.blocks("traffic_source");
+                arns.extend(sources.iter().filter_map(|b| b.text("identifier")));
+            }
+        }
+        let known = self.ids.of_type("aws_lb_target_group").iter().copied();
+        let known: Vec<&'a Resource> = known
+            .filter(|g| g.arn().is_some_and(|a| arns.contains(a)))
             .collect();
-        if groups.is_empty() || roles.is_empty() {
+        others.extend(
+            arns.iter()
+                .filter(|a| !known.iter().any(|g| g.arn() == Some(**a))),
+        );
+        let mut all: Vec<String> = known.iter().map(|g| g.address.to_string()).collect();
+        all.extend(others.iter().map(|x| x.to_string()));
+        if all.is_empty() {
+            return;
+        }
+        out.notes
+            .push((&r.address, through_a_balancer(&joined(&all, "and"))));
+        if known.is_empty() || roles.is_empty() {
             return;
         }
         out.notes.push((
@@ -1478,7 +1600,7 @@ impl<'a> Reader<'a> {
             format!(
                 "it serves {}, and it is no member of that role: a member written by hand needs the \
                  runsAs of this one, {}",
-                addresses(&groups),
+                addresses(&known),
                 addresses(roles)
             ),
         ));
@@ -1550,6 +1672,7 @@ impl<'a> Reader<'a> {
                 issuers: Vec::new(),
                 issuers_proved: false,
                 definitions: Vec::new(),
+                position: Position::Nowhere,
             };
             out.given.insert(&r.address, Sources::of(vec![r]));
             out.push(c, &own, "cloudformation.amazonaws.com");
@@ -1630,6 +1753,11 @@ impl<'a> Reader<'a> {
             issuers: Vec::new(),
             issuers_proved: false,
             definitions: Vec::new(),
+            position: match r.tf_type.as_str() {
+                "aws_codebuild_project" => Position::new(self.build_place(r, &Place::of(r))),
+                "aws_glue_job" => Position::new(self.glue_place(r, &Place::of(r))),
+                _ => Position::Nowhere,
+            },
         };
         out.given.insert(&r.address, self.given_to(r));
         out.push(c, &own, service);
@@ -1767,6 +1895,7 @@ impl<'a> Reader<'a> {
                 issuers: Vec::new(),
                 issuers_proved: false,
                 definitions: Vec::new(),
+                position: Position::new(self.batch_place(r, &at)),
             };
             out.given.insert(&r.address, given);
             out.push(c, &own[i], TASKS);
@@ -2154,6 +2283,7 @@ pub(super) fn component(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError
         }
     };
     let mut fields = vec![Field::Type(word), place];
+    fields.extend(c.position.attaches(r, p));
     if compromisable {
         fields.push(Field::Compromisable(true));
     }

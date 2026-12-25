@@ -930,7 +930,7 @@ fn firewalls_and_externals_come_after_every_declaration_and_every_note_of_cloudf
             .iter()
             .cloned(),
     );
-    let out = import_of(&state);
+    let out = without_groups(&import_of(&state));
     // The `Account` declarations of the AWS account the instances' ARNs name come after every
     // other declaration, as in a state with IAM (docs/grant-scope.md, Implemented).
     let decls: Vec<&str> = out
@@ -944,7 +944,6 @@ fn firewalls_and_externals_come_after_every_declaration_and_every_note_of_cloudf
         .unwrap();
     assert_eq!(decls.len() - firewalls, 7, "{decls:#?}");
     assert_eq!(decls.last(), Some(&"const External198_51_100_0_24"));
-    let out = without_groups(&out);
     let edge_only = without_groups(&import_of(&edge));
     let last_edge = edge_only
         .lines()

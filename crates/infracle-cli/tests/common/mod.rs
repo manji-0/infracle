@@ -204,6 +204,7 @@ pub fn expect_header(model: &Path) -> Option<String> {
 pub fn without_groups(text: &str) -> String {
     let of_group = |l: &str| {
         (l.starts_with("const ") && l.contains("_instance_group_manager."))
+            || l.starts_with("const UnknownRules: Firewall = ")
             || ["// note: ", "// not modeled: "].iter().any(|start| {
                 l.strip_prefix(start).is_some_and(|rest| {
                     rest.starts_with("google_compute_instance_group_manager.")

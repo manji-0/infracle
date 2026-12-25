@@ -8,15 +8,19 @@
 //! reachable, with a note.
 
 pub(super) mod gke;
+mod network;
 
 use super::build::{path, BuildError, Ids, Pass};
+use super::gcp::Gcp;
 use super::gcp_names::{self, Same, INSTANCE_TEMPLATES, JOB};
 use super::given::{self, Sources};
 use super::iam_names::joined;
 use super::messaging::Notes;
+use super::position::{through_a_balancer, At, Position};
 use super::pubsub::first;
 use super::skeleton::{Field, Ty};
 use super::state::{Address, Resource};
+use network::Nets;
 use std::collections::{BTreeMap, HashSet};
 
 pub(super) const GROUPS: [&str; 2] = [
@@ -80,6 +84,7 @@ pub(super) struct Compute<'a> {
     pub proved: Vec<Runs<'a>>,
     /// Whoever gets onto a machine of it is in it.
     pub machines: bool,
+    pub position: Position<'a>,
 }
 
 impl Compute<'_> {
@@ -161,19 +166,26 @@ pub(super) fn may_run_by_default(r: &Resource) -> bool {
 }
 
 impl<'a> Computes<'a> {
-    pub(super) fn analyze(ids: &'a Ids<'a>) -> Self {
+    pub(super) fn analyze(ids: &'a Ids<'a>, gcp: &Gcp<'a>) -> Self {
         let mut out = Computes::default();
+        let nets = Nets { ids, gcp };
         let types = [GROUPS[0], GROUPS[1], JOB, COMPOSER];
         for r in ids.of_types(&types).into_iter().filter(|r| !r.is_data()) {
             out.given.insert(&r.address, Sources::of(vec![r]));
             let mut code = "the images it runs";
+            let place;
             let (runs, proved) = if GROUPS.contains(&r.tf_type.as_str()) {
                 code = "its images and startup scripts";
-                let (runs, proved) = out.versions(ids, r);
+                let (runs, proved, of) = out.versions(&nets, r);
+                place = of;
                 out.about_group(ids, r, &runs);
                 (runs, proved)
             } else {
                 let runs = of_service(r);
+                place = match r.tf_type.as_str() {
+                    JOB => nets.job_place(r),
+                    _ => nets.composer_place(r),
+                };
                 if matches!(runs, Runs::Unknown { .. }) {
                     out.say(
                         r,
@@ -184,7 +196,7 @@ impl<'a> Computes<'a> {
                 let proved = !matches!(runs, Runs::Unknown { .. });
                 (vec![runs], proved.then_some(runs).into_iter().collect())
             };
-            let mut unread = format!("its network, and who may change {code}, are not read yet");
+            let mut unread = format!("who may change {code} is not read yet");
             if r.tf_type == COMPOSER {
                 for w in ids.of_types(&USER_WORKLOADS) {
                     let named = w.attrs.text("environment");
@@ -203,19 +215,21 @@ impl<'a> Computes<'a> {
                 let bucket = bucket.map_or("its bucket".to_string(), |b| format!("the bucket {b}"));
                 unread = format!(
                     "whoever may write {bucket} runs code in it as its service account, and who may is \
-                     not read yet; nor is its network"
+                     not read yet"
                 );
             }
             out.say(r, unread);
             out.settle(ids, r);
+            out.placed(r, &place);
             out.list.push(Compute {
                 of: r,
                 runs,
                 proved,
                 machines: GROUPS.contains(&r.tf_type.as_str()),
+                position: Position::new(place),
             });
         }
-        out.gke(ids);
+        out.gke(&nets);
         out
     }
 
@@ -229,6 +243,12 @@ impl<'a> Computes<'a> {
         }
     }
 
+    fn placed(&mut self, of: &'a Resource, at: &At<'a>) {
+        for note in &at.notes {
+            self.say(of, note.clone());
+        }
+    }
+
     fn say(&mut self, of: &'a Resource, text: impl Into<String>) {
         self.notes.push((&of.address, text.into()));
     }
@@ -237,9 +257,11 @@ impl<'a> Computes<'a> {
     /// a template which is surely one of them gives.
     fn versions(
         &mut self,
-        ids: &'a Ids<'a>,
+        nets: &Nets<'a, '_>,
         group: &'a Resource,
-    ) -> (Vec<Runs<'a>>, Vec<Runs<'a>>) {
+    ) -> (Vec<Runs<'a>>, Vec<Runs<'a>>, At<'a>) {
+        let ids = nets.ids;
+        let mut place = At::default();
         let mut out: Vec<Runs<'a>> = Vec::new();
         let mut proved: Vec<Runs<'a>> = Vec::new();
         let mut add = |runs: Runs<'a>, sure: bool| {
@@ -254,10 +276,12 @@ impl<'a> Computes<'a> {
         let versions = group.attrs.blocks("version");
         if versions.is_empty() {
             lacks.push("its versions".to_string());
+            place.add(nets.lacks_template(group));
         }
         for v in versions {
             let Some(link) = v.text("instance_template") else {
                 lacks.push("the template of a version".to_string());
+                place.add(nets.lacks_template(group));
                 continue;
             };
             let mut sure = false;
@@ -267,6 +291,7 @@ impl<'a> Computes<'a> {
                     continue;
                 }
                 self.source(group).add_from(t);
+                place.add(nets.template_place(group, t, same == Same::Yes));
                 if same == Same::Yes {
                     sure = true;
                     self.folded.insert(&t.address);
@@ -287,6 +312,7 @@ impl<'a> Computes<'a> {
                 }
             }
             if !sure {
+                place.add(nets.lacks_template(group));
                 lacks.push(format!("the template {}", path(link)));
             }
         }
@@ -325,11 +351,41 @@ impl<'a> Computes<'a> {
                 ),
             );
         }
-        (out, proved)
+        (out, proved, place)
     }
 
     fn source(&mut self, of: &'a Resource) -> &mut Sources<'a> {
         self.given.entry(&of.address).or_default()
+    }
+
+    /// The backend services that send to the instance groups `own` of `r`, with the note on them. It is no member of
+    /// one (Decision 1), so `resistsCompromise` does not see what a load balancer lets through to it.
+    fn behind_balancers(
+        &mut self,
+        ids: &'a Ids<'a>,
+        r: &'a Resource,
+        own: &[&'a str],
+    ) -> Vec<String> {
+        // The link of the group or that of its manager: they have one name.
+        let group = |link: &str| path(link).replace("/instanceGroupManagers/", "/instanceGroups/");
+        let own: Vec<String> = own.iter().map(|link| group(link)).collect();
+        let mut serves: Vec<String> = Vec::new();
+        for b in ids.of_types(&[
+            "google_compute_backend_service",
+            "google_compute_region_backend_service",
+        ]) {
+            let mut backends = b.attrs.blocks("backend").into_iter();
+            if backends.any(|x| x.text("group").is_some_and(|g| own.contains(&group(g)))) {
+                serves.push(b.address.to_string());
+            }
+        }
+        let mut all = serves.clone();
+        let pools = r.attrs.texts("target_pools");
+        all.extend(pools.into_iter().map(|p| path(p).to_string()));
+        if !all.is_empty() {
+            self.say(r, through_a_balancer(&joined(&all, "and")));
+        }
+        serves
     }
 
     fn about_group(&mut self, ids: &'a Ids<'a>, r: &'a Resource, runs: &[Runs<'a>]) {
@@ -350,20 +406,9 @@ impl<'a> Computes<'a> {
         }
         // What has no account asks for no `runsAs` on a member.
         let nobody = runs.iter().all(|x| *x == Runs::Nobody);
-        let Some(own) = r.attrs.text("instance_group").filter(|_| !nobody) else {
-            return;
-        };
-        let mut serves: Vec<String> = Vec::new();
-        for b in ids.of_types(&[
-            "google_compute_backend_service",
-            "google_compute_region_backend_service",
-        ]) {
-            let mut backends = b.attrs.blocks("backend").into_iter();
-            if backends.any(|x| x.text("group").is_some_and(|g| path(g) == path(own))) {
-                serves.push(b.address.to_string());
-            }
-        }
-        if serves.is_empty() {
+        let own: Vec<&str> = r.attrs.text("instance_group").into_iter().collect();
+        let serves = self.behind_balancers(ids, r, &own);
+        if nobody || serves.is_empty() {
             return;
         }
         let emails: Vec<String> = runs
@@ -464,7 +509,9 @@ pub(super) fn component(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError
             Field::Scope("global")
         }
     };
+    let position = p.compute_gcp.get(&r.address).map(|c| &c.position);
     let mut fields = vec![Field::Type(word), place];
+    fields.extend(position.and_then(|x| x.attaches(r, p)));
     if compromisable {
         fields.push(Field::Compromisable(true));
     }

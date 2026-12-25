@@ -10,13 +10,14 @@ use super::gcp::Gcp;
 use super::given;
 use super::hybrid::Hybrid;
 use super::iam_sets;
+use super::position::Door;
 use super::pubsub;
 use super::registry::{self, Disposition};
 use super::secrets::{self, Unlocks};
 use super::security;
 use super::skeleton::{
     Assumed, Decl, DeclName, Field, Fulfil, Identity, Kind, NotModeled, Place, Preset, RouteEntry,
-    RouteKey, Skeleton, Ty, Wrap,
+    RouteKey, Skeleton, Stand, Target, Ty, Wrap,
 };
 use super::state::{Address, Resource, State};
 use infracle_syntax::escape;
@@ -74,7 +75,7 @@ pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildE
     let (gcp, gcp_notes) = Gcp::analyze(&ids);
     notes.extend(gcp_notes.first.iter().map(|n| vec![Piece::Text(n.clone())]));
     let compute = Computes::analyze(&ids);
-    let compute_gcp = compute_gcp::Computes::analyze(&ids);
+    let compute_gcp = compute_gcp::Computes::analyze(&ids, &gcp);
     let mut pass = Pass::new(&ids, &hybrid, &gcp, &compute, &compute_gcp, notes, previous);
     for note in gcp_notes.last {
         pass.note_late(note);
@@ -586,6 +587,75 @@ impl<'a> Pass<'a> {
     ) {
         let key = (channel.clone(), part.clone());
         self.assumed.senders.insert(key, by);
+    }
+
+    /// Records the networks of a component that the state does not prove.
+    pub(super) fn may_leave_network(&mut self, of: &Address, networks: BTreeSet<Address>) {
+        if !networks.is_empty() {
+            self.assumed.networks.insert(of.clone(), networks);
+        }
+    }
+
+    /// Writes the `guardedBy` of the compute at `address`, each with whether the state proves it, and records the
+    /// [`Stand`]s it uses. It is never without one.
+    pub(super) fn guard_compute(
+        &mut self,
+        address: &Address,
+        guards: Vec<(Identity, bool)>,
+        stands: &mut BTreeSet<Stand>,
+    ) {
+        let Some(i) = self.index_of(address) else {
+            return;
+        };
+        let on_internet =
+            |f: &Field| matches!(f, Field::Attaches(t) if t.contains(&Target::Internet));
+        let on_internet = self.decls[i].fields.iter().any(on_internet);
+        let mut all: BTreeMap<Identity, bool> = BTreeMap::new();
+        for (guard, sure) in guards {
+            // What gets to a component that is not on the Internet comes from another network.
+            let guard = match guard {
+                Identity::Stand(Stand::Within) if !on_internet => Identity::Stand(Stand::Open),
+                other => other,
+            };
+            *all.entry(guard).or_default() |= sure;
+        }
+        if all.contains_key(&Identity::Stand(Stand::Open)) {
+            all.remove(&Identity::Stand(Stand::Within));
+        }
+        all.remove(&Identity::Stand(Stand::Shut));
+        if all.is_empty() {
+            all.insert(Identity::Stand(Stand::Shut), true);
+        }
+        let mut may_go = BTreeSet::new();
+        for (guard, sure) in &all {
+            if let Identity::Stand(stand) = guard {
+                stands.insert(*stand);
+            }
+            if !sure {
+                may_go.insert(guard.clone());
+            }
+        }
+        self.may_leave_guard(address, may_go);
+        self.add_fields(i, vec![Field::GuardedBy(all.into_keys().collect())]);
+    }
+
+    /// Declares the firewall of a [`Door`] of the compute at `address`.
+    pub(super) fn declare_door(&mut self, address: &Address, door: &Door<'_>, fields: Vec<Field>) {
+        let of = self.name_of(address).map(|n| n.as_str().to_string());
+        let base = format!("{}{}", of.unwrap_or_default(), camel(door.name));
+        let identity = door.identity(address);
+        let Identity::Door(label) = &identity else {
+            return;
+        };
+        let label = label.clone();
+        self.declare_security_identity(identity, base, Ty::Firewall, label, fields);
+    }
+
+    /// Records the guards of a component that the state does not prove.
+    pub(super) fn may_leave_guard(&mut self, of: &Address, guards: BTreeSet<Identity>) {
+        if !guards.is_empty() {
+            self.assumed.guards.insert(of.clone(), guards);
+        }
     }
 
     /// The name of the declaration of each resource declared so far.

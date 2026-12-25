@@ -677,6 +677,11 @@ pub enum Identity {
     /// that no rule of the state admits: the implied deny of a VPC network (docs/compromise.md,
     /// S2b).
     ImpliedDeny(Address),
+    /// A guard that stands for something the state does not say.
+    Stand(Stand),
+    /// Whom an attribute of a component lets in to it, a public endpoint or the remote access of a node group, by its
+    /// label.
+    Door(String),
     /// A member of the role `role` that no resource of its own backs, by its part (`primary`,
     /// `standby`, `node2`), as a source a security group allows: the declaration whose identity
     /// is [`Identity::Part`].
@@ -1005,6 +1010,33 @@ pub struct Assumed {
     /// By a channel and one of its senders: the sets of the sender's `runsAs` by which it may send. It may go
     /// where the model gives it none of them.
     pub senders: BTreeMap<(Address, Address), BTreeSet<Identity>>,
+    /// The networks of a component that it only may be in. It has to be in some.
+    pub networks: BTreeMap<Address, BTreeSet<Address>>,
+    /// The firewalls that only may guard a component. With [`Stand::Open`] or [`Stand::Within`] among them it may be
+    /// behind any other in their place, and always behind some.
+    pub guards: BTreeMap<Address, BTreeSet<Identity>>,
+}
+
+/// The firewalls that stand for what a state does not say of a component, or for its being behind nothing that lets a
+/// connection in (docs/compute-roles.md, Implemented (P51f)). They are shared by the components of the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stand {
+    /// Rules that the state does not hold, which may let in anybody.
+    Open,
+    /// The same of what has no public address: anybody but from the Internet.
+    Within,
+    /// Nothing connects to it.
+    Shut,
+}
+
+impl Stand {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Stand::Open => "rules that the state does not hold",
+            Stand::Within => "rules that the state does not hold, but for the Internet",
+            Stand::Shut => "no connection is let in",
+        }
+    }
 }
 
 /// Everything a state generates.

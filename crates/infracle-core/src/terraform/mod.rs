@@ -29,6 +29,7 @@ mod iam_names;
 mod iam_sets;
 mod logins;
 mod messaging;
+mod position;
 mod pubsub;
 mod registry;
 mod render;

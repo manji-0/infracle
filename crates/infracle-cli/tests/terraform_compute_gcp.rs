@@ -231,11 +231,11 @@ const DEFAULT_AT: &str = "the Compute Engine default service account of shop";
 fn each_kind_is_a_component_in_its_region_that_runs_as_its_account() {
     let out = import(vec![group(), vec![job(), composer()]]);
     for (name, rest) in [
-        (GROUP, "type: \"vm\", in: AsiaNortheast1, runsAs: [ServiceAccountRun], account: GcpProjectShop"),
-        (JOB, "type: \"container\", in: AsiaNortheast1, runsAs: [ServiceAccountRun], account: GcpProjectShop"),
+        (GROUP, "type: \"vm\", in: AsiaNortheast1, attaches: [Internet], guardedBy: [UnknownRules], runsAs: [ServiceAccountRun], account: GcpProjectShop"),
+        (JOB, "type: \"container\", in: AsiaNortheast1, attaches: [Internet], guardedBy: [NoConnection], runsAs: [ServiceAccountRun], account: GcpProjectShop"),
         (
             "ComposerEnvironmentAir",
-            "type: \"workflow\", in: AsiaNortheast1, compromisable: true, runsAs: [ServiceAccountRun], account: GcpProjectShop",
+            "type: \"workflow\", in: AsiaNortheast1, attaches: [Internet], compromisable: true, guardedBy: [UnknownRules], runsAs: [ServiceAccountRun], account: GcpProjectShop",
         ),
     ] {
         assert!(out.line(name).contains(rest), "{}", out.out);

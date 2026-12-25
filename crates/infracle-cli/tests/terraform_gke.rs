@@ -234,7 +234,7 @@ fn a_cluster_and_its_node_pool_run_as_the_nodes_and_the_pool() {
         );
         let line = import.line(name);
         assert!(
-            line.contains(r#"type: "kubernetes", in: AsiaNortheast1, compromisable: true"#),
+            line.contains(r#"type: "kubernetes", in: AsiaNortheast1, attaches: [Internet], compromisable: true"#),
             "{line}"
         );
         assert!(line.contains("account: GcpProjectShop"), "{line}");

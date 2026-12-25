@@ -22,7 +22,7 @@ const RdsClusterInstanceMainWriter: Component = { label: "aws_rds_cluster_instan
 const ElasticacheReplicationGroupMain: ElastiCacheMultiAz = { label: "aws_elasticache_replication_group.main", needs: 1, mode: "failover", replication: "async", terraform: "aws_elasticache_replication_group.main" }
 const ElasticacheReplicationGroupMainNode1: Component = { label: "aws_elasticache_replication_group.main (node1)", type: "cache", in: ApNortheast1a, attaches: [SubnetPrivateA], guardedBy: [SecurityGroupCache], fulfils: [primary(ElasticacheReplicationGroupMain)], account: AwsAccount111111111111 }
 const ElasticacheReplicationGroupMainNode2: Component = { label: "aws_elasticache_replication_group.main (node2)", type: "cache", in: ApNortheast1c, attaches: [SubnetPrivateC], guardedBy: [SecurityGroupCache], fulfils: [ElasticacheReplicationGroupMain], account: AwsAccount111111111111 }
-const EcsServiceApp: Component = { label: "aws_ecs_service.app", type: "container", in: ApNortheast1, account: AwsAccount111111111111, terraform: "aws_ecs_service.app" }
+const EcsServiceApp: Component = { label: "aws_ecs_service.app", type: "container", in: ApNortheast1, attaches: [SubnetPrivateC, SubnetPrivateA], guardedBy: [SecurityGroupTask], account: AwsAccount111111111111, terraform: "aws_ecs_service.app" }
 const SecurityGroupAlb: Firewall = { label: "aws_security_group.alb", allowsAll: true, terraform: "aws_security_group.alb" }
 const SecurityGroupCache: Firewall = { label: "aws_security_group.cache", allows: [SecurityGroupTask], terraform: "aws_security_group.cache" }
 const SecurityGroupDb: Firewall = { label: "aws_security_group.db", allows: [SecurityGroupTask], terraform: "aws_security_group.db" }
@@ -32,5 +32,5 @@ const AwsAccount111111111111: Account = { label: "111111111111" }
 // note: aws_rds_cluster.main: switchover 60s is AWS's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
 // note: aws_elasticache_replication_group.main: no switchover is written: AWS documents a failover of "typically just a few seconds", which is no figure; check stops with SwitchoverMissing until intent.infra writes a bound you trust, such as `override ElasticacheReplicationGroupMain { switchover: 30s }`
 // note: aws_elasticache_replication_group.main: replication is async and the state bounds no lag, so no maxLag is written; meetsRpo is not decided where a failover to a replica sets the loss
-// note: aws_ecs_service.app: its network is not read yet
+// note: aws_ecs_service.app: it serves aws_lb_target_group.app; whoever gets to it through a load balancer is not read as connecting to it, and resistsCompromise sees that path only through a member of that role written by hand
 // not modeled: aws_ecs_cluster.main (aws_ecs_cluster)

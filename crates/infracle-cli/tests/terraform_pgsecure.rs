@@ -279,7 +279,7 @@ fn the_generated_part_is_the_block_of_the_document() {
 const VERDICTS: [&str; 11] = [
     "resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}, {CloudRunV2ServiceWorker, InstanceReports, PrincipalOpsExample}",
     "resistsCompromise(InstanceReports, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}, {CloudRunV2ServiceWorker, PrincipalOpsExample}",
-    "resistsCompromise(BatchA, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion, InstanceReports}, {CloudRunV2ServiceWorker, InstanceReports, PrincipalOpsExample}",
+    "resistsCompromise(BatchA, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion, InstanceReports}, {InstanceBastion, RegionInstanceGroupManagerBatch}, {CloudRunV2ServiceWorker, InstanceReports, PrincipalOpsExample}",
     "resistsCompromise(InstanceMetrics, 0) from Internet: met  sets: (none)",
     "resistsCompromise(SqlDatabaseInstanceCache, 0) from Internet: unmet  sets: {}",
     "resistsCompromise(CloudRunV2ServiceWorker, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {PrincipalOpsExample}",
@@ -401,7 +401,7 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
     // S3c's, written once.
     let notes: Vec<&str> = out.lines().filter(|l| l.starts_with("// note:")).collect();
     let at = |text: &str| notes.iter().position(|n| n.contains(text)).unwrap();
-    assert!(at("google_compute_firewall.allow_batch") < at("google_cloud_run_v2_service.intake"));
+    assert!(at("google_compute_network.ops") < at("google_cloud_run_v2_service.intake"));
     // Then the notes of the permission sets (P45), here the two roles that hold no permission
     // of the action table (P46), ci's legacy basic role (P48, Decision 9) and what of it is not
     // read (docs/compute-roles.md, P51a), and the two agents whose email the state does not give
@@ -421,7 +421,8 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
                 || n.contains("what it is given cannot be compared")
         })
         .count();
-    assert_eq!(sets, 21, "{notes:?}");
+    // The managed group has one more, on its load balancer (P51f).
+    assert_eq!(sets, 22, "{notes:?}");
     assert_eq!(at("PrincipalSyncPartnerProject"), notes.len() - 2 - sets);
     assert_eq!(
         at("google_compute_global_forwarding_rule.app: it forwards to"),

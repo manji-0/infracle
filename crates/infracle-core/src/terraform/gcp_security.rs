@@ -10,8 +10,10 @@
 //! name is the last segment of the reference.
 
 use super::build::{Ids, Pass};
-use super::security::{single_host, whole, Block, Cloudflare, Networks, Range, Sources};
-use super::skeleton::{Field, Identity, Ty};
+use super::compute_gcp::DEFAULT_ACCOUNT;
+use super::position::{At, From, Guard};
+use super::security::{whole, Admits, Block, Networks, Sources};
+use super::skeleton::{Field, Identity, Stand, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::BTreeSet;
 
@@ -93,37 +95,94 @@ fn network_of<'a>(ids: &Ids<'a>, reference: Option<&str>) -> Option<&'a Address>
     resolve(ids, reference, &NETWORK).map(|r| &r.address)
 }
 
-/// An instance, or an instance template: the networks of its interfaces (`None` for one the
-/// state does not have), its network tags and its service accounts.
-struct Machine<'a> {
-    resource: &'a Resource,
-    networks: Vec<Option<&'a Address>>,
-    tags: BTreeSet<&'a str>,
-    accounts: BTreeSet<&'a str>,
+/// An instance, an instance template or the machines of a component of [`compute_gcp`](super::compute_gcp): the
+/// networks of its interfaces (`None` for one the state does not have), its network tags and its service accounts.
+#[derive(Clone)]
+pub(super) struct Machine<'a> {
+    pub of: &'a Resource,
+    pub networks: Vec<Option<&'a Address>>,
+    pub tags: BTreeSet<&'a str>,
+    pub accounts: BTreeSet<&'a str>,
+    /// It runs as the default account of its project, whose number is in the email.
+    pub by_default: bool,
+    /// The state does not give all of its tags or accounts: it may have any.
+    pub unsaid: bool,
+    /// The name of the GKE cluster that it is a node of.
+    pub node_of: Option<&'a str>,
+    /// The region and the name of the connector that it goes through.
+    pub connector: Option<(Option<&'a str>, &'a str)>,
+    /// The template it is made from.
+    pub template: Option<&'a Address>,
+    /// It has no external address.
+    pub private: bool,
 }
 
 impl<'a> Machine<'a> {
     fn of(ids: &Ids<'a>, r: &'a Resource) -> Self {
+        let cards = r.attrs.blocks("network_interface").into_iter();
+        let emails = r.attrs.blocks("service_account").into_iter();
         Machine {
-            resource: r,
-            networks: r
-                .attrs
-                .blocks("network_interface")
-                .into_iter()
+            networks: cards
                 .map(|nic| network_of(ids, nic.text("network")))
                 .collect(),
             tags: r.attrs.texts("tags").into_iter().collect(),
-            accounts: r
-                .attrs
-                .blocks("service_account")
-                .into_iter()
-                .filter_map(|s| s.text("email"))
-                .collect(),
+            accounts: emails.filter_map(|s| s.text("email")).collect(),
+            unsaid: false,
+            ..Machine::unsaid(r)
+        }
+    }
+
+    /// One of which the state says nothing.
+    pub(super) fn unsaid(of: &'a Resource) -> Self {
+        Machine {
+            of,
+            networks: Vec::new(),
+            tags: BTreeSet::new(),
+            accounts: BTreeSet::new(),
+            by_default: false,
+            unsaid: true,
+            node_of: None,
+            connector: None,
+            template: None,
+            private: false,
+        }
+    }
+
+    /// One that has the tags under `key`. The provider writes null where there are none.
+    pub(super) fn made(of: &'a Resource, attrs: &'a Attrs, key: &str) -> Self {
+        Machine {
+            tags: attrs.texts(key).into_iter().collect(),
+            unsaid: attrs.is_partial(key) || !(attrs.has(key) || attrs.is_null(key)),
+            ..Machine::unsaid(of)
         }
     }
 
     fn on(&self, network: Option<&Address>) -> bool {
         self.networks.contains(&network)
+    }
+
+    /// Whether it has the network tag. A node has one that GKE makes of the name of its cluster and a hash,
+    /// `gke-NAME-HASH-node`, and a connector has one of its own, which hold no other thing.
+    fn tagged(&self, tag: &str) -> bool {
+        let of_node = |name: &str| {
+            let start: String = name.chars().take(10).collect();
+            let rest = tag
+                .strip_prefix("gke-")
+                .and_then(|t| t.strip_suffix("-node"));
+            rest.is_some_and(|t| t.starts_with(&start))
+        };
+        let of_connector = |(region, name): (Option<&str>, &str)| {
+            let rest = tag.strip_prefix("vpc-connector-");
+            let rest = rest.and_then(|t| t.strip_suffix(name));
+            rest.is_some_and(|t| region.is_none_or(|r| t.trim_end_matches('-') == r))
+        };
+        self.tags.contains(tag)
+            || self.node_of.is_some_and(of_node)
+            || self.connector.is_some_and(of_connector)
+    }
+
+    fn runs_as(&self, email: &str) -> bool {
+        self.accounts.contains(email) || (self.by_default && email.ends_with(DEFAULT_ACCOUNT))
     }
 
     /// Whether the rule `rule` applies to it: it carries one of the target tags, else one of the
@@ -132,9 +191,9 @@ impl<'a> Machine<'a> {
         let tags = rule.texts("target_tags");
         let accounts = rule.texts("target_service_accounts");
         if !tags.is_empty() {
-            tags.iter().any(|t| self.tags.contains(t))
+            self.unsaid || tags.iter().any(|t| self.tagged(t))
         } else if !accounts.is_empty() {
-            accounts.iter().any(|a| self.accounts.contains(a))
+            self.unsaid || accounts.iter().any(|a| self.runs_as(a))
         } else {
             true
         }
@@ -287,6 +346,7 @@ pub(super) fn gcp(
     p: &mut Pass<'_>,
     externals: &mut BTreeSet<String>,
     shared: &mut Vec<String>,
+    stands: &mut BTreeSet<Stand>,
 ) -> Vec<String> {
     let ids = p.ids;
     let mut notes: Vec<String> = Vec::new();
@@ -300,6 +360,32 @@ pub(super) fn gcp(
         .iter()
         .map(|r| Machine::of(ids, r))
         .collect();
+    let compute = p.compute_gcp;
+    let placed: Vec<(&Address, &At<'_>)> = compute
+        .list
+        .iter()
+        .filter_map(|c| Some((&c.of.address, c.position.at()?)))
+        .collect();
+    // Who may have an address of `net`, a source of a rule on `networks`, that no subnetwork of the state shows.
+    let others = |net: Block, on: &[Option<&Address>]| -> Vec<Identity> {
+        let mut subnets = ids.of_type(SUBNETWORK).iter();
+        let theirs = |s: &Resource| {
+            let of = network_of(ids, s.attrs.text("network"));
+            of.is_some() && on.contains(&of)
+        };
+        if subnets.any(|s| theirs(s) && net.is_in(s.attrs.text("ip_cidr_range"))) {
+            return Vec::new();
+        }
+        let may = |at: &At<'_>| {
+            at.adrift && (at.unseen || machines_of(at).any(|m| on.iter().any(|n| m.on(*n))))
+        };
+        let may = placed.iter().filter(|(_, at)| may(at));
+        may.map(|(c, _)| Identity::Resource((*c).clone())).collect()
+    };
+    let in_a_group = |t: &Address| {
+        let mut all = placed.iter().flat_map(|(_, at)| machines_of(at));
+        all.any(|m| m.template == Some(t))
+    };
     let templates: Vec<Machine> = ids
         .of_types(&TEMPLATES)
         .into_iter()
@@ -397,11 +483,10 @@ pub(super) fn gcp(
                 .filter(|r| !is_proxy(r))
                 .map(|r| (*r, r.attrs.text("ip_cidr_range"))),
             instances.iter().flat_map(|m| {
-                m.resource
-                    .attrs
+                m.of.attrs
                     .blocks("network_interface")
                     .into_iter()
-                    .filter_map(|nic| Some((&m.resource.address, nic.text("network_ip")?)))
+                    .filter_map(|nic| Some((&m.of.address, nic.text("network_ip")?)))
             }),
         ),
         proxy_subnets: subnetworks
@@ -449,28 +534,10 @@ pub(super) fn gcp(
             continue;
         }
         let network = network_of(ids, a.text("network"));
-        let mut allows_all = false;
-        let mut allows: Vec<Identity> = Vec::new();
-        let mut cloudflare = Cloudflare::default();
+        let mut admits = Admits::default();
         for cidr in a.texts("source_ranges") {
-            let cidr = single_host(cidr);
-            let cidr = cidr.as_str();
-            match cloudflare.read(cidr) {
-                Some(Range::Within) => {
-                    allows.push(Identity::Internet);
-                    continue;
-                }
-                Some(Range::Wider) => allows.push(Identity::Internet),
-                None => {}
-            }
-            match sources.of(cidr, &r.address, &mut notes) {
-                Sources::All => allows_all = true,
-                Sources::These(found) => allows.extend(found),
-                Sources::External => {
-                    externals.insert(cidr.to_string());
-                    allows.push(Identity::External(cidr.to_string()));
-                }
-            }
+            let read = |cidr: &str, notes: &mut Vec<String>| sources.of(cidr, &r.address, notes);
+            admits.cidr(cidr, read, |net| others(net, &[network]), &mut notes);
         }
         for (attr, word) in [
             ("source_tags", "tag"),
@@ -480,42 +547,36 @@ pub(super) fn gcp(
             if wanted.is_empty() {
                 continue;
             }
+            let by_tag = attr == "source_tags";
             let carried = |m: &Machine| -> Vec<String> {
-                let have = if attr == "source_tags" {
-                    &m.tags
-                } else {
-                    &m.accounts
-                };
-                have.intersection(&wanted).map(|s| s.to_string()).collect()
+                let has = |s: &&&str| if by_tag { m.tagged(s) } else { m.runs_as(s) };
+                wanted.iter().filter(has).map(|s| s.to_string()).collect()
             };
             for m in &instances {
                 if m.on(network) && !carried(m).is_empty() {
-                    allows.push(Identity::Resource(m.resource.address.clone()));
+                    admits.allows.push(Identity::Resource(m.of.address.clone()));
+                }
+            }
+            for (c, at) in &placed {
+                let sends = |m: &Machine| m.on(network) && (m.unsaid || !carried(m).is_empty());
+                if machines_of(at).any(sends) {
+                    admits.allows.push(Identity::Resource((*c).clone()));
                 }
             }
             for t in &templates {
                 let found = carried(t);
-                if t.on(network) && !found.is_empty() {
+                if t.on(network) && !found.is_empty() && !in_a_group(&t.of.address) {
                     notes.push(format!(
                         "{}: the instances of {} carry the source {word} {} and are not in the \
                          state; they are not allowed",
                         r.address,
-                        t.resource.address,
+                        t.of.address,
                         found.join(", ")
                     ));
                 }
             }
         }
-        if !allows_all {
-            cloudflare.notes(&r.address, shared);
-        }
-        let fields = if allows_all {
-            vec![Field::AllowsAll]
-        } else if allows.is_empty() {
-            Vec::new()
-        } else {
-            vec![Field::Allows(allows)]
-        };
+        let fields = admits.fields(&r.address, externals, shared);
         p.declare_security(r, Ty::Firewall, fields);
         firewalls.push((r, network));
     }
@@ -527,15 +588,15 @@ pub(super) fn gcp(
         .iter()
         .map(|r| network_of(ids, r.attrs.text("network")))
         .collect();
-    enum Guard<'a> {
+    enum Applied<'a> {
         Rules(Vec<&'a Resource>),
         Deny(Vec<&'a Address>),
     }
-    let mut guards: Vec<(&Address, Guard)> = Vec::new();
+    let mut guards: Vec<(&Address, Applied)> = Vec::new();
     let mut denied: BTreeSet<&Address> = BTreeSet::new();
     for m in &instances {
-        let address = &m.resource.address;
-        p.compare_guard(&m.resource.address);
+        let address = &m.of.address;
+        p.compare_guard(&m.of.address);
         let unwritten = "no guardedBy is written and anyone the routes carry can connect";
         if m.networks.iter().any(Option::is_none) {
             notes.push(format!(
@@ -582,7 +643,7 @@ pub(super) fn gcp(
             .map(|(rule, _)| *rule)
             .collect();
         if !hits.is_empty() {
-            guards.push((address, Guard::Rules(hits)));
+            guards.push((address, Applied::Rules(hits)));
             continue;
         }
         let mut deny: Vec<&Address> = Vec::new();
@@ -597,7 +658,87 @@ pub(super) fn gcp(
                 ));
             }
         }
-        guards.push((address, Guard::Deny(deny)));
+        guards.push((address, Applied::Deny(deny)));
+    }
+    // ---- what guards the compute that runs as an account ----
+    let mut places: Vec<(&Address, Vec<(Identity, bool)>)> = Vec::new();
+    for (address, at) in &placed {
+        p.compare_guard(address);
+        let mut own: Vec<(Identity, bool)> = Vec::new();
+        let mut refused: Vec<(&Address, bool)> = Vec::new();
+        for (guard, sure) in &at.guards {
+            let m = match guard {
+                Guard::Stand(stand) => {
+                    own.push((Identity::Stand(*stand), *sure));
+                    continue;
+                }
+                Guard::Own(door) => {
+                    own.push((door.identity(address), *sure));
+                    continue;
+                }
+                Guard::Rules(m) => m,
+                Guard::Source(_) | Guard::Group(_) => continue,
+            };
+            let stand = Identity::Stand(if m.private {
+                Stand::Within
+            } else {
+                Stand::Open
+            });
+            let mut settled = !m.unsaid;
+            for n in &m.networks {
+                let lack = match n {
+                    None => Some("its network is not in the state".to_string()),
+                    Some(n) if policy_on.contains(n) => Some(format!(
+                        "a firewall policy is associated with {n} and is not read"
+                    )),
+                    Some(n) if !ruled.contains(&Some(*n)) => {
+                        Some(format!("no firewall rule of the state is on {n}"))
+                    }
+                    Some(_) => None,
+                };
+                if let Some(lack) = lack {
+                    settled = false;
+                    notes.push(format!(
+                        "{address}: {lack}, so its rules are unknown; anyone the routes carry is read as able to \
+                         connect; an override of its guardedBy narrows it"
+                    ));
+                }
+            }
+            if !settled {
+                own.push((stand, false));
+            }
+            if m.unsaid {
+                notes.push(format!(
+                    "{address}: the state does not give each of its tags and its accounts, so it is read as behind \
+                     every rule of its network and as open to anyone the routes carry; an override of its guardedBy \
+                     narrows it"
+                ));
+            }
+            let hits: Vec<&Resource> = firewalls
+                .iter()
+                .filter(|(rule, network)| m.on(*network) && m.targeted_by(&rule.attrs))
+                .map(|(rule, _)| *rule)
+                .collect();
+            for r in &hits {
+                own.push((Identity::Resource(r.address.clone()), *sure && !m.unsaid));
+            }
+            if hits.is_empty() && settled {
+                refused.extend(m.networks.iter().flatten().map(|n| (*n, *sure)));
+            }
+        }
+        // What some other guard lets in to is not said to be closed.
+        if own.is_empty() {
+            for (n, sure) in refused {
+                own.push((Identity::ImpliedDeny(n.clone()), sure));
+                if denied.insert(n) {
+                    notes.push(format!(
+                        "{n}: no rule of the state admits {address}, which is counted as refusing every connection; \
+                         a rule made outside the state is not seen"
+                    ));
+                }
+            }
+        }
+        places.push((*address, own));
     }
     for (rule, network) in &firewalls {
         let a = &rule.attrs;
@@ -605,10 +746,10 @@ pub(super) fn gcp(
             continue;
         }
         for t in &templates {
-            if t.on(*network) && t.targeted_by(a) {
+            if t.on(*network) && t.targeted_by(a) && !in_a_group(&t.of.address) {
                 notes.push(format!(
                     "{}: it applies to the instances of {}, which are not in the state",
-                    rule.address, t.resource.address
+                    rule.address, t.of.address
                 ));
             }
         }
@@ -635,7 +776,7 @@ pub(super) fn gcp(
     }
     for (address, guard) in guards {
         let firewalls: Vec<Identity> = match guard {
-            Guard::Rules(rules) => {
+            Applied::Rules(rules) => {
                 let mut named: Vec<(String, Identity)> = rules
                     .into_iter()
                     .filter_map(|r| {
@@ -647,7 +788,7 @@ pub(super) fn gcp(
                 named.dedup();
                 named.into_iter().map(|(_, identity)| identity).collect()
             }
-            Guard::Deny(networks) => networks
+            Applied::Deny(networks) => networks
                 .into_iter()
                 .filter(|n| declared.contains(n))
                 .map(|n| Identity::ImpliedDeny(n.clone()))
@@ -657,7 +798,40 @@ pub(super) fn gcp(
             p.add_fields(i, vec![Field::GuardedBy(firewalls)]);
         }
     }
+    for (address, own) in places {
+        p.guard_compute(address, own, stands);
+    }
+    for (address, at) in &placed {
+        for (guard, _) in &at.guards {
+            let Guard::Own(door) = guard else {
+                continue;
+            };
+            let mut admits = Admits::default();
+            let on: Vec<_> = machines_of(at).flat_map(|m| m.networks.clone()).collect();
+            for from in &door.from {
+                match from {
+                    From::Cidr(cidr) => {
+                        let read =
+                            |cidr: &str, notes: &mut Vec<String>| sources.of(cidr, address, notes);
+                        admits.cidr(cidr, read, |net| others(net, &on), &mut notes);
+                    }
+                    From::Network(n) => admits.allows.push(Identity::Resource((*n).clone())),
+                    From::Group(_) => {}
+                }
+            }
+            let fields = admits.fields(address, externals, shared);
+            p.declare_door(address, door, fields);
+        }
+    }
     notes
+}
+
+/// The machines that a component is made of, by what the rules read of them.
+fn machines_of<'x, 'a>(at: &'x At<'a>) -> impl Iterator<Item = &'x Machine<'a>> {
+    at.guards.iter().filter_map(|(g, _)| match g {
+        Guard::Rules(m) | Guard::Source(m) => Some(&**m),
+        _ => None,
+    })
 }
 
 /// The label of the implied deny of the network `network`, by which `drift` compares it.

@@ -230,7 +230,7 @@ impl<'a> Gcp<'a> {
     }
 
     /// Whether the network sends `0.0.0.0/0` to the default internet gateway.
-    fn reaches_internet(&self, net: &Resource) -> bool {
+    pub(super) fn reaches_internet(&self, net: &Resource) -> bool {
         self.internet.get(&net.address).copied().unwrap_or(false)
     }
 

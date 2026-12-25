@@ -74,6 +74,8 @@ struct View {
     /// no address, and only a Google Cloud declaration's attachment to it is read from the
     /// state (an instance's external IP, a load balancer's scheme).
     internet: Option<bool>,
+    /// For the model: it attaches to some network, one written by hand among them.
+    placed: bool,
     /// The two ends of a link.
     between: BTreeSet<Address>,
     /// Where a Transit Gateway attachment lands, by address: a zone copy of a route table by
@@ -230,6 +232,33 @@ impl ChannelView {
 }
 
 impl View {
+    /// Takes out the networks and the firewalls of the component at `address` that the state does not prove and that
+    /// `found`, the model, does not have (docs/compute-roles.md, Implemented (P51f)). It has to be in some network and
+    /// behind some firewall: without `attaches` or `guardedBy` it would be out of reach, or no source of a firewall.
+    fn narrow(&mut self, found: &View, skeleton: &Skeleton, address: &Address) {
+        if let Some(may_go) = skeleton.assumed.networks.get(address) {
+            if found.placed {
+                let kept = |a: &Address| !may_go.contains(a) || found.attaches.contains(a);
+                self.attaches.retain(kept);
+            }
+        }
+        let (Some(own), Some(theirs)) = (&mut self.guarded, &found.guarded) else {
+            return;
+        };
+        let Some(may_go) = skeleton.assumed.guards.get(address) else {
+            return;
+        };
+        if theirs.is_empty() {
+            return;
+        }
+        // Rules that the state does not hold may be any.
+        if may_go.iter().any(|g| matches!(g, Identity::Stand(_))) {
+            own.extend(theirs.iter().cloned());
+        }
+        let may_go: BTreeSet<String> = may_go.iter().map(identity_key).collect();
+        own.retain(|k| !may_go.contains(k) || theirs.contains(k));
+    }
+
     /// The references to `apart` are not compared. For the model, `apart` is the addresses the
     /// state does not have: the missing declaration is the one finding of their cause. For the
     /// state, it is the resources no declaration writes: the `DriftUnmodeled` warning is.
@@ -760,6 +789,8 @@ fn identity_key(identity: &Identity) -> String {
         // The label the generator gives it: a model compares a firewall with no address by its
         // label.
         Identity::ImpliedDeny(network) => implied_deny_label(network),
+        Identity::Stand(stand) => stand.label().to_string(),
+        Identity::Door(label) => label.clone(),
         Identity::Internet => INTERNET_KEY.to_string(),
         Identity::Account(id) => account_label(id),
         // The label the generator gives it: the `member` of the grant.
@@ -1294,6 +1325,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         relay,
         places: decl.places().iter().map(|p| p.name().to_string()).collect(),
         part_of: decl.part_of().cloned(),
+        placed: !decl.attaches().is_empty(),
         attaches: addresses(decl.attaches()),
         internet,
         between: addresses(decl.between()),
@@ -1681,6 +1713,7 @@ impl ModelView<'_> {
                 .filter_map(|n| self.address_of_network(*n))
                 .collect(),
             internet: Some(self.internet.is_some_and(|i| c.attaches.contains(&i))),
+            placed: !c.attaches.is_empty(),
             guarded: Some(self.guards(id)),
             relay: Some((
                 c.forwards_to.iter().map(|r| self.role_key(*r)).collect(),
@@ -2222,6 +2255,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
                 own.view.runs_as.as_ref()
             });
         }
+        expected.narrow(&found, &skeleton, &t.address);
         let differences = found.differences(&expected);
         if !differences.is_empty() {
             findings.push(Finding {

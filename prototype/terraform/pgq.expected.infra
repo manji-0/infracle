@@ -62,7 +62,7 @@ const SqlDatabaseInstanceCache: Component = { label: "google_sql_database_instan
 const SqlDatabaseInstanceOrders: CloudSqlEnterpriseHa = { label: "google_sql_database_instance.orders", needs: 1, switchover: 60s, replication: "sync", terraform: "google_sql_database_instance.orders" }
 const SqlDatabaseInstanceOrdersPrimary: Component = { label: "google_sql_database_instance.orders (primary)", type: "rdbms", in: AsiaNortheast1A, attaches: [NetworkShop], fulfils: [primary(SqlDatabaseInstanceOrders)], account: GcpProjectShopSynthetic }
 const SqlDatabaseInstanceOrdersStandby: Component = { label: "google_sql_database_instance.orders (standby)", type: "rdbms", in: AsiaNortheast1B, attaches: [NetworkShop], fulfils: [SqlDatabaseInstanceOrders], account: GcpProjectShopSynthetic }
-const RegionInstanceGroupManagerBatch: Component = { label: "google_compute_region_instance_group_manager.batch", type: "vm", in: AsiaNortheast1, account: GcpProjectShopSynthetic, terraform: "google_compute_region_instance_group_manager.batch" }
+const RegionInstanceGroupManagerBatch: Component = { label: "google_compute_region_instance_group_manager.batch", type: "vm", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [FirewallAllowBatch, FirewallAllowFromBastion], account: GcpProjectShopSynthetic, terraform: "google_compute_region_instance_group_manager.batch" }
 const SecurityGroupAlb: Firewall = { label: "aws_security_group.alb", allowsAll: true, terraform: "aws_security_group.alb" }
 const SecurityGroupApp: Firewall = { label: "aws_security_group.app", allows: [SecurityGroupAlb, SecurityGroupApp], terraform: "aws_security_group.app" }
 const SecurityGroupBastion: Firewall = { label: "aws_security_group.bastion", allows: [Cidr192_168_0_0_16], terraform: "aws_security_group.bastion" }
@@ -161,7 +161,6 @@ const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@
 // note: google_compute_firewall.allow_metrics: the rule is disabled and not enforced; it is not read
 // note: google_compute_firewall.deny_blocklist: a deny rule is not read; every allow rule is counted as if no deny rule took precedence
 // note: google_compute_network.ops: no rule of the state admits google_compute_instance.metrics, which is counted as refusing every connection; a rule made outside the state is not seen
-// note: google_compute_firewall.allow_batch: it applies to the instances of google_compute_instance_template.batch, which are not in the state
 // note: aws_iam_role.ci: arn:aws:iam::aws:policy/AmazonSQSFullAccess is read as v1 (edited February 06, 2015, 18:41 UTC) of the table of managed policies fetched 2026-12-21
 // note: aws_iam_role.ci: may send to aws_sns_topic.orders, aws_sqs_queue.audit, aws_sqs_queue.jobs, aws_sqs_queue.open, aws_sqs_queue.orphan, aws_sqs_queue.partner_in, aws_sqs_queue.results; no part of the state takes the role
 // note: aws_iam_role.reporter: arn:aws:iam::aws:policy/CloudWatchLambdaInsightsExecutionRolePolicy is read as v1 (edited October 07, 2020, 19:27 UTC) of the table of managed policies fetched 2026-12-21
@@ -198,7 +197,8 @@ const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@
 // note: google_compute_region_instance_group_manager.batch: the state gives null for the metadata of google_compute_instance_template.batch and the startup script of google_compute_instance_template.batch, as the provider also writes what is not set; it is read as giving nothing
 // note: google_compute_region_instance_group_manager.batch: whoever holds compute.instanceGroupManagers.update on it is read as taking over its service account without iam.serviceAccounts.actAs, and with compute.instanceTemplates.create or .useReadOnly as acting as every service account of its project; no page says whether Compute Engine asks for actAs there, and it was not tested
 // note: google_compute_region_instance_group_manager.batch: a machine made before the last change of its template keeps the service account of the older one, which is not in the state
-// note: google_compute_region_instance_group_manager.batch: its network, and who may change its images and startup scripts, are not read yet
+// note: google_compute_region_instance_group_manager.batch: it serves google_compute_region_backend_service.batch; whoever gets to it through a load balancer is not read as connecting to it, and resistsCompromise sees that path only through a member of that role written by hand
+// note: google_compute_region_instance_group_manager.batch: who may change its images and startup scripts is not read yet
 // note: google_service_account.app: roles/monitoring.metricWriter holds no permission of the action table; read as giving nothing
 // note: google_cloud_run_v2_service.intake: the state does not give the value of the login of google_sql_database_instance.cache, the login of google_sql_database_instance.orders, so what it is given cannot be compared with it, and is read as holding none
 // note: google_cloud_run_v2_service.intake: the state gives null for args in its template and command in its template, as the provider also writes what is not set; it is read as giving nothing

@@ -428,7 +428,6 @@ const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "ex
 // note: google_compute_firewall.allow_metrics: the rule is disabled and not enforced; it is not read
 // note: google_compute_firewall.deny_blocklist: a deny rule is not read; every allow rule is counted as if no deny rule took precedence
 // note: google_compute_network.ops: no rule of the state admits google_compute_instance.metrics, which is counted as refusing every connection; a rule made outside the state is not seen
-// note: google_compute_firewall.allow_batch: it applies to the instances of google_compute_instance_template.batch, which are not in the state
 // note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs
 ```
 

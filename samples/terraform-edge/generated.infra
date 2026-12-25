@@ -23,12 +23,13 @@ const SqlDatabaseInstanceCache: Component = { label: "google_sql_database_instan
 const SqlDatabaseInstanceOrders: CloudSqlEnterpriseHa = { label: "google_sql_database_instance.orders", needs: 1, switchover: 60s, replication: "sync", terraform: "google_sql_database_instance.orders" }
 const SqlDatabaseInstanceOrdersPrimary: Component = { label: "google_sql_database_instance.orders (primary)", type: "rdbms", in: AsiaNortheast1A, attaches: [NetworkShop], fulfils: [primary(SqlDatabaseInstanceOrders)], account: GcpProjectShopSynthetic }
 const SqlDatabaseInstanceOrdersStandby: Component = { label: "google_sql_database_instance.orders (standby)", type: "rdbms", in: AsiaNortheast1B, attaches: [NetworkShop], fulfils: [SqlDatabaseInstanceOrders], account: GcpProjectShopSynthetic }
-const RegionInstanceGroupManagerBatch: Component = { label: "google_compute_region_instance_group_manager.batch", type: "vm", in: AsiaNortheast1, account: GcpProjectShopSynthetic, terraform: "google_compute_region_instance_group_manager.batch" }
+const RegionInstanceGroupManagerBatch: Component = { label: "google_compute_region_instance_group_manager.batch", type: "vm", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [UnknownRules], account: GcpProjectShopSynthetic, terraform: "google_compute_region_instance_group_manager.batch" }
 const CfZoneShop: BusinessProxy = { label: "cloudflare_zone.shop", scope: "global", attaches: [Internet], forwardsTo: [CfLoadBalancerWww, CfDnsRecordApi], fulfils: [CfZoneShopEdge], terraform: "cloudflare_zone.shop" }
 const CfZoneShopEdge: Role = { label: "cloudflare_zone.shop (edge)", needs: 1 }
 const CfLoadBalancerWww: Role = { label: "cloudflare_load_balancer.www", needs: 1, requires: [CfZoneShopEdge], terraform: "cloudflare_load_balancer.www" }
 const CfDnsRecordApi: Role = { label: "cloudflare_dns_record.api", needs: 1, requires: [CfZoneShopEdge], terraform: "cloudflare_dns_record.api" }
 const CfOriginShopAlb123ApNortheast1ElbAmazonawsCom: Component = { label: "shop-alb-123.ap-northeast-1.elb.amazonaws.com", type: "origin", scope: "external", attaches: [Internet], fulfils: [CfLoadBalancerWww], address: "shop-alb-123.ap-northeast-1.elb.amazonaws.com" }
+const UnknownRules: Firewall = { label: "rules that the state does not hold", allowsAll: true }
 const GcpProjectShopSynthetic: Account = { label: "shop-synthetic" }
 
 // note: google_compute_route.proxy: route 0.0.0.0/0 applies only to instances tagged proxy; not modeled
@@ -38,11 +39,13 @@ const GcpProjectShopSynthetic: Account = { label: "shop-synthetic" }
 // note: google_compute_instance.app["a"]: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
 // note: google_compute_instance.app["b"]: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
 // note: google_compute_instance.bastion: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
+// note: google_compute_region_instance_group_manager.batch: no firewall rule of the state is on google_compute_network.shop, so its rules are unknown; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
 // note: google_compute_instance.app["a"]: the state gives null for its metadata and its startup script, as the provider also writes what is not set; it is read as giving nothing
 // note: google_compute_instance.app["b"]: the state gives null for its metadata and its startup script, as the provider also writes what is not set; it is read as giving nothing
 // note: google_compute_instance.bastion: the state gives null for its metadata and its startup script, as the provider also writes what is not set; it is read as giving nothing
 // note: google_compute_region_instance_group_manager.batch: the state gives null for the metadata of google_compute_instance_template.batch and the startup script of google_compute_instance_template.batch, as the provider also writes what is not set; it is read as giving nothing
 // note: google_compute_region_instance_group_manager.batch: whoever holds compute.instanceGroupManagers.update on it is read as taking over its service account without iam.serviceAccounts.actAs, and with compute.instanceTemplates.create or .useReadOnly as acting as every service account of its project; no page says whether Compute Engine asks for actAs there, and it was not tested
 // note: google_compute_region_instance_group_manager.batch: a machine made before the last change of its template keeps the service account of the older one, which is not in the state
-// note: google_compute_region_instance_group_manager.batch: its network, and who may change its images and startup scripts, are not read yet
+// note: google_compute_region_instance_group_manager.batch: it serves google_compute_region_backend_service.batch; whoever gets to it through a load balancer is not read as connecting to it, and resistsCompromise sees that path only through a member of that role written by hand
+// note: google_compute_region_instance_group_manager.batch: who may change its images and startup scripts is not read yet
 // not modeled: cloudflare_dns_record.mail (cloudflare_dns_record)

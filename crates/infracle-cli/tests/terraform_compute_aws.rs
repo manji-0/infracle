@@ -264,7 +264,7 @@ fn kinds() -> Vec<(Value, &'static str, &'static str, &'static str, String)> {
                 json!({"name": "x", "region": R, "service_role": role_arn(A, "run"),
                        "arn": arn("codebuild", R, A, "project/x")}),
             ),
-            "CodebuildProjectX: Component = { label: \"aws_codebuild_project.x\", type: \"container\", in: ApNortheast1, runsAs",
+            "CodebuildProjectX: Component = { label: \"aws_codebuild_project.x\", type: \"container\", in: ApNortheast1, attaches: [Internet], guardedBy: [UnknownRules], runsAs",
             "codebuild.amazonaws.com",
             "codebuild:StartBuild",
             arn("codebuild", R, A, "project/x"),
@@ -286,7 +286,7 @@ fn kinds() -> Vec<(Value, &'static str, &'static str, &'static str, String)> {
                 json!({"name": "x", "region": R, "role_arn": role_arn(A, "run"),
                        "arn": arn("glue", R, A, "job/x")}),
             ),
-            "GlueJobX: Component = { label: \"aws_glue_job.x\", type: \"job\", in: ApNortheast1, compromisable: true, runsAs",
+            "GlueJobX: Component = { label: \"aws_glue_job.x\", type: \"job\", in: ApNortheast1, attaches: [Internet], compromisable: true, guardedBy: [UnknownRules], runsAs",
             "glue.amazonaws.com",
             "glue:StartJobRun",
             arn("glue", R, A, "job/x"),
@@ -298,7 +298,7 @@ fn kinds() -> Vec<(Value, &'static str, &'static str, &'static str, String)> {
                        "platform_capabilities": ["FARGATE"], "container_properties": job.to_string(),
                        "arn": arn("batch", R, A, "job-definition/x:4")}),
             ),
-            "BatchJobDefinitionX: Component = { label: \"aws_batch_job_definition.x\", type: \"container\", in: ApNortheast1, runsAs",
+            "BatchJobDefinitionX: Component = { label: \"aws_batch_job_definition.x\", type: \"container\", in: ApNortheast1, attaches: [Internet], guardedBy: [UnknownRules], runsAs",
             TASKS,
             "batch:SubmitJob",
             arn("batch", R, A, "job-definition/x"),
@@ -330,10 +330,16 @@ fn whoever_puts_code_into_a_job_holds_its_role() {
         );
         assert!(out.line(name).contains("account: AwsAccount111111111111"));
         assert!(out.holds("IamRoleRun"), "{action}");
-        out.noted(
-            r["address"].as_str().unwrap(),
-            "its network is not read yet",
-        );
+        // What the state does not say of its network is said (P51f), and a stack and a state machine have none.
+        let nowhere = ["aws_cloudformation_stack", "aws_sfn_state_machine"];
+        let has_none = nowhere.contains(&r["type"].as_str().unwrap());
+        let said = if has_none {
+            "runs in no network"
+        } else {
+            "an override of its attaches and its guardedBy narrows it"
+        };
+        out.noted(r["address"].as_str().unwrap(), said);
+        assert_eq!(!has_none, out.line(name).contains("attaches: ["));
         let trust = format!("{service} may run code as the role; that is not modeled");
         assert!(!out.notes("aws_iam_role.run").contains(&trust.as_str()));
         out.is_followed();
@@ -1275,7 +1281,7 @@ fn whoever_writes_an_instance_of_a_group_holds_its_role() {
     let instance = arn("ec2", R, A, "instance/*");
     let out = state("ssm:SendCommand", &instance);
     assert!(out.line("AutoscalingGroupWeb").contains(
-        "type: \"vm\", in: ApNortheast1, runsAs: [IamRoleAdmin], account: AwsAccount111111111111"
+        "type: \"vm\", in: ApNortheast1, attaches: [Internet], guardedBy: [UnknownRules], runsAs: [IamRoleAdmin], account: AwsAccount111111111111"
     ));
     assert!(out.holds("IamRoleAdmin"));
     out.is_followed();
