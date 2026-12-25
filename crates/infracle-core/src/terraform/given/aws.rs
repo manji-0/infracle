@@ -170,10 +170,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         "aws_glue_connection" => {
             to.inside = true;
             let properties = what("properties");
-            if let super::Said::Unknown = to.map_of(a, "connection_properties", &properties, false)
-            {
-                to.lack_code(&properties);
-            }
+            to.map_of(a, "connection_properties", &properties, false);
             to.map_of(
                 a,
                 "athena_properties",

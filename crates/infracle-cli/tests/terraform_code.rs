@@ -431,10 +431,35 @@ fn a_function_takes_its_code_when_it_is_updated() {
     let function = res(
         "aws_lambda_function.f",
         json!({"function_name": "f", "arn": arn("lambda", "function:f"), "role": format!("arn:aws:iam::{A}:role/run"),
-               "s3_bucket": "code-bucket", "s3_key": "f.zip", "environment": [], "vpc_config": []}),
+               "s3_bucket": "code-bucket", "s3_key": "f.zip", "environment": [], "vpc_config": [],
+               "image_config": [{"command": ["app.handler", "s3://code-bucket/x"], "entry_point": []}]}),
     );
     let out = aws(vec![function]);
     assert_eq!(out.code("aws_lambda_function.f"), "", "{}", out.out);
+}
+
+#[test]
+fn a_machine_image_that_something_replaces_has_a_note() {
+    let template = |image: &str| {
+        aws(vec![
+            res(
+                "aws_launch_template.t",
+                json!({"name": "t", "id": "lt-1", "image_id": image, "latest_version": 1, "default_version": 1,
+                       "user_data": "", "arn": arn("ec2", "launch-template/lt-1")}),
+            ),
+            res(
+                "aws_autoscaling_group.g",
+                json!({"name": "g", "arn": arn("autoscaling", "autoScalingGroup:x:autoScalingGroupName/g"),
+                       "launch_template": [{"id": "lt-1", "name": "t", "version": "$Latest"}]}),
+            ),
+        ])
+        .notes("aws_autoscaling_group.g")
+    };
+    let by_parameter = template("resolve:ssm:/images/web");
+    let note = "its machines start from the image resolve:ssm:/images/web";
+    assert!(by_parameter.contains(note), "{by_parameter}");
+    let fixed = template("ami-0123456789abcdef0");
+    assert!(!fixed.contains("start from the image"), "{fixed}");
 }
 
 #[test]
@@ -500,6 +525,9 @@ fn compute_of_google_names_its_files() {
         google(vec![template, group])
     };
     let at = "google_compute_instance_group_manager.g";
+    let family = group(json!({})).notes(at);
+    let note = "its machines start from the image debian-cloud/global/images/family/debian-12";
+    assert!(family.contains(note), "{family}");
     for (metadata, want) in [
         (json!({"startup-script-url": "gs://code-bucket/s.sh"}), code),
         (
@@ -891,6 +919,10 @@ fn a_push_elsewhere_reaches_a_replica_and_a_cache() {
     let up = format!("{A}.dkr.ecr.{far}.amazonaws.com");
     let out = aws(vec![source.clone(), cache(&up), run.clone()]);
     assert_eq!(out.code(TASK), "EcrRepositorySource", "{}", out.out);
+    // The rule is for the names below its prefix.
+    let elsewhere = runs(&format!("{HOST}/other/web:v1"));
+    let out = aws(vec![source.clone(), cache(&up), elsewhere]);
+    assert_eq!(out.code(TASK), "", "{}", out.out);
     let out = aws(vec![source, cache("quay.io"), run]);
     assert_eq!(out.code(TASK), "", "{}", out.out);
     assert!(out.notes(TASK).contains("quay.io/web"), "{}", out.out);
@@ -1042,7 +1074,7 @@ fn a_repository_of_google_is_found_by_each_name_of_an_image() {
     let both = "ArtifactRegistryRepositoryReal, ArtifactRegistryRepositoryWeb";
     let old = res(
         "google_artifact_registry_repository.old",
-        json!({"repository_id": "eu.gcr.io", "location": "europe",
+        json!({"repository_id": "eu.gcr.io", "location": "europe", "mode": "STANDARD_REPOSITORY",
         "project": P, "format": "DOCKER"}),
     );
     let real = docker("real", json!({}));
@@ -1068,6 +1100,18 @@ fn a_repository_of_google_is_found_by_each_name_of_an_image() {
             "from outside the state",
         ),
         (format!("{own}:v1"), vec![facade, real.clone()], both, ""),
+        (
+            format!("{own}:v1"),
+            vec![
+                docker(
+                    "web",
+                    json!({"mode": "VIRTUAL_REPOSITORY", "virtual_repository_config": [{}]}),
+                ),
+                real.clone(),
+            ],
+            both,
+            "the state does not give the image of",
+        ),
         (
             format!("{own}:v1"),
             vec![remote(up("real")), real.clone()],
@@ -1109,6 +1153,14 @@ fn a_repository_of_google_is_found_by_each_name_of_an_image() {
         assert_eq!(out.code(at), code, "{image}\n{}", out.out);
         assert!(out.notes(at).contains(note), "{image} {note}\n{}", out.out);
     }
+    // One that the state does not call standard may serve what another holds.
+    let mut unsaid = docker("web", json!({}));
+    for key in ["mode", "virtual_repository_config"] {
+        unsaid["values"].as_object_mut().unwrap().remove(key);
+    }
+    let real = docker("real", json!({}));
+    let out = google(vec![unsaid, real, cloud_run(&format!("{own}:v1"))]);
+    assert_eq!(out.code(at), both, "{}", out.out);
 }
 
 fn holds(permissions: &[&str]) -> Vec<Value> {

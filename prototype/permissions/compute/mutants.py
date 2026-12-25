@@ -718,7 +718,6 @@ CODE_OF = {
         let _ = &what;"""),
     "a URL of a template is not read": (OF, """                Form::Is(Attr::Text(t)) => to.object(Some(t), &what("template"), true),""", """                Form::Is(Attr::Text(t)) => drop(t),"""),
     "a parameter that names a machine image has no note": (OF, 'a.text("image_id").filter(|i| i.starts_with("resolve:"))', 'a.text("image_id").filter(|i| i.starts_with("x:"))'),
-    "properties of a connection that are left out are none": (OF, '                to.lack_code(&properties);\n            }', '                let _ = &properties;\n            }'),
     "a source of S3 is not read": (GB, """            l => to.bucket(l, what, true),
         },""", """            l => drop(l),
         },"""),
@@ -763,6 +762,7 @@ CODE_OF = {
     "a replication that is not known is none": (IM, "                nears.push(Same::Maybe);\n            }\n", "                nears.push(Same::No);\n            }\n"),
     "a replica onto an immutable tag is proved": (IM, "        self.replicated(ids, image, &asked, sure && !fixed);", "        self.replicated(ids, image, &asked, sure);"),
     "an upstream is not followed": (IM, "                        self.follow(ids, &up, sure, far + 1);\n                    }\n                    None => self.unknown = true,", "                        let _ = &up;\n                    }\n                    None => self.unknown = true,"),
+    "a repository whose kind is left out is a standard one": (IM, "    if mode.is_empty() && VIRTUAL_OR_REMOTE", "    if false && VIRTUAL_OR_REMOTE"),
     "an upstream that the state hides is none": (IM, "                    None => self.unknown = true,", "                    None => {}"),
     # ---- what replaces an image ----
     "a tag of an immutable repository moves": (IM, '        Some("IMMUTABLE") => false,', '        Some("IMMUTABLE") => true,'),

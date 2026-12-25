@@ -570,6 +570,9 @@ pub(super) fn is_docker(r: &Resource) -> bool {
     format.is_none_or(|f| f.eq_ignore_ascii_case("docker"))
 }
 
+/// The blocks of a repository that say what it serves the images of.
+const VIRTUAL_OR_REMOTE: [&str; 2] = ["virtual_repository_config", "remote_repository_config"];
+
 /// What a remote or a virtual repository serves the images of: other repositories, or a registry outside. `None` for
 /// one that the state does not give.
 fn upstreams(r: &Resource) -> Vec<Option<At>> {
@@ -590,6 +593,10 @@ fn upstreams(r: &Resource) -> Vec<Option<At>> {
     };
     let mode = r.attrs.text("mode").unwrap_or_default();
     let mut out = Vec::new();
+    let left_out = |key: &str| !r.attrs.has(key) && !r.attrs.is_null(key);
+    if mode.is_empty() && VIRTUAL_OR_REMOTE.into_iter().any(left_out) {
+        out.push(None);
+    }
     let virtuals = r.attrs.blocks("virtual_repository_config");
     if mode == "VIRTUAL_REPOSITORY" && virtuals.is_empty() {
         out.push(None);
