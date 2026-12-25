@@ -1449,7 +1449,7 @@ A false `met` without a note:
 An `unmet` that is too wide:
 
 - **A cluster runs every image of the state**, and each of its nodes too.
-- **One mutable or unknown tag makes the repository mutable** for all that use it.
+- **One mutable or unknown tag makes the repository mutable** for all that use it. So does one by which a replica of it is used.
 - **A Deny of only some of the actions that write** covers nothing (P44).
 - **A grant on another prefix of a bucket**, as above. Overwriting an object of Cloud Storage without `storage.objects.delete` is read as possible.
 - **A replica or a cache whose own tags are immutable** still follows its source, with a note. For a cache the page says that immutability "will prevent Amazon ECR from updating images using the same tag".

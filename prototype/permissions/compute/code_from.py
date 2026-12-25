@@ -446,13 +446,18 @@ class Aws:
         return self.rule and registry("ecr:CreatePullThroughCacheRule") and self.is_mutable(r, tag)
 
     def is_mutable(self, r, tag):
-        if self.rule and any(mutable(r, t) for t in used_tags(self.w, r)):
+        if self.rule and any(mutable(r, t) for t in self.used(r)):
             return True
         # What a cluster runs of it has any tag, and a name in a script may have one beside it.
         bare = any(x["of"] is r and x["how"].startswith("no tag") and is_script(x["place"]) for _, x in plants_of(self.w))
         if self.rule and (bare or any(c["kind"] == "eks" for c in self.w["compute"])) and r["setting"] != "IMMUTABLE":
             return True
         return mutable(r, tag)
+
+    def used(self, r):
+        """The tags by which something runs what `r` holds, also as it is in a replica of it."""
+        copies = [d for d in self.w["repos"] if d is not r and any(s is r for s, _ in self.feeds(d, "x"))]
+        return [t for d in [r, *copies] for t in used_tags(self.w, d)]
 
     def feeds(self, r, tag):
         """The repositories from which the tag of `r` is filled: (repository, tag)."""
