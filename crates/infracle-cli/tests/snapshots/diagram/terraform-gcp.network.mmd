@@ -10,6 +10,7 @@ flowchart LR
       InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]"]
       InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]"]
       ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch"]
+      RegionInstanceGroupManagerBatch["RegionInstanceGroupManagerBatch<br/>google_compute_region_instance_group_manager.batch"]
       BatchA["BatchA<br/>batch (マネージドグループのインスタンス)"]
     end
     subgraph SubnetworkWeb["SubnetworkWeb<br/>google_compute_subnetwork.web"]

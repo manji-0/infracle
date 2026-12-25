@@ -21,12 +21,15 @@ flowchart LR
       NatGatewayNatC["NatGatewayNatC<br/>aws_nat_gateway.nat[#quot;c#quot;]"]
     end
     LbApp["LbApp<br/>aws_lb.app"]
+    EcsServiceApp["EcsServiceApp<br/>aws_ecs_service.app"]
   end
   InternetGatewayIgw["InternetGatewayIgw<br/>aws_internet_gateway.igw"]
   InternetGatewayIgw --- VpcMain
   InternetGatewayIgw --- Internet
   LbApp --- SubnetPublicA
   LbApp --- SubnetPublicC
+  EcsServiceApp --- SubnetPrivateC
+  EcsServiceApp --- SubnetPrivateA
   Internet -.->|"SubnetPublicA, SubnetPublicC"| InternetGatewayIgw
   SubnetPrivateA -.->|default| NatGatewayNatA
   SubnetPrivateC -.->|default| NatGatewayNatC
