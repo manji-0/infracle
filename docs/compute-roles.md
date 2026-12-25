@@ -927,6 +927,7 @@ Each line is read toward reachable, with a note.
 | The role of a node group, an association or a capability | Each role of the account that trusts the service |
 | The issuer of a cluster | Each provider of EKS in its Region that a role trusts and that is no other cluster's |
 | The node pools of a GKE cluster, or the account of one | Each account of its project, the default one included |
+| The role of Auto Mode's nodes, where it is on or may be. A node class in the cluster may name it instead | Each role of the account that EC2 may take |
 | Whether Auto Mode is on (`compute_config`), or auto-provisioning (`cluster_autoscaling`), where the state does not give the block | On, as each role or account that new nodes may have. An empty list is a statement that it is off |
 | The workload pool of a cluster | Each pool that the state names. An empty list is a statement that there is none, but for Autopilot |
 

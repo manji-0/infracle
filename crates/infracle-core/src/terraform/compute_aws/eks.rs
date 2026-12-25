@@ -214,9 +214,16 @@ impl<'a> Reader<'a> {
             if auto.flag("enabled") == Some(false) {
                 continue;
             }
-            if let Some(role) = auto.text("node_role_arn") {
-                self.node_role(&mut c, Some(role), &r.address, out);
-                c.shown = true;
+            match auto.text("node_role_arn").filter(|a| !a.is_empty()) {
+                Some(role) => {
+                    self.node_role(&mut c, Some(role), &r.address, out);
+                    c.shown = true;
+                }
+                // A node class in the cluster may name it instead.
+                None => {
+                    let what = "the state does not say as which role Auto Mode makes nodes of it";
+                    self.any_nodes(&mut c, what, out);
+                }
             }
         }
         c

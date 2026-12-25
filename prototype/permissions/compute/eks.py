@@ -70,7 +70,7 @@ BRANCHES = ["two clusters of a name", "two clusters of a Region", "issuer not in
             "entry with a group", "View alone", "policy not known", "policy not in the state", "association without a principal",
             "aws-auth of one cluster", "aws-auth of several", "aws-auth null", "aws-auth without a key", "aws-auth no YAML", "aws-auth in part",
             "aws-auth as a manifest", "aws-auth of a path", "mode CONFIG_MAP", "second condition", "Deny of all", "Deny of some", "boundary", "user", "creator", "connects",
-            "Auto Mode", "Auto Mode, not stated", "nodes not in the state", "nodes by a tag", "target role", "caller of another account"]
+            "Auto Mode", "Auto Mode, not stated", "Auto Mode, its role not given", "nodes not in the state", "nodes by a tag", "target role", "caller of another account"]
 
 
 def glob(pattern, text, fold=False):
@@ -377,6 +377,10 @@ def state_of(rng, w, whole):
                 identity = rng.choice([None, [], [{"oidc": []}], [{"oidc": [{"issuer": None}]}]])
             access = [{"authentication_mode": None if lost(0.15) else c["mode"], "bootstrap_cluster_creator_admin_permissions": None if lost(0.1) else True}]
             auto = [{"enabled": True, "node_role_arn": role_arn(c["auto"]), "node_pools": ["system"]}] if c["auto"] else []
+            if auto and lost(0.35, "Auto Mode, its role not given"):
+                auto[0].update(rng.choice([{"node_role_arn": None}, {"node_role_arn": None, "enabled": None}, {"node_role_arn": "", "node_pools": []}]))
+                if rng.random() < 0.3:
+                    del auto[0]["node_role_arn"]
             if lost(0.1):
                 auto = None
                 if c["auto"]:

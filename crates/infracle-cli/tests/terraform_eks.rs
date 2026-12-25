@@ -1171,6 +1171,37 @@ fn what_is_off_is_not_read() {
     );
 }
 
+/// Nodes that Auto Mode makes have a role, which a node class in the cluster may name instead of the block.
+#[test]
+fn auto_mode_without_its_role_may_have_any() {
+    for block in [
+        json!([{"enabled": true, "node_role_arn": null, "node_pools": []}]),
+        json!([{"enabled": true, "node_role_arn": ""}]),
+        json!([{"enabled": true}]),
+        json!([{"enabled": null}]),
+    ] {
+        let mut all = cluster();
+        all[0]["values"]["compute_config"] = block;
+        let import = import(vec![all, vec![role("x", EC2)]]);
+        for on in ["EksClusterMain", "EksNodeGroupWeb"] {
+            assert_eq!(
+                import.runs_as(on),
+                "IamRoleNode, IamRoleX",
+                "{}",
+                import.out
+            );
+        }
+        import.noted(
+            "aws_eks_cluster.main",
+            "does not say as which role Auto Mode makes nodes of it",
+        );
+        assert_eq!(
+            import.verdict("IamRoleX", "write", "EksClusterMain"),
+            "unmet"
+        );
+    }
+}
+
 /// The map gives a role by its name alone, and the state may lack the ARN of the one it means.
 #[test]
 fn a_name_in_the_map_is_a_role_of_its_account() {
