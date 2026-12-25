@@ -381,6 +381,11 @@ fn compute(model: &Model) -> Vec<ComponentId> {
         .collect()
 }
 
+/// A repository of images that only the permission checks read (docs/compute-roles.md, Implemented (P51g)).
+pub(crate) fn is_repository(c: &crate::model::Component) -> bool {
+    c.ty.as_deref() == Some("registry") && plain(&c.figures)
+}
+
 fn plain(f: &Figures) -> bool {
     f.sla.is_none() && f.estimate.is_none() && f.mtbf_hours.is_none() && f.mttr_hours.is_none()
 }

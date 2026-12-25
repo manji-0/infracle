@@ -1311,14 +1311,14 @@ A task that a program starts by `RunTask` is in no resource, so its network is n
 | The same in another format, such as `PYTHON` | None, `not modeled:` | A note where something takes code from outside the state |
 | `google_container_registry` | None, `not modeled:`. "All `gcr.io` URLs are hosted on Artifact Registry", so an image of `gcr.io/PROJECT/...` is looked for in the repository `gcr.io` of the project | |
 
-A repository has no figure of availability, no recovery time and no `OrphanComponent`. **It has no cost either, so the total of a model with one is `not decided`** until you write its `monthlyCost`. That is what P50 decided for every store.
+A repository has no figure of availability, no recovery time and no `OrphanComponent`. **One without a `monthlyCost` is not counted in `cost`**, as a network is not ([cost.md](./cost.md)). A bucket without a price still makes the total `not decided`, which P50 decided.
 
 A policy on a repository is read as that of a bucket is (P50): `aws_ecr_repository_policy`, `aws_ecr_registry_policy`, `aws_ecrpublic_repository_policy`, and the three IAM resources of Artifact Registry.
 
 - **In one account either of the two policies is enough.** "A user or role only needs to be allowed permission for an action through either a repository policy or an IAM policy but not both", and a Deny in one of them denies.
 - **A caller of another account needs both**, as with a bucket.
 - **The registry policy counts for each repository of its registry**: "Amazon ECR allows all ECR actions in the policy and enforces the registry policy in all ECR requests."
-- A repository whose policy the state does not hold has P50's note, "its resource policy is not in the state".
+- A repository whose policy the state does not hold has the note of P50 that its resource policy is not in the state.
 
 ### Where the code of a component is named
 
@@ -1375,8 +1375,8 @@ One reader, `given.rs`, reads each setting for P51e and for this. `code.rs` find
 | `?versionId=`, `?generation=`, `gs://B/k#GENERATION` | nobody replaces it, as an image by its digest |
 | an access point, by its ARN, its alias (`-s3alias`) or its host | the bucket of the `aws_s3_access_point` of the state. One that the state does not hold: each bucket, assumed |
 | a name with `$`, `{`, `%`, `<` or `*`; a value that is absent, partial or masked, or JSON that cannot be read | each bucket, or each repository, of the state, assumed, with a note |
-| null of an optional attribute | nothing, with the note of P51e: "the state gives null for ..." |
-| a bucket that the state does not hold | nothing, and the note "is in the bucket B, which is not in the state: whoever may write that runs code in it" |
+| null of an optional attribute | nothing, with the note of P51e on a null |
+| a bucket that the state does not hold | nothing, and a note that names the bucket and says that whoever may write it runs code in the component |
 
 A prefix is read as its bucket. A grant on another prefix of the bucket gives `write` on the bucket (P50), so it counts here too. That is too wide.
 
@@ -1393,7 +1393,7 @@ A prefix is read as its bucket. A grant on another prefix of the bucket gives `w
 | `REGION-docker.pkg.dev/PROJECT/REPO/IMAGE`, with a project of a domain too | the repository of that location and project |
 | the same, where the repository is virtual or remote | the repositories that it serves, on and on, or a note that names the host of the remote |
 | `gcr.io`, `us.gcr.io`, `eu.gcr.io`, `asia.gcr.io` | the repository of that name in `us`, `us`, `europe`, `asia` |
-| `nginx`, `org/app`, any other host | a note: "it runs images from outside the state, of ...: whoever may push there runs code in it" |
+| `nginx`, `org/app`, any other host | a note that names the place and says that whoever may push there runs code in it |
 
 ### What replaces an image
 
@@ -1436,6 +1436,7 @@ A false `met`, each with a note:
 - **An attribute that is null** although something is set (a sensitive value, for example).
 - **A bucket or a repository that the state gives without its name and its ARN**, whose grants P50 cannot match.
 - **A policy of a repository or of a registry that the state does not hold.**
+- **Two sets that share the halves of an immutable tag**: one may delete and the other push. The import does not join them, as with each second condition of P51c. The set that pushes has the note that names what it lacks.
 
 A false `met` without a note:
 
@@ -1443,7 +1444,6 @@ A false `met` without a note:
 - **A script that names an image without a host** (`docker run app`), or a bucket by a variable whose value stands elsewhere. A script that names a bucket by a variable next to `s3://` has a note.
 - **What deploys from outside**: CodePipeline into a function, CodeDeploy, Cloud Build triggers, Cloud Deploy. Whoever writes their source writes the compute at the next run.
 - **`{{resolve:ssm:...}}`** in a template: whoever writes the parameter changes the stack at its next update.
-- **Two sets that share the two halves of an immutable tag**: one may delete and the other push. An attacker who holds both sets gets neither joined.
 - **What a program starts by an API**, as in P51f.
 
 An `unmet` that is too wide:
@@ -1473,7 +1473,7 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | `code_from.py` | @@CF@@ |
 | `terraform_code.rs` | The source bucket of a build whose role pushes to a repository gives the role of the service that runs an image of it by its tag, imported, on each cloud |
 | `sources.py` | Each writing action of ECR, ECR Public and Artifact Registry has a row or one reason |
-| `availability.py` | Repositories and `codeFrom` change no figure but the cost, which is `not decided` |
+| `availability.py` | Repositories and `codeFrom` change no figure. The compute itself makes a cost `not decided`, as before |
 | `mutants.py --code --field` | @@MU@@ |
 | The older checkers of P47 to P51f | The same counts as on the base, on the same seeds |
 | The tracked models | @@TR@@ |
@@ -1495,5 +1495,5 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 3. Do `codebuild:UpdateProject`, `glue:UpdateJob` and `states:UpdateStateMachine` check `iam:PassRole` when the role does not change? All three are read as `write`.
 4. Should a hand-written member of a target group take the `runsAs` of the generated service, by a rule and not by a note?
 5. Decision 7 says that nobody replaces an image in a repository with immutable tags. The pages say that whoever may delete and push does, and P51g reads it so ([What replaces an image](#what-replaces-an-image)). Is that wording to be changed?
-6. A repository of images has no price, so the total of a model with one is `not decided`, as P50 decided for every store. Should a store without a price count as nothing in `cost`?
+6. A repository of images without a price is left out of `cost`, and nothing in the output says so. A bucket without one makes the total `not decided` (P50). Should the two be alike?
 7. The gaps of [Decision 4](#decision-4-the-rows) on instances and functions are not compute of P51. Should they be a stage of their own?

@@ -260,11 +260,11 @@ def main():
                 for f in files:
                     pages[re.sub(r"(\.html|\.md)$", "", f)] = norm(open(os.path.join(root, f), errors="replace").read())
         for action, _, _, _, _, page, quote, *_ in rows + of_aws:
-            name = page.split("://")[1].replace("/", "_")
+            name = re.sub(r"\.html$", "", page.split("://")[1].replace("/", "_"))
             if norm(quote) not in pages.get(name, ""):
                 bad.append(f"{action}: not on {page}: {quote}")
         for permission, _, _, _, page, quote, *_ in google + of_google:
-            name = page.split("://")[1].replace("/", "_")
+            name = re.sub(r"\.html$", "", page.split("://")[1].replace("/", "_"))
             if norm(quote) not in pages.get(name, ""):
                 bad.append(f"{permission}: not on {page}: {quote}")
         docs = [norm(open(os.path.join(REPO, "docs", f)).read()) for f in os.listdir(os.path.join(REPO, "docs"))

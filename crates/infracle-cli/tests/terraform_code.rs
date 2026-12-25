@@ -503,6 +503,17 @@ fn a_bucket_behind_an_access_point_or_with_a_name_not_given_is_found() {
         "codeFrom: [S3BucketCode, S3BucketOther]",
     );
     assert_ne!(run.code, 0, "{}", run.stdout);
+    // One that somebody wrote by hand is the model's own.
+    let own = "const Repo: Component = { label: \"a repository of code\", in: ApNortheast1 }\nconst S3BucketCode: ";
+    let by_hand = out
+        .out
+        .replace("codeFrom: [S3BucketCode]", "codeFrom: [S3BucketCode, Repo]");
+    let by_hand = Import {
+        out: by_hand,
+        dir: out.dir,
+    };
+    let run = by_hand.drift("const S3BucketCode: ", own);
+    assert_eq!(run.code, 0, "{}", run.stdout);
 }
 
 #[test]
@@ -1477,6 +1488,7 @@ fn a_deny_of_a_repository_holds_until_someone_removes_it() {
         ("ecr:SetRepositoryPolicy", false),
         // The policy of the registry and that of the repository are read as one.
         ("ecr:DeleteRegistryPolicy", false),
+        ("ecr:PutRegistryPolicy", false),
     ] {
         let mut all = vec![
             ecr("web", json!({})),
@@ -1488,7 +1500,11 @@ fn a_deny_of_a_repository_holds_until_someone_removes_it() {
         ];
         all.extend(atk(
             &["ecr:PutImage", more],
-            &format!("arn:aws:ecr:{R}:{A}:repository/web"),
+            &match more {
+                // It names no repository.
+                "ecr:PutRegistryPolicy" => "*".to_string(),
+                _ => format!("arn:aws:ecr:{R}:{A}:repository/web"),
+            },
         ));
         let out = aws(all);
         assert_eq!(
@@ -1497,5 +1513,29 @@ fn a_deny_of_a_repository_holds_until_someone_removes_it() {
             "{more}\n{}",
             out.out
         );
+    }
+    let deny = json!({"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Principal": "*",
+        "Action": "ecr-public:PutImage"}]});
+    for (more, met) in [
+        ("ecr-public:DescribeImages", true),
+        ("ecr-public:DeleteRepositoryPolicy", false),
+        ("ecr-public:SetRepositoryPolicy", false),
+    ] {
+        let arn = format!("arn:aws:ecr-public::{A}:repository/web");
+        let mut all = vec![
+            res(
+                "aws_ecrpublic_repository.web",
+                json!({"repository_name": "web", "id": "web", "registry_id": A, "region": "us-east-1",
+                    "arn": arn, "repository_uri": "public.ecr.aws/x1y2/web"}),
+            ),
+            res(
+                "aws_ecrpublic_repository_policy.p",
+                json!({"repository_name": "web", "registry_id": A, "region": "us-east-1", "policy": deny.to_string()}),
+            ),
+        ];
+        all.extend(atk(&["ecr-public:PutImage", more], &arn));
+        let out = aws(all);
+        let got = out.met("IamRoleAtk", "write", "EcrpublicRepositoryWeb");
+        assert_eq!(got, met, "{more}\n{}", out.out);
     }
 }

@@ -2,11 +2,12 @@
 """A check of what the import reads as the code of compute (docs/compute-roles.md, Decision 7, Implemented (P51g)), with
 an oracle of its own.
 
-It does not build: machine images (`image_id`, `source_image`), file systems, Git hosts (only that a bucket is not named
-there), Bitbucket and GitHub as providers of a pipeline, CodeDeploy, Cloud Build, Cloud Functions, encryption keys of a
-bucket, public access blocks, S3 Object Lambda, multi-Region access points, delete replication, a chain of two
-replications, conditions, permission boundaries and guardrails (logins.py and guardrails do), workloads of a cluster
-beyond one Deployment, signed URLs, projects with a domain in their name, copies of an image under a second tag.
+It does not build: machine images (`image_id`, `source_image`), file systems, Git hosts (only that a bucket is not
+named there), Bitbucket and GitHub as providers of a pipeline, CodeDeploy, Cloud Build, Cloud Functions, encryption
+keys of a bucket, public access blocks, S3 Object Lambda, multi-Region access points, delete replication, a chain of
+two replications, conditions, permission boundaries and guardrails (logins.py and guardrails do), workloads of a
+cluster beyond one Deployment, an immutable tag that one holder frees and another pushes (each half has a note), signed
+URLs, projects with a domain in their name, copies of an image under a second tag.
 
 It plants a world first: two accounts, two Regions, two projects; buckets; repositories with colliding names, mutable,
 immutable or with exclusions; replication, a pull-through cache, virtual and remote repositories; compute that runs an

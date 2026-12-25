@@ -140,6 +140,26 @@ fn a_network_is_priced_only_when_it_has_a_price() {
     );
 }
 
+/// The import adds a repository to a model whose other parts are all priced (docs/compute-roles.md, P51g).
+#[test]
+fn a_repository_of_images_is_priced_only_when_it_has_a_price() {
+    let with = |more: &str| {
+        let one = format!("const I: Component = {{ label: \"i\"{more} }}\n");
+        cost_of(&(ONE_VM.to_string() + &one))
+    };
+    let free = with(", type: \"registry\"");
+    assert_eq!(free.code, 0, "{}", free.stdout);
+    assert_eq!(line(&free.stdout, "infrastructure:"), "100.00 per month");
+    let priced = with(", type: \"registry\", monthlyCost: 45");
+    assert_eq!(line(&priced.stdout, "infrastructure:"), "145.00 per month");
+    // One that is a part of an availability, and a bucket, need theirs.
+    for other in [", type: \"registry\", estimate: 0.999", ", type: \"s3\""] {
+        let run = with(other);
+        assert_eq!(run.code, 2, "{other}\n{}", run.stdout);
+        assert!(run.stdout.contains("CostMissing: I"), "{}", run.stdout);
+    }
+}
+
 #[test]
 fn a_service_without_downtime_cost_is_named() {
     let run = cost_of(&ONE_VM.edit(", downtimeCost: 1000", ""));

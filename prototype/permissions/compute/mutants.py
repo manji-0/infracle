@@ -262,7 +262,7 @@ FAMILIES = {
     "canary": ("canary.py", "915", ["terraform_given"]),
     "net": ("net.py", "3000", ["terraform_compute_network", "terraform_compute_drift", "terraform_compute", "terraform_compute_aws", "terraform_compute_gcp", "terraform_pgsecure"]),
     "field": ("oracle.py", "300", ["code_from"]),
-    "code": ("code_from.py", "6000", ["terraform_code", "terraform_compute_gcp"]),
+    "code": ("code_from.py", "6000", ["terraform_code", "terraform_compute_gcp", "cost"]),
 }
 GOOGLE = {
     "need: a group asks for actAs": (G, "            _ => Need::Nothing,\n", "            (Deed::Write, Kind::Group) => Need::ActAs,\n            _ => Need::Nothing,\n"),
@@ -712,6 +712,8 @@ CODE_OF = {
     "a masked image is one": (GI, "if is_container && named.is_none_or(|t| t.trim().is_empty() || is_masked(t)) {", "if is_container && named.is_none_or(|t| t.trim().is_empty()) {"),
     "a file of the log router that a run fills in is in the image": (GI, "if !v.as_str().is_some_and(|t| t.starts_with('/')) {", "if v.as_str().is_some_and(|t| t.starts_with(\"arn:\")) {"),
     "a volume of Cloud Run is no source": (GI, 'if self.google && same_key(k, "gcs") {', 'if !self.google && same_key(k, "gcs") {'),
+    "properties of a connection that are left out are none": (OF, '            to.code_form(a, "connection_properties", &what("properties"));\n', ''),
+    "a repository without a price makes a cost not decided": ("../analysis.rs", "!crate::check::is_repository(c)", "true"),
     "a function takes its code at each start": (OF, '        reading.runs = ![FUNCTION, ', '        reading.runs = !['),
     "a job of Batch without a property has all": (OF, """    if !some {
         to.lack_code(&what);""", """    if !some {
