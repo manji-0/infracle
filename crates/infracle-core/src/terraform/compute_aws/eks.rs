@@ -983,6 +983,7 @@ impl<'a> Reader<'a> {
                 way(&mut ways, action, Target::Nodegroup, arn.clone());
             }
             on_machines(&mut ways, Target::Nodegroup, &at);
+            read_machines(&mut ways, Target::Nodegroup, &at, true);
             // EKS makes the Auto Scaling groups of a node group; the provider gives their names.
             let made = n.attrs.blocks("resources").into_iter();
             let made = made.flat_map(|r| r.blocks("autoscaling_groups"));

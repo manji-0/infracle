@@ -69,6 +69,28 @@ ssm:CreateAssociationBatch	instance	write	run code in it as its role		arn:?*:ec2
 ssm:RegisterTaskWithMaintenanceWindow	instance	write	run code in it as its role		arn:?*:ssm:?*:{account}:maintenancewindow/?*
 ssm:UpdateMaintenanceWindowTask	instance	write	run code in it as its role		arn:?*:ssm:?*:{account}:windowtask/?*
 ssm:ResumeSession	instance	write	run code in it as its role		arn:?*:ssm:?*:{account}:session/?*
+lambda:ListVersionsByFunction	function	read	read its settings and the values in them		arn:?*:lambda:?*:{account}:function:?*
+lambda:ListFunctions	function	read	read its settings and the values in them		*
+ec2:GetLaunchTemplateData	instance	read	read its settings and the values in them		arn:?*:ec2:?*:{account}:instance/?*
+ecs:DescribeExpressGatewayService	ecs	read	read its settings and the values in them		arn:?*:ecs:?*:{account}:service/?*/?*
+autoscaling:DescribeLaunchConfigurations	asg	read	read its settings and the values in them		*
+ec2:DescribeInstanceAttribute	asg	read	read its settings and the values in them		arn:?*:ec2:?*:{account}:instance/?*
+ec2:GetLaunchTemplateData	asg	read	read its settings and the values in them		arn:?*:ec2:?*:{account}:instance/?*
+ec2:DescribeLaunchTemplateVersions	nodegroup	read	read its settings and the values in them		*
+ec2:DescribeInstanceAttribute	nodegroup	read	read its settings and the values in them		arn:?*:ec2:?*:{account}:instance/?*
+ec2:GetLaunchTemplateData	nodegroup	read	read its settings and the values in them		arn:?*:ec2:?*:{account}:instance/?*
+codebuild:BatchGetBuilds	codebuild	read	read its settings and the values in them		arn:?*:codebuild:?*:{account}:project/?*
+codebuild:BatchGetBuildBatches	codebuild	read	read its settings and the values in them		arn:?*:codebuild:?*:{account}:project/?*
+codebuild:BatchGetSandboxes	codebuild	read	read its settings and the values in them		arn:?*:codebuild:?*:{account}:project/?*
+cloudformation:DescribeStacks	stack	read	read its settings and the values in them		arn:?*:cloudformation:?*:{account}:stack/?*/?*
+cloudformation:GetTemplate	stack	read	read its settings and the values in them		arn:?*:cloudformation:?*:{account}:stack/?*/?*
+cloudformation:GetTemplateSummary	stack	read	read its settings and the values in them		arn:?*:cloudformation:?*:{account}:stack/?*/?*
+cloudformation:DescribeChangeSet	stack	read	read its settings and the values in them		arn:?*:cloudformation:?*:{account}:stack/?*/?*
+glue:GetJobs	glue	read	read its settings and the values in them		*
+glue:BatchGetJobs	glue	read	read its settings and the values in them		arn:?*:glue:?*:{account}:job/?*
+batch:DescribeJobs	batch	read	read its settings and the values in them		*
+states:DescribeStateMachine	states	read	read its settings and the values in them		arn:?*:states:?*:{account}:stateMachine:?*
+states:DescribeStateMachineForExecution	states	read	read its settings and the values in them		arn:?*:states:?*:{account}:execution:?*:?*
 compute.instanceGroupManagers.update	mig	write	run code in it as its service account		
 compute.instanceGroupManagers.delete	mig	delete	stop or delete it		
 container.pods.create	gke	write	run code in it as its service account		
@@ -158,6 +180,28 @@ compute.instances.setMetadata	mig	write	run code in it as its service account	ia
 compute.projects.setCommonInstanceMetadata	mig	write	run code in it as its service account	iam.serviceAccounts.actAs	
 compute.instances.setServiceAccount	mig	write	run code in it as its service account	iam.serviceAccounts.actAs	
 run.services.setIamPolicy	run	write	run code in it as its service account	iam.serviceAccounts.actAs	
+run.services.list	run	read	read its settings and the values in them		
+run.revisions.get	run	read	read its settings and the values in them		
+run.revisions.list	run	read	read its settings and the values in them		
+run.services.get	cloud-function	read	read its settings and the values in them		
+run.services.list	cloud-function	read	read its settings and the values in them		
+run.revisions.get	cloud-function	read	read its settings and the values in them		
+run.revisions.list	cloud-function	read	read its settings and the values in them		
+run.jobs.list	run-job	read	read its settings and the values in them		
+run.executions.get	run-job	read	read its settings and the values in them		
+run.executions.list	run-job	read	read its settings and the values in them		
+run.tasks.get	run-job	read	read its settings and the values in them		
+run.tasks.list	run-job	read	read its settings and the values in them		
+cloudfunctions.functions.get	cloud-function	read	read its settings and the values in them		
+cloudfunctions.functions.list	cloud-function	read	read its settings and the values in them		
+compute.instances.get	compute-instance	read	read its settings and the values in them		
+compute.instances.list	compute-instance	read	read its settings and the values in them		
+compute.instances.get	mig	read	read its settings and the values in them		
+compute.instances.list	mig	read	read its settings and the values in them		
+compute.instanceTemplates.get	mig	read	read its settings and the values in them		
+compute.instanceTemplates.list	mig	read	read its settings and the values in them		
+composer.environments.get	composer	read	read its settings and the values in them		
+composer.environments.list	composer	read	read its settings and the values in them		
 cloudformation:CreateStackRefactor	stack	gap	move resources into or out of it with templates of the caller		arn:?*:cloudformation:?*:{account}:stack/?*/?*
 cloudformation:DeactivateType	stack	gap	change the version of an extension that it runs		*
 cloudformation:DeregisterType	stack	gap	change the version of an extension that it runs		*

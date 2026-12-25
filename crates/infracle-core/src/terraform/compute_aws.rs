@@ -55,6 +55,9 @@ pub(super) struct Way {
     pub also: Option<(&'static str, String)>,
 }
 
+/// The resource of an action that has no resource type: only a `"*"` names it.
+const EVERY: &str = "*";
+
 /// The ways of each row, by its action and its target. A row with none does not act on the component.
 pub(super) type Ways = HashMap<(&'static str, Target), Vec<Way>>;
 
@@ -78,6 +81,8 @@ pub(super) struct Computes<'a> {
     pub list: Vec<Compute<'a>>,
     /// The task roles an instance that may be an ECS host holds, and the ways a task gets onto it.
     pub instances: HashMap<&'a Address, (Vec<&'a Resource>, Ways)>,
+    /// The ways to read the settings of a function that are not on the function itself.
+    pub functions: Ways,
     /// The ways a role gets onto the instances of a group through its launch template.
     pub passed: HashMap<&'a Address, Ways>,
     /// The ids of the instances of the state, which are in no group.
@@ -275,6 +280,7 @@ impl<'a> Computes<'a> {
         let mut out = Computes {
             list: Vec::new(),
             instances: HashMap::new(),
+            functions: Ways::new(),
             passed: HashMap::new(),
             known_instances: ids
                 .of_type("aws_instance")
@@ -287,6 +293,12 @@ impl<'a> Computes<'a> {
             issuers: HashSet::new(),
             notes: Vec::new(),
         };
+        way(
+            &mut out.functions,
+            "lambda:ListFunctions",
+            Target::Function,
+            EVERY.to_string(),
+        );
         if KINDS.iter().all(|(t, _)| ids.of_type(t).is_empty()) {
             return out;
         }
@@ -1301,14 +1313,15 @@ impl<'a> Reader<'a> {
             let on = t.at.arn("ecs", &format!("cluster/{cluster}"));
             way(&mut ways, "ecs:RegisterContainerInstance", Target::Ecs, on);
         }
+        let every = EVERY.to_string();
+        way(&mut ways, "ecs:DescribeTaskDefinition", Target::Ecs, every);
         if t.of.tf_type == EXPRESS {
-            let on = own.clone();
-            way(
-                &mut ways,
+            for action in [
                 "ecs:UpdateExpressGatewayService",
-                Target::Ecs,
-                on,
-            );
+                "ecs:DescribeExpressGatewayService",
+            ] {
+                way(&mut ways, action, Target::Ecs, own.clone());
+            }
         }
         if t.of.tf_type != DEFINITION {
             for action in ["ecs:UpdateService", "ecs:DeleteService"] {
@@ -1387,6 +1400,10 @@ impl<'a> Reader<'a> {
                 "codebuild:StartSandbox",
                 "codebuild:UpdateProject",
                 "codebuild:DeleteProject",
+                "codebuild:BatchGetProjects",
+                "codebuild:BatchGetBuilds",
+                "codebuild:BatchGetBuildBatches",
+                "codebuild:BatchGetSandboxes",
             ] {
                 way(&mut ways, action, Target::Project, arn.clone());
             }
@@ -1404,7 +1421,14 @@ impl<'a> Reader<'a> {
             let name = r.attrs.text("name").unwrap_or("?*");
             let arn = own_or(r, at.arn("cloudformation", &format!("stack/{name}/?*")));
             let mut ways = Ways::new();
-            for action in ["cloudformation:UpdateStack", "cloudformation:DeleteStack"] {
+            for action in [
+                "cloudformation:UpdateStack",
+                "cloudformation:DeleteStack",
+                "cloudformation:DescribeStacks",
+                "cloudformation:GetTemplate",
+                "cloudformation:GetTemplateSummary",
+                "cloudformation:DescribeChangeSet",
+            ] {
                 way(&mut ways, action, Target::Stack, arn.clone());
             }
             way_with(
@@ -1439,9 +1463,17 @@ impl<'a> Reader<'a> {
                 "glue:UpdateJob",
                 "glue:UpdateJobFromSourceControl",
                 "glue:DeleteJob",
+                "glue:GetJob",
+                "glue:BatchGetJobs",
             ] {
                 way(&mut ways, action, Target::GlueJob, arn.clone());
             }
+            way(
+                &mut ways,
+                "glue:GetJobs",
+                Target::GlueJob,
+                EVERY.to_string(),
+            );
             for action in ["glue:CreateTrigger", "glue:UpdateTrigger"] {
                 let on = at.arn("glue", "trigger/?*");
                 way(&mut ways, action, Target::GlueJob, on);
@@ -1453,9 +1485,19 @@ impl<'a> Reader<'a> {
             let name = r.attrs.text("name").unwrap_or("?*");
             let arn = own_or(r, at.arn("states", &format!("stateMachine:{name}")));
             let mut ways = Ways::new();
-            for action in ["states:UpdateStateMachine", "states:DeleteStateMachine"] {
+            for action in [
+                "states:UpdateStateMachine",
+                "states:DeleteStateMachine",
+                "states:DescribeStateMachine",
+            ] {
                 way(&mut ways, action, Target::StateMachine, arn.clone());
             }
+            way(
+                &mut ways,
+                "states:DescribeStateMachineForExecution",
+                Target::StateMachine,
+                execution_arn(&arn),
+            );
             self.simple(r, arn, ways, "role_arn", "states.amazonaws.com", out);
         }
         self.batch(out);
@@ -1515,6 +1557,9 @@ impl<'a> Reader<'a> {
             // A job is submitted by the name of its definition, with a revision or without.
             for on in [arn.clone(), bare.clone(), format!("{bare}:?*")] {
                 way(&mut ways, "batch:SubmitJob", Target::BatchJob, on);
+            }
+            for action in ["batch:DescribeJobDefinitions", "batch:DescribeJobs"] {
+                way(&mut ways, action, Target::BatchJob, EVERY.to_string());
             }
             let revision = arn.clone();
             way(
@@ -1764,9 +1809,33 @@ fn on_machines(ways: &mut Ways, on: Target, at: &Place<'_>) {
     }
 }
 
+/// The ways to read the user data of the machines of something at `at`, on them or in the launch template
+/// they come from.
+fn read_machines(ways: &mut Ways, on: Target, at: &Place<'_>, template: bool) {
+    for action in ["ec2:DescribeInstanceAttribute", "ec2:GetLaunchTemplateData"] {
+        way(ways, action, on, at.arn("ec2", "instance/?*"));
+    }
+    if template {
+        let action = "ec2:DescribeLaunchTemplateVersions";
+        way(ways, action, on, EVERY.to_string());
+    }
+}
+
+/// The ARN of an execution of the state machine `arn`.
+fn execution_arn(arn: &str) -> String {
+    format!("{}:?*", arn.replacen(":stateMachine:", ":execution:", 1))
+}
+
 fn group_ways(g: &Group<'_>, mut ways: Ways) -> Ways {
     let on = Target::Group;
     on_machines(&mut ways, on, &g.at);
+    // A state that says neither leaves both open.
+    let configured = g.of.attrs.text("launch_configuration").is_some();
+    read_machines(&mut ways, on, &g.at, !g.launches.is_empty() || !configured);
+    if configured || g.launches.is_empty() {
+        let action = "autoscaling:DescribeLaunchConfigurations";
+        way(&mut ways, action, on, EVERY.to_string());
+    }
     for l in &g.launches {
         by_template(&mut ways, on, l);
     }

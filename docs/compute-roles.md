@@ -979,6 +979,41 @@ Nothing was run against a cloud. Every attribute that is read is in the schemas 
 | `mutants.py --eks --gke` | Each row taken out, and each condition broken, is seen by one of them or by the tests of the CLI |
 | The tracked states | Three of the 30 differ: `aws-eks`, `loki-aws` and `cortex-gcp`. Each gains its cluster and its node groups or node pool with their notes, and loses their `not modeled` lines. On AWS the role of the nodes writes the cluster, and the cluster's own role writes and deletes the node groups, because `AmazonEKSClusterPolicy` allows `ec2:ModifyInstanceAttribute` and `autoscaling:UpdateAutoScalingGroup`. `cortex-gcp` had no set before. Its nodes name no account, so it gains the default account of its project and the accounts that an Editor reaches. The generated files of the last two are regenerated. That of `aws-eks` was already out of date and is left as it was. No tracked model gives another `check`, `verify` or `cost`, but for the `OrphanComponent` warnings that a cluster loses |
 
+## Implemented (P51e)
+
+<!-- constrained-by #decision-4-the-rows -->
+<!-- constrained-by #decision-6-what-the-compute-is-given -->
+<!-- constrained-by ./guardrail-import.md#decision-16-denies-that-cover-only-some-rows -->
+
+### Who may read the settings of a component
+
+The `read` rows of [Decision 4](#decision-4-the-rows) are in the action tables. A `read` of compute is a read of its settings and of the values in them. Other calls return the same settings, and a `Deny` closes a deed only when it covers every row that gives it. So those calls have rows too, each an inference from the page of the call:
+
+| Kind | The rows |
+|---|---|
+| Lambda function | `lambda:GetFunction` (before P51), `lambda:GetFunctionConfiguration`, `lambda:ListVersionsByFunction`, `lambda:ListFunctions` |
+| EC2 instance | `ec2:DescribeInstanceAttribute`, `ec2:GetLaunchTemplateData` |
+| ECS service or task definition | `ecs:DescribeTaskDefinition`, and on an Express service `ecs:DescribeExpressGatewayService` |
+| Auto Scaling group | `ec2:DescribeLaunchTemplateVersions` or `autoscaling:DescribeLaunchConfigurations`, by what it launches, and the two rows of an instance |
+| EKS node group | `ec2:DescribeLaunchTemplateVersions` and the two rows of an instance |
+| CodeBuild project | `codebuild:BatchGetProjects`, `codebuild:BatchGetBuilds`, `codebuild:BatchGetBuildBatches`, `codebuild:BatchGetSandboxes` |
+| CloudFormation stack | `cloudformation:DescribeStacks`, `cloudformation:GetTemplate`, `cloudformation:GetTemplateSummary`, `cloudformation:DescribeChangeSet` |
+| Glue job | `glue:GetJob`, `glue:GetJobs`, `glue:BatchGetJobs` |
+| Batch job definition | `batch:DescribeJobDefinitions`, `batch:DescribeJobs` |
+| State machine | `states:DescribeStateMachine`, `states:DescribeStateMachineForExecution` |
+| Cloud Run service | `run.services.get`, `run.services.list`, `run.revisions.get`, `run.revisions.list` |
+| Function of Google Cloud | `cloudfunctions.functions.get`, `cloudfunctions.functions.list`, and the four of its service |
+| Cloud Run job | `run.jobs.get`, `run.jobs.list`, `run.executions.get`, `run.executions.list`, `run.tasks.get`, `run.tasks.list` |
+| Compute Engine instance | `compute.instances.get`, `compute.instances.list` |
+| Managed instance group | The same two, `compute.instanceTemplates.get` and `compute.instanceTemplates.list` |
+| Composer environment | `composer.environments.get`, `composer.environments.list` |
+| GKE cluster | `container.secrets.get`, `container.secrets.list`, `container.validatingWebhookConfigurations.create`, `container.validatingWebhookConfigurations.update` |
+
+- Seven actions of AWS have no resource type, so a policy names them on `"*"` alone. A `Deny` of `ecs:DescribeTaskDefinition` on the ARN of a task definition closes nothing.
+- "You can grant cross-account access for most API actions that operate on an existing function" ([Lambda](https://docs.aws.amazon.com/lambda/latest/dg/permissions-function-cross-account.html)). So another account that may call `GetFunctionConfiguration` or `ListVersionsByFunction` on a function by name is read as allowed there, with the note P45 has for `GetFunction`. A build project may be shared the same way ([shared projects](https://docs.aws.amazon.com/codebuild/latest/userguide/project-sharing.html)).
+- The `.list` permissions of Google Cloud are calls on a project. A grant on one service does not give them.
+- The four rows of a GKE cluster are the ones that P51d left. Google's list of the permissions that a deny policy can name does not have them, so no deny policy closes them.
+
 ## Left out
 
 - Metadata restrictions, permissions boundaries of a pod, network policies, and admission control inside a cluster.

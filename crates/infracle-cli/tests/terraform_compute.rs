@@ -429,7 +429,7 @@ fn a_set_s_actions_on_a_kind_of_the_state_are_one_note_for_each_service() {
     let set = batch(json!([allow(
         json!([
             "lambda:DeleteFunctionConcurrency",
-            "lambda:GetFunctionConfiguration",
+            "lambda:PutRuntimeManagementConfig",
             "lambda:PutFunctionConcurrency",
             "glue:StartJobRun"
         ]),
@@ -439,9 +439,8 @@ fn a_set_s_actions_on_a_kind_of_the_state_are_one_note_for_each_service() {
         unread(set, vec![function_in(A, "app")]),
         [
             "not read of its lambda actions: on a Lambda function (aws_lambda_function.app), \
-             lambda:GetFunctionConfiguration may read its settings and the values in them; \
              lambda:DeleteFunctionConcurrency and lambda:PutFunctionConcurrency may stop it by a \
-             limit of zero"
+             limit of zero; lambda:PutRuntimeManagementConfig may change the runtime it takes"
         ]
     );
 }

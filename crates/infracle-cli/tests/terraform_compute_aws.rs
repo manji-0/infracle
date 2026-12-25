@@ -995,7 +995,7 @@ fn a_policy_that_names_a_task_or_a_template_is_read() {
     assert!(!n.contains("map to no deed"), "{n}");
 }
 
-/// What reads the values in a project, or changes who starts its builds, has no row yet and a note.
+/// What changes who starts the builds of a project has no row, and a note.
 #[test]
 fn an_action_on_a_component_that_is_not_read_keeps_its_note() {
     let actions = json!([
@@ -1007,13 +1007,11 @@ fn an_action_on_a_component_that_is_not_read_keeps_its_note() {
         vec![kinds().remove(0).0],
         atk(json!([allow(actions, "*")])),
     ]);
-    out.noted(
-        "aws_iam_role.atk",
-        "codebuild:BatchGetProjects may read its settings",
-    );
+    assert!(out.may("read", "CodebuildProjectX"));
     let notes = out.notes("aws_iam_role.atk").join("\n");
     assert!(notes.contains("codebuild:UpdateWebhook may"), "{notes}");
     assert!(!notes.contains("StartBuild"), "{notes}");
+    assert!(!notes.contains("BatchGetProjects"), "{notes}");
 }
 
 /// The rows on compute are there where the state has some.

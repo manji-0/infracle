@@ -89,3 +89,25 @@ compute.instances.setMetadata	write	mig	page	https://docs.cloud.google.com/compu
 compute.projects.setCommonInstanceMetadata	write	mig	inference	https://docs.cloud.google.com/compute/docs/access/iam	Set instance metadata on an instance that runs as a service account.	iam.serviceAccounts.actAs
 compute.instances.setServiceAccount	write	mig	inference	https://docs.cloud.google.com/compute/docs/access/iam	Reconfigure an instance to run as a service account.	iam.serviceAccounts.actAs
 run.services.setIamPolicy	write	run	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Set an IAM policy.	iam.serviceAccounts.actAs
+run.services.list	read	run	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	List services.	
+run.revisions.get	read	run	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	View revisions, excluding IAM policies.	
+run.revisions.list	read	run	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	List revisions.	
+run.services.get	read	cloud-function	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	View services, excluding IAM policies.	
+run.services.list	read	cloud-function	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	List services.	
+run.revisions.get	read	cloud-function	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	View revisions, excluding IAM policies.	
+run.revisions.list	read	cloud-function	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	List revisions.	
+run.jobs.list	read	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	List jobs.	
+run.executions.get	read	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Get job executions.	
+run.executions.list	read	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	List job executions.	
+run.tasks.get	read	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Get job execution tasks.	
+run.tasks.list	read	run-job	inference	https://docs.cloud.google.com/run/docs/reference/iam/permissions	List job execution tasks.	
+cloudfunctions.functions.get	read	cloud-function	inference	https://docs.cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions/get	Returns a function with the given name from the requested project.	
+cloudfunctions.functions.list	read	cloud-function	inference	https://docs.cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions/list	Returns a list of functions that belong to the requested project.	
+compute.instances.get	read	compute-instance	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/get	Returns the specified Instance resource.	
+compute.instances.list	read	compute-instance	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/list	Retrieves the list of instances contained within the specified zone.	
+compute.instances.get	read	mig	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/get	Returns the specified Instance resource.	
+compute.instances.list	read	mig	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/list	Retrieves the list of instances contained within the specified zone.	
+compute.instanceTemplates.get	read	mig	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instanceTemplates/get	Returns the specified instance template.	
+compute.instanceTemplates.list	read	mig	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instanceTemplates/list	Retrieves a list of instance templates that are contained within the specified project.	
+composer.environments.get	read	composer	inference	https://docs.cloud.google.com/composer/docs/reference/rest/v1/projects.locations.environments/get	Get an existing environment.	
+composer.environments.list	read	composer	inference	https://docs.cloud.google.com/composer/docs/reference/rest/v1/projects.locations.environments/list	List environments.	

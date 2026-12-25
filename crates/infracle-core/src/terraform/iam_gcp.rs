@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod deny;
 mod gke;
+mod reads;
 mod storage;
 
 /// The kinds of declaration a GCP row applies to.
@@ -688,7 +689,7 @@ const CREATE: &str = "iam.serviceAccounts.create";
 /// does (docs/managed-templates.md, Decision 13).
 fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
     let own = ROWS.iter().map(|(p, d, k, i, _)| (*p, *d, *k, *i));
-    own.chain(gke::rows()).chain([
+    own.chain(gke::rows()).chain(reads::rows()).chain([
         ("cloudsql.users.create", Deed::Write, Kind::Sql, false),
         ("cloudsql.users.update", Deed::Read, Kind::Sql, false),
         ("cloudsql.instances.login", Deed::Write, Kind::Sql, false),
@@ -2441,7 +2442,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect();
         // A permission on another resource than the one granted on gives nothing.
         let above = match scope {
-            Scope::Resource(_) | Scope::Each(_) => ABOVE.contains(&permission),
+            Scope::Resource(_) | Scope::Each(_) => {
+                ABOVE.contains(&permission) || reads::LISTS.contains(&permission)
+            }
             Scope::Ring(_) => permission == PROPOSALS,
             _ => false,
         };

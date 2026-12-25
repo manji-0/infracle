@@ -33,8 +33,18 @@ pub(super) mod resource;
 /// IAM: EC2, EC2 Instance Connect, RDS, RDS IAM authentication and ElastiCache "No"; Systems
 /// Manager's resource policies cover OpsItem groups, parameters and documents, not instances),
 /// so another account never takes them.
-const LAMBDA_RESOURCE_POLICY: [&str; 3] = [
+///
+/// "You can grant cross-account access for most API actions that operate on an existing function" (Lambda,
+/// Granting Event Function access to other accounts), so the reads of its settings are among them. A build
+/// project may be shared the same way (CodeBuild, Working with shared projects).
+const RESOURCE_POLICY: [&str; 9] = [
+    "codebuild:BatchGetProjects",
+    "codebuild:BatchGetBuilds",
+    "codebuild:BatchGetBuildBatches",
+    "codebuild:BatchGetSandboxes",
     "lambda:GetFunction",
+    "lambda:GetFunctionConfiguration",
+    "lambda:ListVersionsByFunction",
     "lambda:UpdateFunctionCode",
     "lambda:DeleteFunction",
 ];
@@ -784,6 +794,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     ways: match target {
                         Target::Instance => compute.instances.get(&r.address).map(|(_, w)| w),
                         Target::Role => compute.passed.get(&r.address),
+                        Target::Function => Some(&compute.functions),
                         _ => None,
                     },
                 })
@@ -2088,7 +2099,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                             }
                             continue;
                         }
-                        Target::Function if LAMBDA_RESOURCE_POLICY.contains(&r.action) => {
+                        Target::Function | Target::Project
+                            if RESOURCE_POLICY.contains(&r.action) =>
+                        {
                             self.notes.add(
                                 owner,
                                 format!(

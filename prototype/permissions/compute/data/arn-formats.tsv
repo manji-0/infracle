@@ -34,4 +34,5 @@ ssm:patchbaseline	arn:${Partition}:ssm:${Region}:${Account}:patchbaseline/${Patc
 ssm:session	arn:${Partition}:ssm:${Region}:${Account}:session/${SessionId}
 ssm:task	arn:${Partition}:ecs:${Region}:${Account}:task/${TaskId}
 ssm:windowtask	arn:${Partition}:ssm:${Region}:${Account}:windowtask/${WindowTaskId}
+states:execution	arn:${Partition}:states:${Region}:${Account}:execution:${StateMachineName}:${ExecutionId}
 states:statemachine	arn:${Partition}:states:${Region}:${Account}:stateMachine:${StateMachineName}

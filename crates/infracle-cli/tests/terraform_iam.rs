@@ -938,7 +938,11 @@ fn not_action_leaves_rows_out_and_not_resource_names_the_rest() {
     );
     let out = import_of(&state);
     let batch = set_of(&out, "IamRoleBatch");
-    assert_eq!(batch.allow, set_text(&["write(SqsQueueJobs)"]));
+    // `lambda:ListFunctions` has no resource type: it is on "*", which is not the function's ARN.
+    assert_eq!(
+        batch.allow,
+        set_text(&["read(LambdaFunctionWorker)", "write(SqsQueueJobs)"])
+    );
     assert_eq!(batch.deny, BTreeSet::new());
     assert!(has_note(&out, "NotResource"), "{out}");
 }
@@ -3256,10 +3260,15 @@ fn the_iam_policy_of_a_service_and_an_instance_is_read() {
     );
     let out = import_of(&state);
     // The writes take the service and the instance over, which needs actAs on the accounts they
-    // run as; reports holds none, so only the deletes stay (docs/grant-scope.md, Decision 9).
+    // run as; reports holds none, so only the reads and the deletes stay (docs/grant-scope.md, Decision 9).
     assert_eq!(
         set_of(&out, "ServiceAccountReports").allow,
-        set_text(&["delete(CloudRunV2ServiceWorker)", "delete(InstanceApp)"]),
+        set_text(&[
+            "read(CloudRunV2ServiceWorker)",
+            "read(InstanceApp)",
+            "delete(CloudRunV2ServiceWorker)",
+            "delete(InstanceApp)"
+        ]),
         "{out}"
     );
     assert!(

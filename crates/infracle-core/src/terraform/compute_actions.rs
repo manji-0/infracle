@@ -281,7 +281,7 @@ fn table() -> &'static [Act] {
         }
         out.retain(|a| !is_read(a));
         for a in &mut out {
-            a.read = a.deed != "read" && (reading_of(a).is_some() || is_read_of_clusters(a));
+            a.read = reading_of(a).is_some() || is_read_of_clusters(a);
         }
         out
     })
@@ -799,7 +799,7 @@ mod tests {
                 "{action} {deed} {kind}: noted {noted}, read {read}"
             );
         }
-        assert_eq!(wanted, 68 + 89);
+        assert_eq!(wanted, 90 + 111);
         assert_eq!(table().iter().filter(|a| a.deed == "gap").count(), 94);
         for a in table() {
             assert!(KINDS.iter().any(|k| k.key == a.kind), "{a:?}");
