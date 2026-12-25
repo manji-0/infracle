@@ -161,6 +161,19 @@ impl<'a> Name<'a> {
         self
     }
 
+    /// The name `text` that a component gives a thing: in `project`, or in its own.
+    pub(super) fn given(
+        thing: Thing,
+        text: &'a str,
+        project: Option<&'a str>,
+        by: Option<&'a Resource>,
+    ) -> Name<'a> {
+        let mut name = Name::read(thing, text);
+        let own = || by.and_then(|r| projects_written(r).first().copied());
+        name.project = name.project.or(project).or_else(own);
+        name
+    }
+
     /// The location of a regional secret, a ring or a key.
     pub(super) fn location(&self) -> Option<&'a str> {
         match self.parts[..] {

@@ -10,6 +10,7 @@
 
 use super::build::{camel, Ids, Pass};
 use super::compute;
+use super::given;
 use super::iam_aws;
 use super::iam_gcp;
 use super::logins;
@@ -215,6 +216,11 @@ pub(super) struct Outside {
     pub encrypted: Vec<(Identity, Vec<(Identity, bool)>)>,
     /// The sets whoever reads a component holds, and whether the state proves each (Decision 9).
     pub unlocks: Vec<(Identity, Vec<(Identity, bool)>)>,
+    /// The logins and the sets that whoever is in a component has by what it is given (docs/compute-roles.md,
+    /// Decision 6), and whether the state proves each.
+    pub given: Vec<(Address, Vec<(Identity, bool)>)>,
+    /// The sets of the secrets injected into a component, with those secrets.
+    pub injected: Vec<(Identity, Vec<Address>)>,
     /// The guardrails, in the order found.
     pub guards: Vec<GuardDraft>,
     /// Resources of a read type that the import still does not model (an Organizations policy
@@ -291,6 +297,71 @@ pub(super) fn identity_base(words: &str) -> String {
     format!("Identity{}", camel(words))
 }
 
+/// What components run as, each proved.
+fn proven(
+    runs: Vec<(Address, Vec<Identity>)>,
+) -> impl Iterator<Item = (Address, Vec<(Identity, bool)>)> {
+    let sure = |sets: Vec<Identity>| sets.into_iter().map(|s| (s, true)).collect();
+    runs.into_iter().map(move |(a, sets)| (a, sure(sets)))
+}
+
+/// The secrets injected into a component are in it already, so nothing that stands between a caller and a
+/// secret stands between the set of the component and its secrets (docs/compute-roles.md, Decision 6): the
+/// policy of a secret and that of its key admit the set, the set reads the key, and no guardrail on everyone
+/// binds it. Its account is none of a provider, so no organization policy does.
+fn inject(outside: &mut Outside, drafts: &[Draft]) {
+    let injected = std::mem::take(&mut outside.injected);
+    if injected.is_empty() {
+        return;
+    }
+    let mut all: BTreeSet<Identity> = BTreeSet::new();
+    let sets: BTreeSet<Identity> = injected.iter().map(|(set, _)| set.clone()).collect();
+    for (set, secrets) in injected {
+        let mut reads: BTreeSet<Identity> = BTreeSet::new();
+        for secret in secrets.into_iter().map(Identity::Resource) {
+            for (_, keys) in outside.encrypted.iter().filter(|(c, _)| *c == secret) {
+                let needed = keys.iter().filter(|(_, needed)| *needed);
+                reads.extend(needed.map(|(k, _)| k.clone()));
+            }
+            reads.insert(secret);
+        }
+        for (_, admits) in outside.admits.iter_mut().filter(|(c, _)| reads.contains(c)) {
+            admits.push(Item::on(Deed::Read, set.clone()));
+        }
+        all.extend(reads.iter().cloned());
+        if let Some(d) = outside.drafts.iter_mut().find(|d| d.identity == set) {
+            let reads = reads.into_iter().map(|on| Item::on(Deed::Read, on));
+            d.allow = reads.collect();
+        }
+    }
+    let everyone = Grantee::Pattern("*".to_string());
+    let covers = |i: &Item| {
+        let on = match &i.target {
+            Grantee::Decl(on) => all.contains(on),
+            Grantee::Pattern(_) => true,
+        };
+        i.deed == Deed::Read && on
+    };
+    let binds = |g: &GuardDraft| {
+        g.bounds.contains(&everyone) && (g.allow.is_some() || g.deny.iter().any(covers))
+    };
+    if !outside.guards.iter().any(binds) {
+        return;
+    }
+    // Everyone but them: each other set, and with the anonymous caller whoever is none.
+    outside.get("*", || "IdentityAnyone".to_string());
+    let others: Vec<Grantee> = drafts
+        .iter()
+        .chain(&outside.drafts)
+        .filter(|d| !sets.contains(&d.identity))
+        .map(|d| Grantee::Decl(d.identity.clone()))
+        .collect();
+    for g in outside.guards.iter_mut().filter(|g| binds(g)) {
+        g.bounds.retain(|b| *b != everyone);
+        g.bounds.extend(others.iter().cloned());
+    }
+}
+
 /// Declares the accounts, the permission sets and their documents, and the `runsAs` and
 /// `account` of the components. A provider with no IAM in the state still gets its accounts and
 /// the `account` of its components, read from the same attributes (an ARN, a `project`); a
@@ -304,26 +375,34 @@ pub(super) fn run(p: &mut Pass<'_>) {
     let mut notes = Notes::default();
     let mut outside = Outside::default();
     let mut drafts = Vec::new();
-    let mut runs: Vec<(Address, Vec<Identity>)> = Vec::new();
+    let mut runs: Vec<(Address, Vec<(Identity, bool)>)> = Vec::new();
     let mut reading = iam_aws::Reading::new(p, &mut notes, &mut outside);
     if aws {
         drafts.extend(reading.sets());
-        runs.extend(reading.runs_as());
+        runs.extend(proven(reading.runs_as()));
     } else {
         reading.place_only();
     }
     if gcp && !aws {
-        let unlocks = secrets::unlocks(ids);
+        let unlocks = secrets::unlocks(ids, given::all(ids, p.compute, p.compute_gcp));
         logins::write(p, unlocks, &mut notes, &mut outside, &mut drafts);
     }
     let mut reading = iam_gcp::Reading::new(p, &mut notes, &mut outside);
     if gcp {
         drafts.extend(reading.sets());
-        runs.extend(reading.runs_as());
+        runs.extend(proven(reading.runs_as()));
         reading.join_principals();
     } else {
         reading.place_only();
     }
+    let given = std::mem::take(&mut outside.given);
+    for (address, sets) in given {
+        match runs.iter_mut().find(|(a, _)| *a == address) {
+            Some((_, own)) => own.extend(sets),
+            None => runs.push((address, sets)),
+        }
+    }
+    inject(&mut outside, &drafts);
     for address in &outside.unmodeled {
         if let Some(r) = ids.resources().iter().find(|r| &r.address == address) {
             p.not_modeled(r);
@@ -516,12 +595,12 @@ pub(super) fn run(p: &mut Pass<'_>) {
         p.push_iam(name, Ty::Guardrail, g.identity, g.label, fields);
     }
     for (address, mut sets) in runs {
-        sets.sort_by_key(|s| name_of(s));
-        sets.dedup();
+        sets.sort_by_key(|(s, sure)| (name_of(s), !sure));
+        sets.dedup_by(|a, b| a.0 == b.0);
         p.add_runs_as(&address, sets);
     }
     for (external, set) in joins {
-        p.add_field(&external, Field::RunsAs(vec![set]));
+        p.add_field(&external, Field::RunsAs(vec![(set, true)]));
     }
     for (component, account) in placed {
         p.add_field(&component, Field::Account(account));

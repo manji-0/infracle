@@ -580,6 +580,13 @@ fn the_notes_come_in_the_order_of_the_document() {
             "google_compute_instance.bastion",
             "google_compute_network.ops",
             "google_compute_firewall.allow_batch",
+            // What the state gives no value for, of what each machine is given (P51e).
+            "google_compute_instance.app[\"a\"]",
+            "google_compute_instance.app[\"b\"]",
+            "google_compute_instance.bastion",
+            "google_compute_instance.metrics",
+            "google_compute_instance.reports",
+            "google_compute_region_instance_group_manager.batch",
             // What P51c does not read of the group, who may change it, and an older template.
             "google_compute_region_instance_group_manager.batch",
             "google_compute_region_instance_group_manager.batch",

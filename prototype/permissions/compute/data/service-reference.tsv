@@ -56,6 +56,7 @@ eks:CreateAddon	cluster,podidentityassociation	eks:CreateAddon,iam:PassRole
 eks:DeleteCluster	cluster	eks:DeleteCluster
 eks:DeleteFargateProfile	fargateprofile	eks:DeleteFargateProfile
 eks:DeleteNodegroup	nodegroup	eks:DeleteNodegroup
+eks:DescribeAddon	addon	eks:DescribeAddon
 eks:UpdateAccessEntry	access-entry	eks:UpdateAccessEntry
 eks:UpdateAddon	addon,podidentityassociation	eks:UpdateAddon,iam:PassRole
 eks:UpdateCapability	capability	eks:UpdateCapability,iam:PassRole

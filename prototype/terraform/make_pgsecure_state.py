@@ -94,6 +94,10 @@ for r in res:
         sc[0].setdefault("service_account_email", None)
         if not sc[0]["service_account_email"]:
             sc[0]["service_account_email"] = DEFAULT_SA
+        # Neither function has a variable, and a state gives the attribute whether or not it is set.
+        sc[0].setdefault("environment_variables", {})
+        for build in v.get("build_config") or []:
+            build.setdefault("environment_variables", {})
         sc[0]["service"] = f"projects/{P}/locations/{v['location']}/services/{name}"
         sc[0]["uri"] = f"https://{name}-a1b2c3d4e5-an.a.run.app"
         et = v["event_trigger"][0]

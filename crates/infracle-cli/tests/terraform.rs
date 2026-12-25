@@ -206,6 +206,8 @@ fn shared(text: &str) -> (BTreeMap<String, String>, Vec<String>) {
         if line.starts_with("const ") && !line.contains(": Account = ") {
             let (name, decl) = canonical_decl(line);
             assert!(decls.insert(name.clone(), decl).is_none(), "{name} twice");
+        } else if line.contains("the state gives null for") {
+            // What a machine is given (docs/compute-roles.md, P51e) is newer than the prototypes.
         } else if line.starts_with("// note:") || line.starts_with("// not modeled:") {
             comments.push(line.replace('"', "'"));
         }

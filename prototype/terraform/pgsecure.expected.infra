@@ -100,10 +100,18 @@ const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@
 // note: PrincipalOpsExample: user:ops@example.com may publish to google_pubsub_topic.jobs; read as a part an attacker may take over
 // note: PrincipalSyncPartnerProject: serviceAccount:sync@partner-project.iam.gserviceaccount.com may publish to google_pubsub_topic.partner_in; read as a part an attacker may take over
 // note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs
+// note: google_compute_instance.app["a"]: the state gives null for its metadata and its startup script, as the provider also writes what is not set; it is read as giving nothing
+// note: google_compute_instance.app["b"]: the state gives null for its metadata and its startup script, as the provider also writes what is not set; it is read as giving nothing
+// note: google_compute_instance.bastion: the state gives null for its metadata and its startup script, as the provider also writes what is not set; it is read as giving nothing
+// note: google_compute_instance.metrics: the state gives null for its metadata and its startup script, as the provider also writes what is not set; it is read as giving nothing
+// note: google_compute_instance.reports: the state gives null for its metadata and its startup script, as the provider also writes what is not set; it is read as giving nothing
+// note: google_compute_region_instance_group_manager.batch: the state gives null for the metadata of google_compute_instance_template.batch and the startup script of google_compute_instance_template.batch, as the provider also writes what is not set; it is read as giving nothing
 // note: google_compute_region_instance_group_manager.batch: whoever holds compute.instanceGroupManagers.update on it is read as taking over its service account without iam.serviceAccounts.actAs, and with compute.instanceTemplates.create or .useReadOnly as acting as every service account of its project; no page says whether Compute Engine asks for actAs there, and it was not tested
 // note: google_compute_region_instance_group_manager.batch: a machine made before the last change of its template keeps the service account of the older one, which is not in the state
-// note: google_compute_region_instance_group_manager.batch: its network, the environment and the secrets it is given, and who may change its images and startup scripts are not read yet
+// note: google_compute_region_instance_group_manager.batch: its network, and who may change its images and startup scripts, are not read yet
 // note: google_service_account.app: roles/monitoring.metricWriter holds no permission of the action table; read as giving nothing
+// note: google_cloud_run_v2_service.intake: the state does not give the value of the login of google_sql_database_instance.cache, the login of google_sql_database_instance.orders, so what it is given cannot be compared with it, and is read as holding none
+// note: google_cloud_run_v2_service.worker: the state does not give the value of the login of google_sql_database_instance.cache, the login of google_sql_database_instance.orders, so what it is given cannot be compared with it, and is read as holding none
 // note: google_service_account.ci: roles/editor also holds 8 actions that are not read, on a Compute Engine instance (google_compute_instance.app["a"], google_compute_instance.app["b"], google_compute_instance.bastion and 2 more)
 // note: google_service_account.ci: roles/editor is a legacy basic role: its members also get what BigQuery special group membership gives, which the import does not model
 // note: google_service_account.worker: roles/logging.logWriter holds no permission of the action table; read as giving nothing

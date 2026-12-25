@@ -235,10 +235,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .filter(|d| d.allow.iter().any(|i| i.target == target))
                 .map(|d| d.identity.clone())
                 .collect();
-            // Who reads a secret with one of its keys holds it too (Decision 9).
-            let unlocked =
-                |u: &(Identity, Vec<(Identity, bool)>)| u.1.iter().any(|(i, _)| *i == identity);
-            if creators.is_empty() && !self.outside.unlocks.iter().any(unlocked) {
+            // Who reads a secret with one of its keys holds it too (Decision 9), and so does compute that is
+            // given one.
+            let holds = |sets: &Vec<(Identity, bool)>| sets.iter().any(|(i, _)| *i == identity);
+            let unlocked = self.outside.unlocks.iter().any(|(_, sets)| holds(sets));
+            let given = self.outside.given.iter().any(|(_, sets)| holds(sets));
+            if creators.is_empty() && !unlocked && !given {
                 continue;
             }
             let own = Identity::Resource(r.address.clone());
@@ -257,6 +259,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                     sets.retain(|(i, _)| *i != identity);
                 }
                 self.outside.unlocks.retain(|(_, sets)| !sets.is_empty());
+                for (_, sets) in &mut self.outside.given {
+                    sets.retain(|(i, _)| *i != identity);
+                }
+                self.outside.given.retain(|(_, sets)| !sets.is_empty());
                 continue;
             }
             let Identity::Credential(label) = &identity else {

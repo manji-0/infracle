@@ -1,10 +1,11 @@
 //! The rows that read what compute is given (docs/compute-roles.md, Decisions 4 and 6, P51e): whoever may
 //! describe it reads the values in its settings.
 
+use super::super::given;
 use super::*;
 use Source::{Inference, Page};
 
-pub(super) const READS: [(&str, Kind, Source); 28] = [
+pub(super) const READS: [(&str, Kind, Source); 41] = [
     ("run.services.get", Kind::Run, Inference),
     ("run.services.list", Kind::Run, Inference),
     ("run.revisions.get", Kind::Run, Inference),
@@ -42,7 +43,58 @@ pub(super) const READS: [(&str, Kind, Source); 28] = [
         Kind::Cluster,
         Page,
     ),
+    // Those below give their deed only where the state shows something that they show: see [`shows`].
+    ("container.clusters.get", Kind::Kubernetes, Inference),
+    ("container.clusters.list", Kind::Kubernetes, Inference),
+    ("compute.instances.get", Kind::Nodes, Inference),
+    ("compute.instances.list", Kind::Nodes, Inference),
+    ("compute.instanceTemplates.get", Kind::Nodes, Inference),
+    ("compute.instanceTemplates.list", Kind::Nodes, Inference),
+    ("container.configMaps.get", Kind::Cluster, Page),
+    ("container.configMaps.list", Kind::Cluster, Page),
+    ("container.pods.get", Kind::Cluster, Inference),
+    ("container.pods.list", Kind::Cluster, Inference),
+    ("compute.projects.get", Kind::Instance, Page),
+    ("compute.projects.get", Kind::Machines, Page),
+    ("compute.projects.get", Kind::Nodes, Page),
 ];
+
+/// Whether a permission of a row that asks for it shows something of what `r` is given: the metadata of its
+/// nodes, a config map, the settings of a pod, or the metadata of its project. Without that a `read` would say
+/// that whoever lists the clusters of a project reads what is in them.
+pub(super) fn shows<'a>(ids: &Ids<'a>, permission: &str, r: &'a Resource) -> bool {
+    let of_cluster = [CLUSTER, NODES].contains(&r.tf_type.as_str());
+    let in_clusters = |of: fn(&str) -> bool| {
+        let all = given::in_clusters(ids).into_iter();
+        all.map(|x| x.tf_type.as_str())
+            .any(|t| of(t) || !t.starts_with("kubernetes_") || t == "kubernetes_manifest")
+    };
+    match permission {
+        "compute.projects.get" => !compute_gcp::project_metadata(ids, r).is_empty(),
+        "container.configMaps.get" | "container.configMaps.list" => {
+            in_clusters(given::is_config_map)
+        }
+        "container.pods.get" | "container.pods.list" => in_clusters(given::is_workload),
+        "container.clusters.get"
+        | "container.clusters.list"
+        | "compute.instances.get"
+        | "compute.instances.list"
+        | "compute.instanceTemplates.get"
+        | "compute.instanceTemplates.list"
+            if of_cluster =>
+        {
+            let pools = r.attrs.blocks("node_pool");
+            let mut nodes = pools.into_iter().chain([&r.attrs]);
+            nodes.any(|n| {
+                let configs = n.blocks("node_config");
+                configs
+                    .iter()
+                    .any(|c| c.is_set("metadata") || !(c.has("metadata") || c.is_null("metadata")))
+            })
+        }
+        _ => true,
+    }
+}
 
 /// The calls on a project, or on what holds a service: a grant on the resource itself does not give them.
 pub(super) const LISTS: [&str; 6] = [

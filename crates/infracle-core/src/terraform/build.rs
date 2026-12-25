@@ -543,7 +543,7 @@ impl<'a> Pass<'a> {
 
     /// Writes `runsAs` on the declaration of the component `address`, last of its fields, and
     /// records that `drift` compares it. `sets` empty writes nothing.
-    pub(super) fn add_runs_as(&mut self, address: &Address, sets: Vec<Identity>) {
+    pub(super) fn add_runs_as(&mut self, address: &Address, sets: Vec<(Identity, bool)>) {
         // What the compute of P51 runs as is not compared (docs/compute-roles.md, Decision 1).
         if !super::is_compute_type(address.tf_type()) {
             self.runs_as.insert(address.clone());

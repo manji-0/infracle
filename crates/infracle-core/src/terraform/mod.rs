@@ -19,6 +19,7 @@ mod gcp;
 mod gcp_names;
 mod gcp_roles;
 mod gcp_security;
+mod given;
 mod hybrid;
 pub(crate) mod iam;
 mod iam_actions;

@@ -37,11 +37,11 @@ const IdentityAnyone: PermissionSet = { label: "*", allow: [read(S3BucketLoki)],
 // note: aws_eks_cluster.this: the state does not give its issuer; no role of the state trusts one that may be its
 // note: aws_eks_cluster.this: a pod of the caller's may be any service account of it, and a container may take the credentials of its node: whoever writes it is read as holding each; a setting that keeps containers from the metadata service, and a policy that limits an association, are not read
 // note: aws_eks_cluster.this: a node acts on it, in the group system:nodes, as aws_iam_role.node, so whoever holds that is read as writing it
-// note: aws_eks_cluster.this: its network, and the environment and the secrets it is given, are not read yet
+// note: aws_eks_cluster.this: its network is not read yet
 // note: aws_eks_cluster.this: it names aws_iam_role.cluster (role_arn) too, which its code is not read as running as; who may use a role through it is not read
-// note: aws_eks_node_group.zone["a"]: its network, and the environment and the secrets it is given, are not read yet
-// note: aws_eks_node_group.zone["c"]: its network, and the environment and the secrets it is given, are not read yet
-// note: aws_eks_node_group.zone["d"]: its network, and the environment and the secrets it is given, are not read yet
+// note: aws_eks_node_group.zone["a"]: its network is not read yet
+// note: aws_eks_node_group.zone["c"]: its network is not read yet
+// note: aws_eks_node_group.zone["d"]: its network is not read yet
 // note: aws_iam_role.cluster: eks.amazonaws.com may run code as the role; that is not modeled
 // note: aws_iam_role.cluster: arn:aws:iam::aws:policy/AmazonEKSClusterPolicy is read as v10 (edited February 12, 2026, 17:58 UTC) of the table of managed policies fetched 2026-12-21
 // note: aws_iam_role.cluster: ec2:AttachVolume, ec2:AuthorizeSecurityGroupIngress, ec2:CreateRoute, ec2:CreateSecurityGroup, ec2:CreateVolume, ec2:DeleteNetworkInterface, ec2:DeleteRoute, ec2:DeleteSecurityGroup, ec2:DeleteVolume, ec2:DetachVolume, ec2:ModifyVolume, ec2:RevokeSecurityGroupIngress, iam:CreateServiceLinkedRole map to no deed of the action table; read as giving nothing

@@ -101,6 +101,11 @@ fn import(parts: Vec<Vec<Value>>) -> Import {
 }
 
 impl Import {
+    /// Whether `set` may come to hold the set `other`.
+    fn holds(&self, set: &str, other: &str) -> bool {
+        self.may(set, "hold", other)
+    }
+
     /// Whether `set` may come to do `deed` on `target`.
     fn may(&self, set: &str, deed: &str, target: &str) -> bool {
         let check = format!("cannot({set}, \"{deed}\", {target})");
@@ -112,6 +117,22 @@ impl Import {
             Some("met") => false,
             _ => panic!("{check}: {}{}\n{}", run.stdout, run.stderr, self.out),
         }
+    }
+
+    /// What `drift` says of the import whose line of `name` has other sets in `field`.
+    fn drift(&self, name: &str, fields: &[(&str, &str)]) -> Run {
+        let front = format!("const {name}: ");
+        let line = self.out.lines().find(|l| l.starts_with(&front)).unwrap();
+        let mut other = line.to_string();
+        for (field, sets) in fields {
+            let at = other.find(&format!("{field}: [")).unwrap() + field.len() + 3;
+            let end = at + other[at..].find(']').unwrap();
+            other.replace_range(at..end, sets);
+        }
+        let text = self.out.replace(line, &other);
+        let check = format!("cannot(IamRoleAtk, \"read\", {DB})");
+        let (_dir, path) = fixture(&format!("{text}\n{check}\n"));
+        infracle(&["drift", &path, &self.state])
     }
 
     fn is_followed(&self) {
@@ -453,7 +474,7 @@ fn google_kinds() -> Vec<(Value, &'static str, Vec<&'static str>)> {
         (
             res(
                 "google_compute_region_instance_group_manager.x",
-                of(json!({"region": place, "version": [{"instance_template": "t"}]})),
+                of(json!({"region": place, "version": [{"instance_template": LINK}]})),
             ),
             "RegionInstanceGroupManagerX",
             vec![
@@ -551,4 +572,1129 @@ fn drift_finds_nothing_after_an_import() {
         holds(&["run.services.get"]),
     ])
     .is_followed();
+}
+
+// ---- the injected secrets -----------------------------------------------------------------------------
+
+fn secret_in(account: &str, name: &str) -> Value {
+    let arn = format!("arn:aws:secretsmanager:{R}:{account}:secret:{name}-AbCdEf");
+    res(
+        &format!("aws_secretsmanager_secret.{name}"),
+        json!({"name": name, "arn": arn, "region": R, "id": arn}),
+    )
+}
+
+fn secret_arn(name: &str) -> String {
+    arn("secretsmanager", &format!("secret:{name}-AbCdEf"))
+}
+
+fn task(definition: Value) -> Value {
+    res(
+        "aws_ecs_task_definition.x",
+        json!({"family": "x", "revision": 1, "region": R, "arn": arn("ecs", "task-definition/x:1"),
+               "container_definitions": json!([definition]).to_string(),
+               "requires_compatibilities": ["FARGATE"], "task_role_arn": role_arn("run")}),
+    )
+}
+
+/// A caller that gets into any task.
+fn inside() -> Vec<Value> {
+    atk(json!([allow(json!("ecs:ExecuteCommand"), "*")]))
+}
+
+/// A caller that may describe a task definition.
+fn viewer() -> Vec<Value> {
+    atk(json!([allow(json!("ecs:DescribeTaskDefinition"), "*")]))
+}
+
+fn run() -> Value {
+    role("run", "ecs-tasks.amazonaws.com")
+}
+
+const SECRET: &str = "SecretsmanagerSecretDb";
+
+#[test]
+fn a_secret_is_found_by_each_form_of_its_name() {
+    let own = secret_arn("db");
+    let short = own.strip_suffix("-AbCdEf").unwrap();
+    let of = |from: &str| {
+        let t = task(json!({"name": "c", "secrets": [{"name": "DB", "valueFrom": from}]}));
+        import(vec![vec![t, run(), secret_in(A, "db")], inside()])
+    };
+    for from in [
+        own.clone(),
+        short.to_string(),
+        format!("{own}:password::"),
+        format!("{own}:password:AWSCURRENT:"),
+        format!("{own}:::11111111-2222-3333-4444-555555555555"),
+        "/aws/reference/secretsmanager/db".to_string(),
+    ] {
+        let out = of(&from);
+        assert!(out.may("IamRoleAtk", "read", SECRET), "{from}");
+        assert!(!out.may("IamRoleRun", "read", SECRET), "{from}");
+    }
+    for from in [
+        secret_arn("other"),
+        own.replace(A, B),
+        own.replace(R, "eu-west-1"),
+        "db".to_string(),
+    ] {
+        let out = of(&from);
+        assert!(!out.may("IamRoleAtk", "read", SECRET), "{from}");
+        assert!(out.out.contains(&from), "a note names {from}: {}", out.out);
+    }
+}
+
+/// The secret is in the container: nothing on the caller, the secret or its key takes it out again.
+#[test]
+fn no_deny_takes_an_injected_secret_from_who_is_inside() {
+    let key = |account: &str| format!("arn:aws:kms:{R}:{account}:key/k");
+    for account in [A, B] {
+        let arn = secret_arn("db").replace(A, account);
+        let t = task(json!({"name": "c", "secrets": [{"name": "DB", "valueFrom": arn}]}));
+        let everyone = |effect: &str| json!([{"Effect": effect, "Action": "*", "Resource": "*", "Principal": "*"}]);
+        let root = json!([{"Effect": "Allow", "Action": "kms:*", "Resource": "*",
+                           "Principal": {"AWS": format!("arn:aws:iam::{account}:role/other")}}]);
+        let keyed = with(
+            secret_in(account, "db"),
+            json!({"kms_key_id": key(account)}),
+        );
+        let base = vec![t, run(), keyed];
+        let kms = res(
+            "aws_kms_key.k",
+            json!({"arn": key(account), "key_id": "k", "region": R, "policy": document(root)}),
+        );
+        let policy = res(
+            "aws_secretsmanager_secret_policy.db",
+            json!({"secret_arn": arn, "policy": document(everyone("Deny"))}),
+        );
+        let boundary = {
+            let mut a = inside();
+            a[0]["values"]["permissions_boundary"] = json!(format!("arn:aws:iam::{A}:policy/b"));
+            a.push(res(
+                "aws_iam_policy.b",
+                json!({"name": "b", "arn": format!("arn:aws:iam::{A}:policy/b"),
+                       "policy": document(json!([allow(json!("ecs:*"), "*")]))}),
+            ));
+            a
+        };
+        let denied = atk(json!([
+            allow(json!("ecs:ExecuteCommand"), "*"),
+            deny(json!(["secretsmanager:*", "kms:*"]), "*")
+        ]));
+        let organization = vec![
+            res(
+                "aws_organizations_organization.o",
+                json!({"id": "o-1", "master_account_id": "999999999999",
+                       "arn": "arn:aws:organizations::999999999999:organization/o-1",
+                       "roots": [{"id": "r-1", "arn": "x", "name": "Root", "policy_types": []}],
+                       "accounts": [], "non_master_accounts": []}),
+            ),
+            res(
+                "aws_organizations_policy.p",
+                json!({"id": "p-1", "type": "SERVICE_CONTROL_POLICY", "name": "p",
+                       "content": document(json!([deny(json!(["secretsmanager:*", "kms:*"]), "*")]))}),
+            ),
+            res(
+                "aws_organizations_policy_attachment.p",
+                json!({"policy_id": "p-1", "target_id": "r-1"}),
+            ),
+        ];
+        for (what, more, caller) in [
+            ("nothing", vec![], inside()),
+            ("the policy of the secret", vec![policy], inside()),
+            ("the policy of the key", vec![kms], inside()),
+            ("a boundary", vec![], boundary),
+            ("a Deny", vec![], denied),
+            ("an SCP", organization, inside()),
+        ] {
+            let out = import(vec![base.clone(), more, caller]);
+            assert!(
+                out.may("IamRoleAtk", "read", SECRET),
+                "{account}: {what}\n{}",
+                out.out
+            );
+            out.is_followed();
+        }
+    }
+}
+
+/// A Deny on everyone still binds whoever is not in the container.
+#[test]
+fn a_deny_on_everyone_binds_every_other_set() {
+    let arn = secret_arn("db");
+    let t = task(json!({"name": "c", "secrets": [{"name": "DB", "valueFrom": arn}]}));
+    let statement = json!([{"Effect": "Deny", "Action": "secretsmanager:GetSecretValue",
+                            "Resource": "*", "Principal": "*"}]);
+    let policy = res(
+        "aws_secretsmanager_secret_policy.db",
+        json!({"secret_arn": arn, "policy": document(statement)}),
+    );
+    let reader = atk(json!([allow(json!("secretsmanager:GetSecretValue"), "*")]));
+    let out = import(vec![vec![t, run(), secret_in(A, "db"), policy], reader]);
+    assert!(!out.may("IamRoleAtk", "read", SECRET), "{}", out.out);
+}
+
+#[test]
+fn each_place_that_injects_a_secret_gives_it_to_who_is_inside() {
+    let own = secret_arn("db");
+    let named = json!([{"name": "DB", "valueFrom": own}]);
+    let batch = |key: &str, value: Value| {
+        res(
+            "aws_batch_job_definition.x",
+            json!({"name": "x", "region": R, "type": "container", "revision": 1,
+                   "platform_capabilities": ["FARGATE"], key: value.to_string(), "parameters": {},
+                   "arn": arn("batch", "job-definition/x:1")}),
+        )
+    };
+    let build = |more: Value| {
+        with(
+            res(
+                "aws_codebuild_project.x",
+                json!({"name": "x", "region": R, "service_role": role_arn("run"),
+                       "arn": arn("codebuild", "project/x"), "environment": [{"environment_variable": []}],
+                       "source": [{"type": "NO_SOURCE", "buildspec": "a: 1\nb: 2"}], "secondary_sources": []}),
+            ),
+            more,
+        )
+    };
+    let variable = |value: &str| {
+        json!({"environment": [{"environment_variable": [
+            {"name": "DB", "value": value, "type": "SECRETS_MANAGER"}]}]})
+    };
+    let yaml = "version: 0.2\nenv:\n  secrets-manager:\n    DB: db:password\nphases: {}\n";
+    let json_spec = json!({"env": {"secrets-manager": {"DB": "db"}}}).to_string();
+    let express = res(
+        "aws_ecs_express_gateway_service.x",
+        json!({"service_name": "x", "cluster": "c", "region": R, "service_arn": arn("ecs", "service/c/x"),
+               "task_role_arn": role_arn("run"),
+               "primary_container": [{"environment": [], "secret": [{"name": "DB", "value_from": own}]}]}),
+    );
+    let containers = json!({"containers": [{"name": "c", "secrets": named}]});
+    let nodes = json!({"nodeRangeProperties": [{"container": {"secrets": named}}]});
+    let places = vec![
+        task(json!({"name": "c", "secrets": named})),
+        task(json!({"name": "c", "logConfiguration": {"secretOptions": named}})),
+        express,
+        batch("container_properties", json!({"secrets": named})),
+        batch("ecs_properties", json!({"taskProperties": [containers]})),
+        batch("node_properties", nodes),
+        build(variable(&own)),
+        build(variable("db:password:AWSCURRENT")),
+        build(json!({"source": [{"type": "S3", "buildspec": yaml}]})),
+        build(json!({"secondary_sources": [{"type": "S3", "buildspec": json_spec}]})),
+    ];
+    for r in places {
+        let ty = r["type"].as_str().unwrap().to_string();
+        let caller = atk(json!([allow(
+            json!([
+                "ecs:ExecuteCommand",
+                "ecs:Update*",
+                "batch:SubmitJob",
+                "codebuild:StartBuild"
+            ]),
+            "*"
+        )]));
+        let out = import(vec![vec![r, run(), secret_in(A, "db")], caller]);
+        assert!(out.may("IamRoleAtk", "read", SECRET), "{ty}\n{}", out.out);
+        out.is_followed();
+    }
+}
+
+/// What the state does not show of a container may be a secret of it too.
+#[test]
+fn containers_that_cannot_be_read_may_be_given_each_secret() {
+    for text in [json!("{not json"), json!(null), json!("")] {
+        let mut t = task(json!({}));
+        t["values"]["container_definitions"] = text.clone();
+        let out = import(vec![
+            vec![t, run(), secret_in(A, "db"), secret_in(B, "far")],
+            inside(),
+        ]);
+        assert!(out.may("IamRoleAtk", "read", SECRET), "{text}");
+        assert!(
+            !out.may("IamRoleAtk", "read", "SecretsmanagerSecretFar"),
+            "{text}"
+        );
+        assert!(out
+            .out
+            .contains("the state does not show every secret it is given"));
+    }
+}
+
+fn google_secret(name: &str, project: &str) -> Value {
+    res(
+        &format!("google_secret_manager_secret.{name}"),
+        json!({"secret_id": name, "project": project, "id": format!("projects/{project}/secrets/{name}"),
+               "name": format!("projects/123456789012/secrets/{name}")}),
+    )
+}
+
+#[test]
+fn a_secret_of_google_is_found_by_each_form_of_its_name() {
+    let (service, name, _) = google_kinds().remove(0);
+    let writer = || {
+        [
+            holds(&["run.services.update", "iam.serviceAccounts.actAs"]),
+            vec![res(
+                "google_project.p",
+                json!({"project_id": P, "number": "123456789012"}),
+            )],
+        ]
+        .concat()
+    };
+    let of = |template: Value| {
+        let own = with(service.clone(), json!({"template": [template]}));
+        import(vec![vec![own, google_secret("db", P)], writer()])
+    };
+    let variable = |secret: &str| {
+        json!({"containers": [{"env": [{"name": "DB", "value": null, "value_source": [
+            {"secret_key_ref": [{"secret": secret, "version": "latest"}]}]}]}]})
+    };
+    let full = format!("projects/{P}/secrets/db");
+    for (secret, is) in [
+        ("db", true),
+        (full.as_str(), true),
+        ("projects/123456789012/secrets/db", true),
+        ("other", false),
+        ("projects/elsewhere/secrets/db", false),
+    ] {
+        let volume =
+            json!({"containers": [], "volumes": [{"name": "v", "secret": [{"secret": secret}]}]});
+        for template in [variable(secret), volume] {
+            let out = of(template);
+            let may = out.may("ServiceAccountAtk", "read", "SecretManagerSecretDb");
+            assert_eq!(may, is, "{secret} on {name}\n{}", out.out);
+            assert_eq!(
+                !out.out.contains("is not in the state; what that holds"),
+                is,
+                "{secret}"
+            );
+        }
+    }
+}
+
+// ---- the values in plain text ----------------------------------------------------------------------------
+
+const PASSWORD: &str = "planted-pass-0123";
+const KEY_ID: &str = "AKIAPLANTED000000001";
+const KEY: &str = "plantedKeyPlantedKeyPlantedKeyPlanted0/+";
+
+fn database(password: Value) -> Value {
+    res(
+        "aws_db_instance.db",
+        json!({"identifier": "db", "arn": arn("rds", "db:db"), "region": R, "engine": "mysql",
+               "address": "db.abc.ap-northeast-1.rds.amazonaws.com", "password": password, "multi_az": false,
+               "availability_zone": "ap-northeast-1a", "instance_class": "db.t3.micro",
+               "allocated_storage": 20, "db_subnet_group_name": null}),
+    )
+}
+
+/// The database, and a user of IAM with an access key.
+fn logins() -> Vec<Value> {
+    vec![
+        database(json!(PASSWORD)),
+        res(
+            "aws_iam_user.ops",
+            json!({"name": "ops", "arn": format!("arn:aws:iam::{A}:user/ops")}),
+        ),
+        res(
+            "aws_iam_access_key.ops",
+            json!({"id": KEY_ID, "user": "ops", "secret": KEY}),
+        ),
+    ]
+}
+
+fn coded(text: &str) -> String {
+    const SIGNS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in text.as_bytes().chunks(3) {
+        let n = c.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - c.len()));
+        for i in 0..4 {
+            out.push(match i <= c.len() {
+                true => SIGNS[(n >> (18 - 6 * i) & 63) as usize] as char,
+                false => '=',
+            });
+        }
+    }
+    out
+}
+
+const DB: &str = "DbInstanceDb";
+const OPS: &str = "IamUserOps";
+
+#[test]
+fn a_login_in_plain_text_is_held_by_who_is_inside_and_by_who_may_describe_it() {
+    let url = format!("mysql://app:{PASSWORD}@db.abc.ap-northeast-1.rds.amazonaws.com/x");
+    let holds: Vec<(&str, Value, &str)> = vec![
+        ("a password", json!([{"name": "X", "value": PASSWORD}]), DB),
+        ("in a URL", json!([{"name": "X", "value": url}]), DB),
+        (
+            "in JSON",
+            json!([{"name": "X", "value": json!({"p": PASSWORD}).to_string()}]),
+            DB,
+        ),
+        (
+            "in Base64",
+            json!([{"name": "X", "value": coded(PASSWORD)}]),
+            DB,
+        ),
+        (
+            "the first of two",
+            json!([{"name": "X", "value": PASSWORD}, {"name": "X", "value": "y"}]),
+            DB,
+        ),
+        (
+            "a key",
+            json!([{"name": "I", "value": KEY_ID}, {"name": "S", "value": KEY}]),
+            OPS,
+        ),
+        ("a key alone", json!([{"name": "S", "value": KEY}]), OPS),
+    ];
+    for (what, environment, login) in holds {
+        let t = task(json!({"name": "c", "environment": environment}));
+        for caller in [inside(), viewer()] {
+            let out = import(vec![vec![t.clone(), run()], logins(), caller]);
+            match login {
+                DB => assert!(out.may("IamRoleAtk", "read", DB), "{what}\n{}", out.out),
+                _ => assert!(out.holds("IamRoleAtk", OPS), "{what}\n{}", out.out),
+            }
+            for secret in [PASSWORD, KEY] {
+                assert!(!out.out.contains(secret), "{what}");
+            }
+            out.is_followed();
+        }
+    }
+}
+
+/// A host, a name or the id of a key is no credential: it stands beside an injected one.
+#[test]
+fn what_matches_no_credential_gives_nothing() {
+    let address = "db.abc.ap-northeast-1.rds.amazonaws.com";
+    let nothing: Vec<(&str, Value)> = vec![
+        (
+            "an address",
+            json!([{"name": "DB_HOST", "value": address}, {"name": "MODE", "value": "production"}]),
+        ),
+        (
+            "an id",
+            json!([{"name": "AWS_ACCESS_KEY_ID", "value": KEY_ID}]),
+        ),
+        (
+            "another password",
+            json!([{"name": "PASSWORD", "value": "something-else-9"}]),
+        ),
+        ("an empty one", json!([{"name": "PASSWORD", "value": ""}])),
+        ("none", json!([])),
+    ];
+    for (what, environment) in nothing {
+        let t = task(json!({"name": "c", "environment": environment}));
+        for caller in [inside(), viewer()] {
+            let out = import(vec![vec![t.clone(), run()], logins(), caller]);
+            assert!(!out.may("IamRoleAtk", "read", DB), "{what}\n{}", out.out);
+            assert!(!out.holds("IamRoleAtk", OPS), "{what}\n{}", out.out);
+        }
+    }
+    // Beside the address, a password that the state does not know is one of another user of the database.
+    let t = task(json!({"name": "c", "environment": [
+        {"name": "DB_HOST", "value": address}, {"name": "DB_PASSWORD", "value": "something-else-9"}]}));
+    let out = import(vec![vec![t, run()], logins(), viewer()]);
+    assert!(out.may("IamRoleAtk", "read", DB), "{}", out.out);
+}
+
+/// A value of the environment that the state withholds may be any login whose place it does not show.
+#[test]
+fn a_value_that_cannot_be_read_never_gives_nothing() {
+    let unread: Vec<(&str, Value)> = vec![
+        ("no value", json!([{"environment": [{"name": "X"}]}])),
+        (
+            "a null",
+            json!([{"environment": [{"name": "X", "value": null}]}]),
+        ),
+        (
+            "a mask",
+            json!([{"environment": [{"name": "X", "value": "****"}]}]),
+        ),
+        ("a null entry", json!([{"environment": [null]}])),
+        (
+            "a compressed text",
+            json!([{"environment": [{"name": "X", "value": "H4sIAAAAAAAAA0tMBAAAAAAA"}]}]),
+        ),
+        ("a null container", json!([null])),
+    ];
+    for (what, containers) in unread {
+        let mut t = task(json!({}));
+        t["values"]["container_definitions"] = json!(containers.to_string());
+        for caller in [inside(), viewer()] {
+            let out = import(vec![vec![t.clone(), run()], logins(), caller]);
+            assert!(out.may("IamRoleAtk", "read", DB), "{what}\n{}", out.out);
+            assert!(out.holds("IamRoleAtk", OPS), "{what}\n{}", out.out);
+            assert!(out.out.contains("what it is given is not proved"), "{what}");
+            out.is_followed();
+        }
+    }
+}
+
+/// Each place of a value, with the action that shows it: `(resource with the value, declaration, action)`.
+fn places(text: &str) -> Vec<(&'static str, Value, &'static str)> {
+    let variables = json!({"X": text});
+    let named = json!([{"name": "X", "value": text}]);
+    let instance = |more: Value| {
+        with(
+            res(
+                "aws_instance.x",
+                json!({"id": "i-1", "arn": arn("ec2", "instance/i-1"), "region": R,
+                       "availability_zone": "ap-northeast-1a", "user_data": null, "user_data_base64": null,
+                       "vpc_security_group_ids": [], "subnet_id": null, "instance_state": "running"}),
+            ),
+            more,
+        )
+    };
+    let batch = |more: Value| {
+        with(
+            res(
+                "aws_batch_job_definition.x",
+                json!({"name": "x", "region": R, "type": "container", "revision": 1,
+                       "platform_capabilities": ["FARGATE"], "container_properties": "{}", "parameters": {},
+                       "arn": arn("batch", "job-definition/x:1")}),
+            ),
+            more,
+        )
+    };
+    let build = |more: Value| {
+        with(
+            res(
+                "aws_codebuild_project.x",
+                json!({"name": "x", "region": R, "service_role": role_arn("run"),
+                       "arn": arn("codebuild", "project/x"), "environment": [], "source": [],
+                       "secondary_sources": []}),
+            ),
+            more,
+        )
+    };
+    let spec = format!("env:\n  variables:\n    X: \"{text}\"\n");
+    let script = format!("#!/bin/bash\nexport X='{text}'\nrun\n");
+    let stack = |more: Value| {
+        with(
+            res(
+                "aws_cloudformation_stack.x",
+                json!({"name": "x", "id": arn("cloudformation", "stack/x/1"), "iam_role_arn": role_arn("run"),
+                       "parameters": {}, "outputs": {}, "template_body": "{}"}),
+            ),
+            more,
+        )
+    };
+    let job = |more: Value| {
+        with(
+            res(
+                "aws_glue_job.x",
+                json!({"name": "x", "region": R, "role_arn": role_arn("run"), "arn": arn("glue", "job/x"),
+                       "default_arguments": {}, "non_overridable_arguments": {}}),
+            ),
+            more,
+        )
+    };
+    vec![
+        (
+            "LambdaFunctionX",
+            res(
+                "aws_lambda_function.x",
+                json!({"function_name": "x", "region": R, "arn": arn("lambda", "function:x"),
+                       "role": role_arn("run"), "environment": [{"variables": variables}]}),
+            ),
+            "lambda:GetFunctionConfiguration",
+        ),
+        (
+            "InstanceX",
+            instance(json!({"user_data": script})),
+            "ec2:DescribeInstanceAttribute",
+        ),
+        (
+            "InstanceX",
+            instance(json!({"user_data_base64": coded(&script)})),
+            "ec2:DescribeInstanceAttribute",
+        ),
+        (
+            "EcsTaskDefinitionX",
+            task(json!({"environment": named, "name": "c"})),
+            "ecs:DescribeTaskDefinition",
+        ),
+        (
+            "EcsTaskDefinitionX",
+            task(json!({"command": ["run", format!("--key={text}")], "name": "c"})),
+            "ecs:DescribeTaskDefinition",
+        ),
+        (
+            "EcsExpressGatewayServiceX",
+            res(
+                "aws_ecs_express_gateway_service.x",
+                json!({"service_name": "x", "cluster": "c", "region": R,
+                       "service_arn": arn("ecs", "service/c/x"), "task_role_arn": role_arn("run"),
+                       "primary_container": [{"environment": named, "secret": []}]}),
+            ),
+            "ecs:DescribeExpressGatewayService",
+        ),
+        (
+            "BatchJobDefinitionX",
+            batch(json!({"container_properties": json!({"environment": named}).to_string()})),
+            "batch:DescribeJobDefinitions",
+        ),
+        (
+            "BatchJobDefinitionX",
+            batch(json!({"parameters": variables})),
+            "batch:DescribeJobDefinitions",
+        ),
+        (
+            "BatchJobDefinitionX",
+            batch(json!({"container_properties": null,
+                         "eks_properties": [{"pod_properties": [{"containers": [{"env": named}]}]}]})),
+            "batch:DescribeJobDefinitions",
+        ),
+        (
+            "CodebuildProjectX",
+            build(json!({"environment": [{"environment_variable": [
+                {"name": "X", "value": text, "type": "PLAINTEXT"}]}]})),
+            "codebuild:BatchGetProjects",
+        ),
+        (
+            "CodebuildProjectX",
+            build(json!({"secondary_sources": [{"type": "S3", "buildspec": spec}]})),
+            "codebuild:BatchGetProjects",
+        ),
+        (
+            "GlueJobX",
+            job(json!({"default_arguments": variables})),
+            "glue:GetJob",
+        ),
+        (
+            "GlueJobX",
+            job(json!({"non_overridable_arguments": variables})),
+            "glue:GetJob",
+        ),
+        (
+            "CloudformationStackX",
+            stack(json!({"parameters": variables})),
+            "cloudformation:DescribeStacks",
+        ),
+        (
+            "CloudformationStackX",
+            stack(json!({"outputs": variables})),
+            "cloudformation:DescribeStacks",
+        ),
+        (
+            "CloudformationStackX",
+            stack(json!({"template_body": spec})),
+            "cloudformation:GetTemplate",
+        ),
+        (
+            "SfnStateMachineX",
+            res(
+                "aws_sfn_state_machine.x",
+                json!({"name": "x", "region": R, "role_arn": role_arn("run"),
+                       "arn": arn("states", "stateMachine:x"),
+                       "definition": json!({"States": {"A": {"Parameters": variables}}}).to_string()}),
+            ),
+            "states:DescribeStateMachine",
+        ),
+    ]
+}
+
+#[test]
+fn each_place_of_a_value_is_read() {
+    for (i, (name, r, action)) in places(PASSWORD).into_iter().enumerate() {
+        let ty = r["type"].as_str().unwrap().to_string();
+        let caller = atk(json!([allow(json!(action), "*")]));
+        let out = import(vec![vec![r, run()], logins(), caller]);
+        assert!(out.may("IamRoleAtk", "read", name), "{i} {ty}\n{}", out.out);
+        assert!(out.may("IamRoleAtk", "read", DB), "{i} {ty}\n{}", out.out);
+        assert!(!out.out.contains(PASSWORD), "{i} {ty}");
+        out.is_followed();
+    }
+    for (i, (_, r, action)) in places("nothing-of-note").into_iter().enumerate() {
+        let caller = atk(json!([allow(json!(action), "*")]));
+        let out = import(vec![vec![r, run()], logins(), caller]);
+        assert!(!out.may("IamRoleAtk", "read", DB), "{i}\n{}", out.out);
+    }
+}
+
+/// The user data of an older provider is a hash of it, and what is compressed is no text.
+#[test]
+fn user_data_that_is_no_text_is_not_read_as_none() {
+    let hash = "0123456789abcdef0123456789abcdef01234567";
+    for (more, unread) in [
+        (json!({"user_data": hash}), true),
+        (
+            json!({"user_data_base64": "H4sIAAAAAAAAA0tMBAAAAAAA"}),
+            true,
+        ),
+        (json!({"user_data_base64": "not base64!"}), true),
+        (json!({"user_data": ""}), false),
+        (json!({}), false),
+    ] {
+        let (_, r, action) = places("x").remove(1);
+        let r = with(with(r, json!({"user_data": null})), more.clone());
+        let caller = atk(json!([allow(json!(action), "*")]));
+        let out = import(vec![vec![r, run()], logins(), caller]);
+        assert_eq!(
+            out.may("IamRoleAtk", "read", DB),
+            unread,
+            "{more}\n{}",
+            out.out
+        );
+        // A null says less than an empty text, and a note says so.
+        let null = more == json!({});
+        assert_eq!(
+            out.out
+                .contains("as the provider also writes what is not set"),
+            null,
+            "{more}"
+        );
+    }
+}
+
+/// A password that a parameter gives is for who is inside alone.
+#[test]
+fn a_parameter_is_read_by_who_is_inside() {
+    let parameter = |name: &str, value: Value| {
+        res(
+            "aws_ssm_parameter.p",
+            json!({"name": name, "arn": arn("ssm", &format!("parameter/{}", name.trim_start_matches('/'))),
+                   "region": R, "type": "SecureString", "value": value}),
+        )
+    };
+    let of = |from: &str, p: Value, caller: Vec<Value>| {
+        let t = task(json!({"name": "c", "secrets": [{"name": "X", "valueFrom": from}]}));
+        import(vec![vec![t, run(), p], logins(), caller])
+    };
+    for (name, from) in [
+        ("plain", "plain".to_string()),
+        ("/a/b", "/a/b".to_string()),
+        ("/a/b", arn("ssm", "parameter/a/b")),
+    ] {
+        let held = || parameter(name, json!(PASSWORD));
+        assert!(
+            of(&from, held(), inside()).may("IamRoleAtk", "read", DB),
+            "{from}"
+        );
+        assert!(
+            !of(&from, held(), viewer()).may("IamRoleAtk", "read", DB),
+            "{from}"
+        );
+        let null = || parameter(name, json!(null));
+        assert!(
+            of(&from, null(), inside()).may("IamRoleAtk", "read", DB),
+            "{from}"
+        );
+        assert!(
+            !of(&from, null(), viewer()).may("IamRoleAtk", "read", DB),
+            "{from}"
+        );
+    }
+    let out = of("other", parameter("plain", json!(PASSWORD)), inside());
+    assert!(!out.may("IamRoleAtk", "read", DB));
+    assert!(
+        out.out
+            .contains("the parameter other, which is not in the state"),
+        "{}",
+        out.out
+    );
+}
+
+// ---- groups, clusters and what is beside ---------------------------------------------------------------
+
+fn script() -> String {
+    format!("#!/bin/bash\nexport X='{PASSWORD}'\nrun\n")
+}
+
+fn group(version: &str, latest: i64, user_data: Value) -> Vec<Value> {
+    vec![
+        res(
+            "aws_launch_template.t",
+            json!({"id": "lt-1", "name": "t", "default_version": 1, "latest_version": latest, "region": R,
+                   "arn": arn("ec2", "launch-template/lt-1"), "iam_instance_profile": [],
+                   "user_data": user_data}),
+        ),
+        res(
+            "aws_autoscaling_group.x",
+            json!({"name": "x", "min_size": 1, "region": R,
+                   "launch_template": [{"id": "lt-1", "version": version}],
+                   "arn": arn("autoscaling", "autoScalingGroup:1:autoScalingGroupName/x")}),
+        ),
+    ]
+}
+
+/// The state holds the latest version of a template only.
+#[test]
+fn the_user_data_of_a_group_is_that_of_the_version_it_launches() {
+    let reader = || {
+        atk(json!([allow(
+            json!("ec2:DescribeLaunchTemplateVersions"),
+            "*"
+        )]))
+    };
+    let of = |version: &str, latest: i64, user_data: Value| {
+        import(vec![group(version, latest, user_data), logins(), reader()]).may(
+            "IamRoleAtk",
+            "read",
+            DB,
+        )
+    };
+    let (with, without) = (json!(coded(&script())), json!(coded("#!/bin/sh\nrun\n")));
+    assert!(of("$Latest", 2, with.clone()));
+    assert!(!of("$Latest", 2, without.clone()));
+    assert!(of("$Default", 1, with));
+    // Another version than the one the state holds.
+    assert!(of("$Default", 2, without.clone()) && of("1", 2, without));
+    assert!(of("$Latest", 2, json!("not base64!")));
+    assert!(!of("$Latest", 2, json!(null)));
+}
+
+/// A container on a machine reads its user data, and whoever is on the machine what each container has.
+#[test]
+fn a_host_and_its_tasks_have_what_the_other_is_given() {
+    let of = |on_host: bool, action: &str, login: &str| {
+        let user_data = if on_host {
+            coded(&script())
+        } else {
+            String::new()
+        };
+        let environment = match on_host {
+            true => json!([]),
+            false => json!([{"name": "X", "value": PASSWORD}]),
+        };
+        let mut t = task(json!({"name": "c", "environment": environment}));
+        t["values"]["requires_compatibilities"] = json!(["EC2"]);
+        let mut hosts = group("$Latest", 1, json!(user_data));
+        hosts[0]["values"]["iam_instance_profile"] = json!([{"name": "host"}]);
+        let profile = res(
+            "aws_iam_instance_profile.host",
+            json!({"name": "host", "role": "host",
+                   "arn": format!("arn:aws:iam::{A}:instance-profile/host")}),
+        );
+        import(vec![
+            hosts,
+            vec![t, run(), profile, role("host", "ec2.amazonaws.com")],
+            logins(),
+            atk(json!([allow(json!(action), "*")])),
+        ])
+        .may("IamRoleAtk", "read", login)
+    };
+    assert!(of(true, "ecs:ExecuteCommand", DB));
+    assert!(of(false, "ssm:SendCommand", DB));
+    // Whoever may only describe one reads what that one is given.
+    assert!(!of(true, "ecs:DescribeTaskDefinition", DB));
+    assert!(!of(false, "ec2:DescribeLaunchTemplateVersions", DB));
+}
+
+fn eks() -> Vec<Value> {
+    vec![
+        role("node", "ec2.amazonaws.com"),
+        res(
+            "aws_eks_cluster.c",
+            json!({"name": "c", "arn": arn("eks", "cluster/c"), "region": R, "compute_config": [],
+                   "access_config": [{"authentication_mode": "API",
+                                      "bootstrap_cluster_creator_admin_permissions": false}],
+                   "identity": []}),
+        ),
+        res(
+            "aws_eks_node_group.n",
+            json!({"cluster_name": "c", "node_group_name": "n", "region": R, "launch_template": [],
+                   "node_role_arn": role_arn("node"), "arn": arn("eks", "nodegroup/c/n/1")}),
+        ),
+    ]
+}
+
+#[test]
+fn what_a_cluster_holds_is_for_who_is_in_it() {
+    let held: Vec<(Value, bool)> = vec![
+        (
+            res(
+                "kubernetes_secret_v1.s",
+                json!({"data": {"x": PASSWORD}, "binary_data": null}),
+            ),
+            false,
+        ),
+        (
+            res(
+                "kubernetes_config_map.s",
+                json!({"data": {"x": script()}, "binary_data": {}}),
+            ),
+            false,
+        ),
+        (
+            res(
+                "kubernetes_deployment_v1.s",
+                json!({"spec": [{"template": [{"spec": [{"container": [
+                    {"env": [{"name": "X", "value": PASSWORD, "value_from": []}]}]}]}]}]}),
+            ),
+            false,
+        ),
+        (
+            res(
+                "kubernetes_manifest.s",
+                json!({"manifest": {"kind": "Secret", "data": {"x": coded(PASSWORD)}}}),
+            ),
+            false,
+        ),
+        (
+            res(
+                "aws_eks_addon.s",
+                json!({"cluster_name": "c", "addon_name": "a", "region": R,
+                       "arn": arn("eks", "addon/c/a/1"),
+                       "configuration_values": json!({"env": {"X": PASSWORD}}).to_string()}),
+            ),
+            true,
+        ),
+    ];
+    for (r, shown) in held {
+        let what = r["type"].clone();
+        let of = |action: &str| {
+            let caller = atk(json!([allow(json!(action), "*")]));
+            import(vec![eks(), vec![r.clone()], logins(), caller])
+        };
+        let inside = of("eks:AssociateAccessPolicy");
+        assert!(
+            inside.may("IamRoleAtk", "read", DB),
+            "{what}\n{}",
+            inside.out
+        );
+        inside.is_followed();
+        assert!(
+            of("ssm:SendCommand").may("IamRoleAtk", "read", DB),
+            "{what}"
+        );
+        assert_eq!(
+            of("eks:DescribeAddon").may("IamRoleAtk", "read", DB),
+            shown,
+            "{what}"
+        );
+    }
+}
+
+fn cloud_sql() -> Vec<Value> {
+    vec![
+        res(
+            "google_sql_database_instance.db",
+            json!({"name": "db", "project": P, "region": "asia-northeast1", "database_version": "MYSQL_8_0",
+                   "connection_name": format!("{P}:asia-northeast1:db"), "first_ip_address": "10.0.0.5",
+                   "root_password": null,
+                   "settings": [{"availability_type": "ZONAL", "tier": "x", "location_preference": [],
+                                 "ip_configuration": [], "backup_configuration": []}]}),
+        ),
+        res(
+            "google_sql_user.u",
+            json!({"name": "u", "instance": "db", "project": P, "password": PASSWORD, "type": ""}),
+        ),
+    ]
+}
+
+const SQL: &str = "SqlDatabaseInstanceDb";
+
+/// The template of a group.
+const LINK: &str = "https://www.googleapis.com/compute/v1/projects/patterns-synthetic/regions/asia-northeast1/instanceTemplates/t";
+
+/// Each place of a value on Google Cloud, with the permission that shows it.
+fn google_places(text: &str) -> Vec<(Vec<Value>, &'static str)> {
+    let kinds: Vec<Value> = google_kinds().into_iter().map(|(r, ..)| r).collect();
+    let env = json!([{"name": "X", "value": text, "value_source": []}]);
+    let map = json!({"X": text});
+    let one = |i: usize, more: Value| vec![with(kinds[i].clone(), more)];
+    let containers = json!({"containers": [{"env": env}]});
+    let template = |more: Value| {
+        let of = json!({"name": "t", "project": P, "self_link": LINK, "service_account": [],
+                        "metadata": {}, "metadata_startup_script": null});
+        with(res("google_compute_region_instance_template.t", of), more)
+    };
+    let project = |r: Value| vec![with(kinds[3].clone(), json!({"metadata": {}})), r];
+    vec![
+        (
+            one(0, json!({"template": [containers]})),
+            "run.services.get",
+        ),
+        (
+            one(
+                0,
+                json!({"template": [{"containers": [{"args": [format!("--x={text}")]}]}]}),
+            ),
+            "run.revisions.get",
+        ),
+        (
+            one(
+                0,
+                json!({"template": [{"containers": []}], "build_config": [{"environment_variables": map}]}),
+            ),
+            "run.services.get",
+        ),
+        (
+            one(
+                1,
+                json!({"service_config": [{"environment_variables": map}], "build_config": []}),
+            ),
+            "cloudfunctions.functions.get",
+        ),
+        (
+            one(
+                1,
+                json!({"service_config": [{"environment_variables": {}}],
+                          "build_config": [{"environment_variables": map}]}),
+            ),
+            "cloudfunctions.functions.get",
+        ),
+        (
+            one(2, json!({"template": [{"template": [containers]}]})),
+            "run.jobs.get",
+        ),
+        (
+            one(3, json!({"metadata": {"x": text}})),
+            "compute.instances.get",
+        ),
+        (
+            one(
+                3,
+                json!({"metadata": {}, "metadata_startup_script": format!("#!/bin/sh\nx {text}\n")}),
+            ),
+            "compute.instances.get",
+        ),
+        (
+            [one(4, json!({})), vec![template(json!({"metadata": map}))]].concat(),
+            "compute.instanceTemplates.get",
+        ),
+        (
+            [
+                one(4, json!({"all_instances_config": [{"metadata": map}]})),
+                vec![template(json!({}))],
+            ]
+            .concat(),
+            "compute.instances.get",
+        ),
+        (
+            one(
+                5,
+                json!({"config": [{"software_config": [
+                {"env_variables": map, "airflow_config_overrides": {}}]}]}),
+            ),
+            "composer.environments.get",
+        ),
+        (
+            one(
+                5,
+                json!({"config": [{"software_config": [
+                {"env_variables": {}, "airflow_config_overrides": map}]}]}),
+            ),
+            "composer.environments.get",
+        ),
+        (
+            one(
+                6,
+                json!({"node_config": [{"metadata": map, "service_account": "a@b"}],
+                          "cluster_autoscaling": [], "node_pool": []}),
+            ),
+            "container.clusters.get",
+        ),
+        (
+            project(res(
+                "google_compute_project_metadata.m",
+                json!({"project": P, "metadata": map}),
+            )),
+            "compute.projects.get",
+        ),
+        (
+            project(res(
+                "google_compute_project_metadata_item.m",
+                json!({"project": P, "key": "k", "value": text}),
+            )),
+            "compute.projects.get",
+        ),
+        (
+            [
+                one(
+                    6,
+                    json!({"node_config": [], "cluster_autoscaling": [], "node_pool": []}),
+                ),
+                vec![res("kubernetes_secret.s", json!({"data": map}))],
+            ]
+            .concat(),
+            "container.secrets.get",
+        ),
+        (
+            [
+                one(
+                    6,
+                    json!({"node_config": [], "cluster_autoscaling": [], "node_pool": []}),
+                ),
+                vec![res("kubernetes_config_map_v1.s", json!({"data": map}))],
+            ]
+            .concat(),
+            "container.configMaps.get",
+        ),
+    ]
+}
+
+#[test]
+fn each_place_of_a_value_on_google_is_read() {
+    for (i, (resources, permission)) in google_places(PASSWORD).into_iter().enumerate() {
+        let out = import(vec![resources, cloud_sql(), holds(&[permission])]);
+        assert!(
+            out.may("ServiceAccountAtk", "read", SQL),
+            "{i} {permission}\n{}",
+            out.out
+        );
+        assert!(!out.out.contains(PASSWORD), "{i} {permission}");
+        out.is_followed();
+    }
+    for (i, (resources, permission)) in google_places("nothing-of-note").into_iter().enumerate() {
+        let out = import(vec![resources, cloud_sql(), holds(&[permission])]);
+        assert!(
+            !out.may("ServiceAccountAtk", "read", SQL),
+            "{i} {permission}\n{}",
+            out.out
+        );
+    }
+}
+
+/// A viewer of clusters reads none where nothing that it is shown is in the state.
+#[test]
+fn whoever_lists_the_clusters_of_a_project_does_not_read_them() {
+    let (cluster, name, _) = google_kinds().remove(6);
+    let quiet =
+        json!({"node_config": [{"metadata": {}}], "cluster_autoscaling": [], "node_pool": []});
+    for permission in [
+        "container.clusters.get",
+        "container.configMaps.get",
+        "container.pods.list",
+    ] {
+        let out = import(vec![
+            vec![with(cluster.clone(), quiet.clone())],
+            holds(&[permission]),
+        ]);
+        assert!(!out.may("ServiceAccountAtk", "read", name), "{permission}");
+    }
+}
+
+/// A login that the state does not prove may be left out by hand, and one that it proves may not.
+#[test]
+fn drift_lets_an_override_take_out_what_is_not_proved() {
+    let lambda = |environment: Value| {
+        let (_, r, action) = places("x").remove(0);
+        let caller = atk(json!([allow(json!(action), "*")]));
+        let function = with(r, json!({"environment": environment}));
+        import(vec![
+            vec![function, run()],
+            vec![logins().remove(0)],
+            caller,
+        ])
+    };
+    let narrow = [("runsAs", "IamRoleRun"), ("unlocks", "")];
+    let unknown = lambda(json!([{"variables": null}]));
+    assert!(unknown.may("IamRoleAtk", "read", DB));
+    let run = unknown.drift("LambdaFunctionX", &narrow);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let known = lambda(json!([{"variables": {"X": PASSWORD}}]));
+    let said = known.drift("LambdaFunctionX", &narrow).stdout;
+    assert!(
+        said.contains("runsAs: model") && said.contains("unlocks: model"),
+        "{said}"
+    );
+    let said = unknown.drift("LambdaFunctionX", &[("runsAs", "")]).stdout;
+    assert!(said.contains("runsAs: model"), "{said}");
 }

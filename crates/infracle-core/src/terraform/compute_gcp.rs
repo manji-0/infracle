@@ -11,12 +11,13 @@ pub(super) mod gke;
 
 use super::build::{path, BuildError, Ids, Pass};
 use super::gcp_names::{self, Same, INSTANCE_TEMPLATES, JOB};
+use super::given::{self, Sources};
 use super::iam_names::joined;
 use super::messaging::Notes;
 use super::pubsub::first;
 use super::skeleton::{Field, Ty};
 use super::state::{Address, Resource};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub(super) const GROUPS: [&str; 2] = [
     "google_compute_instance_group_manager",
@@ -35,6 +36,21 @@ pub(super) const KINDS: [&str; 6] = [
     COMPOSER,
     gke::CLUSTER,
     gke::NODES,
+];
+
+const PER_INSTANCE: [&str; 2] = [
+    "google_compute_per_instance_config",
+    "google_compute_region_per_instance_config",
+];
+
+const USER_WORKLOADS: [&str; 2] = [
+    "google_composer_user_workloads_secret",
+    "google_composer_user_workloads_config_map",
+];
+
+const PROJECT_METADATA: [&str; 2] = [
+    "google_compute_project_metadata",
+    "google_compute_project_metadata_item",
 ];
 
 /// What some machine or task of a component runs as.
@@ -67,6 +83,8 @@ pub(super) struct Compute<'a> {
 #[derive(Default)]
 pub(super) struct Computes<'a> {
     pub list: Vec<Compute<'a>>,
+    /// What each is given.
+    pub given: BTreeMap<&'a Address, Sources<'a>>,
     /// The templates a group of the state uses, which are read into it.
     folded: HashSet<&'a Address>,
     notes: Vec<(&'a Address, String)>,
@@ -137,6 +155,7 @@ impl<'a> Computes<'a> {
         let mut out = Computes::default();
         let types = [GROUPS[0], GROUPS[1], JOB, COMPOSER];
         for r in ids.of_types(&types).into_iter().filter(|r| !r.is_data()) {
+            out.given.insert(&r.address, Sources::of(vec![r]));
             let mut code = "the images it runs";
             let runs = if GROUPS.contains(&r.tf_type.as_str()) {
                 code = "its images and startup scripts";
@@ -154,11 +173,18 @@ impl<'a> Computes<'a> {
                 }
                 vec![runs]
             };
-            let mut unread = format!(
-                "its network, the environment and the secrets it is given, and who may change {code} are \
-                 not read yet"
-            );
+            let mut unread = format!("its network, and who may change {code}, are not read yet");
             if r.tf_type == COMPOSER {
+                for w in ids.of_types(&USER_WORKLOADS) {
+                    let named = w.attrs.text("environment");
+                    let last = named.map(|n| n.rsplit('/').next().unwrap_or(n));
+                    let theirs = gcp_names::projects_written(w);
+                    let of = gcp_names::project_of(ids, r);
+                    let here = gcp_names::same_project(ids, of, &theirs) != Same::No;
+                    if here && (last.is_none() || last == r.attrs.text("name")) {
+                        out.source(r).add_from(w);
+                    }
+                }
                 let bucket = first(&r.attrs, "config")
                     .and_then(|c| c.text("dag_gcs_prefix"))
                     .and_then(|p| p.strip_prefix("gs://")?.split('/').next())
@@ -166,7 +192,7 @@ impl<'a> Computes<'a> {
                 let bucket = bucket.map_or("its bucket".to_string(), |b| format!("the bucket {b}"));
                 unread = format!(
                     "whoever may write {bucket} runs code in it as its service account, and who may is \
-                     not read yet; nor are its network, its environment and the secrets it is given"
+                     not read yet; nor is its network"
                 );
             }
             out.say(r, unread);
@@ -219,6 +245,7 @@ impl<'a> Computes<'a> {
                 if same == Same::No {
                     continue;
                 }
+                self.source(group).add_from(t);
                 if same == Same::Yes {
                     sure = true;
                     self.folded.insert(&t.address);
@@ -240,7 +267,26 @@ impl<'a> Computes<'a> {
                 lacks.push(format!("the template {}", path(link)));
             }
         }
+        for config in ids.of_types(&PER_INSTANCE) {
+            let manager = ["instance_group_manager", "region_instance_group_manager"];
+            let named = manager.iter().find_map(|k| config.attrs.text(k));
+            let own = [
+                group.attrs.text("name"),
+                group.id(),
+                group.attrs.text("self_link"),
+            ];
+            let last = named.map(|n| n.rsplit('/').next().unwrap_or(n));
+            if named.is_none() || own.contains(&named) || own.contains(&last) {
+                self.source(group).add_from(config);
+            }
+        }
         if !lacks.is_empty() {
+            let mut given: Vec<String> = lacks.clone();
+            given.dedup();
+            self.source(group).lacks.push(format!(
+                "the state does not settle {}",
+                joined(&given, "and")
+            ));
             add(Runs::Unknown {
                 of: group,
                 nobody: true,
@@ -256,6 +302,10 @@ impl<'a> Computes<'a> {
             );
         }
         out
+    }
+
+    fn source(&mut self, of: &'a Resource) -> &mut Sources<'a> {
+        self.given.entry(&of.address).or_default()
     }
 
     fn about_group(&mut self, ids: &'a Ids<'a>, r: &'a Resource, runs: &[Runs<'a>]) {
@@ -345,6 +395,17 @@ impl<'a> Computes<'a> {
 }
 
 /// The region of a component, by its own attribute, its zone or its full name.
+/// The metadata of the project of `r`, by the resources of the state that may be of it.
+pub(super) fn project_metadata<'a>(ids: &Ids<'a>, r: &'a Resource) -> Vec<&'a Resource> {
+    let of = gcp_names::project_of(ids, r);
+    let mut found = ids.of_types(&PROJECT_METADATA);
+    found.retain(|m| {
+        let theirs = gcp_names::projects_written(m);
+        gcp_names::same_project(ids, of, &theirs) != Same::No
+    });
+    found
+}
+
 fn region_of(r: &Resource) -> Option<&str> {
     let in_name = |key: &str, c: &str| {
         let mut segments = r.attrs.text(key)?.split('/').skip_while(move |s| *s != c);

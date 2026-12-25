@@ -20,6 +20,7 @@ use super::channels::account_label;
 use super::cloudflare::normal;
 use super::gcp_names;
 use super::gcp_security::implied_deny_label;
+use super::given;
 use super::secrets::login_label;
 use super::skeleton::{
     Decl, Field, Grantee, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty,
@@ -133,6 +134,8 @@ struct View {
     /// For a component of a model with a `cannot`: the sets it runs as, by key. `None` when not
     /// compared.
     runs_as: Option<BTreeSet<String>>,
+    /// For the state: those of `runs_as` it does not prove, which a model may leave out.
+    may_run_as: BTreeSet<String>,
     /// For a guardrail of a model with a `cannot` (docs/guardrail-import.md, Decision 15).
     /// `None` when not compared.
     guard: Option<GuardView>,
@@ -601,7 +604,9 @@ impl View {
         }
         if let Some(expected) = &state.runs_as {
             let found = self.runs_as.clone().unwrap_or_default();
-            if &found != expected {
+            let lost = expected.difference(&found);
+            let lost = lost.filter(|k| !state.may_run_as.contains(*k)).count();
+            if lost > 0 || !found.is_subset(expected) {
                 out.push(format!(
                     "runsAs: model {}, state {}",
                     list(&found),
@@ -1175,7 +1180,14 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
     let runs_as = decl
         .address()
         .filter(|a| skeleton.runs_as.contains(*a))
-        .map(|_| decl.runs_as().into_iter().map(identity_key).collect());
+        .map(|_| {
+            decl.runs_as()
+                .into_iter()
+                .map(|(i, _)| identity_key(i))
+                .collect()
+        });
+    let open = decl.runs_as().into_iter().filter(|(_, sure)| !sure);
+    let may_run_as = open.map(|(i, _)| identity_key(i)).collect();
     let guard = (decl.ty == Ty::Guardrail).then(|| {
         let mut g = GuardView::default();
         for f in &decl.fields {
@@ -1227,7 +1239,8 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .map(|(k, caller)| (state_key(skeleton, k), *caller))
             .collect()
     });
-    let unlocks = (kind.is_some_and(is_secret) || is_made(&decl.identity)).then(|| {
+    let opens = |k: &str| is_secret(k) || given::is_given(k);
+    let unlocks = (kind.is_some_and(opens) || is_made(&decl.identity)).then(|| {
         decl.fields
             .iter()
             .filter_map(|f| match f {
@@ -1245,6 +1258,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
     View {
         permissions,
         runs_as,
+        may_run_as,
         guard,
         shared,
         admits,

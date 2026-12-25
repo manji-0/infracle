@@ -117,6 +117,7 @@ fn parse(resource: &Value) -> Result<Resource, String> {
             return Err("an `index` of a resource is neither a text nor a whole number".into())
         }
     };
+    let marks = resource.get("sensitive_values").and_then(Value::as_object);
     Ok(Resource {
         address: Address::new(text("address")?),
         tf_type: text("type")?,
@@ -125,19 +126,35 @@ fn parse(resource: &Value) -> Result<Resource, String> {
         attrs: resource
             .get("values")
             .and_then(Value::as_object)
-            .map(attrs)
+            .map(|values| attrs(values, marks))
             .unwrap_or_default(),
     })
 }
 
-fn attrs(object: &Map<String, Value>) -> Attrs {
+/// `marks`: the `sensitive_values` of a resource. A null marked there is a value that is withheld.
+fn attrs(object: &Map<String, Value>, marks: Option<&Map<String, Value>>) -> Attrs {
     let nulls = object.iter().filter(|(_, v)| v.is_null());
+    let withheld = |k: &String| marks.and_then(|m| m.get(k)) == Some(&Value::Bool(true));
+    let partial = object.iter().filter(|(k, v)| match v {
+        Value::Null => withheld(k),
+        v => is_partial(v),
+    });
     Attrs::new(
         object
             .iter()
             .filter_map(|(k, v)| attr(v).map(|a| (k.clone(), a))),
     )
     .with_nulls(nulls.map(|(k, _)| k.clone()))
+    .with_partial(partial.map(|(k, _)| k.clone()))
+}
+
+/// Whether [`attr`] leaves out a part of the value that no object in it tells of.
+fn is_partial(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(|v| v.is_null() || is_partial(v)),
+        Value::Number(_) => attr(value).is_none(),
+        _ => false,
+    }
 }
 
 /// The kinds of value a mapping reads. A null, or a number that is not an integer, is left out
@@ -156,7 +173,7 @@ fn attr(value: &Value) -> Option<Attr> {
             })
             .map(Attr::Int),
         Value::Array(items) => Some(Attr::List(items.iter().filter_map(attr).collect())),
-        Value::Object(o) => Some(Attr::Block(attrs(o))),
+        Value::Object(o) => Some(Attr::Block(attrs(o, None))),
         Value::Null => None,
     }
 }

@@ -86,4 +86,10 @@ const IdentityAnyone: PermissionSet = { label: "*", allow: [write(SqsQueueOpen)]
 // note: aws_sns_topic_subscription.orders_partner: delivers to https https://hooks.partner.example/orders, outside the state
 // note: aws_sqs_queue.orphan: no event source mapping reads the queue; a reader that polls it is not in the state
 // note: Account444455556666: another account may send to aws_sqs_queue.partner_in; read as a part an attacker may take over
+// note: aws_instance.app["a"]: the state gives null for its user data, as the provider also writes what is not set; it is read as giving nothing
+// note: aws_instance.app["c"]: the state gives null for its user data, as the provider also writes what is not set; it is read as giving nothing
+// note: aws_instance.bastion: the state gives null for its user data, as the provider also writes what is not set; it is read as giving nothing
+// note: aws_instance.batch: the state gives null for its user data, as the provider also writes what is not set; it is read as giving nothing
+// note: aws_instance.metrics: the state gives null for its user data, as the provider also writes what is not set; it is read as giving nothing
+// note: aws_instance.reports: the state gives null for its user data, as the provider also writes what is not set; it is read as giving nothing
 // note: aws_iam_role.reporter: logs:CreateLogStream, logs:PutLogEvents on arn:aws:logs:*:*:log-group:/aws/lambda-insights:* names nothing the import declares

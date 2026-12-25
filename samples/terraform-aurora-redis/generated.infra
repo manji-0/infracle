@@ -32,5 +32,5 @@ const AwsAccount111111111111: Account = { label: "111111111111" }
 // note: aws_rds_cluster.main: switchover 60s is AWS's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
 // note: aws_elasticache_replication_group.main: no switchover is written: AWS documents a failover of "typically just a few seconds", which is no figure; check stops with SwitchoverMissing until intent.infra writes a bound you trust, such as `override ElasticacheReplicationGroupMain { switchover: 30s }`
 // note: aws_elasticache_replication_group.main: replication is async and the state bounds no lag, so no maxLag is written; meetsRpo is not decided where a failover to a replica sets the loss
-// note: aws_ecs_service.app: its network, and the environment and the secrets it is given, are not read yet
+// note: aws_ecs_service.app: its network is not read yet
 // not modeled: aws_ecs_cluster.main (aws_ecs_cluster)

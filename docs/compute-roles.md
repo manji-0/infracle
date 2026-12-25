@@ -1008,10 +1008,15 @@ The `read` rows of [Decision 4](#decision-4-the-rows) are in the action tables. 
 | Managed instance group | The same two, `compute.instanceTemplates.get` and `compute.instanceTemplates.list` |
 | Composer environment | `composer.environments.get`, `composer.environments.list` |
 | GKE cluster | `container.secrets.get`, `container.secrets.list`, `container.validatingWebhookConfigurations.create`, `container.validatingWebhookConfigurations.update` |
+| EKS cluster | `eks:DescribeAddon`, where an add-on of the state has settings |
+| GKE cluster and node pool | `container.clusters.get`, `container.clusters.list`, `compute.instances.get`, `compute.instances.list`, `compute.instanceTemplates.get`, `compute.instanceTemplates.list`, where a node has metadata |
+| GKE cluster | `container.configMaps.get`, `container.configMaps.list`, where the state holds a config map; `container.pods.get`, `container.pods.list`, where it holds a workload |
+| Instance, managed group, GKE cluster and node pool | `compute.projects.get`, where the state holds metadata of the project |
 
 - Seven actions of AWS have no resource type, so a policy names them on `"*"` alone. A `Deny` of `ecs:DescribeTaskDefinition` on the ARN of a task definition closes nothing.
 - "You can grant cross-account access for most API actions that operate on an existing function" ([Lambda](https://docs.aws.amazon.com/lambda/latest/dg/permissions-function-cross-account.html)). So another account that may call `GetFunctionConfiguration` or `ListVersionsByFunction` on a function by name is read as allowed there, with the note P45 has for `GetFunction`. A build project may be shared the same way ([shared projects](https://docs.aws.amazon.com/codebuild/latest/userguide/project-sharing.html)).
 - The `.list` permissions of Google Cloud are calls on a project. A grant on one service does not give them.
+- **The rows with a "where" give `read` only there.** Whoever lists the clusters of a project does not read what is in them, so an unconditional row would say too much.
 - The four rows of a GKE cluster are the ones that P51d left. Google's list of the permissions that a deny policy can name does not have them, so no deny policy closes them.
 
 ## Left out

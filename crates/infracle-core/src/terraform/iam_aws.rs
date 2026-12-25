@@ -9,6 +9,7 @@ use super::channels::{
 };
 use super::compute_actions;
 use super::compute_aws::{own_arn, some_of, Caller, Way, Ways};
+use super::given;
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_names::{account_in, may_share_account, Group, Names, On};
@@ -890,7 +891,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.note_compute_actions(&principals, &policies);
         self.find_created(&principals, &policies);
         self.find_encryption();
-        self.unlocks = secrets::unlocks(self.ids);
+        let given = given::all(self.ids, self.p.compute, self.p.compute_gcp);
+        self.unlocks = secrets::unlocks(self.ids, given);
         self.find_copies(&principals, &policies);
         self.read_policies(&policies);
         self.find_data_api(&principals, &policies);

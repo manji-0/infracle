@@ -953,8 +953,10 @@ fn firewalls_and_externals_come_after_every_declaration_and_every_note_of_cloudf
     assert!(out.find(last_edge).unwrap() < out.find("const SecurityGroupAlb").unwrap());
     // The note of S2a comes after Cloudflare's, which come after the others, and before the
     // three of S2b, one for each Google Cloud instance (docs/compromise.md, S2b, Order).
-    let all = notes(&out);
-    let edge_notes = notes(&edge_only);
+    // Those of P51e on what a machine is given come later still.
+    let given = |n: &&str| !n.contains("the state gives null for");
+    let all: Vec<&str> = notes(&out).into_iter().filter(given).collect();
+    let edge_notes: Vec<&str> = notes(&edge_only).into_iter().filter(given).collect();
     let s2b = &edge_notes[edge_notes.len() - 3..];
     assert!(
         s2b.iter()

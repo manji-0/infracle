@@ -90,3 +90,4 @@ glue:BatchGetJobs	read	glue	job	inference	https://docs.aws.amazon.com/glue/lates
 batch:DescribeJobs	read	batch	*	inference	https://docs.aws.amazon.com/batch/latest/APIReference/API_DescribeJobs	Describes a list of AWS Batch jobs.	
 states:DescribeStateMachine	read	states	statemachine	inference	https://docs.aws.amazon.com/step-functions/latest/apireference/API_DescribeStateMachine	Provides information about a state machine's definition, its IAM role Amazon Resource Name (ARN), and configuration.	
 states:DescribeStateMachineForExecution	read	states	execution	inference	https://docs.aws.amazon.com/step-functions/latest/apireference/API_DescribeStateMachineForExecution	Provides information about a state machine's definition, its execution role ARN, and configuration.	
+eks:DescribeAddon	read	eks	addon	inference	https://docs.aws.amazon.com/eks/latest/APIReference/API_DescribeAddon	Describes an Amazon EKS add-on.	

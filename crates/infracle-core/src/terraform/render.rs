@@ -258,7 +258,13 @@ fn field(field: &Field, names: &Names) -> Option<String> {
         Field::Deny(statements) if statements.is_empty() => return None,
         Field::Deny(statements) => format!("deny: [{}]", statements_text(statements, names)),
         Field::Trusts(sets) => format!("trusts: [{}]", identities_text(sets, names)),
-        Field::RunsAs(sets) => format!("runsAs: [{}]", identities_text(sets, names)),
+        Field::RunsAs(sets) => format!(
+            "runsAs: [{}]",
+            sets.iter()
+                .map(|(set, _)| names.of_identity(set.clone()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Field::Shareable => "shareable: true".to_string(),
         Field::Admits(entries) => format!("admits: [{}]", statements_text(entries, names)),
         Field::EncryptedWith(keys) => format!(

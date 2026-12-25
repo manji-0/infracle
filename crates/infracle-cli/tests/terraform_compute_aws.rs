@@ -332,7 +332,7 @@ fn whoever_puts_code_into_a_job_holds_its_role() {
         assert!(out.holds("IamRoleRun"), "{action}");
         out.noted(
             r["address"].as_str().unwrap(),
-            "its network, and the environment and the secrets it is given, are not read yet",
+            "its network is not read yet",
         );
         let trust = format!("{service} may run code as the role; that is not modeled");
         assert!(!out.notes("aws_iam_role.run").contains(&trust.as_str()));

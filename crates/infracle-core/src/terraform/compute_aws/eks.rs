@@ -60,6 +60,7 @@ struct Cluster<'a> {
     /// Some of its machines are, or may be, no component.
     bare: bool,
     admitted: Vec<(Caller<'a>, &'a Address)>,
+    given: Sources<'a>,
 }
 
 /// The clusters a thing may be of, by their place in the list, and whether the state shows which.
@@ -189,6 +190,7 @@ impl<'a> Reader<'a> {
             shown: false,
             bare: false,
             admitted: Vec::new(),
+            given: Sources::of(given::in_clusters(self.ids)),
         };
         if access.iter().find_map(|a| a.flag(bootstrap)) != Some(false) {
             out.notes.push((
@@ -261,6 +263,7 @@ impl<'a> Reader<'a> {
                 shown: false,
                 bare: false,
                 admitted: Vec::new(),
+                given: Sources::of(given::in_clusters(self.ids)),
             });
         }
     }
@@ -404,6 +407,7 @@ impl<'a> Reader<'a> {
             for i in &of.clusters {
                 let c = &mut clusters[*i];
                 self.node_role(c, n.attrs.text("node_role_arn"), &n.address, out);
+                c.given.add_beside(&n.address);
                 c.shown |= of.sure;
             }
         }
@@ -470,6 +474,7 @@ impl<'a> Reader<'a> {
     ) {
         c.shown |= sure && !roles.is_empty();
         c.own.extend(roles);
+        c.given.add_beside(&machine.address);
         for r in roles {
             c.admitted.push((Caller::Set(&r.address), &machine.address));
         }
@@ -924,6 +929,22 @@ impl<'a> Reader<'a> {
         for (who, by) in &c.admitted {
             out.admit(who, by, &of.address);
         }
+        let mut given = c.given.clone();
+        for a in self.ids.of_type("aws_eks_addon").iter().copied() {
+            let one = std::slice::from_ref(c);
+            let named = self.clusters_of(one, a.attrs.text("cluster_name"), &place(a));
+            if !named.clusters.is_empty() {
+                given.add_from(a);
+                // One that the state shows to have no settings tells whoever describes it nothing.
+                let key = "configuration_values";
+                if a.attrs.is_set(key) || !(a.attrs.has(key) || a.attrs.is_null(key)) {
+                    let rest = format!("addon/{}/?*/?*", c.name.unwrap_or("?*"));
+                    let on = c.at.arn("eks", &rest);
+                    way(&mut ways, "eks:DescribeAddon", Target::Eks, on);
+                }
+            }
+        }
+        out.given.insert(&of.address, given);
         out.push(
             Compute {
                 of,
@@ -943,6 +964,39 @@ impl<'a> Reader<'a> {
         );
     }
 
+    /// The launch template of a node group, whose nodes start with its user data.
+    fn given_nodes(&self, n: &'a Resource, at: &Place<'a>) -> Sources<'a> {
+        let mut out = Sources::default();
+        if !n.attrs.has("launch_template") && !n.attrs.is_null("launch_template") {
+            let lack = "the state does not say which launch template its nodes start from";
+            out.lacks.push(lack.to_string());
+        }
+        for spec in n.attrs.blocks("launch_template") {
+            let (id, name) = (spec.text("id"), spec.text("name"));
+            let found: Vec<&'a Resource> = match (id, name) {
+                (Some(id), _) => {
+                    let all = self.ids.of_type(TEMPLATE).iter().copied();
+                    all.filter(|t| t.id() == Some(id)).collect()
+                }
+                (None, Some(name)) => self.named(TEMPLATE, "name", name, at),
+                (None, None) => Vec::new(),
+            };
+            if found.is_empty() || (id.is_none() && !self.is_sure(&found, at)) {
+                let called = id.or(name).unwrap_or("of its nodes");
+                out.lacks.push(format!(
+                    "the state does not show the launch template {called}"
+                ));
+            }
+            for t in found {
+                match template_held(t, spec.text("version").unwrap_or("$Default")) {
+                    Ok(()) => out.add_from(t),
+                    Err(lack) => out.lacks.push(lack),
+                }
+            }
+        }
+        out
+    }
+
     /// A node group runs as its cluster does (Decision 5).
     fn push_node_groups(
         &self,
@@ -960,11 +1014,22 @@ impl<'a> Reader<'a> {
             };
             let mut ways = Ways::new();
             let mut of_pods: Vec<String> = Vec::new();
+            let mut given = self.given_nodes(n, &at);
             for i in &of.clusters {
                 let c = &clusters[*i];
                 own.extend(&c.own.found);
+                for b in
+                    c.of.iter()
+                        .map(|r| &r.address)
+                        .chain(c.given.beside.iter().copied())
+                {
+                    if b != &n.address {
+                        given.add_beside(b);
+                    }
+                }
                 if c.of.is_none() {
                     own.notes.extend(c.own.notes.iter().cloned());
+                    c.given.from.iter().for_each(|r| given.add_from(r));
                 }
                 for p in &issuers[*i] {
                     if !of_pods.contains(p) {
@@ -982,6 +1047,7 @@ impl<'a> Reader<'a> {
             for action in ["eks:DeleteNodegroup", "eks:UpdateNodegroupConfig"] {
                 way(&mut ways, action, Target::Nodegroup, arn.clone());
             }
+            out.given.insert(&n.address, given);
             on_machines(&mut ways, Target::Nodegroup, &at);
             read_machines(&mut ways, Target::Nodegroup, &at, true);
             // EKS makes the Auto Scaling groups of a node group; the provider gives their names.

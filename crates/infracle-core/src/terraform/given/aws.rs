@@ -1,0 +1,364 @@
+//! The components of AWS.
+
+use super::*;
+use crate::terraform::compute_aws::{name_is_near, Near};
+use crate::terraform::iam::{Match, Template};
+
+const FUNCTION: &str = "aws_lambda_function";
+const SECRET: &str = "aws_secretsmanager_secret";
+const PARAMETER: &str = "aws_ssm_parameter";
+
+/// A name of a parameter that stands for a secret of Secrets Manager.
+const BY_PARAMETER: &str = "/aws/reference/secretsmanager/";
+
+pub(super) fn all<'a>(ids: &'a Ids<'a>, compute: &compute_aws::Computes<'a>) -> Vec<Given<'a>> {
+    let mut of: ByAddress<'a> = compute.given.iter().map(|(a, s)| (*a, s.clone())).collect();
+    for r in ids.of_types(&[FUNCTION, "aws_instance"]) {
+        of.entry(&r.address).or_default().add_from(r);
+    }
+    let one = |(address, sources): (&'a Address, Sources<'a>)| {
+        let mut reading = Reading::new(address, false);
+        for lack in &sources.lacks {
+            // The user data of a machine injects nothing.
+            match address.tf_type().starts_with("aws_ecs_") {
+                true => reading.lack_all(lack.clone()),
+                false => reading.lack(lack.clone()),
+            }
+        }
+        for r in &sources.from {
+            read(&mut reading, r);
+        }
+        let this = ids.resources().iter().find(|r| &r.address == address);
+        find(ids, reading, this, &sources)
+    };
+    of.into_iter().map(one).collect()
+}
+
+fn read(to: &mut Reading<'_>, r: &Resource) {
+    let own = to.of;
+    let what = |part: &str| call(own, part, r);
+    let a = &r.attrs;
+    match r.tf_type.as_str() {
+        FUNCTION => {
+            let environment = what("environment");
+            match form(a, "environment") {
+                Form::Is(Attr::List(l)) => {
+                    for b in l {
+                        match b {
+                            Attr::Block(b) => to.map_of(b, "variables", &environment, true),
+                            _ => to.lack(format!("the state does not give {environment}")),
+                        }
+                    }
+                }
+                Form::Null => {
+                    to.unsaid.insert(environment);
+                }
+                _ => to.lack(format!("the state does not give {environment}")),
+            }
+        }
+        "aws_instance" => {
+            to.user_data(a, "user_data", "user_data_base64", &what("user data"));
+        }
+        "aws_launch_template" => to.user_data(a, "", "user_data", &what("user data")),
+        "aws_launch_configuration" => {
+            to.user_data(a, "user_data", "user_data_base64", &what("user data"));
+        }
+        "aws_ecs_task_definition" => {
+            to.json_in(a, "container_definitions", &what("containers"));
+        }
+        "aws_ecs_express_gateway_service" => {
+            to.blocks_of(a, "primary_container", &what("container"));
+        }
+        // Its task definitions are sources of their own.
+        "aws_ecs_service" => {
+            if a.is_set("service_connect_configuration") {
+                to.blocks_of(a, "service_connect_configuration", &what("Service Connect"));
+            }
+        }
+        "aws_batch_job_definition" => batch(to, r),
+        "aws_codebuild_project" => build(to, r),
+        "aws_cloudformation_stack" => {
+            to.map_of(a, "parameters", &what("parameters"), false);
+            to.map_of(a, "outputs", &what("outputs"), false);
+            to.text_of(a, "template_body", &what("template"), true);
+            if a.text("template_body")
+                .is_some_and(|t| t.contains("{{resolve:"))
+            {
+                to.notes.insert(
+                    "its template takes values from other services (`{{resolve:...}}`), which are not read"
+                        .to_string(),
+                );
+            }
+        }
+        "aws_glue_job" => {
+            to.map_of(a, "default_arguments", &what("arguments"), false);
+            let fixed = what("arguments that no run changes");
+            to.map_of(a, "non_overridable_arguments", &fixed, false);
+        }
+        "aws_glue_trigger" => {
+            to.inside = true;
+            for action in a.blocks("actions") {
+                to.map_of(action, "arguments", &what("arguments"), false);
+            }
+            to.inside = false;
+        }
+        "aws_glue_connection" => {
+            to.inside = true;
+            to.map_of(a, "connection_properties", &what("properties"), false);
+            to.inside = false;
+        }
+        "aws_sfn_state_machine" => to.json_in(a, "definition", &what("definition")),
+        "aws_eks_addon" => {
+            let settings = what("settings");
+            to.text_of(a, "configuration_values", &settings, false);
+        }
+        // No action of IAM reads what is in the cluster.
+        _ => {
+            to.inside = true;
+            to.cluster(r);
+            to.inside = false;
+        }
+    }
+}
+
+/// A job definition has one of four properties, by what runs it.
+fn batch(to: &mut Reading<'_>, r: &Resource) {
+    let what = to.call("containers", r);
+    let mut some = false;
+    for key in ["container_properties", "ecs_properties", "node_properties"] {
+        if r.attrs.is_set(key) || r.attrs.is_partial(key) {
+            some = true;
+            to.json_in(&r.attrs, key, &what);
+        }
+    }
+    if r.attrs.is_set("eks_properties") {
+        some = true;
+        to.kubernetes = true;
+        to.blocks_of(&r.attrs, "eks_properties", &what);
+        to.kubernetes = false;
+    }
+    if !some {
+        to.lack_all(format!("the state does not give {what}"));
+    }
+    let parameters = to.call("parameters", r);
+    to.map_of(&r.attrs, "parameters", &parameters, false);
+}
+
+/// The variables of a build project, and those of a build specification that the state holds.
+fn build(to: &mut Reading<'_>, r: &Resource) {
+    let what = to.call("environment", r);
+    to.blocks_of(&r.attrs, "environment", &what);
+    let mut elsewhere = false;
+    for key in ["source", "secondary_sources"] {
+        for s in r.attrs.blocks(key) {
+            match s.text("buildspec") {
+                Some(t) if t.contains('\n') || t.trim_start().starts_with('{') => {
+                    let what = to.call("build specification", r);
+                    specification(to, t, &what);
+                }
+                Some(_) => elsewhere = true,
+                None => elsewhere |= s.text("type") != Some("NO_SOURCE"),
+            }
+        }
+    }
+    if elsewhere {
+        to.notes.insert(
+            "its build specification is a file of its source, which is not in the state: what variables \
+             and secrets that gives it are not read"
+                .to_string(),
+        );
+    }
+}
+
+/// The parts `env/secrets-manager` and `env/parameter-store` of a build specification, in JSON or in YAML,
+/// name what a build is given. The whole of it is a text like any other.
+fn specification(to: &mut Reading<'_>, text: &str, what: &str) {
+    if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(text) {
+        let env = v.get("env");
+        for (key, make) in KINDS {
+            let named = env.and_then(|e| e.get(key)).and_then(Value::as_object);
+            for (name, from) in named.into_iter().flatten() {
+                if let Some(from) = from.as_str() {
+                    to.named.push((name.clone(), make(from.to_string())));
+                }
+            }
+        }
+        return to.settings(&v, what);
+    }
+    to.push(Value::String(text.to_string()));
+    let depth = |l: &str| l.len() - l.trim_start().len();
+    let mut within: Option<(usize, Make)> = None;
+    for line in text.lines() {
+        let bare = line.trim();
+        if bare.is_empty() || bare.starts_with('#') {
+            continue;
+        }
+        if within.is_some_and(|(at, _)| depth(line) <= at) {
+            within = None;
+        }
+        let Some((key, value)) = bare.split_once(':') else {
+            continue;
+        };
+        let value = value.split(" #").next().unwrap_or_default().trim();
+        let value = value.trim_matches(['"', '\'']);
+        if let Some((_, make)) = within {
+            let name = key.trim_matches(['"', '\'']).to_string();
+            to.named.push((name, make(value.to_string())));
+        } else if let Some((_, make)) = KINDS.iter().find(|(k, _)| *k == key) {
+            within = Some((depth(line), *make));
+            if !value.is_empty() {
+                to.any_secret = true;
+                let lack = format!("the secrets of {what} are written in a form that is not read");
+                to.lacks_inside.insert(lack);
+            }
+        }
+    }
+}
+
+type Make = fn(String) -> Named;
+
+const KINDS: [(&str, Make); 2] = [
+    ("secrets-manager", Named::AwsSecret),
+    ("parameter-store", Named::AwsParameter),
+];
+
+// ---- the secrets and the parameters ---------------------------------------------------------------------
+
+/// Finds the secrets and the parameters that something of `this` names, in the account and the Region of
+/// it where the name says none.
+fn find<'a>(
+    ids: &'a Ids<'a>,
+    mut reading: Reading<'a>,
+    this: Option<&'a Resource>,
+    sources: &Sources<'a>,
+) -> Given<'a> {
+    let mut secrets: BTreeSet<&'a Address> = BTreeSet::new();
+    let mut parameters = Map::new();
+    let mut notes: Vec<String> = Vec::new();
+    let near = |r: &Resource| this.map_or(Near::Maybe, |t| name_is_near(t, r));
+    for (name, named) in std::mem::take(&mut reading.named) {
+        let (is_secret, text) = match &named {
+            Named::Aws(t) if t.starts_with("arn:") => (t.contains(":secretsmanager:"), t.as_str()),
+            Named::Aws(t) | Named::AwsParameter(t) => match t.split_once(BY_PARAMETER) {
+                Some((_, secret)) => (true, secret),
+                None => (false, t.as_str()),
+            },
+            Named::AwsSecret(t) => (true, t.as_str()),
+            Named::Google { .. } => continue,
+        };
+        let text = text.trim();
+        // An ARN that names neither service is none of the forms of ECS and Batch.
+        let odd = text.starts_with("arn:") && !(is_secret || text.contains(":ssm:"));
+        if text.is_empty() || odd {
+            reading.any_secret = true;
+            let lack = format!("the state does not say where {name} comes from");
+            reading.lacks_inside.insert(lack);
+            continue;
+        }
+        let ty = if is_secret { SECRET } else { PARAMETER };
+        let text = if is_secret { whole(text) } else { text };
+        let mut sure = false;
+        let mut found: Vec<&'a Resource> = Vec::new();
+        for r in ids.of_type(ty).iter().copied() {
+            let is = match text.starts_with("arn:") {
+                true => by_arn(r, text, is_secret),
+                false if by_name(r, text) => near(r),
+                false => Near::No,
+            };
+            sure |= is == Near::Yes;
+            if is != Near::No {
+                found.push(r);
+            }
+        }
+        if !sure {
+            let kind = if is_secret { "secret" } else { "parameter" };
+            let maybe: Vec<String> = found.iter().map(|r| r.address.to_string()).collect();
+            notes.push(match maybe.is_empty() {
+                true => format!(
+                    "it is given the {kind} {text}, which is not in the state; what that holds is not read"
+                ),
+                false => format!(
+                    "it is given the {kind} {text}, which may be {}, and may be one that the state does not \
+                     hold; it is read as each of the state",
+                    maybe.join(" or ")
+                ),
+            });
+        }
+        for r in found {
+            if is_secret {
+                secrets.insert(&r.address);
+                continue;
+            }
+            let value = ["value", "insecure_value"];
+            match value.iter().find_map(|k| r.attrs.text(k)) {
+                Some(v) if !is_masked(v) => {
+                    let mut key = name.clone();
+                    while parameters.contains_key(&key) {
+                        key.push('_');
+                    }
+                    parameters.insert(key, Value::String(v.to_string()));
+                }
+                _ => {
+                    let lack = format!("the state does not give the value of {}", r.address);
+                    reading.lacks_inside.insert(lack);
+                }
+            }
+        }
+    }
+    if reading.any_secret {
+        let all = ids.of_type(SECRET).iter().copied();
+        let all: Vec<&'a Resource> = all.filter(|r| near(r) != Near::No).collect();
+        if !all.is_empty() {
+            secrets.extend(all.iter().map(|r| &r.address));
+            notes.push(EVERY_SECRET.to_string());
+        }
+    }
+    reading.done(sources, secrets, parameters, notes)
+}
+
+/// The name or the ARN of a secret, without the key of its JSON, the stage and the id of its version.
+fn whole(text: &str) -> &str {
+    let parts = if text.starts_with("arn:") { 7 } else { 1 };
+    match text.match_indices(':').nth(parts - 1) {
+        Some((at, _)) => &text[..at],
+        None => text,
+    }
+}
+
+/// Whether `r` is what the ARN names. "Secrets Manager automatically adds a hyphen and six random characters
+/// after the secret name at the end of the ARN", which a reference may leave out.
+fn by_arn(r: &Resource, arn: &str, is_secret: bool) -> Near {
+    let Some(own) = r.arn() else {
+        let name = arn.rsplit(':').next().unwrap_or_default();
+        return match by_name(r, name.strip_prefix("parameter").unwrap_or(name)) {
+            true => Near::Maybe,
+            false => Near::No,
+        };
+    };
+    if own.contains(['*', '?']) {
+        let some = Match::Is(vec![arn.to_string()]).covers_some(&Template(own), true);
+        return if some { Near::Maybe } else { Near::No };
+    }
+    let short = own.rsplit_once('-').filter(|(_, end)| end.len() == 6);
+    let is = own == arn || (is_secret && short.is_some_and(|(front, _)| front == arn));
+    if is {
+        Near::Yes
+    } else {
+        Near::No
+    }
+}
+
+/// Whether `r` has this name. The name of a parameter in an ARN has one slash before it.
+fn by_name(r: &Resource, name: &str) -> bool {
+    let bare = |t: &str| t.trim_start_matches('/').to_string();
+    match r.attrs.text("name") {
+        Some(own) if r.tf_type == PARAMETER => bare(own) == bare(name),
+        Some(own) => own == name,
+        // The provider gives the name of a secret that it makes up.
+        None => r.arn().is_none_or(|a| a.contains(['*', '?'])),
+    }
+}
+
+pub(super) const EVERY_SECRET: &str =
+    "the state does not show every secret it is given; it is read as \
+     given each secret of its account that the state holds; an override of its runsAs narrows it";

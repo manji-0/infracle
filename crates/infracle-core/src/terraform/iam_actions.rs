@@ -617,6 +617,7 @@ pub(super) const ROWS: &[Row] = &[
     ),
     way("eks:CreateAddon", Write, Eks, &["cluster"], Inference),
     way("eks:UpdateAddon", Write, Eks, &["addon"], Inference),
+    way("eks:DescribeAddon", Read, Eks, &["addon"], Inference),
     way(
         "eks:UpdateNodegroupVersion",
         Write,

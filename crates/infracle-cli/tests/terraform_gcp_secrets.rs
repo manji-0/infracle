@@ -2034,6 +2034,14 @@ fn no_value_of_a_secret_is_printed() {
     let stale: String = out
         .lines()
         .filter(|l| !l.contains("Login: PermissionSet"))
+        // The metadata of the machine is planted too (docs/compute-roles.md, P51e).
+        .map(|l| match l.contains("runsAs: [") {
+            true => l
+                .replace("SqlDatabaseInstanceOrdersLogin", "")
+                .replace("[, ", "[")
+                .replace(", ]", "]"),
+            false => l.to_string(),
+        })
         .map(|l| {
             let at = l.find(", unlocks: [");
             at.map_or(l.to_string(), |at| {

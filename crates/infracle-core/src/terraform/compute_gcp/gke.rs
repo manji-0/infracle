@@ -82,6 +82,15 @@ impl<'a> Computes<'a> {
             .into_iter()
             .map(|c| self.cluster(ids, c, &pools))
             .collect();
+        let workloads = given::in_clusters(ids);
+        for c in &clusters {
+            let mut sources = Sources::of(vec![c.of]);
+            sources.from.extend(workloads.iter().copied());
+            for n in pools.iter().filter(|n| is_of(ids, n, c.of) != Same::No) {
+                sources.add_beside(&n.address);
+            }
+            self.given.insert(&c.of.address, sources);
+        }
         for n in &pools {
             self.node_pool(ids, n, &clusters);
         }
@@ -232,8 +241,7 @@ impl<'a> Computes<'a> {
     fn unread(&mut self, r: &'a Resource) {
         self.say(
             r,
-            "its network, the environment and the secrets it is given, and who may change the images it \
-             runs are not read yet",
+            "its network, and who may change the images it runs, are not read yet",
         );
     }
 
@@ -250,6 +258,14 @@ impl<'a> Computes<'a> {
         for one in of.iter().flat_map(|c| &c.runs) {
             add(&mut runs, *one);
         }
+        let mut sources = Sources::of(vec![n]);
+        for c in &of {
+            sources.add_beside(&c.of.address);
+        }
+        if sure.is_none() {
+            sources.from.extend(given::in_clusters(ids));
+        }
+        self.given.insert(&n.address, sources);
         if sure.is_none() {
             add(
                 &mut runs,

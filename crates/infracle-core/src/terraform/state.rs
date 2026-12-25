@@ -106,19 +106,47 @@ pub enum Attr {
     Block(Attrs),
 }
 
-/// The attributes of a resource, or of one of its nested blocks, and the names of those the state writes as
-/// null.
+/// The attributes of a resource, or of one of its nested blocks, the names of those the state writes as
+/// null, and of those of which a part is left out: a null or a fraction in a list, or a value that the state
+/// marks as withheld.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Attrs(BTreeMap<String, Attr>, BTreeSet<String>);
+pub struct Attrs(BTreeMap<String, Attr>, BTreeSet<String>, BTreeSet<String>);
 
 impl Attrs {
     pub fn new(entries: impl IntoIterator<Item = (String, Attr)>) -> Self {
-        Attrs(entries.into_iter().collect(), BTreeSet::new())
+        Attrs(
+            entries.into_iter().collect(),
+            BTreeSet::new(),
+            BTreeSet::new(),
+        )
     }
 
     /// The same attributes, with the names of those that are null.
     pub fn with_nulls(self, names: impl IntoIterator<Item = String>) -> Self {
-        Attrs(self.0, names.into_iter().collect())
+        Attrs(self.0, names.into_iter().collect(), self.2)
+    }
+
+    /// The same attributes, with the names of those of which a part is left out.
+    pub fn with_partial(self, names: impl IntoIterator<Item = String>) -> Self {
+        Attrs(self.0, self.1, names.into_iter().collect())
+    }
+
+    /// Whether the attribute is not whole here: see [`Attrs`].
+    pub(super) fn is_partial(&self, name: &str) -> bool {
+        self.2.contains(name)
+    }
+
+    pub(super) fn partial(&self) -> impl Iterator<Item = &str> {
+        self.2.iter().map(String::as_str)
+    }
+
+    /// The names of the attributes that the state writes as null.
+    pub(super) fn nulls(&self) -> impl Iterator<Item = &str> {
+        self.1.iter().map(String::as_str)
+    }
+
+    pub(super) fn get(&self, name: &str) -> Option<&Attr> {
+        self.0.get(name)
     }
 
     /// Whether the state writes the attribute as null, which [`Attrs::has`] does not tell from one that is

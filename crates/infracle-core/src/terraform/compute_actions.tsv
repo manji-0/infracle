@@ -91,6 +91,7 @@ glue:BatchGetJobs	glue	read	read its settings and the values in them		arn:?*:glu
 batch:DescribeJobs	batch	read	read its settings and the values in them		*
 states:DescribeStateMachine	states	read	read its settings and the values in them		arn:?*:states:?*:{account}:stateMachine:?*
 states:DescribeStateMachineForExecution	states	read	read its settings and the values in them		arn:?*:states:?*:{account}:execution:?*:?*
+eks:DescribeAddon	eks	read	read its settings and the values in them		arn:?*:eks:?*:{account}:addon/?*/?*/?*
 compute.instanceGroupManagers.update	mig	write	run code in it as its service account		
 compute.instanceGroupManagers.delete	mig	delete	stop or delete it		
 container.pods.create	gke	write	run code in it as its service account		
@@ -202,6 +203,19 @@ compute.instanceTemplates.get	mig	read	read its settings and the values in them
 compute.instanceTemplates.list	mig	read	read its settings and the values in them		
 composer.environments.get	composer	read	read its settings and the values in them		
 composer.environments.list	composer	read	read its settings and the values in them		
+container.clusters.get	gke	read	read its settings and the values in them		
+container.clusters.list	gke	read	read its settings and the values in them		
+compute.instances.get	gke	read	read its settings and the values in them		
+compute.instances.list	gke	read	read its settings and the values in them		
+compute.instanceTemplates.get	gke	read	read its settings and the values in them		
+compute.instanceTemplates.list	gke	read	read its settings and the values in them		
+container.configMaps.get	gke	read	read its settings and the values in them		
+container.configMaps.list	gke	read	read its settings and the values in them		
+container.pods.get	gke	read	read its settings and the values in them		
+container.pods.list	gke	read	read its settings and the values in them		
+compute.projects.get	compute-instance	read	read its settings and the values in them		
+compute.projects.get	mig	read	read its settings and the values in them		
+compute.projects.get	gke	read	read its settings and the values in them		
 cloudformation:CreateStackRefactor	stack	gap	move resources into or out of it with templates of the caller		arn:?*:cloudformation:?*:{account}:stack/?*/?*
 cloudformation:DeactivateType	stack	gap	change the version of an extension that it runs		*
 cloudformation:DeregisterType	stack	gap	change the version of an extension that it runs		*

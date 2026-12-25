@@ -17,13 +17,16 @@ const SqlDatabaseInstanceMainStandby: Component = { label: "google_sql_database_
 const RedisInstanceCache: MemorystoreRedisStandardHa = { label: "google_redis_instance.cache", needs: 1, switchover: 30s, replication: "async", terraform: "google_redis_instance.cache" }
 const RedisInstanceCachePrimary: Component = { label: "google_redis_instance.cache (primary)", type: "cache", in: AsiaNortheast1A, attaches: [NetworkApp], fulfils: [primary(RedisInstanceCache)], account: GcpProjectPatternsSynthetic }
 const RedisInstanceCacheReplica: Component = { label: "google_redis_instance.cache (replica)", type: "cache", in: AsiaNortheast1C, attaches: [NetworkApp], fulfils: [RedisInstanceCache], account: GcpProjectPatternsSynthetic }
-const CloudRunV2ServiceApi: CloudRun = { label: "google_cloud_run_v2_service.api", in: AsiaNortheast1, runsAs: [ServiceAccountApi], account: GcpProjectPatternsSynthetic, terraform: "google_cloud_run_v2_service.api" }
+const CloudRunV2ServiceApi: CloudRun = { label: "google_cloud_run_v2_service.api", in: AsiaNortheast1, runsAs: [ServiceAccountApi, SqlDatabaseInstanceMainLogin], account: GcpProjectPatternsSynthetic, unlocks: [SqlDatabaseInstanceMainLogin], terraform: "google_cloud_run_v2_service.api" }
+const Derived: Account = { label: "what a secret, a restored copy or a grant gives" }
 const GcpProjectPatternsSynthetic: Account = { label: "patterns-synthetic" }
+const SqlDatabaseInstanceMainLogin: PermissionSet = { label: "the login of google_sql_database_instance.main", allow: [read(SqlDatabaseInstanceMain), write(SqlDatabaseInstanceMain)], trusts: [], account: Derived }
 const ServiceAccountApi: PermissionSet = { label: "google_service_account.api", allow: [], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.api" }
 
 // note: google_sql_database_instance.main: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
 // note: google_redis_instance.cache: switchover 30s is Google's average unavailability during an automated repair, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
 // note: google_redis_instance.cache: replication is async and the state bounds no lag, so no maxLag is written; meetsRpo is not decided where a failover to a replica sets the loss
 // note: google_compute_backend_service.api: backend projects/patterns-synthetic/regions/asia-northeast1/networkEndpointGroups/api-neg is not an instance group in the state
+// note: google_cloud_run_v2_service.api: what it is given is not proved (it names the address of google_sql_database_instance.main, whose password is not in the state), so whoever gets into it is read as holding the login of google_sql_database_instance.main, and so is whoever may read its settings where it may be there; an `override CloudRunV2ServiceApi` of its runsAs and its unlocks narrows it
 // not modeled: google_compute_managed_ssl_certificate.api (google_compute_managed_ssl_certificate)
 // not modeled: google_compute_region_network_endpoint_group.api (google_compute_region_network_endpoint_group)

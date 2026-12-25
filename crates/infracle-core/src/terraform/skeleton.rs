@@ -546,8 +546,9 @@ pub enum Field {
     Deny(Vec<Statement>),
     /// Who may assume a permission set. Not there: `trusts` is left out.
     Trusts(Vec<Identity>),
-    /// The permission sets a component's code runs as.
-    RunsAs(Vec<Identity>),
+    /// The permission sets a component's code runs as, and whether the state proves each: not so a login
+    /// that what the component is given may hold (docs/compute-roles.md, Decision 6).
+    RunsAs(Vec<(Identity, bool)>),
     /// `shareable: true`: a component with a resource policy (docs/data-policies.md, Decision 5).
     Shareable,
     /// Whom a component's own policy lets in (docs/data-policies.md, Decision 6): the targets are
@@ -941,12 +942,12 @@ impl Decl {
         })
     }
 
-    /// The permission sets a component runs as.
-    pub fn runs_as(&self) -> Vec<&Identity> {
+    /// The permission sets a component runs as, and whether the state proves each.
+    pub fn runs_as(&self) -> Vec<(&Identity, bool)> {
         self.fields
             .iter()
             .filter_map(|f| match f {
-                Field::RunsAs(sets) => Some(sets.iter()),
+                Field::RunsAs(sets) => Some(sets.iter().map(|(set, sure)| (set, *sure))),
                 _ => None,
             })
             .flatten()

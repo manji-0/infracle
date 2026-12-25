@@ -5,11 +5,18 @@
 use super::build::{base_name, Pass};
 use super::iam_sets::{Draft, Item, Outside};
 use super::messaging::Notes;
-use super::secrets::{login_label, signing_label, Login, Unlocks, DATABASES};
+use super::secrets::{login_label, signing_label, Held, Login, Unlocks, DATABASES};
 use super::skeleton::{Deed, Identity};
 use super::state::Address;
 use super::{gcp_names::SECRETS, iam_aws, iam_gcp};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Whether what a component is given is on its machines, and in no container.
+fn is_machine(tf_type: &str) -> bool {
+    ["aws_instance", "aws_autoscaling_group", "google_compute_"]
+        .iter()
+        .any(|t| tf_type.starts_with(t))
+}
 
 /// Writes what each secret of the clouds whose IAM the state has unlocks, and the login of each database
 /// some secret does. A login lives in an account of its own, so that no pattern of an administrator
@@ -92,6 +99,103 @@ pub(super) fn write(
             outside
                 .unlocks
                 .push((Identity::Resource(secret.clone()), sets));
+        }
+    }
+    let is_google = |a: &Address| a.tf_type().starts_with("google_");
+    unlocks.given.retain(|g| match is_google(&g.of) {
+        true => google_iam,
+        false => aws_iam,
+    });
+    let sets_of = |held: &Held| -> Vec<(Identity, bool)> {
+        let proven = held.proven.iter().filter(declared);
+        let assumed = held.assumed.iter().filter(declared);
+        let proven = proven.map(|l| (identity(l), true));
+        proven
+            .chain(assumed.map(|l| (identity(l), false)))
+            .collect()
+    };
+    // By component: what whoever is in it has, by what it is given itself.
+    let mut inside: BTreeMap<Address, Vec<(Identity, bool)>> = BTreeMap::new();
+    for g in &unlocks.given {
+        let Some(name) = names.get(&g.of) else {
+            continue;
+        };
+        for text in &g.notes {
+            notes.add(&g.of, text.clone());
+        }
+        for held in [&g.shown, &g.inside] {
+            for l in held.proven.iter().chain(&held.assumed) {
+                if let (Login::Member(m), true) = (l, google_iam) {
+                    outside.get(m, || iam_gcp::member_base(m));
+                }
+            }
+        }
+        let mut sets = sets_of(&g.inside);
+        let assumed: Vec<String> = g
+            .inside
+            .assumed
+            .iter()
+            .filter(declared)
+            .map(Login::label)
+            .collect();
+        if !assumed.is_empty() {
+            let why: Vec<&str> = g.inside.why.iter().map(String::as_str).collect();
+            notes.add(
+                &g.of,
+                format!(
+                    "what it is given is not proved ({}), so whoever gets into it is read as holding {}, and \
+                     so is whoever may read its settings where it may be there; an `override {}` of its \
+                     runsAs and its unlocks narrows it",
+                    why.join("; "),
+                    assumed.join(", "),
+                    name.as_str()
+                ),
+            );
+        }
+        let shown = sets_of(&g.shown);
+        if !shown.is_empty() {
+            outside
+                .unlocks
+                .push((Identity::Resource(g.of.clone()), shown));
+        }
+        let secrets: Vec<Address> = g
+            .secrets
+            .iter()
+            .filter(|s| names.contains_key(s))
+            .cloned()
+            .collect();
+        if !secrets.is_empty() {
+            let r = p.ids.resources().iter().find(|r| r.address == g.of);
+            let base = r.map(base_name).unwrap_or_default();
+            let what = match is_machine(g.of.tf_type()) {
+                true => "machines",
+                false => "containers",
+            };
+            let label = format!("what the {what} of {} are given", g.of);
+            let home = outside.derived_home();
+            let d = outside.get(&label, || format!("{base}Environment"));
+            d.account = Some(home);
+            let set = d.identity.clone();
+            sets.push((set.clone(), true));
+            outside.injected.push((set, secrets));
+        }
+        inside.insert(g.of.clone(), sets);
+    }
+    for g in &unlocks.given {
+        if !names.contains_key(&g.of) {
+            continue;
+        }
+        let mut sets: Vec<(Identity, bool)> = Vec::new();
+        for a in [&g.of].into_iter().chain(&g.beside) {
+            for (set, sure) in inside.get(a).into_iter().flatten() {
+                match sets.iter_mut().find(|(s, _)| s == set) {
+                    Some((_, is)) => *is |= *sure,
+                    None => sets.push((set.clone(), *sure)),
+                }
+            }
+        }
+        if !sets.is_empty() {
+            outside.given.push((g.of.clone(), sets));
         }
     }
     let resources = p.ids.resources();

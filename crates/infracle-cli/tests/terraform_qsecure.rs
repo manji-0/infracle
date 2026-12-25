@@ -483,7 +483,12 @@ fn a_channel_writes_its_senders_by_name_and_the_readers_of_its_mappings_and_subs
     let notes: Vec<&str> = out.lines().filter(|l| l.starts_with("// note:")).collect();
     let at = |text: &str| notes.iter().position(|n| n.contains(text)).unwrap();
     assert!(at("aws_instance.metrics") < at("aws_iam_role.ci"));
-    assert_eq!(at("Account444455556666"), notes.len() - 2);
+    // The user data of six instances is null (docs/compute-roles.md, P51e).
+    let null = notes
+        .iter()
+        .filter(|n| n.contains("the state gives null for"));
+    assert_eq!(null.count(), 6);
+    assert_eq!(at("Account444455556666"), notes.len() - 8);
     // reporter's set note: its managed policy's log groups are no part of the state (P48).
     assert_eq!(at("names nothing the import declares"), notes.len() - 1);
     assert!(!out.contains("// not modeled:"), "{out}");

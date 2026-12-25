@@ -6,15 +6,19 @@
 //! returns, and every note made from it, names resources and reasons only, never a value, a part of
 //! one, its length or a hash.
 //!
+//! What [`given`](super::given) finds in the settings of compute is compared here too, by the same rules, but for
+//! what a text that matches nothing says: see [`compare_given`].
+//!
 //! A secret the state does not prove to hold nothing is read as holding what it may hold.
 
 use super::build::{base_name, Ids};
 use super::gcp_names;
+use super::given::{Given, Piece};
 use super::iam::{self, Effect, Match, Statement, Template};
 use super::iam_actions::{Target, ROWS};
 use super::iam_aws::{self, managed_doc};
 use super::iam_gcp;
-use super::iam_names::{Names, On};
+use super::iam_names::{joined, Names, On};
 use super::skeleton::Deed;
 use super::state::{Address, Attrs, Resource, State};
 use serde_json::Value;
@@ -87,10 +91,24 @@ pub(super) struct Held {
     pub unseen: Option<&'static str>,
 }
 
+/// What a component is given, as logins and as secrets.
+pub(super) struct Plain {
+    pub of: Address,
+    /// The logins that whoever may describe it reads, and those that whoever is inside it has.
+    pub shown: Held,
+    pub inside: Held,
+    /// The secrets injected into it.
+    pub secrets: Vec<Address>,
+    /// The components whoever is inside it gets to.
+    pub beside: Vec<Address>,
+    pub notes: Vec<String>,
+}
+
 /// What the secrets of the state unlock.
 #[derive(Default)]
 pub(super) struct Unlocks {
     pub secrets: BTreeMap<Address, Held>,
+    pub given: Vec<Plain>,
     /// A note on a resource: what of it is not known.
     pub notes: Vec<(Address, String)>,
 }
@@ -104,9 +122,10 @@ impl Unlocks {
             .is_some_and(|h| h.proven.contains(&login) || h.assumed.contains(&login))
     }
 
-    /// The databases some secret unlocks.
+    /// The databases some secret or some environment unlocks.
     pub(super) fn databases(&self) -> BTreeSet<&Address> {
-        let held = self.secrets.values();
+        let given = self.given.iter().flat_map(|g| [&g.shown, &g.inside]);
+        let held = self.secrets.values().chain(given);
         held.flat_map(|h| h.proven.iter().chain(&h.assumed))
             .filter_map(|l| match l {
                 Login::Database(a) => Some(a),
@@ -575,12 +594,14 @@ impl Leaf {
             || (self.key.is_none() && WORDS.iter().any(|w| text.contains(w)))
     }
 
-    /// The texts it may be compared as: itself and with its percent-encoding undone.
+    /// The texts it may be compared as: itself, with its percent-encoding undone, and with its escapes
+    /// undone.
     fn forms(&self) -> Vec<String> {
         let mut out = vec![self.text.clone()];
-        let plain = percent_decoded(&self.text);
-        if plain != self.text {
-            out.push(plain);
+        for plain in [percent_decoded(&self.text), unescaped(&self.text)] {
+            if plain != self.text {
+                out.push(plain);
+            }
         }
         out
     }
@@ -638,28 +659,32 @@ fn urls_with_login(text: &str) -> usize {
         .count()
 }
 
-/// The leaves of a value; `None` when it looks like JSON and is not.
-fn leaves(text: &str) -> Option<Vec<Leaf>> {
-    let mut out = Vec::new();
-    let mut objects = 0;
-    read_text(text, None, 0, &mut objects, 0, &mut out).then_some(out)
+/// The leaves of a value being read.
+#[derive(Default)]
+struct Leaves {
+    objects: usize,
+    out: Vec<Leaf>,
+    /// Nobody says that a text of it is JSON: one that looks like it may be a script.
+    plain: bool,
+    /// A part of it is compressed.
+    packed: bool,
+}
+
+/// The leaves of a value, and whether it is read whole: not when it looks like JSON and is not.
+fn leaves(text: &str) -> (Leaves, bool) {
+    let mut to = Leaves::default();
+    let whole = read_text(text, None, 0, 0, &mut to);
+    (to, whole)
 }
 
 /// Reads a text, and what is encoded in it. False when a part looks like JSON and is not.
-fn read_text(
-    text: &str,
-    key: Option<&str>,
-    object: usize,
-    objects: &mut usize,
-    depth: usize,
-    out: &mut Vec<Leaf>,
-) -> bool {
+fn read_text(text: &str, key: Option<&str>, object: usize, depth: usize, to: &mut Leaves) -> bool {
     let trimmed = text.trim_start();
     if trimmed.starts_with(['{', '[', '"']) && depth < 8 {
         match serde_json::from_str::<Value>(trimmed) {
             Ok(Value::String(s)) if s == text => {}
-            Ok(v) => return read_value(&v, key, object, objects, depth + 1, out),
-            Err(_) if key.is_none() => return false,
+            Ok(v) => return read_value(&v, key, object, depth + 1, to),
+            Err(_) if key.is_none() && !to.plain => return false,
             // A password may start with any character.
             Err(_) => {}
         }
@@ -669,15 +694,13 @@ fn read_text(
         let mut mine = 0;
         for line in lines {
             match line {
-                Some((k, v)) if mine > 0 => {
-                    whole &= read_text(v, Some(k), mine, objects, depth + 1, out)
-                }
+                Some((k, v)) if mine > 0 => whole &= read_text(v, Some(k), mine, depth + 1, to),
                 // A section, or the first line.
                 line => {
-                    *objects += 1;
-                    mine = *objects;
+                    to.objects += 1;
+                    mine = to.objects;
                     if let Some((k, v)) = line {
-                        whole &= read_text(v, Some(k), mine, objects, depth + 1, out);
+                        whole &= read_text(v, Some(k), mine, depth + 1, to);
                     }
                 }
             }
@@ -687,9 +710,18 @@ fn read_text(
     let mut whole = true;
     if let Some(inner) = base64_decoded(text).filter(|_| depth < 8) {
         let inner_key = key.unwrap_or_default();
-        whole = read_text(&inner, Some(inner_key), object, objects, depth + 1, out);
+        whole = read_text(&inner, Some(inner_key), object, depth + 1, to);
+    } else if depth < 8 {
+        to.packed |= is_packed(text);
+        for part in coded_parts(text) {
+            if is_packed(&part) {
+                to.packed = true;
+            } else if let Some(inner) = base64_decoded(&part) {
+                read_text(&inner, Some(key.unwrap_or_default()), object, depth + 1, to);
+            }
+        }
     }
-    out.push(Leaf {
+    to.out.push(Leaf {
         object,
         key: key.map(str::to_string),
         text: text.to_string(),
@@ -734,18 +766,48 @@ fn settings(text: &str) -> Option<Vec<Option<(&str, &str)>>> {
         .collect()
 }
 
+/// The parts of a text that may be Base64: each word of it, and each run of lines that hold nothing else, as
+/// a message of several parts has them.
+fn coded_parts(text: &str) -> Vec<String> {
+    let coded = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '-' | '_');
+    let is_line = |l: &str| {
+        let bare = l.trim().trim_end_matches('=');
+        !bare.is_empty() && bare.chars().all(coded)
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut run: Vec<&str> = Vec::new();
+    for line in text.lines().chain([""]) {
+        if is_line(line) {
+            run.push(line.trim());
+            continue;
+        }
+        if run.len() > 1 {
+            out.push(run.concat());
+        }
+        run.clear();
+    }
+    let words = text.split(|c: char| !coded(c));
+    let words = words.filter(|w| w.len() >= SHORTEST && w.len() < text.trim().len());
+    out.extend(words.map(str::to_string));
+    out
+}
+
+/// It encodes what gzip writes: "ID1 = 31 (0x1f), ID2 = 139 (0x8b)" (RFC 1952).
+fn is_packed(text: &str) -> bool {
+    text.trim().starts_with("H4sI") && base64_bytes(text).is_some_and(|b| b.starts_with(&[31, 139]))
+}
+
 fn read_value(
     value: &Value,
     key: Option<&str>,
     object: usize,
-    objects: &mut usize,
     depth: usize,
-    out: &mut Vec<Leaf>,
+    to: &mut Leaves,
 ) -> bool {
     match value {
-        Value::String(s) => read_text(s, key, object, objects, depth, out),
+        Value::String(s) => read_text(s, key, object, depth, to),
         Value::Number(n) => {
-            out.push(Leaf {
+            to.out.push(Leaf {
                 object,
                 key: key.map(str::to_string),
                 text: n.to_string(),
@@ -756,21 +818,51 @@ fn read_value(
         Value::Array(list) => {
             let mut whole = true;
             for v in list {
-                whole &= read_value(v, key, object, objects, depth, out);
+                whole &= read_value(v, key, object, depth, to);
             }
             whole
         }
         Value::Object(map) => {
-            *objects += 1;
-            let mine = *objects;
+            to.objects += 1;
+            let mine = to.objects;
             let mut whole = true;
             for (k, v) in map {
-                whole &= read_value(v, Some(k), mine, objects, depth, out);
+                whole &= read_value(v, Some(k), mine, depth, to);
             }
             whole
         }
         Value::Bool(_) | Value::Null => true,
     }
+}
+
+/// The text without the backslashes that JSON, a shell or YAML put before a character.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('u') => {
+                let code: String = chars.clone().take(4).collect();
+                let read = u32::from_str_radix(&code, 16).ok().and_then(char::from_u32);
+                match read.filter(|_| code.len() == 4) {
+                    Some(c) => {
+                        out.push(c);
+                        chars.nth(3);
+                    }
+                    None => out.push('u'),
+                }
+            }
+            Some(c) => out.push(c),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 fn percent_decoded(text: &str) -> String {
@@ -804,7 +896,7 @@ fn base64_decoded(text: &str) -> Option<String> {
 }
 
 /// The bytes a Base64 text encodes.
-fn base64_bytes(text: &str) -> Option<Vec<u8>> {
+pub(super) fn base64_bytes(text: &str) -> Option<Vec<u8>> {
     let body = text.trim().trim_end_matches('=');
     let (mut bits, mut n, mut out) = (0u32, 0, Vec::new());
     for b in body.bytes().filter(|b| !matches!(b, b'\n' | b'\r')) {
@@ -1208,17 +1300,16 @@ fn user_keys<'a>(ids: &'a Ids<'a>) -> Vec<Key<'a>> {
 // ---- the evidence ------------------------------------------------------------------------------------
 
 /// What each secret of the state unlocks, by the table of Decision 9.
-pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
+pub(super) fn unlocks(ids: &Ids<'_>, given: Vec<Given<'_>>) -> Unlocks {
     let aws = ids.of_type("aws_secretsmanager_secret");
     let google = ids.of_types(&gcp_names::SECRETS);
     let mut out = Unlocks::default();
-    if aws.is_empty() && google.is_empty() {
+    if aws.is_empty() && google.is_empty() && given.is_empty() {
         return out;
     }
     let known = known(ids);
     let Known { dbs, keys, .. } = &known;
     let secrets: Vec<&Resource> = aws.iter().chain(&google).copied().collect();
-    let login = |i: usize| Login::Database(dbs[i].r.address.clone());
     // By secret: the databases and the users the state shows, and whether it proves the place of
     // their own credential, not of another user's of the same database.
     let mut found: Vec<Finding> = aws.iter().map(|s| look(ids, s, &known)).collect();
@@ -1272,122 +1363,223 @@ pub(super) fn unlocks(ids: &Ids<'_>) -> Unlocks {
     let mut people: BTreeSet<Login> = known.accounts.iter().map(|(_, l)| l.clone()).collect();
     let users = ids.of_type("aws_iam_user").iter();
     people.extend(users.map(|u| Login::User(u.address.clone())));
+    let who = Who {
+        people: &people,
+        users: ids.of_type("aws_iam_user"),
+    };
     for (s, f) in secrets.iter().zip(found) {
-        let (placed, keyed) = &by_cloud[usize::from(f.google)];
-        let mut held = Held::default();
-        // A replica has the users of its source.
-        let same: BTreeSet<usize> = f.holds.iter().map(|&i| dbs[i].same).collect();
-        let holds: BTreeSet<usize> = (0..dbs.len())
-            .filter(|&i| same.contains(&dbs[i].same))
-            .collect();
-        held.proven.extend(holds.iter().map(|&i| login(i)));
-        let shown = f.keys.iter().filter(|&&k| keys[k].unplaced.is_none());
-        held.proven.extend(shown.map(|&k| keys[k].of.clone()));
-        let any = f.unknown && !f.explained;
-        let unknown = f.all || any;
-        let mut why = f.why;
-        let mut assumed: BTreeSet<Login> = f.likely;
-        for &k in &f.keys {
-            if let Some(of) = keys[k].unplaced {
-                why.insert(format!("the state does not show which user {of} is of"));
-                assumed.insert(keys[k].of.clone());
+        let settled = &by_cloud[usize::from(f.google)];
+        let (held, _) = hold(f, &known, settled, &who);
+        out.secrets.insert(s.address.clone(), held);
+    }
+    // An environment proves the place of no credential: whoever put one there may have put it elsewhere.
+    let some = !dbs.is_empty() || !keys.is_empty();
+    for g in given {
+        let settled = &by_cloud[usize::from(g.google)];
+        let look = |lacks: &BTreeSet<String>, inside: bool| {
+            let mut f = Finding {
+                google: g.google,
+                plain: true,
+                ..Finding::default()
+            };
+            lacks.iter().for_each(|l| f.unknown(l));
+            for p in g.pieces.iter().filter(|p| p.shown || inside) {
+                read_given(&mut f, p, &known);
             }
+            hold(f, &known, settled, &who)
+        };
+        let (shown, _) = look(&g.lacks, false);
+        let (inside, remarks) = look(&g.lacks_inside, true);
+        let mut notes = g.notes;
+        notes.extend(remarks);
+        if some && !g.lacks_inside.is_empty() && inside.assumed.is_empty() {
+            let lacks: Vec<&str> = g.lacks_inside.iter().map(String::as_str).collect();
+            notes.push(format!(
+                "what it is given is not all read: {}",
+                lacks.join("; ")
+            ));
         }
-        let open = (0..dbs.len())
-            .filter(|&i| (f.all && dbs[i].google == f.google) || (any && !placed.contains(&i)));
-        assumed.extend(open.map(login));
-        for &i in &f.maybe {
+        if some && !g.unsaid.is_empty() {
+            let what: Vec<String> = g.unsaid.into_iter().collect();
+            notes.push(format!(
+                "the state gives null for {}, as the provider also writes what is not set; it is read as \
+                 giving nothing",
+                joined(&what, "and")
+            ));
+        }
+        out.given.push(Plain {
+            of: g.of.clone(),
+            shown,
+            inside,
+            secrets: g.secrets.into_iter().cloned().collect(),
+            beside: g.beside.into_iter().cloned().collect(),
+            notes,
+        });
+    }
+    out
+}
+
+/// Who a key that the state does not hold may be of.
+struct Who<'a> {
+    people: &'a BTreeSet<Login>,
+    users: &'a [&'a Resource],
+}
+
+/// What a finding lets one hold, by the databases and the keys whose every credential is placed elsewhere, and
+/// what else a note says of it.
+fn hold(
+    f: Finding,
+    known: &Known<'_>,
+    (placed, keyed): &(BTreeSet<usize>, BTreeSet<usize>),
+    who: &Who<'_>,
+) -> (Held, BTreeSet<String>) {
+    let Known { dbs, keys, .. } = known;
+    let login = |i: usize| Login::Database(dbs[i].r.address.clone());
+    let mut remarks = f.remarks.clone();
+    let mut held = Held::default();
+    // A replica has the users of its source.
+    let same: BTreeSet<usize> = f.holds.iter().map(|&i| dbs[i].same).collect();
+    let holds: BTreeSet<usize> = (0..dbs.len())
+        .filter(|&i| same.contains(&dbs[i].same))
+        .collect();
+    held.proven.extend(holds.iter().map(|&i| login(i)));
+    let shown = f.keys.iter().filter(|&&k| keys[k].unplaced.is_none());
+    held.proven.extend(shown.map(|&k| keys[k].of.clone()));
+    let any = f.unknown && !f.explained;
+    let unknown = f.all || any;
+    let mut why = f.why;
+    let mut assumed: BTreeSet<Login> = f.likely;
+    for &k in &f.keys {
+        if let Some(of) = keys[k].unplaced {
+            why.insert(format!("the state does not show which user {of} is of"));
+            assumed.insert(keys[k].of.clone());
+        }
+    }
+    let open = (0..dbs.len())
+        .filter(|&i| (f.all && dbs[i].google == f.google) || (any && !placed.contains(&i)));
+    assumed.extend(open.map(login));
+    for &i in &f.maybe {
+        why.insert(format!(
+            "it may hold a password of {} as a part of another text",
+            dbs[i].r.address
+        ));
+        assumed.insert(login(i));
+    }
+    if f.signer {
+        assumed.extend(google::signers(known));
+    }
+    if any {
+        let open = (0..keys.len()).filter(|k| !keyed.contains(k));
+        assumed.extend(open.map(|k| keys[k].of.clone()));
+    }
+    if f.somebody {
+        assumed.extend(who.users.iter().map(|u| Login::User(u.address.clone())));
+    }
+    // A credential the state does not give cannot be told from a text of the value.
+    if !unknown {
+        for i in (0..dbs.len()).filter(|i| dbs[*i].open && !placed.contains(i)) {
+            let (may_be, word) = match dbs[i].google {
+                true => (f.may_be_short, "a password"),
+                false => (f.may_be_password, "the password"),
+            };
+            if !may_be {
+                continue;
+            }
             why.insert(format!(
-                "it may hold a password of {} as a part of another text",
+                "{word} of {} is not in the state, so the value cannot be compared with it",
                 dbs[i].r.address
             ));
             assumed.insert(login(i));
         }
-        if f.signer {
-            assumed.extend(google::signers(&known));
-        }
-        if any {
-            let open = (0..keys.len()).filter(|k| !keyed.contains(k));
-            assumed.extend(open.map(|k| keys[k].of.clone()));
-        }
-        if f.somebody {
-            let users = ids.of_type("aws_iam_user");
-            assumed.extend(users.iter().map(|u| Login::User(u.address.clone())));
-        }
-        // A credential the state does not give cannot be told from a text of the value.
-        if !unknown {
-            for i in (0..dbs.len()).filter(|i| dbs[*i].open && !placed.contains(i)) {
-                let (may_be, word) = match dbs[i].google {
-                    true => (f.may_be_short, "a password"),
-                    false => (f.may_be_password, "the password"),
-                };
-                if !may_be {
-                    continue;
-                }
-                why.insert(format!(
-                    "{word} of {} is not in the state, so the value cannot be compared with it",
-                    dbs[i].r.address
-                ));
-                assumed.insert(login(i));
-            }
-        }
-        if f.may_be_key && !unknown {
-            for k in keys.iter().filter(|k| k.secrets.is_empty()) {
-                let Some(word) = k.word else {
-                    continue;
-                };
-                let what = match &k.of {
-                    of @ Login::Signing(_) => of.label(),
-                    of => format!("{word} {}", of.label()),
-                };
-                why.insert(format!(
-                    "{what} is not in the state, so the value cannot be compared with it"
-                ));
-                assumed.insert(k.of.clone());
-            }
-        }
-        // A restored copy keeps the logins of what it was restored from until someone changes them.
-        for _ in 0..dbs.len() {
-            for (i, db) in dbs.iter().enumerate() {
-                let from = db
-                    .restored
-                    .iter()
-                    .find(|&&s| held.proven.contains(&login(s)) || assumed.contains(&login(s)));
-                if let Some(&s) = from {
-                    if !held.proven.contains(&login(i)) && assumed.insert(login(i)) {
-                        why.insert(format!(
-                            "{} was restored or replicated from {}, or the other way round, and may have its \
-                             logins",
-                            db.r.address, dbs[s].r.address
-                        ));
-                    }
-                }
-            }
-        }
-        assumed.retain(|l| !held.proven.contains(l));
-        if !assumed.is_empty() {
-            held.assumed = assumed;
-            held.why = why;
-        }
-        let is_held = |l: &Login| held.proven.contains(l) || held.assumed.contains(l);
-        let some_person = people.iter().any(|l| !is_held(l));
-        held.unseen = if f.managed {
-            None
-        } else if any {
-            some_person.then_some(
-                "a key made outside Terraform is in no state, so whoever reads the secret is not read as \
-                 holding one",
-            )
-        } else {
-            let some_database = (0..dbs.len()).any(|i| !is_held(&login(i)));
-            (some_person || some_database).then_some(
-                "a version added to it outside Terraform is in no state, so what only such a version holds \
-                 is not read",
-            )
-        };
-        out.secrets.insert(s.address.clone(), held);
     }
-    out
+    if f.may_be_key && !unknown {
+        for k in keys.iter().filter(|k| k.secrets.is_empty()) {
+            let Some(word) = k.word else {
+                continue;
+            };
+            let what = match &k.of {
+                of @ Login::Signing(_) => of.label(),
+                of => format!("{word} {}", of.label()),
+            };
+            why.insert(format!(
+                "{what} is not in the state, so the value cannot be compared with it"
+            ));
+            assumed.insert(k.of.clone());
+        }
+    }
+    for &i in &f.addressed {
+        let address = &dbs[i].r.address;
+        if f.texts && dbs[i].open && !placed.contains(&i) {
+            why.insert(format!(
+                "it names the address of {address}, whose password is not in the state"
+            ));
+            assumed.insert(login(i));
+        } else {
+            remarks.insert(format!(
+                "it names the address of {address}, and no password of it that the state gives; one of a \
+                 user that is in no state is not read"
+            ));
+        }
+    }
+    if f.plain && !unknown {
+        let open = (0..dbs.len()).filter(|i| f.texts && dbs[*i].open && !placed.contains(i));
+        let mut lacks: Vec<String> = open
+            .map(login)
+            .filter(|l| !held.proven.contains(l) && !assumed.contains(l))
+            .map(|l| l.label())
+            .collect();
+        let keys = keys.iter().filter(|k| f.long && k.secrets.is_empty());
+        let keys = keys.filter(|k| k.word.is_some() && !assumed.contains(&k.of));
+        lacks.extend(keys.map(|k| format!("a key of {}", k.of.label())));
+        lacks.dedup();
+        if !lacks.is_empty() {
+            remarks.insert(format!(
+                "the state does not give the value of {}, so what it is given cannot be compared with it, \
+                 and is read as holding none",
+                lacks.join(", ")
+            ));
+        }
+    }
+    // A restored copy keeps the logins of what it was restored from until someone changes them.
+    for _ in 0..dbs.len() {
+        for (i, db) in dbs.iter().enumerate() {
+            let from = db
+                .restored
+                .iter()
+                .find(|&&s| held.proven.contains(&login(s)) || assumed.contains(&login(s)));
+            if let Some(&s) = from {
+                if !held.proven.contains(&login(i)) && assumed.insert(login(i)) {
+                    why.insert(format!(
+                        "{} was restored or replicated from {}, or the other way round, and may have its \
+                         logins",
+                        db.r.address, dbs[s].r.address
+                    ));
+                }
+            }
+        }
+    }
+    assumed.retain(|l| !held.proven.contains(l));
+    if !assumed.is_empty() {
+        held.assumed = assumed;
+        held.why = why;
+    }
+    let is_held = |l: &Login| held.proven.contains(l) || held.assumed.contains(l);
+    let some_person = who.people.iter().any(|l| !is_held(l));
+    held.unseen = if f.managed {
+        None
+    } else if any {
+        some_person.then_some(
+            "a key made outside Terraform is in no state, so whoever reads the secret is not read as \
+             holding one",
+        )
+    } else {
+        let some_database = (0..dbs.len()).any(|i| !is_held(&login(i)));
+        (some_person || some_database).then_some(
+            "a version added to it outside Terraform is in no state, so what only such a version holds \
+             is not read",
+        )
+    };
+    (held, remarks)
 }
 
 /// Every credential and every address of the state.
@@ -1439,6 +1631,17 @@ struct Finding {
     /// The same for a password of any length.
     may_be_short: bool,
     may_be_key: bool,
+    /// It is what a component is given, which is no store of credentials: an address or the id of a key in it
+    /// says nothing alone.
+    plain: bool,
+    /// The databases whose address it names beside a text that may be a password.
+    addressed: BTreeSet<usize>,
+    /// A text of it may be a password, and nothing but its length says so.
+    texts: bool,
+    /// A text of it is as long as the secret of a key.
+    long: bool,
+    /// What a note says of it that gives nothing.
+    remarks: BTreeSet<String>,
     why: BTreeSet<String>,
 }
 
@@ -1451,18 +1654,35 @@ impl Finding {
 
 /// Compares a value, whatever it is.
 fn read_payload(f: &mut Finding, text: &str, known: &Known<'_>) {
-    match leaves(text) {
-        Some(found) => compare(f, &found, known),
-        None => {
-            let whole = Leaf {
-                object: 0,
-                key: None,
-                text: text.to_string(),
-            };
-            compare(f, &[whole], known);
-            f.unknown("its value looks like JSON and is not");
-        }
+    let (found, whole) = leaves(text);
+    if found.packed {
+        f.unknown(PACKED);
     }
+    if whole {
+        return compare(f, &found.out, known);
+    }
+    let whole = Leaf {
+        object: 0,
+        key: None,
+        text: text.to_string(),
+    };
+    compare(f, &[whole], known);
+    f.unknown("its value looks like JSON and is not");
+}
+
+const PACKED: &str = "a part of it is compressed";
+
+/// Compares what a component is given in plain text: values that stand together.
+fn read_given(f: &mut Finding, piece: &Piece, known: &Known<'_>) {
+    let mut found = Leaves {
+        plain: true,
+        ..Leaves::default()
+    };
+    read_value(&piece.value, None, 0, 0, &mut found);
+    if found.packed {
+        f.unknown(PACKED);
+    }
+    compare(f, &found.out, known);
 }
 
 fn look(ids: &Ids<'_>, s: &Resource, known: &Known<'_>) -> Finding {
@@ -1531,6 +1751,8 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
     let mut beside: BTreeMap<usize, Beside> = BTreeMap::new();
     // The texts nothing in themselves explains.
     let mut open: Vec<&Leaf> = Vec::new();
+    // The databases whose address a text holds, and whether that text shows a password too.
+    let mut addressed: Vec<(usize, bool)> = Vec::new();
     for leaf in leaves {
         let object = beside.entry(leaf.object).or_default();
         let (mut named, mut opened) = (BTreeSet::new(), BTreeSet::new());
@@ -1558,7 +1780,10 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
             let mut forms = leaf.forms().into_iter();
             let at = forms.any(|t| db.is_at(&t.to_ascii_lowercase()));
             if by_id || at {
-                f.holds.insert(i);
+                if !f.plain {
+                    f.holds.insert(i);
+                }
+                addressed.push((i, leaf.credentials() > 0));
                 named.insert(db.same);
             }
         }
@@ -1572,10 +1797,10 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
             if secret {
                 object.secrets.insert(k);
             }
-            if id || secret {
+            if secret || (id && !f.plain) {
                 f.keys.insert(k);
-                found_keys += 1;
             }
+            found_keys += usize::from(id || secret);
         }
         let credentials = leaf.credentials();
         let found = named.union(&opened).count() + found_keys;
@@ -1587,6 +1812,10 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
         if found == 0 || credentials > found {
             open.push(leaf);
         }
+    }
+    if f.plain {
+        compare_given(f, &open, &addressed, &beside, known);
+        return google::files(f, leaves, known);
     }
     for (object, beside) in &beside {
         let here = || open.iter().filter(|l| l.object == *object);
@@ -1631,6 +1860,90 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
         }
     }
     google::files(f, leaves, known);
+}
+
+/// What the texts of an environment that match nothing leave open. A database user's name, a host or the id of
+/// a key is no credential, and is there beside a password that is injected as often as not.
+fn compare_given(
+    f: &mut Finding,
+    open: &[&Leaf],
+    addressed: &[(usize, bool)],
+    beside: &BTreeMap<usize, Beside>,
+    known: &Known<'_>,
+) {
+    let Known { dbs, keys, .. } = known;
+    let all = |of: fn(&Beside) -> &BTreeSet<usize>| -> BTreeSet<usize> {
+        beside
+            .values()
+            .flat_map(|b| of(b).iter().copied())
+            .collect()
+    };
+    let opened = all(|b| &b.opened);
+    let password = open.iter().any(|l| l.is_password_like());
+    let secret = open.iter().any(|l| l.may_be_key());
+    for &(i, itself) in addressed {
+        if opened.contains(&dbs[i].same) {
+            continue;
+        }
+        let address = &dbs[i].r.address;
+        // A replica has the users of its source.
+        let same = (0..dbs.len()).filter(|&j| dbs[j].same == dbs[i].same);
+        if itself || password {
+            f.why.insert(format!(
+                "it names the address of {address} beside what may be a password of it"
+            ));
+            f.likely
+                .extend(same.map(|j| Login::Database(dbs[j].r.address.clone())));
+        } else {
+            f.addressed.extend(same);
+        }
+    }
+    let secrets = all(|b| &b.secrets);
+    for &k in all(|b| &b.ids).difference(&secrets) {
+        if !keys[k].secrets.is_empty() {
+            continue;
+        }
+        let of = keys[k].of.label();
+        let what = format!("it names the id of a key of {of}, whose secret is not in the state");
+        if secret {
+            f.why.insert(what);
+            f.likely.insert(keys[k].of.clone());
+        } else {
+            f.remarks.insert(what);
+        }
+    }
+    for leaf in open {
+        if has_key_id(&leaf.text) {
+            let what =
+                "it holds the id of an access key that is no aws_iam_access_key of the state";
+            f.somebody |= secret;
+            match secret {
+                true => f.why.insert(what.to_string()),
+                false => f.remarks.insert(what.to_string()),
+            };
+        }
+        if !known.accounts.is_empty() && google::has_signing_id(&leaf.text) {
+            let what =
+                "it holds the id of a signing key that is no google_storage_hmac_key of the state";
+            f.signer |= secret;
+            match secret {
+                true => f.why.insert(what.to_string()),
+                false => f.remarks.insert(what.to_string()),
+            };
+        }
+        if leaf.is_password_like() {
+            f.may_be_password |= leaf.may_be_password();
+            f.may_be_short |= leaf.is_no_other();
+            f.may_be_key |= leaf.may_be_key();
+            f.remarks.insert(
+                "what may be a password in it is none that the state gives; it is read as giving \
+                 nothing"
+                    .to_string(),
+            );
+        }
+        f.texts |= leaf.may_be_password();
+        f.long |= leaf.may_be_key();
+    }
 }
 
 /// The text holds the id of a user's access key.

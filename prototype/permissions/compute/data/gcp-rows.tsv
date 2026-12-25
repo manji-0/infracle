@@ -111,3 +111,16 @@ compute.instanceTemplates.get	read	mig	inference	https://docs.cloud.google.com/c
 compute.instanceTemplates.list	read	mig	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instanceTemplates/list	Retrieves a list of instance templates that are contained within the specified project.	
 composer.environments.get	read	composer	inference	https://docs.cloud.google.com/composer/docs/reference/rest/v1/projects.locations.environments/get	Get an existing environment.	
 composer.environments.list	read	composer	inference	https://docs.cloud.google.com/composer/docs/reference/rest/v1/projects.locations.environments/list	List environments.	
+container.clusters.get	read	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/get	Gets the details of a specific cluster.	
+container.clusters.list	read	gke	inference	https://docs.cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters/list	Lists all clusters owned by a project in either the specified zone or all zones.	
+compute.instances.get	read	gke	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/get	Returns the specified Instance resource.	
+compute.instances.list	read	gke	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/list	Retrieves the list of instances contained within the specified zone.	
+compute.instanceTemplates.get	read	gke	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instanceTemplates/get	Returns the specified instance template.	
+compute.instanceTemplates.list	read	gke	inference	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instanceTemplates/list	Retrieves a list of instance templates that are contained within the specified project.	
+container.configMaps.get	read	gke	page	https://kubernetes.io/docs/concepts/configuration/configmap/	ConfigMap does not provide secrecy or encryption.	
+container.configMaps.list	read	gke	page	https://kubernetes.io/docs/concepts/configuration/configmap/	ConfigMap does not provide secrecy or encryption.	
+container.pods.get	read	gke	inference	https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/	define environment variables for a container in a Kubernetes Pod	
+container.pods.list	read	gke	inference	https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/	define environment variables for a container in a Kubernetes Pod	
+compute.projects.get	read	compute-instance	page	https://docs.cloud.google.com/compute/docs/metadata/overview	information that applies to all VMs in a project	
+compute.projects.get	read	mig	page	https://docs.cloud.google.com/compute/docs/metadata/overview	information that applies to all VMs in a project	
+compute.projects.get	read	gke	page	https://docs.cloud.google.com/compute/docs/metadata/overview	information that applies to all VMs in a project	

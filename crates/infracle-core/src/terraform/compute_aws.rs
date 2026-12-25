@@ -15,6 +15,7 @@ mod eks;
 pub(super) use eks::{Admitted, Caller};
 
 use super::build::{BuildError, Ids, Pass};
+use super::given::{self, Sources};
 use super::iam::{self, Match, Principal, Template};
 use super::iam_actions::Target;
 use super::iam_names::{account_in, account_of, joined, may_share_account, Names};
@@ -83,6 +84,8 @@ pub(super) struct Computes<'a> {
     pub instances: HashMap<&'a Address, (Vec<&'a Resource>, Ways)>,
     /// The ways to read the settings of a function that are not on the function itself.
     pub functions: Ways,
+    /// What each is given, and an instance beside what it is given itself.
+    pub given: BTreeMap<&'a Address, Sources<'a>>,
     /// The ways a role gets onto the instances of a group through its launch template.
     pub passed: HashMap<&'a Address, Ways>,
     /// The ids of the instances of the state, which are in no group.
@@ -159,6 +162,24 @@ impl<'a> Place<'a> {
             any(self.region),
             any(self.account)
         )
+    }
+}
+
+/// Whether a resource that something at a place names by its bare name is there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Near {
+    No,
+    Maybe,
+    Yes,
+}
+
+/// Whether `r` is in the account and the Region of `by`, where its own name is one.
+pub(super) fn name_is_near(by: &Resource, r: &Resource) -> Near {
+    let (a, b) = (Place::of(by), Place::of(r));
+    match (a.near(&b), a.same(&b)) {
+        (false, _) => Near::No,
+        (true, false) => Near::Maybe,
+        (true, true) => Near::Yes,
     }
 }
 
@@ -241,6 +262,7 @@ struct Tasks<'a> {
     hosts: Hosts<'a>,
     /// The task definitions a service names.
     definitions: Vec<&'a Resource>,
+    given: Sources<'a>,
 }
 
 /// Which version of a launch template a group launches.
@@ -264,6 +286,7 @@ struct Group<'a> {
     at: Place<'a>,
     own: Roles<'a>,
     launches: Vec<Launch<'a>>,
+    given: Sources<'a>,
 }
 
 struct Reader<'a> {
@@ -281,6 +304,7 @@ impl<'a> Computes<'a> {
             list: Vec::new(),
             instances: HashMap::new(),
             functions: Ways::new(),
+            given: BTreeMap::new(),
             passed: HashMap::new(),
             known_instances: ids
                 .of_type("aws_instance")
@@ -321,11 +345,8 @@ impl<'a> Computes<'a> {
                         .to_string(),
                 ));
             }
-            out.notes.push((
-                of,
-                "its network, and the environment and the secrets it is given, are not read yet"
-                    .to_string(),
-            ));
+            out.notes
+                .push((of, "its network is not read yet".to_string()));
         }
         out
     }
@@ -611,6 +632,7 @@ impl<'a> Reader<'a> {
         let at = Place::of(g);
         let mut own = Roles::default();
         let mut launches = Vec::new();
+        let mut given = Sources::default();
         let policy = g.attrs.blocks("mixed_instances_policy").into_iter();
         let mixed: Vec<&'a Attrs> = policy.flat_map(|p| p.blocks("launch_template")).collect();
         let overrides = mixed.iter().flat_map(|m| m.blocks("override"));
@@ -648,10 +670,9 @@ impl<'a> Reader<'a> {
                 _ => Version::Fixed,
             };
             if id.is_none_or(|_| of.is_empty()) && !self.is_sure(&of, &at) {
-                own.add(self.launched(
-                    &format!("the state does not show the launch template {called}"),
-                    &at,
-                ));
+                let lack = format!("the state does not show the launch template {called}");
+                own.add(self.launched(&lack, &at));
+                given.lacks.push(lack);
                 let rest = format!("launch-template/{}", id.unwrap_or("?*"));
                 launches.push(Launch {
                     of: None,
@@ -663,6 +684,10 @@ impl<'a> Reader<'a> {
             for t in of {
                 out.folded.insert(&t.address);
                 own.add(self.template_role(t, asked, &at));
+                match template_held(t, asked) {
+                    Ok(()) => given.add_from(t),
+                    Err(lack) => given.lacks.push(lack),
+                }
                 let place = Place::of(t);
                 let rest = format!("launch-template/{}", t.id().unwrap_or("?*"));
                 launches.push(Launch {
@@ -678,21 +703,26 @@ impl<'a> Reader<'a> {
             if !self.is_sure(&found, &at) {
                 let what = format!("the state does not show the launch configuration {name}");
                 own.add(self.launched(&what, &at));
+                given.lacks.push(what);
             }
             for c in found {
                 out.folded.insert(&c.address);
+                given.add_from(c);
                 if let Some(p) = c.attrs.text("iam_instance_profile") {
                     own.add(self.profile(p, at.account));
                 }
             }
         } else if launches.is_empty() {
-            own.add(self.launched("the state does not say what it launches", &at));
+            let lack = "the state does not say what it launches";
+            own.add(self.launched(lack, &at));
+            given.lacks.push(lack.to_string());
         }
         Group {
             of: g,
             at,
             own,
             launches,
+            given,
         }
     }
 
@@ -716,20 +746,8 @@ impl<'a> Reader<'a> {
     /// The role a version of a launch template gives. The state holds the latest version: the provider
     /// reads `LatestVersionNumber`.
     fn template_role(&self, t: &'a Resource, asked: &str, at: &Place<'a>) -> Roles<'a> {
-        let latest = t.attrs.int("latest_version");
-        let known = match asked {
-            "$Latest" => true,
-            "$Default" => latest.is_some() && t.attrs.int("default_version") == latest,
-            n => latest.is_some_and(|l| l.to_string() == n),
-        };
-        if !known {
-            return self.launched(
-                &format!(
-                    "it launches the version {asked} of {}, and the state holds the latest one only",
-                    t.address
-                ),
-                at,
-            );
+        if let Err(lack) = template_held(t, asked) {
+            return self.launched(&lack, at);
         }
         let mut out = Roles::default();
         for p in t.attrs.blocks("iam_instance_profile") {
@@ -1062,6 +1080,7 @@ impl<'a> Reader<'a> {
                 own: self.definition_role(d),
                 hosts,
                 definitions: Vec::new(),
+                given: Sources::of(vec![d]),
             });
         }
         // What a task gets onto, by machine: the groups of the capacity providers too, whether or not a
@@ -1125,8 +1144,11 @@ impl<'a> Reader<'a> {
                 }
             }
         }
+        // The tasks on each machine, for what they are given.
+        let mut tasks_on: BTreeMap<&'a Address, Vec<&'a Address>> = BTreeMap::new();
         for t in all.iter().filter(|t| t.hosts.any()) {
             for m in &t.hosts.machines {
+                tasks_on.entry(&m.address).or_default().push(&t.of.address);
                 let (roles, ways) = on.entry(&m.address).or_default();
                 extend(roles, &t.own.found);
                 onto_hosts(ways, &t.at, t.cluster);
@@ -1135,6 +1157,10 @@ impl<'a> Reader<'a> {
         for (i, t) in all.iter().enumerate() {
             let mut roles = t.own.found.clone();
             extend(&mut roles, &t.hosts.roles);
+            let mut given = t.given.clone();
+            given
+                .beside
+                .extend(t.hosts.machines.iter().map(|m| &m.address));
             for m in &t.hosts.machines {
                 match groups.iter().find(|g| g.of.address == m.address) {
                     Some(g) => extend(&mut roles, &g.own.found),
@@ -1150,6 +1176,7 @@ impl<'a> Reader<'a> {
                 for (n, o) in all.iter().enumerate() {
                     if n != i && beside(o) {
                         extend(&mut roles, &o.own.found);
+                        given.add_beside(&o.of.address);
                     }
                 }
                 let more: Vec<&'a Resource> = roles
@@ -1170,6 +1197,7 @@ impl<'a> Reader<'a> {
                 definitions: t.definitions.clone(),
             };
             self.serves(t.of, &c.roles, out);
+            out.given.insert(&t.of.address, given);
             out.push(c, &t.own, TASKS);
         }
         for g in groups {
@@ -1195,6 +1223,9 @@ impl<'a> Reader<'a> {
                 ));
             }
             self.serves(g.of, &c.roles, out);
+            let mut given = g.given.clone();
+            given.beside = tasks_on.remove(&g.of.address).unwrap_or_default();
+            out.given.insert(&g.of.address, given);
             out.push(c, &g.own, EC2);
         }
         for i in self.ids.of_type("aws_instance") {
@@ -1212,6 +1243,9 @@ impl<'a> Reader<'a> {
                     },
                 ));
                 out.instances.insert(&i.address, (tasks, ways));
+                if let Some(tasks) = tasks_on.remove(&i.address) {
+                    out.given.entry(&i.address).or_default().beside = tasks;
+                }
             }
         }
     }
@@ -1242,6 +1276,7 @@ impl<'a> Reader<'a> {
                 own,
                 hosts: Hosts::default(),
                 definitions: Vec::new(),
+                given: Sources::of(vec![s]),
             };
         }
         // With the deployment controller `EXTERNAL` the task sets say what runs, and where.
@@ -1263,19 +1298,19 @@ impl<'a> Reader<'a> {
         }
         let mut hosts = Hosts::default();
         let mut definitions = Vec::new();
+        let mut given = Sources::of(vec![s]);
         for f in from {
             hosts.add(self.hosts(f, cluster, &at, groups, out));
             let Some(value) = f.text("task_definition") else {
-                own.add(self.unknown(
-                    "the state does not give its task definition",
-                    TASKS,
-                    at.account,
-                ));
+                let lack = "the state does not give its task definition";
+                own.add(self.unknown(lack, TASKS, at.account));
+                given.lacks.push(lack.to_string());
                 continue;
             };
             let (found, held) = self.definitions(value, &at);
             for d in &found {
                 own.add(self.definition_role(d));
+                given.add_from(d);
                 // One that only may be the one stays a component of its own too.
                 if held {
                     out.folded.insert(&d.address);
@@ -1285,6 +1320,7 @@ impl<'a> Reader<'a> {
             if !held {
                 let what = format!("the state does not show its task definition {value}");
                 own.add(self.unknown(&what, TASKS, at.account));
+                given.lacks.push(what);
             }
         }
         Tasks {
@@ -1294,6 +1330,7 @@ impl<'a> Reader<'a> {
             own,
             hosts,
             definitions,
+            given,
         }
     }
 
@@ -1451,6 +1488,7 @@ impl<'a> Reader<'a> {
                 issuers: Vec::new(),
                 definitions: Vec::new(),
             };
+            out.given.insert(&r.address, Sources::of(vec![r]));
             out.push(c, &own, "cloudformation.amazonaws.com");
         }
         for r in self.ids.of_type("aws_glue_job") {
@@ -1528,7 +1566,35 @@ impl<'a> Reader<'a> {
             issuers: Vec::new(),
             definitions: Vec::new(),
         };
+        out.given.insert(&r.address, self.given_to(r));
         out.push(c, &own, service);
+    }
+
+    /// What a build, a job or a state machine is given: by itself, and for a Glue job by its connections and by
+    /// the triggers that start it.
+    fn given_to(&self, r: &'a Resource) -> Sources<'a> {
+        let mut out = Sources::of(vec![r]);
+        if r.tf_type != "aws_glue_job" {
+            return out;
+        }
+        let at = Place::of(r);
+        for name in r.attrs.texts("connections") {
+            let found = self.named("aws_glue_connection", "name", name, &at);
+            if !self.is_sure(&found, &at) {
+                out.lacks
+                    .push(format!("the state does not show its connection {name}"));
+            }
+            out.from.extend(found);
+        }
+        for t in self.ids.of_type("aws_glue_trigger") {
+            let actions = t.attrs.blocks("actions");
+            let mut starts = actions.iter().map(|a| a.text("job_name"));
+            let named = starts.any(|n| n.is_none() || n == r.attrs.text("name"));
+            if named && Place::of(t).near(&at) {
+                out.from.push(t);
+            }
+        }
+        out
     }
 
     fn batch(&self, out: &mut Computes<'a>) {
@@ -1569,6 +1635,7 @@ impl<'a> Reader<'a> {
                 revision,
             );
             let mut roles = own[i].found.clone();
+            let mut given = Sources::of(vec![r]);
             if on_hosts(r) {
                 let (hosts, tied) = self.batch_hosts(&at, out);
                 extend(&mut roles, &hosts);
@@ -1577,6 +1644,7 @@ impl<'a> Reader<'a> {
                 for (n, o) in all.iter().enumerate() {
                     if n != i && on_hosts(o) && Place::of(o).near(&at) {
                         extend(&mut roles, &own[n].found);
+                        given.add_beside(&o.address);
                     }
                 }
                 let more: Vec<&'a Resource> = roles
@@ -1626,6 +1694,7 @@ impl<'a> Reader<'a> {
                 issuers: Vec::new(),
                 definitions: Vec::new(),
             };
+            out.given.insert(&r.address, given);
             out.push(c, &own[i], TASKS);
         }
     }
@@ -1690,6 +1759,22 @@ impl<'a> Reader<'a> {
         }
         (roles, tied)
     }
+}
+
+/// Whether the state holds the version `asked` of a launch template, or what it lacks. It holds the latest one.
+fn template_held(t: &Resource, asked: &str) -> Result<(), String> {
+    let latest = t.attrs.int("latest_version");
+    let held = match asked {
+        "$Latest" => true,
+        "$Default" => latest.is_some() && t.attrs.int("default_version") == latest,
+        n => latest.is_some_and(|l| l.to_string() == n),
+    };
+    held.then_some(()).ok_or_else(|| {
+        format!(
+            "it launches the version {asked} of {}, and the state holds the latest one only",
+            t.address
+        )
+    })
 }
 
 /// Whether the trust of a role lets a service in, or the state does not give it.

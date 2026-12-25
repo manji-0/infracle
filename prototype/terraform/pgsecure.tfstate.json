@@ -3487,6 +3487,7 @@
             "build_config": [
               {
                 "entry_point": "main",
+                "environment_variables": {},
                 "on_deploy_update_policy": [],
                 "runtime": "python312",
                 "source": [
@@ -3531,6 +3532,7 @@
                 "all_traffic_on_latest_revision": true,
                 "binary_authorization_policy": null,
                 "direct_vpc_network_interface": [],
+                "environment_variables": {},
                 "ingress_settings": "ALLOW_ALL",
                 "min_instance_count": null,
                 "secret_environment_variables": [],
@@ -3592,6 +3594,7 @@
             "build_config": [
               {
                 "entry_point": "main",
+                "environment_variables": {},
                 "on_deploy_update_policy": [],
                 "runtime": "python312",
                 "source": [
@@ -3633,6 +3636,7 @@
             "project": "shop-synthetic",
             "service_config": [
               {
+                "environment_variables": {},
                 "service": "projects/shop-synthetic/locations/asia-northeast1/services/partner-sync",
                 "service_account_email": "123456789012-compute@developer.gserviceaccount.com",
                 "uri": "https://partner-sync-a1b2c3d4e5-an.a.run.app"

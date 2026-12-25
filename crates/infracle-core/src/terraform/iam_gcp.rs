@@ -2412,7 +2412,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                     k => k,
                 };
                 let projects = self.projects_under(scope);
-                return self.compute_under(kind, &projects);
+                let mut found = self.compute_under(kind, &projects);
+                found.retain(|i| match i {
+                    Identity::Resource(a) => {
+                        let mut resources = self.ids.resources().iter();
+                        let r = resources.find(|r| r.address == *a);
+                        r.is_none_or(|r| reads::shows(self.ids, permission, r))
+                    }
+                    _ => true,
+                });
+                return found;
             }
             Kind::Account => match scope {
                 Scope::Outside(label) => return vec![Identity::Credential(label.clone())],
@@ -2437,7 +2446,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let mut resources = self.ids.resources().iter();
                 resources
                     .find(|r| &r.address == *a)
-                    .is_none_or(|r| applies(permission, r))
+                    .is_none_or(|r| applies(permission, r) && reads::shows(self.ids, permission, r))
             })
             .collect();
         // A permission on another resource than the one granted on gives nothing.

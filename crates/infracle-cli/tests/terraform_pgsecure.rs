@@ -416,9 +416,12 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
                 // The default account under both its names and the managed group (docs/compute-roles.md, P51c).
                 || n.contains("so it is not read as holding what Google may grant it")
                 || n.contains("google_compute_region_instance_group_manager.batch: ")
+                // What compute is given (docs/compute-roles.md, P51e).
+                || n.contains("the state gives null for")
+                || n.contains("what it is given cannot be compared")
         })
         .count();
-    assert_eq!(sets, 11, "{notes:?}");
+    assert_eq!(sets, 19, "{notes:?}");
     assert_eq!(at("PrincipalSyncPartnerProject"), notes.len() - 2 - sets);
     assert_eq!(
         at("google_compute_global_forwarding_rule.app: it forwards to"),
@@ -1410,14 +1413,14 @@ const REWRITES: &[Rewrite] = &[
         },
         removed: &[
             r##"const PubsubTopicPartnerInReaders: Role = { label: "google_pubsub_topic.partner_in (readers)", needs: 1 }"##,
-            r##"const Cloudfunctions2FunctionPartnerSync: CloudFunctions = { label: "google_cloudfunctions2_function.partner_sync", in: AsiaNortheast1, fulfils: [PubsubTopicPartnerInReaders], runsAs: [Identity123456789012ComputeDeveloper], account: GcpProjectShopSynthetic, terraform: "google_cloudfunctions2_function.partner_sync" }"##,
             r##"const PubsubTopicPartnerIn: Component = { label: "google_pubsub_topic.partner_in", type: "topic", scope: "global", senders: [PrincipalSyncPartnerProject], deliversTo: [PubsubTopicPartnerInReaders], account: GcpProjectShopSynthetic, terraform: "google_pubsub_topic.partner_in" }"##,
+            r##"const Cloudfunctions2FunctionPartnerSync: CloudFunctions = { label: "google_cloudfunctions2_function.partner_sync", in: AsiaNortheast1, fulfils: [PubsubTopicPartnerInReaders], runsAs: [Identity123456789012ComputeDeveloper], account: GcpProjectShopSynthetic, terraform: "google_cloudfunctions2_function.partner_sync" }"##,
         ],
         added: &[
             r##"// note: google_cloudfunctions2_function.partner_sync: triggered by projects/shop-synthetic/topics/gone, outside the state"##,
             r##"// note: google_pubsub_topic.partner_in: no subscription in the state delivers the topic"##,
-            r##"const Cloudfunctions2FunctionPartnerSync: CloudFunctions = { label: "google_cloudfunctions2_function.partner_sync", in: AsiaNortheast1, runsAs: [Identity123456789012ComputeDeveloper], account: GcpProjectShopSynthetic, terraform: "google_cloudfunctions2_function.partner_sync" }"##,
             r##"const PubsubTopicPartnerIn: Component = { label: "google_pubsub_topic.partner_in", type: "topic", scope: "global", senders: [PrincipalSyncPartnerProject], deliversTo: [], account: GcpProjectShopSynthetic, terraform: "google_pubsub_topic.partner_in" }"##,
+            r##"const Cloudfunctions2FunctionPartnerSync: CloudFunctions = { label: "google_cloudfunctions2_function.partner_sync", in: AsiaNortheast1, runsAs: [Identity123456789012ComputeDeveloper], account: GcpProjectShopSynthetic, terraform: "google_cloudfunctions2_function.partner_sync" }"##,
         ],
     },
     Rewrite {
