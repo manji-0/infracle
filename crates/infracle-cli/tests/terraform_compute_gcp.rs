@@ -247,7 +247,7 @@ fn each_kind_is_a_component_in_its_region_that_runs_as_its_account() {
     );
     out.noted(
         "google_composer_environment.air",
-        "whoever may write the bucket dags runs code in it",
+        "the folder of its DAGs is in the bucket dags, which is not in the state",
     );
     // `check` asks no role of them.
     let (_dir, path) = fixture(&out.out);

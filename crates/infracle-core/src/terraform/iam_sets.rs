@@ -16,7 +16,7 @@ use super::logins;
 use super::messaging::Notes;
 use super::skeleton::{Condition, DeclName, Deed, Field, Grantee, Identity, Statement, Ty};
 use super::state::Address;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// One deed on one target under conditions, before the statements are merged.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -400,8 +400,33 @@ pub(super) fn run(p: &mut Pass<'_>) {
     }
     p.compute.note(&mut notes);
     p.compute_gcp.note(&mut notes);
+    let granted = aws || gcp || !outside.accounts.list.is_empty();
+    let code: Vec<(Address, Vec<(Identity, bool)>)> = p
+        .code()
+        .iter()
+        .map(|(of, code)| {
+            // With no grant in the state, what it lacks concerns nobody, as for what compute is given.
+            if granted || !code.from.is_empty() {
+                code.notes.iter().for_each(|n| notes.add(of, n));
+            }
+            let from = code.from.iter();
+            let from = from.map(|(a, sure)| (Identity::Resource(a.clone()), *sure));
+            (of.clone(), from.collect())
+        })
+        .collect();
     compute::note_roles(ids, p.compute, p.compute_gcp, &mut notes);
-    if !aws && !gcp && outside.accounts.list.is_empty() {
+    // A set of a hand-written file may write a bucket of a state that has no role.
+    let write_code = |p: &mut Pass<'_>, name_of: &dyn Fn(&Identity) -> String| {
+        for (component, mut sources) in code {
+            sources.sort_by_key(|(s, _)| name_of(s));
+            if !sources.is_empty() {
+                p.add_field(&Identity::Resource(component), Field::CodeFrom(sources));
+            }
+        }
+    };
+    if !granted {
+        let resources = p.names_of_resources();
+        write_code(p, &|i| resource_name(&resources, i));
         p.set_notes(notes.sorted(ids));
         return;
     }
@@ -465,12 +490,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
         if let Some(n) = names.get(identity) {
             return n.clone();
         }
-        match identity {
-            Identity::Resource(a) => resources
-                .get(a)
-                .map_or_else(|| a.to_string(), |n| n.0.clone()),
-            other => format!("{other:?}"),
-        }
+        resource_name(&resources, identity)
     };
     // Where each declaration a statement may name lives, and the sets no pattern matches
     // (docs/grant-scope.md, Scope).
@@ -626,7 +646,16 @@ pub(super) fn run(p: &mut Pass<'_>) {
         sets.sort_by_key(|(s, _)| name_of(s));
         p.add_field(&component, Field::Unlocks(sets));
     }
+    write_code(p, &name_of);
     p.set_notes(notes.sorted(ids));
+}
+
+/// The name of the declaration of a resource.
+fn resource_name(of: &HashMap<Address, DeclName>, identity: &Identity) -> String {
+    match identity {
+        Identity::Resource(a) => of.get(a).map_or_else(|| a.to_string(), |n| n.0.clone()),
+        other => format!("{other:?}"),
+    }
 }
 
 /// The statements of a list, merged: a deed and conditions with several targets is one

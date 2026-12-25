@@ -9,6 +9,7 @@
 mod build;
 mod channels;
 mod cloudflare;
+mod code;
 mod compute;
 mod compute_actions;
 mod compute_aws;

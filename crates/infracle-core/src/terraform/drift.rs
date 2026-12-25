@@ -156,6 +156,10 @@ struct View {
     /// For a component of a model with a `cannot`: the sets its reader holds, and whether the state
     /// proves each (Decision 9). `None` when not compared.
     unlocks: Option<BTreeMap<String, bool>>,
+    /// For a component of a model with a `cannot`: the components that hold its code, by key (docs/compute-roles.md,
+    /// Decision 7). For the state, whether it proves each, and for the model, whether each is a resource. `None`
+    /// when not compared.
+    code: Option<BTreeMap<String, bool>>,
     /// For the state: the sets whose place it knows about, so that one of them the model writes and
     /// the state does not is a difference. Any other is the model's own.
     logins: BTreeSet<String>,
@@ -308,6 +312,9 @@ impl View {
         }
         if let Some(sets) = &mut self.unlocks {
             sets.retain(|k, _| !apart.contains(&Address::new(k)));
+        }
+        if let Some(sources) = &mut self.code {
+            sources.retain(|k, _| !apart.contains(&Address::new(k)));
         }
         if let Some(set) = &mut self.permissions {
             let named = |g: &Grant| !apart.contains(&Address::new(&g.1));
@@ -653,6 +660,21 @@ impl View {
                 ));
             }
         }
+        if let Some(expected) = &state.code {
+            let found = self.code.clone().unwrap_or_default();
+            // One that the state does not prove may be left out. One that is no resource of the state is the
+            // model's own: a repository of code that somebody wrote by hand.
+            let lost = |(k, proven): (&String, &bool)| *proven && !found.contains_key(k);
+            let more = |(k, resource): (&String, &bool)| *resource && !expected.contains_key(k);
+            if expected.iter().any(lost) || found.iter().any(more) {
+                let keys = |m: &BTreeMap<String, bool>| list(&m.keys().cloned().collect());
+                out.push(format!(
+                    "codeFrom: model {}, state {}",
+                    keys(&found),
+                    keys(expected)
+                ));
+            }
+        }
         if let Some(expected) = &state.runs_as {
             let found = self.runs_as.clone().unwrap_or_default();
             let lost = expected.difference(&found);
@@ -678,6 +700,7 @@ impl View {
             admits: None,
             keys: None,
             unlocks: None,
+            code: None,
             ..self
         }
     }
@@ -1292,6 +1315,18 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .map(|(k, caller)| (state_key(skeleton, k), *caller))
             .collect()
     });
+    let runs = kind.is_some_and(given::is_given);
+    let code = runs.then(|| {
+        decl.fields
+            .iter()
+            .filter_map(|f| match f {
+                Field::CodeFrom(sources) => Some(sources),
+                _ => None,
+            })
+            .flatten()
+            .map(|(source, proven)| (state_key(skeleton, source), *proven))
+            .collect()
+    });
     let opens = |k: &str| is_secret(k) || given::is_given(k);
     let unlocks = (kind.is_some_and(opens) || is_made(&decl.identity)).then(|| {
         decl.fields
@@ -1317,6 +1352,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         admits,
         keys,
         unlocks,
+        code,
         logins,
         allows,
         channel,
@@ -1699,6 +1735,15 @@ impl ModelView<'_> {
             shared: Some((c.shareable, c.account.map(|a| self.account_key(a)))),
             admits: Some(c.admits.as_deref().map(|a| self.grants(a))),
             unlocks: Some(c.unlocks.iter().map(|s| (self.set_key(*s), true)).collect()),
+            code: Some(
+                c.code_from
+                    .iter()
+                    .map(|k| {
+                        let resource = self.model.component(*k).terraform.is_some();
+                        (self.component_key(*k), resource)
+                    })
+                    .collect(),
+            ),
             keys: Some(
                 c.encrypted_with
                     .iter()
@@ -1852,6 +1897,7 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: boo
             "admits",
             "encryptedWith",
             "unlocks",
+            "codeFrom",
             "account",
         ],
         Kind::PermissionSet => &["allow", "deny", "trusts", "account", "policies"],
@@ -2408,7 +2454,6 @@ mod tests {
                 "backsUp",
                 "compromisable",
                 "address",
-                "codeFrom",
             ],
             Kind::PermissionSet => &["anyone", "createdBy"],
             Kind::Role => &[

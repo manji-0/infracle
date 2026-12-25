@@ -1,16 +1,19 @@
 //! What compute is given (docs/compute-roles.md, Decision 6, P51e): the values in plain text in an
 //! environment, in arguments, in user data and in instance metadata, and the secrets injected beside them.
 //! This file finds them by the attributes of the providers, for the components of both clouds.
-//! [`secrets`](super::secrets) compares the values, and no value leaves the two.
+//! [`secrets`](super::secrets) compares the values, and no value leaves the two. The same attributes say where the
+//! code of a component is: [`code`](super::code) gets what they name.
 //!
 //! A value is known, or it is not. One that is not is said to be so by [`Given::lacks`], and never reads as
 //! none: a null inside something that is there, an attribute that is missing, a hash, a text that does not
 //! decode. The null of an attribute that the provider also writes for "not set" is in [`Given::unsaid`].
 
 mod aws;
+mod builds;
 mod google;
 
 use super::build::Ids;
+use super::code::{Cloud, Refs};
 use super::state::{Address, Attr, Attrs, Resource};
 use super::{compute_aws, compute_gcp, gcp_names};
 use serde_json::{Map, Value};
@@ -20,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Default)]
 pub(super) struct Sources<'a> {
     pub from: Vec<&'a Resource>,
+    /// Those of them that only may be of it.
+    pub maybe: Vec<&'a Address>,
     /// What of them the state does not show.
     pub lacks: Vec<String>,
     /// The components whose machines or containers whoever is in this one gets to.
@@ -42,6 +47,19 @@ impl<'a> Sources<'a> {
         if !self.from.iter().any(|r| r.address == more.address) {
             self.from.push(more);
         }
+    }
+
+    /// Adds one that surely is of it, or only may be.
+    pub(super) fn add_if(&mut self, more: &'a Resource, sure: bool) {
+        self.add_from(more);
+        if !sure {
+            self.maybe.push(&more.address);
+        }
+    }
+
+    /// Whether what `r` says is surely of it. No resource in a cluster names its cluster.
+    fn is_sure(&self, r: &Resource) -> bool {
+        !self.maybe.contains(&&r.address) && !is_in_cluster(&r.tf_type)
     }
 
     pub(super) fn add_beside(&mut self, more: &'a Address) {
@@ -72,6 +90,8 @@ pub(super) struct Given<'a> {
     pub secrets: BTreeSet<&'a Address>,
     pub beside: Vec<&'a Address>,
     pub notes: Vec<String>,
+    /// What its attributes name as its code.
+    pub code: Refs,
 }
 
 /// What every component of the state is given.
@@ -131,6 +151,19 @@ struct Reading<'a> {
     inside: bool,
     /// What it reads is of a cluster, whose secrets are its own.
     kubernetes: bool,
+    code: Refs,
+    /// The component runs what it reads: not a state machine, which starts what others run, nor a function, which
+    /// takes its code when it is updated (docs/compute-roles.md, Decision 7).
+    runs: bool,
+    /// What it reads is surely of the component.
+    sure: bool,
+}
+
+/// What an attribute says to who asks for its code.
+enum Said<'b> {
+    Nothing,
+    Unknown,
+    Is(&'b Attr),
 }
 
 /// What an attribute gives.
@@ -235,6 +268,57 @@ impl<'a> Reading<'a> {
             any_secret: false,
             inside: false,
             kubernetes: false,
+            code: Refs::default(),
+            runs: true,
+            sure: true,
+        }
+    }
+
+    fn cloud(&self) -> Cloud {
+        match self.google {
+            true => Cloud::Google,
+            false => Cloud::Aws,
+        }
+    }
+
+    /// A text that runs in the component.
+    fn script(&mut self, text: &str, what: &str) {
+        if self.runs {
+            self.code.script(what, text);
+        }
+    }
+
+    /// The attribute may name the code of the component, and the state does not give it.
+    fn lack_code(&mut self, what: &str) {
+        if self.runs {
+            self.code.lack(what);
+        }
+    }
+
+    /// The text of an object that the component runs. `sure`: the pages say that it does.
+    fn object(&mut self, text: Option<&str>, what: &str, sure: bool) {
+        match text.filter(|t| !t.trim().is_empty() && !is_masked(t)) {
+            Some(t) if self.runs => self.code.object(what, t, sure && self.sure),
+            Some(_) => {}
+            None => self.lack_code(what),
+        }
+    }
+
+    /// What of the resources that hold what it is given the state does not show, as the analysis says it.
+    fn lacks_of_analysis(&mut self, lack: &str) {
+        let fronts = ["show ", "give ", "settle ", "say "];
+        let bare = lack.strip_prefix("the state does not ");
+        let bare = bare.and_then(|l| fronts.iter().find_map(|f| l.strip_prefix(f)));
+        self.lack_code(&bare.map_or_else(|| format!("all it runs ({lack})"), str::to_string));
+    }
+
+    /// A machine image that something else may take the place of. None is a component.
+    fn machine_image(&mut self, image: &str) {
+        if self.runs && !image.is_empty() {
+            self.code.note(format!(
+                "its machines start from the image {image}: whoever may put another in its place runs code in it, and who \
+                 may is not read"
+            ));
         }
     }
 
@@ -302,9 +386,10 @@ impl<'a> Reading<'a> {
                     if same_key(k, "repository_credentials") && v.is_object() {
                         self.notes.insert(OF_THE_REGISTRY.to_string());
                     }
-                    if same_key(k, "environment_files") {
+                    if is_any(k, &["environment_files", "environment_file"]) {
                         self.files(&v, what);
                     }
+                    self.code_at(k, &v, what);
                     // A volume of Cloud Run.
                     if same_key(k, "secret") {
                         self.volume(map, &v);
@@ -333,6 +418,87 @@ impl<'a> Reading<'a> {
                 "{what}: the variables that {} gives are not read",
                 of.unwrap_or("a file that the state does not name")
             ));
+            // No page says that a variable is code, and a program may take its code by one (`LD_PRELOAD`).
+            self.object(
+                of,
+                &format!("a file of environment variables of {what}"),
+                false,
+            );
+        }
+    }
+
+    /// What the member `k` of the settings of a container, or of what holds containers, says of its code.
+    fn code_at(&mut self, k: &str, v: &Value, what: &str) {
+        let texts = |v: &Value| -> Vec<String> {
+            let all = v.as_array().into_iter().flatten().filter_map(Value::as_str);
+            all.map(str::to_string).collect()
+        };
+        if is_any(k, &["command", "args", "entry_point"]) {
+            let words = match v {
+                Value::String(t) => t.clone(),
+                v => texts(v).join(" "),
+            };
+            if !words.is_empty() {
+                self.script(&words, &format!("a command of {what}"));
+            }
+            return;
+        }
+        // "the full ARN of the Amazon S3 bucket and file" (FireLens). A file in the image is a path.
+        if same_key(k, "config-file-value") {
+            if let Some(t) = v.as_str().filter(|t| t.starts_with("arn:")) {
+                self.object(Some(t), &format!("the log configuration of {what}"), false);
+            }
+            return;
+        }
+        let blocks = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object);
+        // A volume of Cloud Run. What a program runs of the files in it no page says.
+        if self.google && same_key(k, "gcs") {
+            for b in blocks {
+                let bucket = b.get("bucket").and_then(Value::as_str);
+                self.bucket(bucket, &format!("a volume of {what}"), false);
+            }
+            return;
+        }
+        if self.google && same_key(k, "cloud_storage_source") {
+            for b in blocks {
+                // "If 0 or not set, the latest" is what an empty one means.
+                let set = |v: &Value| !matches!(v.to_string().trim_matches('"'), "" | "0" | "null");
+                if b.get("generation").is_some_and(set) {
+                    continue;
+                }
+                let bucket = b.get("bucket").and_then(Value::as_str);
+                self.bucket(bucket, &format!("the source of {what}"), true);
+            }
+            return;
+        }
+        let file_system = match k {
+            _ if same_key(k, "efs_volume_configuration") => Some("fileSystemId"),
+            _ if self.google && same_key(k, "nfs") => Some("server"),
+            _ => None,
+        };
+        if let Some(name) = file_system {
+            for m in v.as_object().into_iter().chain(blocks) {
+                let named = member(m, name).and_then(Value::as_str);
+                builds::file_system(self, named, what);
+            }
+            return;
+        }
+        // The Cloud Storage driver of GKE.
+        if self.kubernetes && same_key(k, "bucketName") {
+            self.bucket(v.as_str(), &format!("a volume of {what}"), false);
+        }
+    }
+
+    fn bucket(&mut self, name: Option<&str>, what: &str, sure: bool) {
+        let cloud = self.cloud();
+        match name.filter(|t| !t.trim().is_empty() && !is_masked(t)) {
+            Some(t) if self.runs => self.code.bucket(what, cloud, t, sure && self.sure),
+            Some(_) => {}
+            None => self.lack_code(what),
         }
     }
 
@@ -483,33 +649,49 @@ impl<'a> Reading<'a> {
 
     /// The map `name` of `attrs`, called `what`. `needed`: something always is there, so that a null is a
     /// value that the state does not give.
-    fn map_of(&mut self, attrs: &Attrs, name: &str, what: &str, needed: bool) {
+    fn map_of<'b>(&mut self, attrs: &'b Attrs, name: &str, what: &str, needed: bool) -> Said<'b> {
         match form(attrs, name) {
-            Form::Is(Attr::Block(b)) => {
-                let Value::Object(map) = json(b) else {
-                    return;
-                };
-                let value = self.map(&map, what);
-                self.push(value);
+            Form::Is(a @ Attr::Block(b)) => {
+                if let Value::Object(map) = json(b) {
+                    let value = self.map(&map, what);
+                    self.push(value);
+                }
+                return Said::Is(a);
             }
-            Form::Is(a) if is_empty(a) => {}
+            Form::Is(a) if is_empty(a) => return Said::Nothing,
             Form::Null if !needed => {
                 self.unsaid.insert(what.to_string());
+                return Said::Nothing;
             }
             _ => self.lack(format!("the state does not give {what}")),
         }
+        Said::Unknown
     }
 
     /// The text `name` of `attrs`, as it stands.
-    fn text_of(&mut self, attrs: &Attrs, name: &str, what: &str, needed: bool) {
+    fn text_of<'b>(&mut self, attrs: &'b Attrs, name: &str, what: &str, needed: bool) -> Said<'b> {
         match form(attrs, name) {
             Form::Is(Attr::Text(t)) if is_masked(t) => self.lack(format!("{what} is masked")),
-            Form::Is(Attr::Text(t)) => self.push(Value::String(t.clone())),
-            Form::Is(a) if is_empty(a) => {}
+            Form::Is(a @ Attr::Text(t)) => {
+                self.push(Value::String(t.clone()));
+                return Said::Is(a);
+            }
+            Form::Is(a) if is_empty(a) => return Said::Nothing,
             Form::Null if !needed => {
                 self.unsaid.insert(what.to_string());
+                return Said::Nothing;
             }
             _ => self.lack(format!("the state does not give {what}")),
+        }
+        Said::Unknown
+    }
+
+    /// The same for a text that runs in the component.
+    fn script_of(&mut self, attrs: &Attrs, name: &str, what: &str, needed: bool) {
+        match self.text_of(attrs, name, what, needed) {
+            Said::Is(Attr::Text(t)) => self.script(t, what),
+            Said::Unknown => self.lack_code(what),
+            _ => {}
         }
     }
 
@@ -524,17 +706,22 @@ impl<'a> Reading<'a> {
                             self.settings(v, what);
                         }
                         if l.iter().any(|v| !v.is_object()) {
+                            self.lack_code(&format!("a part of {what}"));
                             self.lack_all(format!("a part of {what} is no object"));
                         }
                     }
                     Ok(v @ Value::Object(_)) => self.settings(&v, what),
                     _ => {
                         self.push(Value::String(t.clone()));
+                        self.lack_code(what);
                         self.lack_all(format!("{what} is no JSON"));
                     }
                 }
             }
-            _ => self.lack_all(format!("the state does not give {what}")),
+            _ => {
+                self.lack_code(what);
+                self.lack_all(format!("the state does not give {what}"));
+            }
         }
     }
 
@@ -549,12 +736,21 @@ impl<'a> Reading<'a> {
             Value::Object(map) => match map.get(*name) {
                 Some(Value::String(t)) if t == WITHHELD => {
                     self.lack_all(format!("the state withholds {name} in {what}"));
+                    if is_any(name, &CODE) {
+                        self.lack_code(&format!("{name} in {what}"));
+                    }
                 }
                 // A command injects nothing.
                 None if ["args", "command", "entry_point"].contains(name) => {
+                    self.lack_code(&format!("{name} in {what}"));
                     self.lack(format!("the state does not give {name} in {what}"));
                 }
-                None => self.lack_all(format!("the state does not give {name} in {what}")),
+                None => {
+                    if is_any(name, &CODE) {
+                        self.lack_code(&format!("{name} in {what}"));
+                    }
+                    self.lack_all(format!("the state does not give {name} in {what}"));
+                }
                 Some(Value::Null) => {
                     self.unsaid.insert(format!("{name} in {what}"));
                 }
@@ -581,6 +777,7 @@ impl<'a> Reading<'a> {
             }
         }
         if !is_whole_list(attrs, name) {
+            self.lack_code(what);
             self.lack_all(format!("the state does not give {what}"));
         }
     }
@@ -620,6 +817,7 @@ impl<'a> Reading<'a> {
                 }
                 _ => {
                     said = true;
+                    self.lack_code(what);
                     self.lack(format!("{what} is no text"));
                 }
             }
@@ -629,7 +827,10 @@ impl<'a> Reading<'a> {
             (false, true) => {
                 self.unsaid.insert(what.to_string());
             }
-            (false, false) => self.lack(format!("the state does not give {what}")),
+            (false, false) => {
+                self.lack_code(what);
+                self.lack(format!("the state does not give {what}"));
+            }
         }
     }
 
@@ -640,18 +841,29 @@ impl<'a> Reading<'a> {
         }
         let is_hash = bare.len() == 40 && bare.bytes().all(|b| b.is_ascii_hexdigit());
         if is_hash && !coded {
+            self.lack_code(what);
             return self.lack(format!("{what} is a hash of it"));
         }
         if is_masked(bare) {
+            self.lack_code(what);
             return self.lack(format!("{what} is masked"));
         }
         if !coded {
+            self.script(text, what);
             return self.push(Value::String(text.to_string()));
         }
         match super::secrets::base64_bytes(bare).map(String::from_utf8) {
-            Some(Ok(t)) => self.push(Value::String(t)),
-            Some(Err(_)) => self.lack(format!("{what} is compressed, or no text")),
+            Some(Ok(t)) => {
+                self.script(&t, what);
+                self.push(Value::String(t));
+            }
+            Some(Err(_)) => {
+                self.lack_code(what);
+                self.lack(format!("{what} is compressed, or no text"));
+            }
             None => {
+                self.script(text, what);
+                self.lack_code(what);
                 self.push(Value::String(text.to_string()));
                 self.lack(format!("{what} is no Base64"));
             }
@@ -687,6 +899,7 @@ impl<'a> Reading<'a> {
             secrets,
             beside: sources.beside.clone(),
             notes: all,
+            code: self.code,
         }
     }
 }
@@ -712,6 +925,9 @@ pub(super) fn is_empty(a: &Attr) -> bool {
     }
 }
 
+/// The members of a container that may name what it runs, which its provider always writes.
+const CODE: [&str; 4] = ["args", "command", "entry_point", "volumes"];
+
 /// Whether some entry of a list has a name with a value or a source.
 fn is_list_of_names(list: &[Value]) -> bool {
     let named = |e: &Value| {
@@ -723,12 +939,12 @@ fn is_list_of_names(list: &[Value]) -> bool {
 
 /// The resources of the Kubernetes and Helm providers. None names its cluster.
 pub(super) fn in_clusters<'a>(ids: &Ids<'a>) -> Vec<&'a Resource> {
-    let of = |r: &&'a Resource| {
-        let t = r.tf_type.as_str();
-        !r.is_data()
-            && (t.starts_with("kubernetes_") || ["helm_release", "kubectl_manifest"].contains(&t))
-    };
+    let of = |r: &&'a Resource| !r.is_data() && is_in_cluster(&r.tf_type);
     ids.resources().iter().filter(of).collect()
+}
+
+fn is_in_cluster(tf_type: &str) -> bool {
+    tf_type.starts_with("kubernetes_") || ["helm_release", "kubectl_manifest"].contains(&tf_type)
 }
 
 /// The kinds of workload of the Kubernetes provider, whose pods have an environment.

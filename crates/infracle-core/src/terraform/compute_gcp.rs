@@ -185,10 +185,8 @@ impl<'a> Computes<'a> {
         let types = [GROUPS[0], GROUPS[1], JOB, COMPOSER];
         for r in ids.of_types(&types).into_iter().filter(|r| !r.is_data()) {
             out.given.insert(&r.address, Sources::of(vec![r]));
-            let mut code = "the images it runs";
             let place;
             let (runs, proved) = if GROUPS.contains(&r.tf_type.as_str()) {
-                code = "its images and startup scripts";
                 let (runs, proved, of) = out.versions(&nets, r);
                 place = of;
                 out.about_group(ids, r, &runs);
@@ -209,7 +207,6 @@ impl<'a> Computes<'a> {
                 let proved = !matches!(runs, Runs::Unknown { .. });
                 (vec![runs], proved.then_some(runs).into_iter().collect())
             };
-            let mut unread = format!("who may change {code} is not read yet");
             if r.tf_type == COMPOSER {
                 for w in ids.of_types(&USER_WORKLOADS) {
                     let named = w.attrs.text("environment");
@@ -221,17 +218,7 @@ impl<'a> Computes<'a> {
                         out.source(r).add_from(w);
                     }
                 }
-                let bucket = first(&r.attrs, "config")
-                    .and_then(|c| c.text("dag_gcs_prefix"))
-                    .and_then(|p| p.strip_prefix("gs://")?.split('/').next())
-                    .or_else(|| first(&r.attrs, "storage_config")?.text("bucket"));
-                let bucket = bucket.map_or("its bucket".to_string(), |b| format!("the bucket {b}"));
-                unread = format!(
-                    "whoever may write {bucket} runs code in it as its service account, and who may is \
-                     not read yet"
-                );
             }
-            out.say(r, unread);
             out.settle(ids, r);
             out.placed(r, &place);
             out.list.push(Compute {
@@ -303,7 +290,7 @@ impl<'a> Computes<'a> {
                 if same == Same::No {
                     continue;
                 }
-                self.source(group).add_from(t);
+                self.source(group).add_if(t, same == Same::Yes);
                 place.add(nets.template_place(group, t, same == Same::Yes));
                 if same == Same::Yes {
                     sure = true;
@@ -331,7 +318,7 @@ impl<'a> Computes<'a> {
         }
         for config in ids.of_types(&PER_INSTANCE) {
             if of_group(config, group) {
-                self.source(group).add_from(config);
+                self.source(group).add_if(config, false);
             }
         }
         if !lacks.is_empty() {

@@ -288,6 +288,14 @@ fn field(field: &Field, names: &Names) -> Option<String> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Field::CodeFrom(sources) => format!(
+            "codeFrom: [{}]",
+            sources
+                .iter()
+                .map(|(source, _)| names.of_identity(source.clone()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Field::Policies(docs) => format!("policies: [{}]", identities_text(docs, names)),
         Field::Account(a) => format!("account: {}", names.of_identity(a.clone())),
         Field::Within(a) => format!("partOf: {}", names.of_identity(a.clone())),

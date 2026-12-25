@@ -11,12 +11,17 @@ pub(super) fn all<'a>(ids: &'a Ids<'a>, compute: &compute_gcp::Computes<'a>) -> 
     }
     let one = |(address, sources): (&'a Address, Sources<'a>)| {
         let mut reading = Reading::new(address, true);
+        // A function takes its code when it is updated (docs/compute-roles.md, Decision 7).
+        reading.runs = address.tf_type() != FUNCTION;
         for lack in &sources.lacks {
             reading.lack(lack.clone());
+            reading.lacks_of_analysis(lack);
         }
         for r in &sources.from {
+            reading.sure = sources.is_sure(r);
             read(&mut reading, r);
         }
+        reading.sure = true;
         let this = ids.resources().iter().find(|r| &r.address == address);
         if let Some(this) = this.filter(|r| is_machines(&r.tf_type)) {
             for r in compute_gcp::project_metadata(ids, this) {
@@ -55,6 +60,13 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             let name = what("environment of the build");
             for b in to.blocks(a, "build_config", &name) {
                 to.map_of(b, "environment_variables", &name, false);
+                // "The Cloud Storage bucket URI where the function source code is located."
+                let source = what("source");
+                match form(b, "source_location") {
+                    Form::Is(Attr::Text(t)) => to.object(Some(t), &source, true),
+                    Form::Null => {}
+                    _ => to.lack_code(&source),
+                }
             }
         }
         gcp_names::JOB => {
@@ -79,15 +91,26 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             }
         }
         INSTANCE => machine(to, r),
-        t if gcp_names::INSTANCE_TEMPLATES.contains(&t) => machine(to, r),
+        t if gcp_names::INSTANCE_TEMPLATES.contains(&t) => {
+            machine(to, r);
+            // A group makes its machines again from it: a family names its newest image, and a name the image that has
+            // it then.
+            for image in a
+                .blocks("disk")
+                .iter()
+                .filter_map(|d| d.text("source_image"))
+            {
+                to.machine_image(image.rsplit_once("projects/").map_or(image, |(_, i)| i));
+            }
+        }
         t if compute_gcp::GROUPS.contains(&t) => {
             for b in to.blocks(a, "all_instances_config", &what("metadata")) {
-                to.map_of(b, "metadata", &what("metadata"), false);
+                metadata(to, b, &what("metadata"), false);
             }
         }
         "google_compute_per_instance_config" | "google_compute_region_per_instance_config" => {
             for b in to.blocks(a, "preserved_state", &what("metadata")) {
-                to.map_of(b, "metadata", &what("metadata"), false);
+                metadata(to, b, &what("metadata"), false);
             }
         }
         compute_gcp::COMPOSER => {
@@ -104,6 +127,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
                 let airflow = what("settings of Airflow");
                 to.map_of(s, "airflow_config_overrides", &airflow, false);
             }
+            bucket(to, r);
         }
         // Kubernetes secrets and config maps of the environment. No permission on the environment shows them.
         "google_composer_user_workloads_secret" | "google_composer_user_workloads_config_map" => {
@@ -145,9 +169,62 @@ fn function(to: &mut Reading<'_>, config: &Attrs, what: &str) {
 fn machine(to: &mut Reading<'_>, r: &Resource) {
     let own = to.of;
     let what = |part: &str| call(own, part, r);
-    to.map_of(&r.attrs, "metadata", &what("metadata"), false);
+    metadata(to, &r.attrs, &what("metadata"), false);
     let script = what("startup script");
-    to.text_of(&r.attrs, "metadata_startup_script", &script, false);
+    to.script_of(&r.attrs, "metadata_startup_script", &script, false);
+}
+
+/// The metadata of a machine: "startup-script-url … Second during each boot after the initial boot" (Compute
+/// Engine, Linux startup scripts), the scripts beside it, and the `user-data` that cloud-init reads.
+fn metadata(to: &mut Reading<'_>, attrs: &Attrs, what: &str, needed: bool) {
+    let map = match to.map_of(attrs, "metadata", what, needed) {
+        Said::Is(Attr::Block(map)) => map,
+        Said::Unknown => return to.lack_code(what),
+        _ => return,
+    };
+    for (key, value) in map.iter() {
+        let called = format!("{key} in {what}");
+        if let Attr::Text(t) = value {
+            run(to, key, Some(t), &called);
+        }
+    }
+    for key in map.nulls().chain(map.partial()).filter(|k| !map.has(k)) {
+        run(to, key, None, &format!("{key} in {what}"));
+    }
+}
+
+/// What a machine runs of one entry of its metadata.
+fn run(to: &mut Reading<'_>, key: &str, value: Option<&str>, what: &str) {
+    if key.ends_with("script-url") {
+        return to.object(value, what, true);
+    }
+    match value {
+        Some(t) if t.contains('\n') || RUN.iter().any(|k| key.contains(k)) => to.script(t, what),
+        None if RUN.iter().any(|k| key.contains(k)) => to.lack_code(what),
+        _ => {}
+    }
+}
+
+/// The entries of the metadata that run or that name what runs: `startup-script`, `shutdown-script`,
+/// `windows-startup-script-ps1`, `sysprep-specialize-script-cmd`, `user-data`, `gce-container-declaration`.
+const RUN: [&str; 3] = ["script", "user-data", "container"];
+
+/// "Data from dags/, plugins/ and data/ folders are synchronized to Airflow scheduler(s) and workers" (Composer, Data
+/// stored in Cloud Storage): the bucket of the environment, by the attribute that gives it or by the prefix of
+/// its DAGs.
+fn bucket(to: &mut Reading<'_>, r: &Resource) {
+    let what = "the folder of its DAGs";
+    let configs = r.attrs.blocks("config").into_iter();
+    let prefix = configs.filter_map(|c| c.text("dag_gcs_prefix")).next();
+    let storage = r.attrs.blocks("storage_config").into_iter();
+    let own = storage.filter_map(|s| s.text("bucket")).next();
+    let said = |t: &&str| !t.trim().is_empty() && !is_masked(t);
+    match (prefix.filter(said), own.filter(said)) {
+        (Some(p), _) => to.object(Some(p), what, true),
+        // "Name of an existing Cloud Storage bucket to be used by the environment", with `gs://` or without.
+        (None, Some(b)) => to.bucket(Some(b.strip_prefix("gs://").unwrap_or(b)), what, true),
+        (None, None) => to.lack_code(what),
+    }
 }
 
 /// The configurations of nodes in `of`. Where the state holds none, a note on the cluster says what is not
@@ -155,8 +232,8 @@ fn machine(to: &mut Reading<'_>, r: &Resource) {
 fn nodes(to: &mut Reading<'_>, of: &Attrs, what: &str) {
     for config in to.blocks(of, "node_config", what) {
         to.settings(&json(config), what);
-        let metadata = format!("the metadata of {what}");
-        to.map_of(config, "metadata", &metadata, false);
+        let name = format!("the metadata of {what}");
+        metadata(to, config, &name, false);
     }
 }
 
@@ -164,9 +241,16 @@ fn nodes(to: &mut Reading<'_>, of: &Attrs, what: &str) {
 fn project(to: &mut Reading<'_>, r: &Resource) {
     let what = format!("the metadata of the project in {}", r.address);
     if r.tf_type == "google_compute_project_metadata" {
-        return to.map_of(&r.attrs, "metadata", &what, true);
+        return metadata(to, &r.attrs, &what, true);
     }
-    to.text_of(&r.attrs, "value", &what, true);
+    let value = match to.text_of(&r.attrs, "value", &what, true) {
+        Said::Is(Attr::Text(t)) => Some(t.as_str()),
+        Said::Nothing => return,
+        _ => None,
+    };
+    // One whose key the state does not give may be a script.
+    let key = r.attrs.text("key").unwrap_or("startup-script");
+    run(to, key, value, &format!("{key} in {what}"));
 }
 
 fn find<'a>(

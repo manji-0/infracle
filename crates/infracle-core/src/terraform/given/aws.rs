@@ -18,7 +18,11 @@ pub(super) fn all<'a>(ids: &'a Ids<'a>, compute: &compute_aws::Computes<'a>) -> 
     }
     let one = |(address, sources): (&'a Address, Sources<'a>)| {
         let mut reading = Reading::new(address, false);
+        // A function takes its code when it is updated, and a state machine starts the code of others
+        // (docs/compute-roles.md, Decision 7).
+        reading.runs = ![FUNCTION, "aws_sfn_state_machine"].contains(&address.tf_type());
         for lack in &sources.lacks {
+            reading.lacks_of_analysis(lack);
             // The user data of a machine injects nothing.
             match address.tf_type().starts_with("aws_ecs_") {
                 true => reading.lack_all(lack.clone()),
@@ -26,17 +30,25 @@ pub(super) fn all<'a>(ids: &'a Ids<'a>, compute: &compute_aws::Computes<'a>) -> 
             }
         }
         for r in &sources.from {
+            reading.sure = sources.is_sure(r);
             read(&mut reading, r);
         }
         reading.inside = true;
+        reading.sure = false;
         for lack in &sources.lacks_hosts {
+            reading.lacks_of_analysis(lack);
             reading.lack(lack.clone());
         }
         for r in &sources.hosts {
             read(&mut reading, r);
         }
         reading.inside = false;
+        reading.sure = true;
         let this = ids.resources().iter().find(|r| &r.address == address);
+        if let Some(this) = this {
+            builds::pipelines(&mut reading, ids, this);
+            builds::overrides(&mut reading, ids, this);
+        }
         find(ids, reading, this, &sources)
     };
     of.into_iter().map(one).collect()
@@ -65,7 +77,13 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         "aws_instance" => {
             to.user_data(a, "user_data", "user_data_base64", &what("user data"));
         }
-        "aws_launch_template" => to.user_data(a, "", "user_data", &what("user data")),
+        "aws_launch_template" => {
+            to.user_data(a, "", "user_data", &what("user data"));
+            // An image has an id of its own, which no other gets. A parameter that names one is read at each launch.
+            if let Some(image) = a.text("image_id").filter(|i| i.starts_with("resolve:")) {
+                to.machine_image(image);
+            }
+        }
         "aws_launch_configuration" => {
             to.user_data(a, "user_data", "user_data_base64", &what("user data"));
         }
@@ -80,6 +98,11 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             for v in to.blocks(a, "volume", &volumes) {
                 for d in to.blocks(v, "docker_volume_configuration", &volumes) {
                     to.map_of(d, "driver_opts", &volumes, false);
+                }
+                for (kind, key) in FILE_SYSTEMS {
+                    for f in v.blocks(kind) {
+                        builds::file_system(to, f.text(key), &r.address.to_string());
+                    }
                 }
             }
         }
@@ -104,7 +127,13 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         "aws_cloudformation_stack" => {
             to.map_of(a, "parameters", &what("parameters"), false);
             to.map_of(a, "outputs", &what("outputs"), false);
-            to.text_of(a, "template_body", &what("template"), true);
+            to.script_of(a, "template_body", &what("template"), true);
+            // Whoever updates the stack with the same URL reads the file again.
+            match form(a, "template_url") {
+                Form::Is(Attr::Text(t)) => to.object(Some(t), &what("template"), true),
+                Form::Null | Form::Is(_) => {}
+                _ => to.lack_code(&what("template")),
+            }
             let resolves = |p: &Piece| p.value.to_string().contains("{{resolve:");
             if to.pieces.iter().any(resolves) {
                 to.notes.insert(
@@ -114,9 +143,10 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             }
         }
         "aws_glue_job" => {
-            to.map_of(a, "default_arguments", &what("arguments"), false);
+            builds::script(to, r);
+            builds::glue_arguments(to, a, "default_arguments", &what("arguments"));
             let fixed = what("arguments that no run changes");
-            to.map_of(a, "non_overridable_arguments", &fixed, false);
+            builds::glue_arguments(to, a, "non_overridable_arguments", &fixed);
             let mut sources = a.blocks("source_control_details").into_iter();
             if sources.any(|s| s.is_set("auth_token") || s.is_partial("auth_token")) {
                 let token = "the token of its repository is not read, and whoever may describe it may read that";
@@ -126,7 +156,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         "aws_glue_trigger" => {
             to.inside = true;
             for action in to.blocks(a, "actions", &what("actions")) {
-                to.map_of(action, "arguments", &what("arguments"), false);
+                builds::glue_arguments(to, action, "arguments", &what("arguments"));
             }
             to.inside = false;
         }
@@ -152,6 +182,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
                 Some(Attr::Block(b)) => Some(b),
                 _ => None,
             };
+            builds::connection(to, properties, &what("properties"));
             let logins = a.blocks("authentication_configuration");
             let secrets = logins.iter().map(|b| secret(Some(b), "secret_arn"));
             let secrets = secrets.chain([secret(properties, "SECRET_ID")]);
@@ -163,7 +194,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         "aws_sfn_state_machine" => to.json_in(a, "definition", &what("definition")),
         "aws_eks_addon" => {
             let settings = what("settings");
-            to.text_of(a, "configuration_values", &settings, false);
+            to.script_of(a, "configuration_values", &settings, false);
         }
         // No action of IAM reads what is in the cluster.
         _ => {
@@ -173,6 +204,16 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         }
     }
 }
+
+/// The volumes of a task definition that are file systems, with the attribute that names each.
+const FILE_SYSTEMS: [(&str, &str); 3] = [
+    ("efs_volume_configuration", "file_system_id"),
+    (
+        "fsx_windows_file_server_volume_configuration",
+        "file_system_id",
+    ),
+    ("s3files_volume_configuration", "file_system_arn"),
+];
 
 /// A job definition has one of four properties, by what runs it.
 fn batch(to: &mut Reading<'_>, r: &Resource) {
@@ -213,6 +254,7 @@ fn build(to: &mut Reading<'_>, r: &Resource) {
     if registries.next().is_some() {
         to.notes.insert(OF_THE_REGISTRY.to_string());
     }
+    builds::project(to, r);
     let mut elsewhere = false;
     let what = to.call("build specification", r);
     for key in ["source", "secondary_sources"] {

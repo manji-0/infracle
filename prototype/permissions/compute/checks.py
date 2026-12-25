@@ -452,7 +452,6 @@ case("c-pull-03", A.standard(A.allow("s3:PutObject", "arn:aws:s3:::src/*"), admi
 # notes of a case, by the family of its name. Until it lands they are listed and do not fail the run, and
 # one that passes fails it. A stage removes its line. P51f has none: net.py checks it.
 STAGES = {
-    "pull": "P51g",
 }
 
 

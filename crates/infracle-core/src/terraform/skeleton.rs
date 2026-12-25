@@ -558,6 +558,8 @@ pub enum Field {
     EncryptedWith(Vec<(Identity, bool)>),
     /// The sets whoever reads it holds, and whether the state proves each (Decision 9).
     Unlocks(Vec<(Identity, bool)>),
+    /// The components that hold its code, and whether the state proves each (docs/compute-roles.md, Decision 7).
+    CodeFrom(Vec<(Identity, bool)>),
     /// The `Policy` declarations attached to a set (docs/grant-scope.md, Decision 2).
     Policies(Vec<Identity>),
     /// Where a set, a component or a `Policy` lives: an `Account` declaration.

@@ -1,0 +1,667 @@
+//! What a component takes its code from (docs/compute-roles.md, Decision 7, Implemented (P51g)): the buckets of
+//! the state whose objects it runs or is set up with. [`given`](super::given) reads the attributes, once for the
+//! values and for the code, and collects here what they name; [`resolve`] finds the component that each name
+//! means. Whoever writes that one writes the compute: `codeFrom`.
+//!
+//! A bucket stands for each of its objects. What the state does not settle is read as each thing of the state
+//! that it may be, with a note, and `drift` lets a model leave that out. A reference that no new object can
+//! change, one to a version, is no source.
+
+use super::build::Ids;
+use super::given::Given;
+use super::iam_names::joined;
+use super::state::{Address, Resource};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The components that hold the code of one, each with whether the state proves it, and the notes on the rest.
+#[derive(Default)]
+pub(super) struct Code {
+    pub from: BTreeMap<Address, bool>,
+    pub notes: Vec<String>,
+}
+
+/// One thing that an attribute names. `what` is how a note calls the attribute.
+struct Ref {
+    what: String,
+    sure: bool,
+    named: Named,
+}
+
+enum Named {
+    /// An object or a bucket, in any form that [`object`] reads.
+    Object(String),
+    /// A bucket by its name alone, with or without a key after a slash.
+    Bucket(Cloud, String),
+    /// A text that runs: each object and each bucket of the state that it names.
+    Script(String),
+}
+
+/// What the attributes of one component name.
+#[derive(Default)]
+pub(super) struct Refs {
+    list: Vec<Ref>,
+    /// The attributes that may name an object and that the state does not give.
+    lacks: BTreeSet<String>,
+    notes: BTreeSet<String>,
+}
+
+impl Refs {
+    fn push(&mut self, what: &str, sure: bool, named: Named) {
+        self.list.push(Ref {
+            what: what.to_string(),
+            sure,
+            named,
+        });
+    }
+
+    pub(super) fn object(&mut self, what: &str, text: &str, sure: bool) {
+        self.push(what, sure, Named::Object(text.trim().to_string()));
+    }
+
+    pub(super) fn bucket(&mut self, what: &str, cloud: Cloud, name: &str, sure: bool) {
+        self.push(what, sure, Named::Bucket(cloud, name.trim().to_string()));
+    }
+
+    pub(super) fn script(&mut self, what: &str, text: &str) {
+        self.push(what, false, Named::Script(text.to_string()));
+    }
+
+    pub(super) fn lack(&mut self, what: impl Into<String>) {
+        self.lacks.insert(what.into());
+    }
+
+    pub(super) fn note(&mut self, text: impl Into<String>) {
+        self.notes.insert(text.into());
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Cloud {
+    Aws,
+    Google,
+}
+
+impl Cloud {
+    /// The type of its buckets, and the attribute that names one.
+    fn buckets(self) -> (&'static str, &'static str) {
+        match self {
+            Cloud::Aws => ("aws_s3_bucket", "bucket"),
+            Cloud::Google => ("google_storage_bucket", "name"),
+        }
+    }
+}
+
+/// How a text names an object.
+#[derive(Debug, PartialEq, Eq)]
+enum Object<'t> {
+    Bucket {
+        cloud: Cloud,
+        name: &'t str,
+        /// It names one version of the object, which nobody replaces.
+        pinned: bool,
+    },
+    /// An access point of S3, by its ARN, its alias, or `NAME-ACCOUNT` of its host name.
+    AccessPoint(&'t str),
+}
+
+/// A place outside the state as a note may show it: a URL without the login in it, nor what follows a `?` or a
+/// `#`, where the signature of a signed URL or a token is.
+pub(super) fn shown(text: &str) -> String {
+    let text = text.split(['?', '#']).next().unwrap_or(text);
+    match text.split_once("://") {
+        None => text.to_string(),
+        Some((front, rest)) => {
+            let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let host = host.rsplit('@').next().unwrap_or(host);
+            let slash = if path.is_empty() { "" } else { "/" };
+            format!("{front}://{host}{slash}{path}")
+        }
+    }
+}
+
+/// The value of a parameter of a URL.
+fn asked<'t>(url: &'t str, key: &str) -> Option<&'t str> {
+    let (_, query) = url.split_once('?')?;
+    let mut pairs = query.split('&').filter_map(|p| p.split_once('='));
+    pairs.find(|(k, _)| *k == key).map(|(_, v)| v)
+}
+
+/// The suffixes of an alias that S3 makes of an access point (Amazon S3, Referencing access points).
+const ALIASES: [&str; 2] = ["-s3alias", "--ol-s3"];
+
+fn s3(name: &str, pinned: bool) -> Object<'_> {
+    match ALIASES.iter().any(|a| name.ends_with(a)) {
+        true => Object::AccessPoint(name),
+        false => Object::Bucket {
+            cloud: Cloud::Aws,
+            name,
+            pinned,
+        },
+    }
+}
+
+fn gcs(name: &str, pinned: bool) -> Object<'_> {
+    Object::Bucket {
+        cloud: Cloud::Google,
+        name,
+        pinned,
+    }
+}
+
+/// `text` without a start, whatever its case.
+fn after<'t>(text: &'t str, front: &str) -> Option<&'t str> {
+    let head = text.get(..front.len())?;
+    head.eq_ignore_ascii_case(front)
+        .then(|| &text[front.len()..])
+}
+
+/// The object that `text` names: an ARN, `s3://`, `gs://`, or a URL in the forms of the two services.
+fn object(text: &str) -> Option<Object<'_>> {
+    if text.starts_with("arn:") {
+        let mut parts = text.splitn(6, ':').skip(2);
+        let (service, _, _, rest) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+        return match service {
+            "s3" if rest.starts_with("accesspoint/") || rest.starts_with("accesspoint:") => {
+                Some(Object::AccessPoint(text))
+            }
+            "s3" => Some(s3(rest.split('/').next().unwrap_or(rest), false)),
+            "s3-object-lambda" => Some(Object::AccessPoint(text)),
+            _ => None,
+        };
+    }
+    for front in ["s3://", "s3a://", "s3n://"] {
+        if let Some(rest) = after(text, front) {
+            if rest.starts_with("arn:") {
+                return object(rest);
+            }
+            let name = rest.split(['/', '?']).next().unwrap_or(rest);
+            return Some(s3(name, asked(text, "versionId").is_some()));
+        }
+    }
+    if let Some(rest) = after(text, "gs://") {
+        let generation = rest.rsplit_once('#').map(|(_, g)| g);
+        let pinned =
+            generation.is_some_and(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_digit()));
+        return Some(gcs(rest.split(['/', '#']).next().unwrap_or(rest), pinned));
+    }
+    let rest = after(text, "https://").or_else(|| after(text, "http://"))?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.split([':', '?']).next().unwrap_or(host);
+    let path_only = path.split(['?', '#']).next().unwrap_or(path);
+    google_url(text, host, path_only).or_else(|| s3_url(text, host, path_only))
+}
+
+/// The forms of Cloud Storage, Request endpoints: the bucket in the host, first in the path, or after `/b/` of the
+/// JSON API.
+fn google_url<'t>(text: &'t str, host: &'t str, path: &'t str) -> Option<Object<'t>> {
+    let pinned = asked(text, "generation").is_some_and(|g| !g.is_empty());
+    let bare = host.to_ascii_lowercase();
+    if let Some(at) = bare.strip_suffix(".storage.googleapis.com") {
+        return Some(gcs(&host[..at.len()], pinned));
+    }
+    let hosts = [
+        "storage.googleapis.com",
+        "storage.cloud.google.com",
+        "storage.mtls.cloud.google.com",
+        "content-storage.googleapis.com",
+        "commondatastorage.googleapis.com",
+        "www.googleapis.com",
+    ];
+    if !hosts.contains(&bare.as_str()) {
+        return None;
+    }
+    let mut segments = path.split('/');
+    if path.contains("storage/v1/b/") {
+        segments.find(|s| *s == "b");
+        return segments.next().map(|name| gcs(name, pinned));
+    }
+    let first = segments.next().filter(|s| !s.is_empty())?;
+    (bare != "www.googleapis.com").then(|| gcs(first, pinned))
+}
+
+/// The forms of Amazon S3, Virtual hosting of buckets: `BUCKET.s3.REGION.amazonaws.com`, the older
+/// `s3-REGION`, dual-stack, FIPS and accelerated hosts, and the same with the bucket first in the path.
+fn s3_url<'t>(text: &'t str, host: &'t str, path: &'t str) -> Option<Object<'t>> {
+    let bare = host.to_ascii_lowercase();
+    let ends = [".amazonaws.com.cn", ".amazonaws.com", ".api.aws", ".on.aws"];
+    let end = ends.iter().find(|e| bare.ends_with(**e))?;
+    let front = &host[..host.len() - end.len()];
+    let labels: Vec<&str> = front.split('.').collect();
+    let is_s3 = |l: &str| l.eq_ignore_ascii_case("s3") || after(l, "s3-").is_some();
+    let at = labels.iter().rposition(|l| is_s3(l))?;
+    let before: usize = labels[..at].iter().map(|l| l.len() + 1).sum();
+    let name = &front[..before.saturating_sub(1)];
+    if after(labels[at], "s3-accesspoint").is_some()
+        || after(labels[at], "s3-object-lambda").is_some()
+    {
+        return Some(Object::AccessPoint(name));
+    }
+    let pinned = asked(text, "versionId").is_some_and(|v| !v.is_empty());
+    match name {
+        "" => {
+            let first = path.split('/').next().filter(|s| !s.is_empty())?;
+            Some(s3(first, pinned))
+        }
+        name => Some(s3(name, pinned)),
+    }
+}
+
+/// Whether the name is one that something fills in: a variable of a script or of a template.
+fn is_made_up(name: &str) -> bool {
+    name.is_empty() || name.contains(['$', '{', '}', '<', '*', '%', '('])
+}
+
+/// What a script calls an object, each up to the character that ends a word of it.
+fn objects_in(text: &str) -> Vec<&str> {
+    const STARTS: [&str; 8] = [
+        "s3://",
+        "s3a://",
+        "s3n://",
+        "gs://",
+        "arn:aws:s3",
+        "arn:aws-",
+        "https://",
+        "http://",
+    ];
+    let mut out = Vec::new();
+    for start in STARTS {
+        for (at, _) in text.match_indices(start) {
+            let rest = &text[at..];
+            // `${NAME}` holds none of the characters that end a word.
+            let end = rest.find(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        '"' | '\'' | '`' | ';' | '|' | '>' | ')' | ',' | '\\' | ']'
+                    )
+            });
+            out.push(&rest[..end.unwrap_or(rest.len())]);
+        }
+    }
+    out
+}
+
+/// Whether `text` has `name` as a word of its own, with no character of a bucket's name beside it.
+fn has_word(text: &str, name: &str) -> bool {
+    let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    !name.is_empty()
+        && text.match_indices(name).any(|(at, _)| {
+            let end = &text[at + name.len()..];
+            // A name at the end of a sentence has a full stop behind it.
+            let end = end.strip_prefix('.').unwrap_or(end);
+            !text[..at].ends_with(is_part) && !end.starts_with(is_part)
+        })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Is {
+    No,
+    Maybe,
+    Yes,
+}
+
+/// Whether the bucket `r` has this name.
+fn is_bucket(r: &Resource, key: &str, name: &str) -> Is {
+    let by_arn = r.arn().and_then(|a| a.rsplit(':').next());
+    let known: Vec<&str> = [r.attrs.text(key), r.id(), by_arn]
+        .into_iter()
+        .flatten()
+        .filter(|n| !n.is_empty() && !n.contains(['*', '?']))
+        .collect();
+    match known.first() {
+        Some(_) if known.contains(&name) => Is::Yes,
+        Some(_) => Is::No,
+        None => {
+            let front = r.attrs.text("bucket_prefix").unwrap_or_default();
+            if name.starts_with(front) {
+                Is::Maybe
+            } else {
+                Is::No
+            }
+        }
+    }
+}
+
+/// The code of every component of the state that is given something, by its address.
+pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Vec<(Address, Code)> {
+    let mut out: Vec<(Address, Code)> = given
+        .iter_mut()
+        .map(|g| {
+            let cloud = match g.google {
+                true => Cloud::Google,
+                false => Cloud::Aws,
+            };
+            (
+                g.of.clone(),
+                resolve(ids, cloud, std::mem::take(&mut g.code)),
+            )
+        })
+        .collect();
+    // What runs in a cluster runs on each of its nodes.
+    for g in given.iter().filter(|g| NODES.contains(&g.of.tf_type())) {
+        let mut more: BTreeSet<Address> = BTreeSet::new();
+        for cluster in g.beside.iter().filter(|b| CLUSTERS.contains(&b.tf_type())) {
+            let theirs = out.iter().filter(|(a, _)| a == *cluster);
+            more.extend(theirs.flat_map(|(_, c)| c.from.keys().cloned()));
+        }
+        if let Some((_, own)) = out.iter_mut().find(|(a, _)| a == g.of) {
+            for source in more {
+                own.from.entry(source).or_default();
+            }
+        }
+    }
+    out
+}
+
+const CLUSTERS: [&str; 2] = ["aws_eks_cluster", "google_container_cluster"];
+const NODES: [&str; 2] = ["aws_eks_node_group", "google_container_node_pool"];
+
+struct Finder<'a> {
+    ids: &'a Ids<'a>,
+    cloud: Cloud,
+    code: Code,
+    /// What it may take from any bucket.
+    open: BTreeSet<String>,
+    notes: BTreeSet<String>,
+    /// The sources that only may be the ones, with why.
+    assumed: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// Finds what the attributes of one component name, a component of `cloud`.
+fn resolve<'a>(ids: &'a Ids<'a>, cloud: Cloud, refs: Refs) -> Code {
+    let mut f = Finder {
+        ids,
+        cloud,
+        code: Code::default(),
+        open: refs.lacks,
+        notes: refs.notes,
+        assumed: BTreeMap::new(),
+    };
+    for r in &refs.list {
+        match &r.named {
+            Named::Bucket(cloud, text) => {
+                let name = text.split('/').next().unwrap_or(text);
+                f.bucket(*cloud, name, r);
+            }
+            Named::Object(text) => f.object(text, r),
+            Named::Script(text) => f.script(text, r),
+        }
+    }
+    f.done()
+}
+
+impl<'a> Finder<'a> {
+    fn add(&mut self, source: &Address, sure: bool, what: &str) {
+        *self.code.from.entry(source.clone()).or_default() |= sure;
+        if !sure {
+            let why = self.assumed.entry(source.to_string()).or_default();
+            why.insert(what.to_string());
+        }
+    }
+
+    fn all(&self, cloud: Cloud) -> Vec<&'a Resource> {
+        let all = self.ids.of_type(cloud.buckets().0).iter().copied();
+        all.filter(|r| !r.is_data()).collect()
+    }
+
+    fn object(&mut self, text: &str, r: &Ref) {
+        match object(text) {
+            Some(Object::Bucket { pinned: true, .. }) => {}
+            Some(Object::Bucket { cloud, name, .. }) => self.bucket(cloud, name, r),
+            Some(Object::AccessPoint(name)) => self.access_point(name, r),
+            None if is_made_up(text) => {
+                self.open.insert(format!("the name of {}", r.what));
+            }
+            None => {
+                self.notes.insert(format!(
+                    "{} is {}, outside the state: whoever may change that runs code in it, and who may is not read",
+                    r.what,
+                    shown(text)
+                ));
+            }
+        }
+    }
+
+    fn bucket(&mut self, cloud: Cloud, name: &str, r: &Ref) {
+        if is_made_up(name) {
+            self.open.insert(format!("the bucket of {}", r.what));
+            return;
+        }
+        if cloud == Cloud::Aws && ALIASES.iter().any(|a| name.ends_with(a)) {
+            return self.access_point(name, r);
+        }
+        let key = cloud.buckets().1;
+        let all = self.all(cloud).into_iter();
+        let found: Vec<(&Resource, Is)> = all
+            .map(|b| (b, is_bucket(b, key, name)))
+            .filter(|(_, is)| *is != Is::No)
+            .collect();
+        let sure = found.iter().any(|(_, is)| *is == Is::Yes);
+        for (b, is) in &found {
+            // One of the state has the name, so none whose name the state does not give has it too.
+            if *is == Is::Yes || !sure {
+                self.add(&b.address, *is == Is::Yes && r.sure, &r.what);
+            }
+        }
+        if !sure {
+            let rest = match found.is_empty() {
+                true => "which is not in the state",
+                false => "which may be one that the state does not hold",
+            };
+            self.notes.insert(format!(
+                "{} is in the bucket {name}, {rest}: whoever may write that runs code in it, and who may is not read",
+                r.what
+            ));
+        }
+    }
+
+    fn access_point(&mut self, name: &str, r: &Ref) {
+        let points = self.ids.of_type("aws_s3_access_point").iter().copied();
+        let is = |p: &&Resource| {
+            let host = p.attrs.text("account_id").zip(p.attrs.text("name"));
+            let host = host.map(|(account, own)| format!("{own}-{account}"));
+            let arn = p.arn().is_some_and(|a| {
+                let rest = name.strip_prefix(a);
+                rest.is_some_and(|x| x.is_empty() || x.starts_with('/'))
+            });
+            arn || p.attrs.text("alias") == Some(name) || host.as_deref() == Some(name)
+        };
+        let on = points.filter(is).find_map(|p| p.attrs.text("bucket"));
+        match on.map(|b| b.rsplit(':').next().unwrap_or(b)) {
+            Some(bucket) => self.bucket(Cloud::Aws, bucket, r),
+            None => {
+                self.open.insert(format!(
+                    "the bucket behind the access point {name} of {}",
+                    r.what
+                ));
+            }
+        }
+    }
+
+    fn script(&mut self, text: &str, r: &Ref) {
+        let mut some = false;
+        for cloud in [Cloud::Aws, Cloud::Google] {
+            let key = cloud.buckets().1;
+            for b in self.all(cloud) {
+                let name = b.attrs.text(key).or(b.id());
+                if name.is_some_and(|n| has_word(text, n)) {
+                    some = true;
+                    self.add(&b.address, false, &r.what);
+                }
+            }
+        }
+        for word in objects_in(text) {
+            match object(word) {
+                Some(Object::Bucket { name, .. }) if is_made_up(name) => {
+                    if !some {
+                        self.open
+                            .insert(format!("the bucket that {} names", r.what));
+                    }
+                }
+                Some(Object::Bucket { cloud, name, .. }) => {
+                    let named = Ref {
+                        what: format!("an object that {} names", r.what),
+                        sure: false,
+                        named: Named::Bucket(cloud, name.to_string()),
+                    };
+                    let key = cloud.buckets().1;
+                    let known = self.all(cloud);
+                    if !known.iter().any(|b| is_bucket(b, key, name) == Is::Yes) {
+                        self.bucket(cloud, name, &named);
+                    }
+                }
+                Some(Object::AccessPoint(name)) => self.access_point(name, r),
+                None => {}
+            }
+        }
+    }
+
+    fn done(mut self) -> Code {
+        if !self.open.is_empty() {
+            let open: Vec<String> = std::mem::take(&mut self.open).into_iter().collect();
+            let what = joined(&open, "and");
+            let all = self.all(self.cloud);
+            for b in &all {
+                self.code.from.entry(b.address.clone()).or_default();
+            }
+            self.notes.insert(match all.is_empty() {
+                true => format!(
+                    "the state does not give {what}: who may change its code there is not read"
+                ),
+                false => format!(
+                    "the state does not give {what}: it is read as taking code from each bucket of the state; an \
+                     override of its codeFrom narrows it"
+                ),
+            });
+        }
+        let unsure = |a: &String| {
+            !self
+                .code
+                .from
+                .get(&Address::new(a))
+                .copied()
+                .unwrap_or_default()
+        };
+        let mut by_why: BTreeMap<Vec<String>, Vec<String>> = BTreeMap::new();
+        for (source, why) in self.assumed.iter().filter(|(a, _)| unsure(a)) {
+            let why: Vec<String> = why.iter().cloned().collect();
+            by_why.entry(why).or_default().push(source.clone());
+        }
+        for (why, sources) in by_why {
+            self.notes.insert(format!(
+                "{} may take code from {}: it is read as doing so; an override of its codeFrom narrows it",
+                joined(&why, "and"),
+                joined(&sources, "and")
+            ));
+        }
+        self.code.notes = self.notes.into_iter().collect();
+        self.code
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_object_is_found_in_each_form_of_the_pages() {
+        let s3 = |text: &str| object(text) == Some(s3("my-code", false));
+        for text in [
+            "arn:aws:s3:::my-code",
+            "arn:aws-cn:s3:::my-code/a/b.zip",
+            "s3://my-code/a/b.py",
+            "S3://my-code",
+            "s3a://my-code/x",
+            "https://my-code.s3.amazonaws.com/x",
+            "https://my-code.s3.eu-west-1.amazonaws.com/x?a=b",
+            "https://my-code.s3-eu-west-1.amazonaws.com/x",
+            "https://my-code.s3.dualstack.eu-west-1.amazonaws.com/x",
+            "https://my-code.s3-fips.us-east-1.amazonaws.com/x",
+            "https://my-code.s3-accelerate.amazonaws.com/x",
+            "https://my-code.s3.cn-north-1.amazonaws.com.cn/x",
+            "https://s3.eu-west-1.amazonaws.com/my-code/x",
+            "https://s3-eu-west-1.amazonaws.com/my-code/x",
+            "https://s3.amazonaws.com/my-code/x",
+            "http://S3.amazonaws.com/my-code",
+        ] {
+            assert!(s3(text), "{text}: {:?}", object(text));
+        }
+        for text in [
+            "gs://my-code/dags",
+            "gs://my-code",
+            "https://storage.googleapis.com/my-code/x",
+            "https://my-code.storage.googleapis.com/x",
+            "https://storage.cloud.google.com/my-code/x",
+            "https://storage.googleapis.com/storage/v1/b/my-code/o/x",
+            "https://www.googleapis.com/storage/v1/b/my-code/o/x",
+            "https://storage.googleapis.com/download/storage/v1/b/my-code/o/x?alt=media",
+        ] {
+            assert_eq!(object(text), Some(gcs("my-code", false)), "{text}");
+        }
+        assert_eq!(
+            object("https://a.b.s3.amazonaws.com/x"),
+            Some(super::s3("a.b", false))
+        );
+        for text in [
+            "https://example.org/my-code",
+            "my-code/x",
+            "arn:aws:ssm:::document/x",
+        ] {
+            assert_eq!(object(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_version_of_an_object_is_pinned_and_an_access_point_is_none() {
+        assert_eq!(object("gs://c/x#1700000000000000"), Some(gcs("c", true)));
+        assert_eq!(object("gs://c/x#frag"), Some(gcs("c", false)));
+        assert_eq!(
+            object("https://c.s3.amazonaws.com/x?versionId=v1"),
+            Some(s3("c", true))
+        );
+        for (text, name) in [
+            ("s3://team-abc123-s3alias/x", "team-abc123-s3alias"),
+            (
+                "https://team-111122223333.s3-accesspoint.eu-west-1.amazonaws.com/x",
+                "team-111122223333",
+            ),
+            (
+                "arn:aws:s3:eu-west-1:111122223333:accesspoint/team/object/x",
+                "arn:aws:s3:eu-west-1:111122223333:accesspoint/team/object/x",
+            ),
+        ] {
+            assert_eq!(object(text), Some(Object::AccessPoint(name)), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_note_shows_no_login_and_no_signature() {
+        for (text, want) in [
+            (
+                "https://u:hunter2@git.example/o/r.git",
+                "https://git.example/o/r.git",
+            ),
+            ("https://token@git.example", "https://git.example"),
+            (
+                "https://x.example/a?X-Amz-Signature=hunter2",
+                "https://x.example/a",
+            ),
+            ("ssm:/a/b", "ssm:/a/b"),
+        ] {
+            assert_eq!(shown(text), want);
+        }
+    }
+
+    #[test]
+    fn a_name_is_a_word_of_a_script() {
+        assert!(has_word("aws s3 cp s3://my-code/x .", "my-code"));
+        assert!(has_word("BUCKET=my-code", "my-code"));
+        assert!(has_word("it is in my-code.", "my-code"));
+        assert!(!has_word("s3://my-code-2/x", "my-code"));
+        assert!(!has_word("s3://my-code.old/x", "my-code"));
+        assert_eq!(
+            objects_in("curl \"https://x/y\" && aws s3 cp s3://b/k ."),
+            ["s3://b/k", "https://x/y"]
+        );
+    }
+}

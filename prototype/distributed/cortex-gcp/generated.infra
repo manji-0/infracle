@@ -32,11 +32,9 @@ const IdentityComputePatternsSynthetic: PermissionSet = { label: "the Compute En
 // note: google_container_cluster.cortex: some of its nodes name no service account, so they run as the Compute Engine default service account of its project
 // note: google_container_cluster.cortex: what its RBAC gives whom, by name, by group or to everybody, and what runs in it, are not in the state; a set that can only connect to it (container.clusters.connect) gets nothing; a node pool that the state does not hold beside those it shows is not read
 // note: google_container_cluster.cortex: a pod of the caller's may be any service account of it, and a container may take the credentials of its node: whoever writes it is read as holding each; a ComputeClass in it may put another account on new nodes, which is not read
-// note: google_container_cluster.cortex: who may change the images it runs is not read yet
 // note: google_container_cluster.cortex: its public endpoint lets in every address, or every one of Google Cloud, or the state does not say that it does not; whoever connects to it still has to be let in by the cluster
 // note: google_container_cluster.cortex: what its services and ingresses expose, with the rules that GKE makes for them, is in the cluster and not in the state
 // note: google_container_node_pool.cortex: some of its nodes name no service account, so they run as the Compute Engine default service account of its project
-// note: google_container_node_pool.cortex: who may change the images it runs is not read yet
 // note: google_container_node_pool.cortex: what the services and ingresses of its cluster expose on it is in the cluster and not in the state
 // note: the Compute Engine default service account of patterns-synthetic: it is read with roles/editor on patterns-synthetic: Google grants it by default, unless an organization policy (iam.automaticIamGrantsForDefaultServiceAccounts) keeps it from that, and the state does not say; a google_project_iam_binding of roles/editor without it, or an override of its allow, takes it away
 // note: the Google APIs Service Agent of patterns-synthetic: its email needs the number of patterns-synthetic, which no google_project of the state gives, so no grant of the state is read as naming it; it is read with roles/editor

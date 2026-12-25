@@ -4,6 +4,7 @@
 
 use super::channels;
 use super::cloudflare::Origins;
+use super::code::{self, Code};
 use super::compute_aws::Computes;
 use super::compute_gcp;
 use super::gcp::Gcp;
@@ -262,7 +263,7 @@ pub struct Pass<'a> {
     /// The components whose `runsAs` the import reads.
     runs_as: BTreeSet<Address>,
     /// What the secrets of the state unlock, and what each component is given.
-    unlocks: OnceCell<Unlocks>,
+    unlocks: OnceCell<(Unlocks, Vec<(Address, Code)>)>,
     /// What the state does not prove of the fields it writes.
     assumed: Assumed,
     /// The declarations whose `guardedBy` `drift` compares, and the load balancers and
@@ -522,7 +523,10 @@ impl<'a> Pass<'a> {
     /// [`Identity::Member`] it goes on each part of that name of the role.
     pub(super) fn add_field(&mut self, identity: &Identity, field: Field) {
         let decls = self.decls.iter_mut().chain(self.channels.iter_mut());
-        if matches!(field, Field::Account(_) | Field::EncryptedWith(_)) {
+        if matches!(
+            field,
+            Field::Account(_) | Field::EncryptedWith(_) | Field::CodeFrom(_)
+        ) {
             let address = identity.terraform().cloned();
             for decl in decls {
                 let member = match (identity, &decl.identity) {
@@ -569,11 +573,19 @@ impl<'a> Pass<'a> {
 
     /// What the secrets of the state unlock, and what each component is given, found once.
     pub(super) fn unlocks(&self) -> &Unlocks {
+        &self.given().0
+    }
+
+    /// What each component takes its code from (docs/compute-roles.md, Implemented (P51g)).
+    pub(super) fn code(&self) -> &[(Address, Code)] {
+        &self.given().1
+    }
+
+    fn given(&self) -> &(Unlocks, Vec<(Address, Code)>) {
         self.unlocks.get_or_init(|| {
-            secrets::unlocks(
-                self.ids,
-                given::all(self.ids, self.compute, self.compute_gcp),
-            )
+            let mut given = given::all(self.ids, self.compute, self.compute_gcp);
+            let code = code::of_all(self.ids, &mut given);
+            (secrets::unlocks(self.ids, given), code)
         })
     }
 

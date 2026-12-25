@@ -761,7 +761,7 @@ impl<'a> Reader<'a> {
                 own.add(self.template_role(t, asked, &at).proved_if(sure));
                 match template_held(t, asked) {
                     Ok(()) => {
-                        given.add_from(t);
+                        given.add_if(t, sure);
                         nets.push((self.of_template(t), sure));
                     }
                     Err(lack) => {
@@ -790,7 +790,7 @@ impl<'a> Reader<'a> {
             let sure = self.is_sure(&found, &at);
             for c in found {
                 out.folded.insert(&c.address);
-                given.add_from(c);
+                given.add_if(c, sure);
                 nets.push((Listed::of(&c.attrs, "security_groups"), sure));
                 if let Some(p) = c.attrs.text("iam_instance_profile") {
                     own.add(self.profile(p, at.account).proved_if(sure));
@@ -1437,7 +1437,7 @@ impl<'a> Reader<'a> {
             let (found, held) = self.definitions(value, &at);
             for d in &found {
                 own.add(self.definition_role(d).proved_if(held && of_it));
-                given.add_from(d);
+                given.add_if(d, held && of_it);
                 // One that only may be the one stays a component of its own too.
                 if held {
                     out.folded.insert(&d.address);
@@ -1780,11 +1780,14 @@ impl<'a> Reader<'a> {
         }
         for name in r.attrs.texts("connections") {
             let found = self.named("aws_glue_connection", "name", name, &at);
-            if !self.is_sure(&found, &at) {
+            let sure = self.is_sure(&found, &at);
+            if !sure {
                 out.lacks
                     .push(format!("the state does not show its connection {name}"));
             }
-            out.from.extend(found);
+            for c in found {
+                out.add_if(c, sure);
+            }
         }
         for t in self.ids.of_type("aws_glue_trigger") {
             let actions = t.attrs.blocks("actions");
@@ -1792,7 +1795,10 @@ impl<'a> Reader<'a> {
             let is_open = !t.attrs.has("actions");
             let named = is_open || starts.any(|n| n.is_none() || n == r.attrs.text("name"));
             if named && Place::of(t).near(&at) {
-                out.from.push(t);
+                // Of the triggers that name no job, or are not surely there, none is proved.
+                let mut starts = actions.iter().filter_map(|a| a.text("job_name"));
+                let sure = starts.any(|n| Some(n) == r.attrs.text("name"));
+                out.add_if(t, sure && Place::of(t).same(&at));
             }
         }
         out

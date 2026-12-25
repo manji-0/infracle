@@ -257,11 +257,6 @@ impl<'a> Computes<'a> {
                  those is not read as acting as them",
             );
         }
-        self.unread(r);
-    }
-
-    fn unread(&mut self, r: &'a Resource) {
-        self.say(r, "who may change the images it runs is not read yet");
     }
 
     /// A node pool runs as its cluster does (Decision 5).
@@ -327,7 +322,6 @@ impl<'a> Computes<'a> {
                 ),
             );
         }
-        self.unread(n);
         self.settle(ids, n);
         let place = nets.pool_place(n, sure.map(|c| c.of));
         self.placed(n, &place);
