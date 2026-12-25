@@ -54,7 +54,7 @@ NUMBER = {PA: "100100100100", PB: "200200200200"}
 G = "asia-northeast1"
 PROFILE, RUNNER = f"arn:aws:iam::{HOME}:instance-profile/run", f"run@{PA}.iam.gserviceaccount.com"
 KEY_ID, KEY = "AKIAQ2W3E4R5T6Y7U8I9", "nV4kT9sLq2Wz7Yb1Xc8Rm5Df3Gh6Jp0KaBtEuNvQ"
-PEM = "-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAq7Bzz1\n-----END PRIVATE KEY-----\n"
+PEM = "MIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAq7Bzz1"
 
 # Where the import knowingly calls a thing `met`, and the words of the note that says so.
 BUCKETS = {
@@ -462,7 +462,8 @@ def login(w, d):
 
 
 def key_file(w):
-    return json.dumps({"type": "service_account", "project_id": PA, "private_key_id": "ab" * 20, "private_key": PEM,
+    pem = f"-----BEGIN PRIVATE KEY-----\n{w.get('pem', PEM)}\n-----END PRIVATE KEY-----\n"
+    return json.dumps({"type": "service_account", "project_id": PA, "private_key_id": "ab" * 20, "private_key": pem,
                        "client_email": f"ops@{PA}.iam.gserviceaccount.com"}, indent=2)
 
 
@@ -647,7 +648,7 @@ def state_of(w):
         out.append(res("aws_iam_role.run", name="run", arn=role_arn("run"), assume_role_policy=trust("ecs-tasks.amazonaws.com")))
         out.append(res("aws_iam_instance_profile.run", name="run", role="run", arn=PROFILE))
         out.append(res("aws_iam_user.ops", name="ops", arn=f"arn:aws:iam::{HOME}:user/ops"))
-        out.append(res("aws_iam_access_key.ops", id=KEY_ID, user="ops", secret=KEY if w["key known"] else None))
+        out.append(res("aws_iam_access_key.ops", id=KEY_ID, user="ops", secret=w.get("key", KEY) if w["key known"] else None))
     for s in w["secrets"]:
         if s["in"]:
             out += secret(w, s)
@@ -661,9 +662,9 @@ def state_of(w):
 
 def holds(w, cred):
     if cred is None:
-        return "nothing-of-the-state"
+        return w.get("none", "nothing-of-the-state")
     if cred == "key":
-        return key_file(w) if w["google"] else KEY
+        return key_file(w) if w["google"] else w.get("key", KEY)
     return login(w, ["one", "two"].index(cred))[1]
 
 
@@ -807,7 +808,7 @@ def is_exact(w):
 # ---- running -----------------------------------------------------------------------------------------------
 def marks():
     """The credentials as they may not come out."""
-    for t in PASSWORDS + [KEY, PEM.split("\n")[1], "Of-an-SQL-user-3"]:
+    for t in PASSWORDS + [KEY, PEM, "Of-an-SQL-user-3"]:
         yield t
 
 
