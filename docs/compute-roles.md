@@ -940,6 +940,7 @@ A false `met`, each with a note unless the line says otherwise:
 - **`aws-auth` that the state does not hold**, or that is in another form (`kubectl_manifest`, a Helm chart). In another form it has no note of its own.
 - **Bindings inside a cluster**: to a name, to a group, to `system:authenticated`, and by legacy authorization.
 - **Callers of another identity provider** of the cluster, and `mapAccounts`.
+- **An account of another project on GKE nodes that the state does not describe.** An unknown account is read within the project of the cluster, as in [P51c](#what-the-state-does-not-say-1). The note says so.
 - **An account that a ComputeClass puts on new nodes** of a GKE cluster.
 - **Whoever may use the keys** by which a cluster signs its tokens, and the client certificate of `master_auth`. The second has no note.
 - **A cluster that neither it nor a node group shows.** Its access entries and associations alone make no component. No note.

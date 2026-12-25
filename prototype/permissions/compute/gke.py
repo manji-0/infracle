@@ -365,7 +365,7 @@ def state_of(rng, w, whole, seen):
         else:
             values["cluster_autoscaling"] = rng.choice([[], [{"enabled": False, "auto_provisioning_defaults": []}],
                                                         [{"enabled": False, "auto_provisioning_defaults": [{"service_account": "default"}]}]])
-        if lost(0.1):
+        if near and lost(0.1):
             values["cluster_autoscaling"] = rng.choice([None, GONE])
             seen["auto-provisioning, not stated"] += v["made"] is not None
         if v["wi"] is None:
