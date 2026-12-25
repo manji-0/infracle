@@ -69,7 +69,7 @@ def decorate(rng, m):
     if len(comps) < 3 or len(sets) < 3:
         return "none"
     corner = rng.choice(["none", "chain", "cycle", "opened", "admits", "accounts", "wall-target", "wall-source",
-                         "relay", "conditions", "key", "reopened"])
+                         "relay", "conditions", "key"])
     a, b, c = rng.sample(comps, 3)
     s, t, u = rng.sample(sets, 3)
     comp = m.components
@@ -126,12 +126,6 @@ def decorate(rng, m):
         run(a, t)
         allow(m, s, "write", b, [("from", [rng.choice(nets)])])
         allow(m, s, "write", c, [("notFrom", [rng.choice(nets)])])
-    elif corner == "reopened":  # who writes the source once its policy is rewritten is held before that
-        comp[a]["code_from"], comp[b]["admits"] = [b], []
-        run(a, t)
-        allow(m, s, "write", b)
-        allow(m, s, "pass", u)
-        allow(m, u, "grant", b)
     elif corner == "key":  # the key of a source is no way to write it
         comp[a]["code_from"], comp[b]["encrypted_with"] = [b], [(c, True)]
         comp[c].pop("encrypted_with", None)

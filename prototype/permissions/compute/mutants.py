@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [--given] [--canary] [--net] [--field] [NAME...]: does some check see a mistake in the rows and the
+"""mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [--given] [--canary] [--net] [--field] [--code] [NAME...]: does some check see a mistake in the rows and the
 conditions of P51b to P51g?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): each row of
@@ -12,7 +12,9 @@ and the tests `terraform_gke`. The rows that read what compute is given and the 
 `given.py` over 4,500 states and the tests `terraform_given`, and what CANARY writes has to be found by
 `canary.py`. The conditions of NET, on the networks, the guards and the senders of the compute and on what
 `drift` compares of them, are broken with `net.py` over 3,000 states and the tests of its family. Those of
-FIELD, on what the solver makes of `codeFrom`, are broken with `oracle.py` over 300 models. Fails when a mistake
+FIELD, on what the solver makes of `codeFrom`, are broken with `oracle.py` over 300 models. Those of CODE_OF, on where
+the compute takes its code from and what replaces it, and the rows on repositories of images are broken with
+`code_from.py` over 6,000 states and the tests of its family. Fails when a mistake
 goes unseen, when the code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root (about an hour and a half with 5 jobs).
@@ -103,9 +105,9 @@ MISTAKES = {
     "second action: not asked": (I, "for w in x.ways_of(row).iter().filter(|w| self.names_way(st, &w.on)) {", "for w in x.ways_of(row).iter().filter(|w| self.names_way(st, &w.on)) {\n            return (vec![Vec::new()], notes);\n            #[allow(unreachable_code)]"),
     "second action: on any ARN": (I, ".filter(|s| self.names_way(s, on))", ".filter(|_| !on.is_empty())"),
     "deny: every way is denied by one": (I, "                                ways.iter().all(|w| {", "                                ways.iter().any(|w| {"),
-    "deny: of the second action is not read": (I, "|| w.also.as_ref().is_some_and(|(action, on)| {", "|| w.also.as_ref().filter(|_| false).is_some_and(|(action, on)| {"),
+    "deny: of the second action is not read": (I, '                                        || w.also.iter().any(|(action, on)| {\n                                            by.covers_every(', '                                        || w.also.iter().take(0).any(|(action, on)| {\n                                            by.covers_every('),
     "deny: of some ARNs is of all": (I, "by.covers_every(r.action, &Template(&w.on))", "by.covers_some(r.action, &Template(&w.on))"),
-    "pattern: the rows of compute that is not there count": (I, "!matches!(row.reading, RowReading::Way(_))\n            ||", "true ||"),
+    "pattern: the rows of compute that is not there count": (I, '            RowReading::Way(_) => self.declared.iter().any(|d| !d.ways_of(row).is_empty()),', '            RowReading::Way(_) => true,'),
     "pattern: a template's pass counts": ("iam_aws/resource.rs", "return row.deed != Deed::Pass && self.live(row);", "return self.live(row);"),
     "note: the trust of a role that runs is not modeled": (I, "&& !self.p.compute.runs(&role.address, s)", ""),
     "note: an action that is read is noted": (N, "mine.retain(|r| !self.compute.reads(r));", ""),
@@ -187,7 +189,7 @@ EKS = {
     "group: the mode of the cluster does not count": (E, 'let config = c.mode == Some("CONFIG_MAP");', "let config = false;"),
     "group: an unknown mode has no entries": (E, 'let config = c.mode == Some("CONFIG_MAP");', 'let config = !matches!(c.mode, Some("API" | "API_AND_CONFIG_MAP"));'),
     "group: the least capacity is not asked": (E, 'let least = least.iter().find_map(|s| s.int("min_size"));', "let least: Option<i64> = least.iter().find_map(|_| None);"),
-    "group: a new version of it needs nothing": (E, '        Some(("ec2:CreateLaunchTemplateVersion", template)),', "        { let _ = template; None },"),
+    "group: a new version of it needs nothing": (E, '        vec![("ec2:CreateLaunchTemplateVersion", template)],', '        {\n            let _ = template;\n            Vec::new()\n        },'),
     "IAM: a Deny keeps out whom the cluster lets in": (I, "if d == Deed::Write && self.is_admitted(who, x.address) {", "if false {"),
     "IAM: a boundary keeps out whom the cluster lets in": (I, "                    self.past_boundary.entry(*set).or_default().push(write);\n                }\n                Caller::Other", "                    let _ = write;\n                }\n                Caller::Other"),
     "IAM: whom the cluster lets in writes nothing": (I, "                        d.allow.push(write.clone());\n                    }\n                    self.past_boundary", "                        let _ = d;\n                    }\n                    self.past_boundary"),
@@ -260,6 +262,7 @@ FAMILIES = {
     "canary": ("canary.py", "915", ["terraform_given"]),
     "net": ("net.py", "3000", ["terraform_compute_network", "terraform_compute_drift", "terraform_compute", "terraform_compute_aws", "terraform_compute_gcp", "terraform_pgsecure"]),
     "field": ("oracle.py", "300", ["code_from"]),
+    "code": ("code_from.py", "6000", ["terraform_code", "terraform_compute_gcp"]),
 }
 GOOGLE = {
     "need: a group asks for actAs": (G, "            _ => Need::Nothing,\n", "            (Deed::Write, Kind::Group) => Need::ActAs,\n            _ => Need::Nothing,\n"),
@@ -343,29 +346,29 @@ V, VA, VG, S, RD, IS, L, TF = ("given.rs", "given/aws.rs", "given/google.rs", "s
                                "../../../infracle-cli/src/tfstate.rs")
 GIVEN = {
     # What a state shows of a value.
-    "form: a missing map is none": (V, "            Form::Null if !needed => {\n                self.unsaid.insert(what.to_string());\n            }\n            _ => self.lack(format!(\"the state does not give {what}\")),\n        }\n    }\n\n    /// The text", "            _ => {}\n        }\n    }\n\n    /// The text"),
-    "form: a null map is none": (V, "            Form::Null if !needed => {\n                self.unsaid.insert(what.to_string());\n            }\n            _ => self.lack(format!(\"the state does not give {what}\")),\n        }\n    }\n\n    /// The text", "            Form::Null => {}\n            _ => self.lack(format!(\"the state does not give {what}\")),\n        }\n    }\n\n    /// The text"),
+    "form: a missing map is none": (V, '            Form::Null if !needed => {\n                self.null(what, false);\n                return Said::Nothing;\n            }\n            _ => self.lack(format!("the state does not give {what}")),\n        }\n        Said::Unknown\n    }\n\n    /// The text', '            Form::Null if !needed => {\n                self.null(what, false);\n                return Said::Nothing;\n            }\n            _ => {},\n        }\n        Said::Nothing\n    }\n\n    /// The text'),
+    "form: a null map is none": (V, '            Form::Null if !needed => {\n                self.null(what, false);\n                return Said::Nothing;\n            }\n            _ => self.lack(format!("the state does not give {what}")),\n        }\n        Said::Unknown\n    }\n\n    /// The text', '            Form::Null if !needed => {\n                return Said::Nothing;\n            }\n            _ => self.lack(format!("the state does not give {what}")),\n        }\n        Said::Unknown\n    }\n\n    /// The text'),
     "form: a null in a map is none": (V, 'Value::Null => self.lack(format!("the state does not give a value in {what}")),', "Value::Null => {}"),
     "form: a null in a list is none": (V, "                if l.contains(&Value::Null) {", "                if false {"),
     "form: a masked value is one": (V, "            Value::String(t) if is_masked(t) => {\n                self.lack(", "            Value::String(t) if false && is_masked(t) => {\n                self.lack("),
     "form: a masked text is one": (V, 'Form::Is(Attr::Text(t)) if is_masked(t) => self.lack(format!("{what} is masked")),', 'Form::Is(Attr::Text(t)) if false && is_masked(t) => self.lack(format!("{what} is masked")),'),
     "form: a variable without a value is none": (V, "            Some(Value::Null) | None => {\n                self.lack_all(", "            Some(Value::Null) | None => {\n                let _ = ("),
-    "form: a list that is not there is none": (V, "        if !is_whole_list(attrs, name) {\n            self.lack_all(", "        if !is_whole_list(attrs, name) {\n            let _ = ("),
+    "form: a list that is not there is none": (V, '        if !is_whole_list(attrs, name) {\n            self.lack_code(what);\n            self.lack_all(', '        if !is_whole_list(attrs, name) {\n            self.lack_code(what);\n            let _ = ('),
     "form: blocks that are not there are none": (V, "        if !is_whole_list(attrs, name) {\n            self.lack(", "        if !is_whole_list(attrs, name) {\n            let _ = ("),
-    "form: what a block leaves out is none": (V, 'None => self.lack_all(format!("the state does not give {name} in {what}")),', "None => {}"),
-    "form: a command that a block leaves out is none": (V, '                None if ["args", "command", "entry_point"].contains(name) => {\n                    self.lack(', '                None if ["args", "command", "entry_point"].contains(name) => {\n                    let _ = ('),
-    "form: a null in a block has no note": (V, '                    self.unsaid.insert(format!("{name} in {what}"));', ""),
+    "form: what a block leaves out is none": (V, '                    self.lack_all(format!("the state does not give {name} in {what}"));\n                }\n                Some(Value::Null)', '                }\n                Some(Value::Null)'),
+    "form: a command that a block leaves out is none": (V, '                    self.lack(format!("the state does not give {name} in {what}"));\n                }\n                None =>', '                }\n                None =>'),
+    "form: a null in a block has no note": (V, '                    self.null(&format!("{name} in {what}"), is_any(name, &CODE));', ''),
     "form: what a block withholds is none": (V, "                Some(Value::String(t)) if t == WITHHELD => {", "                Some(Value::String(t)) if false && t == WITHHELD => {"),
     "form: a null that is withheld is one": (TF, "        Value::Null => withheld(k),", "        Value::Null => false && withheld(k),"),
     "form: a mark in a block is not read": (TF, "attrs(o, marks.and_then(Value::as_object))", "attrs(o, None)"),
     "JSON: one that does not parse is none": (V, "                        self.lack_all(format!(\"{what} is no JSON\"));", ""),
-    "JSON: one that is not there is none": (V, "            _ => self.lack_all(format!(\"the state does not give {what}\")),\n        }\n    }\n\n    /// Each part", "            _ => {}\n        }\n    }\n\n    /// Each part"),
+    "JSON: one that is not there is none": (V, '            _ => {\n                self.lack_code(what);\n                self.lack_all(format!("the state does not give {what}"));\n            }\n        }\n    }\n\n    /// Each container', '            _ => {\n                self.lack_code(what);\n            }\n        }\n    }\n\n    /// Each container'),
     "user data: a hash is a text": (V, "        if is_hash && !coded {", "        if false && is_hash && !coded {"),
     "user data: a mask is a text": (V, "        if is_masked(bare) {", "        if false && is_masked(bare) {"),
-    "user data: what is no text is none": (V, '            Some(Err(_)) => self.lack(format!("{what} is compressed, or no text")),', "            Some(Err(_)) => {}"),
+    "user data: what is no text is none": (V, '                self.lack(format!("{what} is compressed, or no text"));', ''),
     "user data: what is no Base64 is none": (V, '                self.lack(format!("{what} is no Base64"));', ""),
     "user data: the attribute that is missing is null": (V, "Form::Absent => missing |= !is_coded,", "Form::Absent => missing |= false && is_coded,"),
-    "user data: two that are missing are none": (V, '            (false, false) => self.lack(format!("the state does not give {what}")),', "            (false, false) => {}"),
+    "user data: two that are missing are none": (V, '            (false, false) => {\n                self.lack_code(what);\n                self.lack(format!("the state does not give {what}"));', '            (false, false) => {\n                self.lack_code(what);'),
     "user data: another version of the template": (C, "    held.then_some(()).ok_or_else(|| {", "    (held || true).then_some(()).ok_or_else(|| {"),
     "secrets: one the state does not name is none": (VA, "        secrets.extend(all.iter().map(|r| &r.address));", ""),
     "secrets: one of Google that it does not name is none": (VG, "        secrets.extend(all.iter().map(|s| &s.address));", ""),
@@ -403,7 +406,7 @@ GIVEN = {
     "match: a secret that is cut is one word": (S, "    read_text(text, None, 0, 0, &mut words);", "    words.out.push(Leaf {\n        object: 0,\n        key: None,\n        text: text.to_string(),\n    });"),
     "who: a job has nothing of its host": (VA, "        for r in &sources.hosts {", "        for r in sources.hosts.iter().take(0) {"),
     "who: a host that is not shown gives nothing": (VA, "        for lack in &sources.lacks_hosts {", "        for lack in sources.lacks_hosts.iter().take(0) {"),
-    "who: what the host of a job is given is shown": (VA, "        reading.inside = true;\n        for lack in &sources.lacks_hosts {", "        for lack in &sources.lacks_hosts {"),
+    "who: what the host of a job is given is shown": (VA, '        reading.inside = true;\n        reading.sure = false;', '        reading.sure = false;'),
     "who: every host of a task is shown": (C, "            if t.hosts.untied {\n                let lack", "            if false {\n                let lack"),
     "who: every host of a job is shown": (C, "            let lack = \"the state does not show every host its jobs run on\";\n            hosts.lacks.push(lack.to_string());", ""),
     "who: an environment on Fargate has a template": (C, 'if matches!(c.text("type"), Some("FARGATE" | "FARGATE_SPOT")) {', "if false {"),
@@ -435,14 +438,14 @@ GIVEN = {
     "who: a template of a group that is not shown is none": (C, "                given.lacks.push(lack);\n                let rest", "                let rest"),
     "who: a definition that is not named is none": (C, '                given.lacks.push(lack.to_string());\n', ""),
     "who: a definition that is not shown is none": (C, "                own.add(self.unknown(&what, TASKS, at.account));\n                given.lacks.push(what);\n", "                own.add(self.unknown(&what, TASKS, at.account));\n"),
-    "who: a connection is not read": (C, "            out.from.extend(found);\n        }\n        for t in", "            drop(found);\n        }\n        for t in"),
+    "who: a connection is not read": (C, '            for c in found {\n                out.add_if(c, sure);\n            }', '            drop(found);\n            let _ = sure;'),
     "who: a connection that is not shown is none": (C, '                out.lacks\n                    .push(format!("the state does not show its connection {name}"));', ""),
     "who: connections that are not given are none": (C, 'if !r.attrs.has("connections") && !r.attrs.is_null("connections") {', "if false {"),
     "who: a trigger whose jobs are not given starts none": (C, 'let is_open = !t.attrs.has("actions");', "let is_open = false;"),
     "who: a trigger of another job gives its arguments": (C, "if named && Place::of(t).near(&at) {", "if Place::of(t).near(&at) || named {"),
     "who: a cluster has nothing of its nodes": (E, "                c.given.add_beside(&n.address);\n                c.shown", "                c.shown"),
     "who: the nodes have nothing of their cluster": (E, "                        given.add_beside(b);", "                        let _ = b;"),
-    "who: a template of a managed group is not read": ("compute_gcp.rs", "                self.source(group).add_from(t);", "                let _ = t;"),
+    "who: a template of a managed group is not read": (R, '                self.source(group).add_if(t, same == Same::Yes);', '                let _ = (t, same);'),
     "who: an instance of its own is of each group": ("compute_gcp.rs", "    named.is_none() || own.contains(&named) || own.contains(&last)", "    true || named.is_none() || own.contains(&named) || own.contains(&last)"),
     "drift: a login that is not proved has to be there": ("drift.rs", "let lost = lost.filter(|k| !state.may_run_as.contains(*k)).count();", "let lost = lost.count();"),
     "drift: a login may be left out though it is proved": ("drift.rs", "            if lost > 0 || !found.is_subset(expected) {", "            if !found.is_subset(expected) {"),
@@ -664,7 +667,132 @@ FIELD = {
     "a write goes one step": ("../model.rs", "            match out.get(next) {\n                Some(&(source, _)) => at = source,", "            match out.get(next).filter(|_| false) {\n                Some(&(source, _)) => at = source,"),
     "the goal asks for no source": (PM, "Action::Write => out.extend(self.m.code_of(c)),", "Action::Write => {}"),
     "a delete of a source deletes what runs it": (PM, "            Action::Delete => out.extend(self.m.keys_of(c)),", "            Action::Delete => {\n                out.extend(self.m.keys_of(c));\n                out.extend(self.m.code_of(c));\n            }"),
-    "a store that only codeFrom names is an orphan": ("../check.rs", ".map(|k| k.key).chain(c.code_from.clone())", ".map(|k| k.key)"),
+    "a store that only codeFrom names is an orphan": ("../check.rs", '                .chain(c.code_from.clone())\n', ''),
+}
+CO, IM, GI, GB, GG, RP, SE, BL, DR2, IR, OF = "code.rs", "images.rs", "given.rs", "given/builds.rs", "given/google.rs", "iam_gcp/repositories.rs", "secrets.rs", "build.rs", "drift.rs", "iam_aws/resource.rs", "given/aws.rs"
+CODE_OF = {
+    # ---- the names of objects and buckets ----
+    "a version of an object is replaced": (CO, "            Some(Object::Bucket { pinned: true, .. }) => {}\n            Some(Object::Bucket { cloud, name, .. }) => self.bucket(cloud, name, r),", "            Some(Object::Bucket { cloud, name, .. }) => self.bucket(cloud, name, r),"),
+    "an object by a URL is never pinned": (CO, 'let pinned = asked(text, "versionId").is_some_and(|v| !v.is_empty());', "let pinned = false;"),
+    "every object is pinned": (CO, 'let pinned = asked(text, "versionId").is_some_and(|v| !v.is_empty());', "let pinned = true;"),
+    "a generation is no pin": (CO, "generation.is_some_and(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_digit()));", "generation.is_some_and(|g| g.is_empty());"),
+    "a URL with the bucket in its path is not read": (CO, """            let first = path.split('/').next().filter(|s| !s.is_empty())?;
+            Some(s3(first, pinned))""", """            let first = path.split('/').next().filter(|s| s.is_empty())?;
+            Some(s3(first, pinned))"""),
+    "a URL of Cloud Storage is not read": (CO, "google_url(text, host, path_only).or_else(|| s3_url(text, host, path_only))", "s3_url(text, host, path_only)"),
+    "an access point is a bucket": (CO, "            Some(bucket) => self.bucket(Cloud::Aws, bucket, r),", "            Some(_) => self.bucket(Cloud::Aws, name.trim_end_matches(\"-s3alias\"), r),"),
+    "a name that a run fills in names nothing": (CO, """            None if is_made_up(text) => {
+                self.open.insert(format!("the name of {}", r.what));
+            }""", "            None if is_made_up(text) => {}"),
+    "a bucket whose name the state does not give is none": (CO, """            if name.starts_with(front) {
+                Is::Maybe""", """            if name.starts_with(front) {
+                Is::No"""),
+    "a bucket outside the state has no note": (CO, """        if !sure {
+            let rest = match found.is_empty() {""", """        if false {
+            let rest = match found.is_empty() {"""),
+    "a bucket of a part of the name is the one": (CO, "            !text[..at].ends_with(is_part) && !end.starts_with(is_part)", "            !text[..at].ends_with(is_part)"),
+    "a script names no bucket": (CO, "                if name.is_some_and(|n| has_word(text, n)) {", "                if name.is_some_and(|n| n.is_empty() && has_word(text, n)) {"),
+    "a script names no image": (CO, "        for image in images::in_text(text) {", "        for image in images::in_text(text).into_iter().take(0) {"),
+    "a bucket that a script fills in is none": (CO, """                    if !some {
+                        self.open""", """                    if some {
+                        self.open"""),
+    "what the state does not give is no bucket": (CO, "        for b in buckets.iter().filter(|_| !self.open.is_empty()) {", "        for b in buckets.iter().filter(|_| false) {"),
+    "what the state does not give is no repository": (CO, "        for r in repositories.iter().filter(|_| !self.open_images.is_empty()) {", "        for r in repositories.iter().filter(|_| false) {"),
+    "an image that is not known has a tag that is": (CO, """            self.code.from.entry(r.address.clone()).or_default();
+            self.used.entry(r.address.clone()).or_default().insert(None);""", """            self.code.from.entry(r.address.clone()).or_default();
+            self.used.entry(r.address.clone()).or_default().insert(Some("v1".into()));"""),
+    "what runs in a cluster is no image of the state": (CO, "    if refs.any_image {", "    if false {"),
+    "an image outside the state has no note": (CO, "        if !outside.is_empty() {", "        if false {"),
+    "an assumed source has no note": (CO, "        for (why, sources) in by_why {", "        for (why, sources) in by_why.into_iter().take(0) {"),
+    "an assumed source is proved": (CO, "        *self.code.from.entry(source.clone()).or_default() |= sure;", "        *self.code.from.entry(source.clone()).or_default() |= true || sure;"),
+    # ---- the attributes ----
+    "a null has no note": (SE, '            .filter(|(_, code)| some || (*code && source));', '            .filter(|(_, code)| some && (*code || source));'),
+    "an attribute that is left out is not set": (GI, "            Form::Absent | Form::Partial => self.lack_code(what),\n            Form::Is(_) => {}", "            Form::Absent | Form::Partial | Form::Is(_) => {}"),
+    "a container without an image has none": (GI, "if is_container && named.is_none_or(|t| t.trim().is_empty() || is_masked(t)) {", "if is_container && named.is_some_and(|t| t.trim().is_empty() || is_masked(t)) {"),
+    "a masked image is one": (GI, "if is_container && named.is_none_or(|t| t.trim().is_empty() || is_masked(t)) {", "if is_container && named.is_none_or(|t| t.trim().is_empty()) {"),
+    "a file of the log router that a run fills in is in the image": (GI, "if !v.as_str().is_some_and(|t| t.starts_with('/')) {", "if v.as_str().is_some_and(|t| t.starts_with(\"arn:\")) {"),
+    "a volume of Cloud Run is no source": (GI, 'if self.google && same_key(k, "gcs") {', 'if !self.google && same_key(k, "gcs") {'),
+    "a function takes its code at each start": (OF, '        reading.runs = ![FUNCTION, ', '        reading.runs = !['),
+    "a job of Batch without a property has all": (OF, """    if !some {
+        to.lack_code(&what);""", """    if !some {
+        let _ = &what;"""),
+    "a URL of a template is not read": (OF, """                Form::Is(Attr::Text(t)) => to.object(Some(t), &what("template"), true),""", """                Form::Is(Attr::Text(t)) => drop(t),"""),
+    "a parameter that names a machine image has no note": (OF, 'a.text("image_id").filter(|i| i.starts_with("resolve:"))', 'a.text("image_id").filter(|i| i.starts_with("x:"))'),
+    "properties of a connection that are left out are none": (OF, '                to.lack_code(&properties);\n            }', '                let _ = &properties;\n            }'),
+    "a source of S3 is not read": (GB, """            l => to.bucket(l, what, true),
+        },""", """            l => drop(l),
+        },"""),
+    "the version of a source is that of a branch": (GB, '        Some("S3") if version.is_some() => {}\n', ""),
+    "a project without a source has none": (GB, 'if !is_whole_list(&r.attrs, key) || (key == "source" && r.attrs.blocks(key).is_empty()) {', "if false {"),
+    "a build specification by its ARN is a path": (GB, "if object_like(t.trim()) || t.starts_with", "if t.starts_with"),
+    "a cache is not read": (GB, """                Some(l) => to.bucket(Some(l), &what, false),
+                None if""", """                Some(_) => {}
+                None if"""),
+    "the script of a job is not read": (GB, '        to.object(c.text("script_location"), &what, true);', "        let _ = c;"),
+    "a list of files is one file": (GB, "        for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {", "        for part in [text.trim()] {"),
+    "the arguments of a job are not read": (GB, "                arguments(to, &map, what);", "                let _ = &map;"),
+    "a driver is not read": (GB, '    for key in ["JDBC_DRIVER_JAR_URI", "CONNECTOR_URL"] {', '    for key in ["CONNECTOR_URL"] {'),
+    "a pipeline feeds no build": (GB, "        fed = true;\n", "        fed = true;\n        continue;\n"),
+    "a pipeline has no source": (GB, "            pipeline_source(to, p, a);", "            let _ = a;"),
+    "a source of a pipeline is no image": (GB, 'if action.text("provider") == Some("ECR") {', 'if action.text("provider") == Some("x") {'),
+    "a start changes nothing": (GB, "            override_of(to, map, &what);", "            let _ = map;"),
+    "a start is of any service": (GB, "                arn.contains(service).then(|| is_named(arn, names))", "                (!service.is_empty()).then(|| is_named(arn, names))"),
+    "a start names no image": (GB, 'same_key(key, "ImageOverride")', 'same_key(key, "x")'),
+    "the prefix of the DAGs is not read": (GG, "        (Some(p), _) => to.object(Some(p), what, true),", "        (Some(_), _) => {}"),
+    "the bucket of an environment is not read": (GG, """        (None, Some(b)) => to.bucket(Some(b.strip_prefix("gs://").unwrap_or(b)), what, true),""", "        (None, Some(_)) => {}"),
+    "an environment without a bucket has none": (GG, "        (None, None) => to.lack_code(what),", "        (None, None) => {}"),
+    "the URL of a script is not read": (GG, '    if key.ends_with("script-url") {', '    if key.ends_with("script-x") {'),
+    "the source of a service is not read": (GG, "                    Form::Is(Attr::Text(t)) => to.object(Some(t), &source, true),", "                    Form::Is(Attr::Text(t)) => drop(t),"),
+    "a declaration of a container has no image": (GG, 'if let Some(t) = value.filter(|_| key.contains("container-declaration")) {', "if let Some(t) = value.filter(|_| false) {"),
+    "a family of images has no note": (GG, "                to.machine_image(image.rsplit_once(\"projects/\").map_or(image, |(_, i)| i));", "                let _ = image;"),
+    # ---- the references to images ----
+    "a digest is a tag": (IM, "        return Read::Pinned;\n    }\n    let (front, last)", "        let _ = d;\n    }\n    let (front, last)"),
+    "no tag is any tag": (IM, '.map_or((last, "latest"), |(l, t)| (l, t));', '.map_or((last, "$"), |(l, t)| (l, t));'),
+    "the dual-stack host is another registry": (IM, '".dkr.ecr-fips.", ".dkr-ecr.", ".dkr-ecr-fips."]', '".dkr.ecr-fips."]'),
+    "a repository of another Region is the one": (IM, "        part(self.registry, other.registry).min(part(self.region, other.region))", "        part(self.registry, other.registry)"),
+    "a repository of another account is the one": (IM, "        part(self.registry, other.registry).min(part(self.region, other.region))", "        part(self.region, other.region)"),
+    "a repository whose place the state hides is none": (IM, "all.filter(|(_, s)| *s != Same::No).collect();", "all.filter(|(_, s)| *s == Same::Yes).collect();"),
+    "gcr.io is in the first location": (IM, '"gcr.io" | "us.gcr.io" => Some("us"),', '"gcr.io" | "us.gcr.io" => Some("europe"),'),
+    "gcr.io is outside": (IM, "    if let Some(location) = location_of_gcr(&lower) {", "    if let Some(location) = location_of_gcr(&lower).filter(|_| false) {"),
+    "a repository of packages holds images": (IM, "    format.is_none_or(|f| f.eq_ignore_ascii_case(\"docker\"))", "    format.is_none_or(|f| !f.is_empty())"),
+    "a cache is not followed": (IM, "            self.cached(ids, image, &asked, sure, far);", "            let _ = far;"),
+    "a cache whose prefix is not known is another": (IM, "                None => any.collect(),", "                None => any.take(0).collect(),"),
+    "a cache is of any prefix": (IM, "let rest = name.strip_prefix(p).and_then(|r| r.strip_prefix('/'));", "let rest = name.strip_prefix(p).and_then(|r| r.strip_prefix('/')).or(name.split_once('/').map(|x| x.1));"),
+    "a replica is not followed": (IM, "        self.replicated(ids, image, &asked, sure && !fixed);", "        let _ = fixed;"),
+    "a replica of any prefix": (IM, "                if !filters.is_empty() && !filters.iter().any(mine) {", "                if !filters.is_empty() && !filters.iter().any(|f| f.has(\"filter\") || mine(f)) {"),
+    "a replication that is not known is none": (IM, "                nears.push(Same::Maybe);\n            }\n", "                nears.push(Same::No);\n            }\n"),
+    "a replica onto an immutable tag is proved": (IM, "        self.replicated(ids, image, &asked, sure && !fixed);", "        self.replicated(ids, image, &asked, sure);"),
+    "an upstream is not followed": (IM, "                        self.follow(ids, &up, sure, far + 1);\n                    }\n                    None => self.unknown = true,", "                        let _ = &up;\n                    }\n                    None => self.unknown = true,"),
+    "an upstream that the state hides is none": (IM, "                    None => self.unknown = true,", "                    None => {}"),
+    # ---- what replaces an image ----
+    "a tag of an immutable repository moves": (IM, '        Some("IMMUTABLE") => false,', '        Some("IMMUTABLE") => true,'),
+    "a filter of an immutable repository is not read": (IM, "            filters.is_empty() || !whole || tag.is_none() || named()", "            filters.is_empty() || !whole"),
+    "each tag is out of the setting": (IM, "            filters.is_empty() || !whole || tag.is_none() || named()", "            true"),
+    "a filter of a mutable repository is not read": (IM, '        Some("MUTABLE_WITH_EXCLUSION") => !named(),', '        Some("MUTABLE_WITH_EXCLUSION") => true,'),
+    "a mutable repository with a filter is immutable": (IM, '        Some("MUTABLE_WITH_EXCLUSION") => !named(),', '        Some("MUTABLE_WITH_EXCLUSION") => false,'),
+    "a setting that the state hides is immutable": (IM, "        Some(\"MUTABLE_WITH_EXCLUSION\") => !named(),\n        _ => true,", "        Some(\"MUTABLE_WITH_EXCLUSION\") => !named(),\n        None => false,\n        _ => true,"),
+    "a delete frees no tag": (IM, 'way("ecr:PutImage", &arn, vec!["ecr:BatchDeleteImage"]);', ""),
+    "the setting is for good": (IM, 'way("ecr:PutImage", &arn, vec!["ecr:PutImageTagMutability"]);', ""),
+    "a lifecycle frees no tag": (IM, 'way("ecr:PutImage", &arn, vec!["ecr:PutLifecyclePolicy"]);', ""),
+    "a repository that is deleted is not made again": (IM, """            vec!["ecr:DeleteRepository", "ecr:CreateRepository"],""", """            vec!["ecr:DeleteRepository", "ecr:CreateRepository", "ecr:PutImageTagMutability"],"""),
+    "a repository that is deleted is there": (IM, """            vec!["ecr:DeleteRepository", "ecr:CreateRepository"],""", """            vec!["ecr:DeleteRepository"],"""),
+    "a tag of Google is always free": (IM, '            .any(|d| d.flag("immutable_tags") == Some(true));', '            .any(|d| d.flag("immutable_tags") == Some(true) && d.has("x"));'),
+    "a tag of Google is never free": (RP, "        _ => Need::Beside(&FIXES),", "        _ => Need::Beside(&[]),"),
+    "a new tag of Google moves": (RP, '        "artifactregistry.tags.create" if opens => Need::Beside(&FREES),\n', ""),
+    "a push goes through a virtual repository": (RP, "        (_, Deed::Write) => images::takes_pushes(r),", "        (_, Deed::Write) => true,"),
+    "the upstreams are for good": (RP, "        (UPDATE, Deed::Write) => r.attrs.text(\"mode\").is_none() || !images::takes_pushes(r),", "        (UPDATE, Deed::Write) => r.attrs.text(\"x\").is_some(),"),
+    # ---- the policies ----
+    "a repository without its ARN has none": (SE, ' || r.tf_type == images::ECR)', ' && r.tf_type != images::ECR)'),
+    "the policy of a registry is on no repository": (IM, "    on.is(&Private::of(r)) != Same::No\n", "    p.tf_type == \"aws_ecr_repository_policy\" && on.is(&Private::of(r)) != Same::No\n"),
+    "the policy of a repository is on each": (IM, '        name: named.filter(|_| p.tf_type == "aws_ecr_repository_policy"),', '        name: named.filter(|_| p.tf_type == "x"),'),
+    "a second action needs one account": (I, "        if crosses && !self.unknown_policy.contains(x.address) {", "        if false {"),
+    "no second action across accounts": (I, "                true => own.collect(),", "                true => Vec::new(),"),
+    "a second action of any principal": (I, "            if !whole {\n", "            if true {\n"),
+    # ---- the model and drift ----
+    "a proven source may go": (DR2, '*proven && !found.contains_key(k);', '*proven && false && !found.contains_key(k);'),
+    "an assumed source has to stay": (DR2, "*proven && !found.contains_key(k);", "(*proven || !found.contains_key(k)) && !found.contains_key(k);"),
+    "another source of the state may be added": (DR2, "*resource && !expected.contains_key(k);", "*resource && false && !expected.contains_key(k);"),
+    "a source that is written by hand has to go": (DR2, "*resource && !expected.contains_key(k);", "(*resource || !expected.contains_key(k)) && !expected.contains_key(k);"),
 }
 CANARY = {
     "a note has a value": (VA, '"it is given the {kind} {text}, which is not in the state; what that holds is not read"', '"it is given the {kind} {text}, which is not in the state; what that holds is not read{:?}", parameters.values().collect::<Vec<_>>()'),
@@ -694,18 +822,26 @@ def mutants():
     out |= {f"Canary: {k}": (*x, "canary") for k, x in CANARY.items()}
     out |= {f"Net: {k}": (*x, "net") for k, x in NET.items()}
     out |= {f"Field: {k}": (*x, "field") for k, x in FIELD.items()}
+    out |= {f"Code: {k}": (*x, "code") for k, x in CODE_OF.items()}
+    for m in re.finditer(r'^    \(\s*("artifactregistry[\w.]+"|UPLOAD|UPDATE|DELETE),\s*Deed::(\w+),\s*\w+,?\s*\),\n', open(os.path.join(ROOT, CODE, RP)).read(), re.M):
+        out[f"Image row: {m[1]} {m[2]}"] = (RP, m[0], m[0].replace(m[1], '"x.y.z"'), "code")
     for m in re.finditer(r'^    \(\s*"([\w.]+)",\s*Kind::(\w+),\s*(?:Inference|Page),?\s*\),\n', open(os.path.join(ROOT, CODE, RD)).read(), re.M):
         out[f"Read row: {m[1]} {m[2]}"] = (RD, m[0], m[0].replace(m[1], "x.y.z"), "given")
     text = open(os.path.join(ROOT, CODE, A)).read()
     for m in re.finditer(r'^    row\("([^"]+)", Read, (Function|Instance), \w+\),\n', text, re.M):
         out[f"Read row: {m[1]} {m[2]}"] = (A, m[0], "", "given")
     for m in re.finditer(r'^    way\(\s*"([^"]+)",\s*(\w+),\s*(\w+),.*?\),\n', text, re.M | re.S):
+        if m[3] == "Repository":
+            out[f"Image row: {m[1]} {m[2]}"] = (A, m[0], "", "code")
+            continue
         if m[2] == "Read":
             out[f"Read row: {m[1]} {m[3]}"] = (A, m[0], "", "given")
             continue
         eks = m[3] in ("Eks", "Nodegroup")
         out[f"{'EKS ' if eks else ''}row: {m[1]} {m[2]} {m[3]}"] = (A, m[0], "", "eks" if eks else "aws")
-    for front, want in (("Google row", 17), ("EKS row", 49), ("GKE row", 76), ("Read row", READ_ROWS)):
+    for m in re.finditer(r'^    row\(\s*"(ecr[\w-]*:\w+)",\s*(\w+),\s*RepositoryPolicy,\s*\w+,?\s*\),\n', text, re.M):
+        out[f"Image row: {m[1]} {m[2]} policy"] = (A, m[0], "", "code")
+    for front, want in (("Image row", 14 + 16 + 6), ("Google row", 17), ("EKS row", 49), ("GKE row", 76), ("Read row", READ_ROWS)):
         rows = sum(k.startswith(front) for k in out)
         if rows != want:
             sys.exit(f"mutants.py: {rows} rows of {front}, not {want}")

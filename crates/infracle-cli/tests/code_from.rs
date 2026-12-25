@@ -98,6 +98,29 @@ fn the_chain_names_every_component_the_code_goes_through() {
     assert_eq!(own.1, ["S writes Build", "Build runs as BuildRole"]);
 }
 
+/// Who may write a source is asked again once somebody rewrites its policy, also where no outsider gets in then.
+#[test]
+fn a_source_whose_policy_is_rewritten_is_asked_again() {
+    let out = verify(
+        r#"
+const Far: Account = { label: "far" }
+const Near: Account = { label: "near" }
+const Bucket: Component = { label: "a bucket", type: "s3", account: Near, shareable: true, admits: [grant(Rewriter)] }
+const Task: Component = { label: "a task", type: "container", account: Near, codeFrom: [Bucket], runsAs: [TaskRole] }
+const TaskRole: PermissionSet = { label: "its role", allow: [], account: Near, trusts: [] }
+const Rewriter: PermissionSet = { label: "rewrites", allow: [grant(Bucket)], deny: [write(Bucket)], account: Near, trusts: [Caller] }
+const Caller: PermissionSet = { label: "writes", allow: [write(Bucket), assume(Rewriter)], account: Far, trusts: [] }
+const Anyone: PermissionSet = { label: "*", allow: [], trusts: [], anyone: true, account: Far }
+const Fence: Guardrail = { label: "nobody unknown writes", deny: [write(Bucket)], bounds: [Anyone] }
+cannot(Caller, "hold", TaskRole)
+"#,
+    );
+    assert!(
+        out.contains("cannot(Caller, \"hold\", TaskRole): unmet"),
+        "{out}"
+    );
+}
+
 #[test]
 fn a_set_block_lists_what_runs_the_code() {
     let (_dir, path) = fixture(BASE);

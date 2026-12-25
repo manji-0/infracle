@@ -917,6 +917,11 @@ def main():
                 failures += 1
                 if failures <= int(os.environ.get("SHOW", 40)):
                     print(f"  state {i}: {b}")
+            # For mutants.py: one failure is enough.
+            if failures and os.environ.get("FIRST"):
+                pool.shutdown(cancel_futures=True)
+                print(f"code_from.py: stopped at the first failure of {COUNT} states (state {i})")
+                sys.exit(1)
     every = [f"{p.kind}: {p.name}, {f}" for p, f in FORMS] + [f"{t}.{'.'.join(k for k in p if isinstance(k, str))}, {h}" for t, p in VEILS for h in ("null", "absent")]
     ways = ["s3", "arn", "bare", "name", "https", "path", "version", "gs", "generation", "tag", "no tag", "digest", "tag and digest", "hub", "tag through a cache"]
     if COUNT >= 6 * len(FORMS):
