@@ -10,7 +10,7 @@
 <!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts, and P51d ([below](#implemented-p51d)): EKS and GKE. P51e to P51g are not.** "Today" is the release binary of `6bd8de1`.
+Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts, P51d ([below](#implemented-p51d)): EKS and GKE, and P51e ([below](#implemented-p51e)): what the compute is given. P51f and P51g are not.** "Today" is the release binary of `6bd8de1`.
 
 The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
 
@@ -551,7 +551,7 @@ The brackets hold the attribute of the resource, never a value. The walk goes th
 
 - **This departs from Decision 2, which matches "never names".** `iam_instance_profile` of a launch template and `role` of a crawler usually hold a name, and the note of the Auto Scaling group depends on it. Names are matched whole, and only in the account of the resource where the state gives it.
 - **Templates are followed.** A launch template by its id or its name, a launch configuration, an ECS task definition by its ARN, family or `family:revision`, and a Google instance template by its link: the resource that names one names its role.
-- **An execution role has a note of its own.** The containers of a task do not get it: "its containers are started with aws_iam_role.pull (execution_role_arn), which they do not get themselves; the secrets it may give them are not read".
+- **An execution role has a note of its own.** The containers of a task do not get it: "its containers are started with aws_iam_role.pull (execution_role_arn), which they do not get themselves". On a resource that is no component the note goes on: "; the secrets it may give them are not read". On a component they are in the set of its environment ([P51e](#the-derived-set)).
 
 What gets no note, and why:
 
@@ -658,7 +658,7 @@ A false `met`:
 - **A cluster on whose machines nothing of the state says a word**: no provider, no service and no task definition on EC2. A group whose user data registers it there is not a host.
 - **An `aws_instance` whose instance profile is not in the state** still runs as nobody, with a note, as since P47. A group of the same kind runs as each role that it may.
 - **An older revision** of a Batch job definition that stays active (`deregister_on_new_revision = false`) may have another role. A note says so.
-- **`senders`, the network, the environment, injected secrets, the code that is pulled**: the later stages. Each component has a note on its network and environment, and a role that may send has one on what runs as it.
+- **`senders`, the network, the code that is pulled**: the later stages. P51e has read the environment and the secrets. Each component has a note on its network, and a role that may send has one on what runs as it.
 
 An `unmet` that is too wide:
 
@@ -789,7 +789,7 @@ A false `met`:
 - **A `google_project` with both `folder_id` and `org_id` null.** The provider writes that only for a project without a parent. A grant on a folder or the organization does not reach it.
 - **`storage.hmacKeys.create`** gives a key of an account that is in the state, and not of the default account.
 - **A project-level grant on a Cloud Run service, a function, an instance or a Cloud SQL instance** whose project the state gives only by an unknown number. The kinds of P51c are read as lying in each project they may, and these older kinds are not yet.
-- **`senders`, the network, the environment, injected secrets, images and the bucket of the DAGs**: the later stages. Each component has a note.
+- **`senders`, the network, images and the bucket of the DAGs**: the later stages. P51e has read the environment and the secrets. Each component has a note.
 
 An `unmet` that is too wide:
 
@@ -804,7 +804,7 @@ An `unmet` that is too wide:
 
 ### Notes and `drift`
 
-- The notes of P51a on a component's own actions, and on the account it runs as, are gone. They stay for the `read` rows, for the gaps, and for a template that no group uses.
+- The notes of P51a on a component's own actions, and on the account it runs as, are gone. They stay for the gaps, and for a template that no group uses.
 - A group has a note that names the open question of Decision 12, also when it runs as nobody. One behind a backend service of the state has a note that asks for its `runsAs` on a member written by hand.
 - A Composer environment has a note that names its bucket: whoever may write it runs code there. That is P51g.
 - `drift` does not compare the `runsAs` of these components, and the `bounds:` line says so.
@@ -949,7 +949,7 @@ A false `met`, each with a note unless the line says otherwise:
 - **Hybrid nodes** through Systems Manager, whose ARN is one of a managed instance and not of an instance, and jobs of AWS Batch on EKS. No note.
 - **`actAs` that is granted only on an account outside the state.** The grant is dropped, with a note.
 - **One half of a pair in each of two sets**, as in P51b.
-- **The `read` rows** `container.secrets.*` and `container.validatingWebhookConfigurations.*`, the environment, the network, and images: the later stages. The notes of P51a on them stay.
+- **The network and the images**: the later stages. P51e has read the `read` rows and the environment.
 
 An `unmet` that is too wide:
 
@@ -963,8 +963,8 @@ An `unmet` that is too wide:
 
 ### Notes and `drift` of a cluster
 
-- The notes of P51a on what a set may do in a cluster are gone where a row reads it. They stay for the `read` rows, for the gaps, and where the state holds no cluster of the project.
-- The notes on a cluster say what is not known: its creator, its bindings, its pods, its map, its network and environment, and its images.
+- The notes of P51a on what a set may do in a cluster are gone where a row reads it. They stay for the gaps, and where the state holds no cluster of the project.
+- The notes on a cluster say what is not known: its creator, its bindings, its pods, its map, its network, and its images.
 - `drift` does not compare the `runsAs` of these components, and the `bounds:` line says so.
 - `check` gives such a component no `OrphanComponent`.
 
@@ -1018,6 +1018,116 @@ The `read` rows of [Decision 4](#decision-4-the-rows) are in the action tables. 
 - The `.list` permissions of Google Cloud are calls on a project. A grant on one service does not give them.
 - **The rows with a "where" give `read` only there.** Whoever lists the clusters of a project does not read what is in them, so an unconditional row would say too much.
 - The four rows of a GKE cluster are the ones that P51d left. Google's list of the permissions that a deny policy can name does not have them, so no deny policy closes them.
+
+### What a component is given
+
+`given.rs` and `given/` read what each component is given. The matcher of [P50](./data-policies.md#decision-9-what-a-secret-unlocks) compares it (`secrets.rs`), and `logins.rs` writes the three edges. An execution role is still not in `runsAs`.
+
+| Place | What the provider stores | Who may describe it |
+|---|---|---|
+| `aws_lambda_function`: `environment.variables`, `image_config` | plain text | yes |
+| `aws_instance`: `user_data`, `user_data_base64` | the first in clear since version 6 of the provider, and a SHA-1 before; the second in Base64 ([upgrade guide](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/guides/version-6-upgrade.html.markdown)) | yes |
+| `aws_launch_template.user_data`, for a group and for a node group | Base64, of the latest version only | yes |
+| `aws_launch_configuration`: `user_data`, `user_data_base64` | a SHA-1; Base64 | yes |
+| `aws_ecs_task_definition.container_definitions` | JSON in a text: `environment`, `command`, `entryPoint`, the options of the log driver, and any other text | yes |
+| the same: `secrets`, `logConfiguration.secretOptions` | the name of a secret or a parameter | injected |
+| `aws_ecs_task_definition`: `proxy_configuration.properties`, `volume.docker_volume_configuration.driver_opts` | plain text | yes |
+| `aws_ecs_service.service_connect_configuration` | plain text; its `secret_option` | yes; injected |
+| `aws_ecs_express_gateway_service.primary_container` | plain text; its `secret` | yes; injected |
+| `aws_batch_job_definition`: `container_properties`, `ecs_properties`, `node_properties` | JSON in a text, with `environment`, `command`, `secrets` | yes; injected |
+| the same: `eks_properties`, `parameters` | plain text | yes |
+| `aws_codebuild_project.environment.environment_variable` | by its `type`: plain text, a secret, a parameter | yes; injected |
+| the same: `source` and `secondary_sources`, `buildspec` in line | YAML or JSON; `env/secrets-manager` and `env/parameter-store` in it | yes; injected |
+| `aws_cloudformation_stack`: `parameters`, `outputs`, `template_body` | plain text. `NoEcho` is asterisks | yes |
+| `aws_glue_job`: `default_arguments`, `non_overridable_arguments` | plain text | yes |
+| `aws_glue_trigger.actions.arguments`, `aws_glue_connection`: `connection_properties`, `athena_properties`, `authentication_configuration` | plain text; the secret of a connection | no: inside only. A job reads its connection with its own role, so the secret counts as injected. *Inference* |
+| `aws_sfn_state_machine.definition` | JSON in a text | yes |
+| `aws_eks_addon.configuration_values` | JSON or YAML in a text | yes, by `eks:DescribeAddon` |
+| `kubernetes_secret`, `kubernetes_config_map`, the workloads, `kubernetes_manifest`, `kubectl_manifest`, `helm_release` | plain text, and Base64 in a manifest | on EKS inside only, since no action of IAM reads it; on GKE by the rows above |
+| `google_cloud_run_v2_service`, `google_cloud_run_v2_job`: `template`; `build_config.environment_variables` of a service | `env` with a value or with `value_source`, `args`, `command`, a volume `secret` | yes; injected |
+| `google_cloudfunctions2_function`: `environment_variables` of `service_config` and of `build_config` | plain text | yes |
+| the same: `secret_environment_variables`, `secret_volumes` | a short name and a project | injected |
+| `google_compute_instance`, the two instance templates: `metadata`, `metadata_startup_script` | plain text | yes |
+| a managed group: `all_instances_config.metadata`, and `preserved_state.metadata` of a per-instance configuration | plain text | yes |
+| `google_compute_project_metadata`, `google_compute_project_metadata_item` | plain text. It "applies to all VMs in a project" ([metadata](https://docs.cloud.google.com/compute/docs/metadata/overview)) | by `compute.projects.get` |
+| `google_composer_environment`: `env_variables`, `airflow_config_overrides` | plain text | yes |
+| `google_composer_user_workloads_secret`, `google_composer_user_workloads_config_map` | Base64, plain text | no: inside only |
+| GKE nodes: `node_config.metadata` of a cluster, of a pool in it and of a node pool | plain text | yes |
+
+- **Containers and their host share what they are given.** Whoever is on an EC2 host reads what each task on it has, and a container on it reads the user data of the host. The import has the same pairs for their roles (P51b).
+- **A cluster has what every Kubernetes and Helm resource of the state holds.** None of them names its cluster.
+- **A parameter of Systems Manager** gives its value to who is inside. Parameters are no component, so there is no `read` of one. `/aws/reference/secretsmanager/NAME` is the secret of that name.
+- **A secret is found by each form of its name**, in the account and the Region of the component: an ARN with or without its six characters, with the key of its JSON, a stage and a version; on Google Cloud a short name, or a full name with the id or the number of the project. A name that only may be the same is read as each candidate, with a note. One that the state does not hold has a note with its name.
+
+### The derived set
+
+`LambdaFunctionXEnvironment` has the label "what the containers of aws_lambda_function.x are given" and `read` of each injected secret. A secret is in the container already, so nothing on the way to it counts:
+
+- The set is in the account `Derived`, as the logins of P50 are. It is in no account of a provider, so no SCP binds it.
+- It is in the `admits` of each of its secrets and of their keys, and holds `read` of a key that its reader needs.
+- **Where a guardrail with `bounds: ["*"]` would take these reads, `bounds` lists every other set of the state and `IdentityAnyone` instead.** The guardrail then binds a set that you add by hand only when you add its name. `drift` shows the new list on a model that was imported before.
+
+### How a value is read
+
+Three cases are kept apart. A known value that matches nothing gives nothing. A known value that matches gives the login. A value that cannot be read never gives nothing in silence.
+
+**A value cannot be read** when its attribute or its key is missing, when it is null inside something that is there, masked, marked as sensitive and null, a SHA-1, compressed, or no Base64 or no JSON where the provider writes that. So it is when the state does not show the template, the definition or the connection that has it. It then gets P50's note and P50's reading: every login whose own place is not proven, for who is inside and for who may describe it. Containers that cannot be read may be given each secret of their account or project.
+
+The words of [Decision 6](#decision-6-what-the-compute-is-given) leave open how far that goes. These readings are narrower, each with its own note, because the full one would put every login into most ordinary states:
+
+| In the state | Read as | The note |
+|---|---|---|
+| **An optional attribute that is null**, such as `user_data`, `metadata` or `args` | nothing. The provider writes null both for what is not set and for what the API returns as empty (`normalizeNullValues` of the [Terraform SDK](https://github.com/hashicorp/terraform-plugin-sdk/blob/main/helper/schema/grpc_provider.go)). Null for the `variables` of a function, for the definitions of a task and for the data of a Kubernetes secret is not that, and is read as unknown | "the state gives null for ..., as the provider also writes what is not set; it is read as giving nothing" |
+| **The address of a database and another password than the state's** | nothing, unless one URL has both. It may be the password of a user made with SQL | "it names the address of ..., and no password of it that the state gives; one of a user that is in no state is not read" |
+| **A credential that the state does not give**, and a text that may be it | the login, where the address or the id of the key stands beside a text that is long enough. Nothing where only the text is there | "the state does not give the value of ..., so what it is given cannot be compared with it, and is read as holding none" |
+
+- **P50 reads an address in a secret as a login. In an environment it is none.** A host stands beside a password that is injected as often as not, and a viewer sees only the host.
+- **No name of a variable decides.** P50 looks at the keys of a secret's JSON, whose form AWS documents. The names of an environment are free, so `DB_PASSWORD` and `X` read the same.
+- **An environment proves the place of no credential.** Whoever put a password there may have put it elsewhere too.
+- The matcher reads more than before, for secrets too: Base64 and JSON objects inside a longer text, `\n` and other escapes, and gzip as unknown.
+- In the 30 tracked states no value that cannot be read is left. The null of an optional attribute stands on 42 instances of AWS and on every instance of Google Cloud. One login is assumed: `gcp-cloudrun-sql` gives its service the address of a database whose password the state does not hold.
+
+### What P51e still gets wrong
+
+A false `met`, each with a note unless the line says otherwise:
+
+- **The three readings of the table above.**
+- **A credential whose place is known**, in a value that cannot be read. Decision 9 of P50 looks only for those that are in no secret of the state. A second copy in an environment that is not shown is `met`, and a note says that what the component is given is not all read.
+- **Containers whose references are not shown** may be given a secret of another account or project. The import reads those of their own.
+- **A secret or a parameter outside the state.** What it holds is not known.
+- **Older versions that can still be described**: a revision of a task definition, a version of a launch template, a published version of a function, a revision of a Cloud Run service. The state holds the latest or the one in use. *No note.*
+- **What a run is given by whoever starts it**: overrides of a task, arguments of a Glue run, the input and the history of a state machine, variables of one build. *No note.* `glue:GetJobRun`, `glue:GetJobRuns`, `ecs:DescribeTasks` and `states:GetExecutionHistory` have no row for the same reason.
+- **`glue:GetConnection`, `glue:GetTrigger`, `ec2:GetConsoleOutput`**, and the permissions on the user workloads of Composer. What a connection or a trigger holds is read for who is inside only. *No note.*
+- **An environment file in a bucket** (`environmentFiles`), a build specification in a repository, and `{{resolve:...}}` in a template or a parameter of a stack. Whom the bucket lets in is for P51g.
+- **Kubernetes objects that no resource of the state holds**: External Secrets, the CSI driver, what a chart makes. The `get` permissions of GKE on workloads other than pods have no row. *No note on the second.*
+- **A password in two parts**, one that the code derives, and an encoding that is not Base64. *No note.*
+- **A password that is found inside a longer password of another database.** P50 then takes its place as proven, so an unknown value is not read as holding it. *No note.*
+- **A caller of another account** who may read a component by a resource policy that the state does not give. A note, as for `GetFunction`.
+- **Compute that the import does not model**: `google_cloudfunctions_function`, `google_cloud_run_service`, `google_cloud_run_v2_worker_pool`, `aws_spot_instance_request`, App Runner and Beanstalk. A `not modeled:` line.
+
+An `unmet` that is too wide:
+
+- **Whoever reads one part of the settings reads all.** `unlocks` is on the component. `cloudformation:DescribeStacks` reads the template too, and a viewer of the metadata of GKE nodes reads the secrets of the cluster.
+- **A cluster has the objects of every cluster** of the state.
+- **A long text beside the address of a database whose password is not in the state** counts as the password.
+
+### Notes and `drift` of what is given
+
+- The notes of P51b to P51d no longer say that the environment and the secrets are not read. They name the network, and the images where these stay open.
+- `drift` compares `unlocks` on every kind of this section, and `runsAs` on instances, functions and Cloud Run services as before. A login that the state does not prove may be left out by hand: `override LambdaFunctionX { runsAs: [IamRoleRun], unlocks: [] }` is no difference.
+
+### Checked for P51e
+
+Nothing was run against a cloud. Every attribute is in the schemas of the providers.
+
+| Check | What it shows |
+|---|---|
+| `checks.py` | The flips of `c-env-*` and `c-gr-05` |
+| The older checkers of P47 to P51d | The same counts as before, on the same seeds |
+| The tracked states | 17 of the 30 differ, and no verdict of a tracked model does. Twelve differ only in notes: the null of user data, of metadata and of arguments, and shorter notes on what is not read. In four, `cortex-gcp`, `pgsecure` and both of `gcp-iam-escalation`, a set gains `read` of compute. `gcp-cloudrun-sql` gains a login: the environment of its service names the address of a database whose password is not in the state |
+| `given.py` | 48,000 random states (seeds 41, 42, 43 and 44; 439,318 checks), each form of 82 places in each run, judged by what was planted: no false `met` but for the readings named above, which are counted and need their note. Its first lines list what it does not build |
+| `canary.py` | A value of its own in each form of each place: no value, no Base64 and no hash of one in some 52,500 outputs of 20 commands and views, and the same model for values of another length |
+| `mutants.py --given --canary` | Each of the 72 rows taken out, 85 conditions broken and 3 values printed, one at a time: each is seen |
 
 ## Left out
 

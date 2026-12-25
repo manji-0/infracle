@@ -553,7 +553,7 @@ Decisions 9 and 10 are implemented. `unlocks` is a field of a component ([langua
 
 **Not read, so a `cannot` on the database can be `met` wrongly**
 
-- A password in an SSM parameter, an environment variable or user data.
+- A password in an SSM parameter. Since P51e one that a component is given is read, and so are environment variables and user data ([compute-roles.md](./compute-roles.md#implemented-p51e)).
 - `rds-db:connect` on a proxy (`dbuser:prx-…`), and `rds-data:BatchExecuteStatement`, which has no row (a note names it).
 - `rds:CreateDBInstanceReadReplica` and `rds:CreateBlueGreenDeployment`, which also make a second database with the data.
 - The auth token of an ElastiCache group in a secret.
@@ -622,7 +622,7 @@ By [Decision 16](./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny
 - **A version added outside Terraform beside one that the state has.** The secret is read as holding what the state's versions hold. A note on the secret says so. AWS has the same limit.
 - A Cloud SQL user made outside Terraform. One note for each instance says so.
 - A second copy of a proven login in a secret of unknown value ([P50d](#implemented-p50d)). `gcp.py` counts these apart.
-- A secret that only the environment of a Cloud Run service or a function names, a credentials file of the type `authorized_user`, and a private key that belongs to no key of the state and has no file around it.
+- A credentials file of the type `authorized_user`, and a private key that belongs to no key of the state and has no file around it.
 - A service account key made outside Terraform, in a secret whose value the state does not show. An unknown secret is read as holding the keys of the state only. A note on the secret says so. AWS has the same limit.
 - Who may sign or make a MAC with a key, and `cloudkms.cryptoKeyVersions.trustedImportExport`, which Google does not document. Notes name both.
 
@@ -656,7 +656,7 @@ The user took these on 2026-12-23. The language and the evaluator did not change
 - Object-level questions, S3 Object Lock and versioning as protection against `delete`, and the waiting periods for keys and secrets: a `delete` is read as final.
 - Multi-Region access points, Object Lambda and S3 Tables. DynamoDB replication between accounts.
 - Services that read a store on their own behalf (CloudFront reading a bucket by its service principal).
-- Secrets passed to a function or machine as environment variables. A write of the function already holds its role. On Google Cloud, the services of option (c) of [Decision 12](#decision-12-which-other-stores).
+- Secrets passed to a function or machine as environment variables: P51e has them ([compute-roles.md](./compute-roles.md#implemented-p51e)). On Google Cloud, the services of option (c) of [Decision 12](#decision-12-which-other-stores).
 
 ## Open questions
 
