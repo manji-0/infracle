@@ -2157,3 +2157,27 @@ fn what_gives_values_from_elsewhere_has_a_note() {
     let out = import(vec![vec![stack(json!({}), "{}"), run()]]);
     assert!(!out.out.contains("resolve:"), "{}", out.out);
 }
+
+/// A password of Cloud SQL may have any length: beside the address a short word may be one.
+#[test]
+fn a_short_password_of_google_is_read() {
+    const SHORT: &str = "q7$Z";
+    let of = |password: Value, text: String| {
+        let service = with(
+            google_kinds().remove(0).0,
+            json!({"template": [{"containers": [{"args": [text]}]}]}),
+        );
+        let mut db = cloud_sql();
+        db[1]["values"]["password"] = password;
+        let out = import(vec![vec![service], db, holds(&["run.services.get"])]);
+        assert!(!out.out.contains(SHORT));
+        out.may("ServiceAccountAtk", "read", SQL)
+    };
+    let known = || json!(SHORT);
+    assert!(of(known(), format!("--db=10.0.0.5 --key={SHORT}")));
+    assert!(of(known(), format!("--db=10.0.0.5 --key={}", coded(SHORT))));
+    assert!(!of(known(), "--db=10.0.0.5 --key=other".to_string()));
+    // The state does not give the password.
+    assert!(of(json!(null), "10.0.0.5 q7$Z".to_string()));
+    assert!(!of(json!(null), "10.0.0.5".to_string()));
+}
