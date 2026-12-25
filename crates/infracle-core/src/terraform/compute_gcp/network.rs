@@ -268,7 +268,13 @@ impl<'a> Nets<'a, '_> {
             _ => {
                 let mut out =
                     self.unknown_place(r, "the state does not say which network its tasks get to");
-                self.no_inbound(&mut out, Machine::unsaid(r));
+                let networks = self.near(r).into_iter().map(|n| Some(&n.address));
+                let networks = networks.chain([None]).collect();
+                let machine = Machine {
+                    networks,
+                    ..Machine::unsaid(r)
+                };
+                self.no_inbound(&mut out, machine);
                 return out;
             }
         };

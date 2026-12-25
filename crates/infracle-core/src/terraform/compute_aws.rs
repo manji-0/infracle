@@ -21,7 +21,7 @@ use super::iam::{self, Match, Principal, Template};
 use super::iam_actions::Target;
 use super::iam_names::{account_in, account_of, joined, may_share_account, Names};
 use super::messaging::Notes;
-use super::position::{through_a_balancer, At, Block, Listed, Position, Rest};
+use super::position::{through_a_balancer, At, Block, Listed, Position};
 use super::skeleton::{Field, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -698,14 +698,9 @@ impl<'a> Reader<'a> {
         let mut own = Roles::default();
         let mut launches = Vec::new();
         let mut given = Sources::default();
-        let mut nets: Vec<(Listed<'a>, Listed<'a>)> = Vec::new();
-        let unsaid = || {
-            let subnets = Listed {
-                ids: Vec::new(),
-                rest: Rest::Nothing,
-            };
-            (subnets, Listed::unsaid())
-        };
+        let mut nets: Vec<(Listed<'a>, bool)> = Vec::new();
+        // Of each launch template or configuration its groups, and whether it surely is the one.
+        let unsaid = || (Listed::unsaid(), true);
         let policy = g.attrs.blocks("mixed_instances_policy").into_iter();
         let mixed: Vec<&'a Attrs> = policy.flat_map(|p| p.blocks("launch_template")).collect();
         let overrides = mixed.iter().flat_map(|m| m.blocks("override"));
@@ -762,7 +757,7 @@ impl<'a> Reader<'a> {
                 match template_held(t, asked) {
                     Ok(()) => {
                         given.add_from(t);
-                        nets.push(self.of_template(t));
+                        nets.push((self.of_template(t), sure));
                     }
                     Err(lack) => {
                         given.lacks.push(lack);
@@ -791,8 +786,7 @@ impl<'a> Reader<'a> {
             for c in found {
                 out.folded.insert(&c.address);
                 given.add_from(c);
-                let none = unsaid().0;
-                nets.push((none, Listed::of(&c.attrs, "security_groups")));
+                nets.push((Listed::of(&c.attrs, "security_groups"), sure));
                 if let Some(p) = c.attrs.text("iam_instance_profile") {
                     own.add(self.profile(p, at.account).proved_if(sure));
                 }

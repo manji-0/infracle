@@ -234,34 +234,29 @@ impl<'a> Reader<'a> {
 
     // ---- launch templates --------------------------------------------------------------------------------
 
-    /// The subnets that a launch template pins, and its groups. `None`: the state does not say. "You can't create a
-    /// launch template that specifies both instance level and network interface security groups" (EKS).
-    pub(super) fn of_template(&self, t: &'a Resource) -> (Listed<'a>, Listed<'a>) {
-        let mut subnets = Listed {
-            ids: Vec::new(),
-            rest: Rest::Nothing,
-        };
+    /// The groups that a launch template gives. "You can't create a launch template that specifies both instance level
+    /// and network interface security groups" (EKS). Its subnets say nothing: "Amazon EC2 Auto Scaling ignores the
+    /// subnets defined in the launch template in favor of what is specified in the Auto Scaling group", and EKS refuses
+    /// them.
+    pub(super) fn of_template(&self, t: &'a Resource) -> Listed<'a> {
         let (key, names) = ("network_interfaces", "security_group_names");
         let cards = t.attrs.blocks(key);
         let mut groups = Listed::of(&t.attrs, "vpc_security_group_ids");
         if !cards.is_empty() {
             groups.rest = Rest::Nothing;
         }
-        // Null is the subnet of the group: the provider writes what the API gives, and most templates pin none.
         let stated = |a: &Attrs, k: &str| a.has(k) || a.is_null(k);
         for card in &cards {
-            subnets.ids.extend(card.text("subnet_id"));
             let own = Listed::of(card, "security_groups");
             groups.ids.extend(own.ids);
             groups.rest = groups.rest.max(own.rest);
+            // An interface that is there already has groups of its own.
             let made = "network_interface_id";
-            if !stated(card, "subnet_id") || !stated(card, made) || card.text(made).is_some() {
-                subnets.rest = Rest::Unsaid;
+            if !stated(card, made) || card.text(made).is_some() {
                 groups.rest = Rest::Unsaid;
             }
         }
         if !t.attrs.has(key) || t.attrs.is_partial(key) {
-            subnets.rest = Rest::Unsaid;
             groups.rest = Rest::Unsaid;
         }
         // By name they are of the default VPC, and no attribute says which VPC that is.
@@ -269,26 +264,24 @@ impl<'a> Reader<'a> {
         if named || !stated(&t.attrs, names) || t.attrs.is_partial(names) {
             groups.rest = Rest::Unsaid;
         }
-        (subnets, groups)
+        groups
     }
 
     // ---- what each kind says -------------------------------------------------------------------------------
 
-    /// Where the machines of a group are: `cards` is what each launch template or configuration of it says.
+    /// Where the machines of a group are: `launches` has the groups of each launch template or configuration of it, and
+    /// whether that surely is the one. Without subnets of its own it is in those of the default VPC, or where an
+    /// interface of the template is.
     pub(super) fn group_place(
         &self,
         g: &'a Resource,
-        launches: Vec<(Listed<'a>, Listed<'a>)>,
+        launches: Vec<(Listed<'a>, bool)>,
         at: &Place<'a>,
     ) -> At<'a> {
         let mut out = At::default();
-        for (pinned, groups) in launches {
-            let mut subnets = Listed::of(&g.attrs, "vpc_zone_identifier");
-            subnets.ids.extend(pinned.ids);
-            if subnets.rest == Rest::Nothing {
-                subnets.rest = pinned.rest;
-            }
-            out.add(self.located(&subnets, &groups, None, at));
+        for (groups, sure) in launches {
+            let subnets = Listed::of(&g.attrs, "vpc_zone_identifier");
+            out.add(self.located(&subnets, &groups, None, at).proved_if(sure));
         }
         out
     }
@@ -477,7 +470,7 @@ impl<'a> Reader<'a> {
                         spec.text("launch_template_name"),
                     );
                     let (found, lacks) = self.templates(id, name, spec.text("version"), &place);
-                    from.extend(found.into_iter().map(|t| self.of_template(t).1.required()));
+                    from.extend(found.into_iter().map(|t| self.of_template(t).required()));
                     from.extend((!lacks.is_empty()).then(Listed::unsaid));
                 }
                 groups = Listed::unsaid();
@@ -604,7 +597,7 @@ impl<'a> Reader<'a> {
                     with_cluster = true;
                 }
                 for t in found {
-                    let groups = self.of_template(t).1;
+                    let groups = self.of_template(t);
                     match groups.rest {
                         Rest::Empty => with_cluster = true,
                         Rest::Unsaid => {

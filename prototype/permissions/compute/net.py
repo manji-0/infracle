@@ -262,8 +262,7 @@ def aws_compute(rng, w, kind, i, at):
         x["interfaces"] = may(0.7)
         x["stale"] = may(0.15)
         x["pinned"] = pick(subnets) if x["interfaces"] and may(0.6) else None
-        if x["pinned"]:
-            c["machines"].append({"subnet": x["pinned"], "groups": own or [default], "address": may(0.6)})
+        # "Amazon EC2 Auto Scaling ignores the subnets defined in the launch template": it says nothing.
     elif kind == "batch":
         x["groups"] = own or [default]
         for m in c["machines"]:
@@ -376,7 +375,7 @@ def rule_aws(w):
         if c["kind"] == "definition":
             nets, guards = unknown(here(c["at"]))
         elif c["kind"] == "group by a template" and x["stale"]:
-            nets, _ = place([m for m in ms if m["subnet"] in x["subnets"]])
+            nets, _ = place(ms)
             guards = [("all",)] + [("group", g) for g in w["in"] if w["in"][g]["vpc"] == c["vpc"]]
         elif x.get("auto"):
             nets, guards = place(ms[:-1])
@@ -458,7 +457,7 @@ def state_aws(rng, w, whole):
     # A subnet whose VPC is not in the state is an error of the file, whatever is in it.
     t.hidden |= {s for s, x in w["subnets"].items() if x["vpc"] in t.hidden}
     t.hide(*w["subnets"], *w["in"], *(c["name"] + " template" for c in w["compute"]), *(c["name"] + " cluster" for c in w["compute"]), *("route " + s for s in w["subnets"]))
-    if not whole and t.may(0.1):
+    if not whole and t.may(0.25):
         t.hidden.add(w["stores"][0]["subnet"])
     # What the import reads of a balancer and of an instance is not of this stage.
     for b in w["lbs"]:
