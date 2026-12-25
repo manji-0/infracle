@@ -1214,7 +1214,7 @@ Each attribute below is in the schema of its provider (`hashicorp/aws` 6.75.0, `
 
 **`assign_public_ip`, `map_public_ip_on_launch` and `associate_public_ip_address` narrow nothing.** A task without a public address in a public subnet is still read as reached from the Internet, as an `aws_instance` is. This is an `unmet` that is too wide. The flag may differ between a subnet, a template and a service, and an Elastic IP may be added outside Terraform.
 
-An unknown reading is not rare in a state made by `plan` or by a mock, and is rare in one that a real `apply` wrote. In the tracked states @@UNKNOWN@@
+In the 11 tracked states with such compute, no subnet or network of the 18 components is unknown. The rules of 10 of them are: seven times the state gives null for the security group of an EKS cluster, once a group names a template that the state does not hold, and twice the network has no firewall rule in the state. These states were made with a mock provider, which leaves computed attributes null.
 
 ### Senders
 
@@ -1259,7 +1259,17 @@ An `unmet` that is too wide:
 
 ### Checked for P51f
 
-@@CHECKED@@
+Nothing was run against a cloud. Every attribute is in the schemas of the providers.
+
+| Check | What it shows |
+|---|---|
+| `net.py` | 48,000 random states (seeds 11, 12, 13 and 14; 493,293 checks), each of 243 forms of the attributes in each run, judged by what was planted: no false `met` but for three readings, which are counted and need their note. They are the way through a load balancer (130 of the checks), and two holes of the instances and load balancers that the import already had: a subnet without its route table (687), and a subnet or a group that the state does not hold (39). In the 16,000 states that say all, every answer is exact |
+| `availability.py` | The exposed service, written by hand and by the import. No figure of availability changes |
+| `checks.py`, `sources.py`, and the older checkers of P47 to P51e | The same counts as on the base, on the same seeds |
+| `mutants.py --net` | 149 conditions broken, one at a time: each is seen |
+| The tracked models | 1,644 models on `check`, `verify`, `cost` and `compromise`: no verdict changes. `samples/terraform-gcp-secure` and `samples/terraform-pubsub-secure` gain one minimal set, `{InstanceBastion, RegionInstanceGroupManagerBatch}`, on `resistsCompromise(BatchA, 1)`, which was `unmet` before |
+
+`net.py` found several false `met`s in the first versions of this stage. Two components in a network that the state does not hold did not reach each other. A node group whose cluster is not in the state did not have the cluster's group. A null `enable_private_nodes` was read as "as the cluster". A Batch job was only in the environments that the state shows.
 
 ## Left out
 
