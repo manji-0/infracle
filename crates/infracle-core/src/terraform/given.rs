@@ -527,14 +527,29 @@ impl<'a> Reading<'a> {
 
     /// The blocks `name` of `attrs`, read as [`Self::settings`].
     fn blocks_of(&mut self, attrs: &Attrs, name: &str, what: &str) {
-        match form(attrs, name) {
-            Form::Is(Attr::List(l)) => {
-                for v in l {
-                    self.settings(&json_of(v), what);
-                }
+        if let Some(Attr::List(l)) = attrs.get(name) {
+            for v in l {
+                self.settings(&json_of(v), what);
             }
-            _ => self.lack_all(format!("the state does not give {what}")),
         }
+        if !is_whole_list(attrs, name) {
+            self.lack_all(format!("the state does not give {what}"));
+        }
+    }
+
+    /// The same for blocks that inject nothing.
+    fn texts_of(&mut self, attrs: &Attrs, name: &str, what: &str) {
+        for b in self.blocks(attrs, name, what) {
+            self.settings(&json(b), what);
+        }
+    }
+
+    /// The blocks `name` of `attrs`. The providers write a list with none as an empty one.
+    fn blocks<'b>(&mut self, attrs: &'b Attrs, name: &str, what: &str) -> Vec<&'b Attrs> {
+        if !is_whole_list(attrs, name) {
+            self.lack(format!("the state does not give {what}"));
+        }
+        attrs.blocks(name)
     }
 
     /// The user data of a machine, which the provider writes in one of two attributes: as a text, or in
@@ -632,6 +647,10 @@ fn call(of: &Address, part: &str, r: &Resource) -> String {
         true => format!("its {part}"),
         false => format!("the {part} of {}", r.address),
     }
+}
+
+fn is_whole_list(attrs: &Attrs, name: &str) -> bool {
+    matches!(form(attrs, name), Form::Is(Attr::List(_)))
 }
 
 fn is_empty(a: &Attr) -> bool {

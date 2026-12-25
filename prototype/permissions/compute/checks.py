@@ -102,14 +102,15 @@ def taskdef(name, role=None, execution=None, secrets=(), environment=(), launch=
                  arn_without_revision=arn("ecs", f"task-definition/{name}"), revision=3, region=REGION,
                  container_definitions=json.dumps([container]), cpu="512", memory="1024",
                  network_mode="awsvpc" if launch == "FARGATE" else "bridge", requires_compatibilities=[launch],
-                 task_role_arn=role and A.rarn(role), execution_role_arn=execution and A.rarn(execution), volume=[], **kw)
+                 task_role_arn=role and A.rarn(role), execution_role_arn=execution and A.rarn(execution), volume=[],
+                 proxy_configuration=[], **kw)
 
 
 def service(name, cluster="shop", launch="FARGATE", execute=True):
     return A.res("aws_ecs_service", name, arn=arn("ecs", f"service/{cluster}/{name}"), id=arn("ecs", f"service/{cluster}/{name}"),
                  name=name, cluster=arn("ecs", f"cluster/{cluster}"), launch_type=launch, desired_count=2, region=REGION,
                  enable_execute_command=execute, task_definition=arn("ecs", f"task-definition/{name}:3"),
-                 capacity_provider_strategy=[], load_balancer=[],
+                 capacity_provider_strategy=[], load_balancer=[], service_connect_configuration=[],
                  network_configuration=[{"assign_public_ip": False, "security_groups": [], "subnets": SUBNETS}]
                  if launch == "FARGATE" else [])
 

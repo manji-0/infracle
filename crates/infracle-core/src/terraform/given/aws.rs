@@ -41,20 +41,11 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
     match r.tf_type.as_str() {
         FUNCTION => {
             let environment = what("environment");
-            match form(a, "environment") {
-                Form::Is(Attr::List(l)) => {
-                    for b in l {
-                        match b {
-                            Attr::Block(b) => to.map_of(b, "variables", &environment, true),
-                            _ => to.lack(format!("the state does not give {environment}")),
-                        }
-                    }
-                }
-                Form::Null => {
-                    to.unsaid.insert(environment);
-                }
-                _ => to.lack(format!("the state does not give {environment}")),
+            for b in to.blocks(a, "environment", &environment) {
+                to.map_of(b, "variables", &environment, true);
             }
+            // The command of a container image, in place of its own.
+            to.texts_of(a, "image_config", &what("command"));
         }
         "aws_instance" => {
             to.user_data(a, "user_data", "user_data_base64", &what("user data"));
@@ -65,15 +56,16 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         }
         "aws_ecs_task_definition" => {
             to.json_in(a, "container_definitions", &what("containers"));
+            to.texts_of(a, "proxy_configuration", &what("proxy"));
+            // The options of a driver may hold the login of a file server.
+            to.texts_of(a, "volume", &what("volumes"));
         }
         "aws_ecs_express_gateway_service" => {
             to.blocks_of(a, "primary_container", &what("container"));
         }
         // Its task definitions are sources of their own.
         "aws_ecs_service" => {
-            if a.is_set("service_connect_configuration") {
-                to.blocks_of(a, "service_connect_configuration", &what("Service Connect"));
-            }
+            to.blocks_of(a, "service_connect_configuration", &what("Service Connect"));
         }
         "aws_batch_job_definition" => batch(to, r),
         "aws_codebuild_project" => build(to, r),
@@ -97,7 +89,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         }
         "aws_glue_trigger" => {
             to.inside = true;
-            for action in a.blocks("actions") {
+            for action in to.blocks(a, "actions", &what("actions")) {
                 to.map_of(action, "arguments", &what("arguments"), false);
             }
             to.inside = false;
@@ -105,6 +97,25 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         "aws_glue_connection" => {
             to.inside = true;
             to.map_of(a, "connection_properties", &what("properties"), false);
+            to.map_of(
+                a,
+                "athena_properties",
+                &what("properties for Athena"),
+                false,
+            );
+            let login = what("way to log in");
+            to.blocks_of(a, "authentication_configuration", &login);
+            let secret = |of: Option<&Attrs>, name: &str| of?.text(name).map(str::to_string);
+            let properties = match a.get("connection_properties") {
+                Some(Attr::Block(b)) => Some(b),
+                _ => None,
+            };
+            let logins = a.blocks("authentication_configuration");
+            let secrets = logins.iter().map(|b| secret(Some(b), "secret_arn"));
+            let secrets = secrets.chain([secret(properties, "SECRET_ID")]);
+            for from in secrets.flatten().filter(|s| !s.is_empty()) {
+                to.named.push((login.clone(), Named::AwsSecret(from)));
+            }
             to.inside = false;
         }
         "aws_sfn_state_machine" => to.json_in(a, "definition", &what("definition")),
@@ -160,6 +171,7 @@ fn build(to: &mut Reading<'_>, r: &Resource) {
                 None => elsewhere |= s.text("type") != Some("NO_SOURCE"),
             }
         }
+        elsewhere |= !is_whole_list(&r.attrs, key);
     }
     if elsewhere {
         to.notes.insert(

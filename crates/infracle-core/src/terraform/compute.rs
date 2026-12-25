@@ -548,9 +548,13 @@ pub(super) fn note_roles(
             notes.add(
                 &r.address,
                 format!(
-                    "its containers are started with {}, which they do not get themselves; the \
-                     secrets it may give them are not read",
-                    roles_text(&execution)
+                    "its containers are started with {}, which they do not get themselves{}",
+                    roles_text(&execution),
+                    // What a component is given is in the set of its environment.
+                    match is_component {
+                        true => "",
+                        false => "; the secrets it may give them are not read",
+                    }
                 ),
             );
         }

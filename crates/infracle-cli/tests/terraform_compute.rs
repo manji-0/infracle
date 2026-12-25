@@ -231,7 +231,7 @@ fn json_in_a_value_is_read_and_its_secrets_are_not_written() {
     assert!(
         notes(&out, "aws_batch_job_definition.job").contains(
             &"its containers are started with aws_iam_role.pull (container_properties), which they \
-              do not get themselves; the secrets it may give them are not read"
+              do not get themselves"
         ),
         "{out}"
     );

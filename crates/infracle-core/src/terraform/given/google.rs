@@ -42,8 +42,8 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
     match r.tf_type.as_str() {
         SERVICE => {
             to.blocks_of(a, "template", &what("template"));
-            for b in a.blocks("build_config") {
-                let name = what("environment of the build");
+            let name = what("environment of the build");
+            for b in to.blocks(a, "build_config", &name) {
                 to.map_of(b, "environment_variables", &name, false);
             }
         }
@@ -56,20 +56,20 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             for c in configs {
                 function(to, c, &what("environment"));
             }
-            for b in a.blocks("build_config") {
-                let name = what("environment of the build");
+            let name = what("environment of the build");
+            for b in to.blocks(a, "build_config", &name) {
                 to.map_of(b, "environment_variables", &name, false);
             }
         }
         INSTANCE => machine(to, r),
         t if gcp_names::INSTANCE_TEMPLATES.contains(&t) => machine(to, r),
         t if compute_gcp::GROUPS.contains(&t) => {
-            for b in a.blocks("all_instances_config") {
+            for b in to.blocks(a, "all_instances_config", &what("metadata")) {
                 to.map_of(b, "metadata", &what("metadata"), false);
             }
         }
         "google_compute_per_instance_config" | "google_compute_region_per_instance_config" => {
-            for b in a.blocks("preserved_state") {
+            for b in to.blocks(a, "preserved_state", &what("metadata")) {
                 to.map_of(b, "metadata", &what("metadata"), false);
             }
         }
@@ -96,7 +96,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         }
         gke::CLUSTER => {
             nodes(to, a, &what("nodes"));
-            for pool in a.blocks("node_pool") {
+            for pool in to.blocks(a, "node_pool", &what("nodes")) {
                 nodes(to, pool, &what("nodes"));
             }
         }
@@ -118,7 +118,7 @@ fn function(to: &mut Reading<'_>, config: &Attrs, what: &str) {
                 None => to.unnamed(name),
             }
         }
-        if config.is_partial(key) || config.is_null(key) {
+        if !is_whole_list(config, key) {
             to.unnamed("one of its secrets");
         }
     }
@@ -138,7 +138,7 @@ fn machine(to: &mut Reading<'_>, r: &Resource) {
 /// The configurations of nodes in `of`. Where the state holds none, a note on the cluster says what is not
 /// known of its nodes.
 fn nodes(to: &mut Reading<'_>, of: &Attrs, what: &str) {
-    for config in of.blocks("node_config") {
+    for config in to.blocks(of, "node_config", what) {
         to.settings(&json(config), what);
         match form(config, "metadata") {
             Form::Is(_) => {}

@@ -3639,7 +3639,9 @@
                 "environment_variables": {},
                 "service": "projects/shop-synthetic/locations/asia-northeast1/services/partner-sync",
                 "service_account_email": "123456789012-compute@developer.gserviceaccount.com",
-                "uri": "https://partner-sync-a1b2c3d4e5-an.a.run.app"
+                "uri": "https://partner-sync-a1b2c3d4e5-an.a.run.app",
+                "secret_environment_variables": [],
+                "secret_volumes": []
               }
             ],
             "state": "ACTIVE",

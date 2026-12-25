@@ -1507,9 +1507,14 @@ fn hold(
             assumed.insert(k.of.clone());
         }
     }
+    // A password of Google Cloud may have any length.
+    let may_open = |i: usize| {
+        let some = if dbs[i].google { f.short } else { f.texts };
+        some && dbs[i].open && !placed.contains(&i)
+    };
     for &i in &f.addressed {
         let address = &dbs[i].r.address;
-        if f.texts && dbs[i].open && !placed.contains(&i) {
+        if may_open(i) {
             why.insert(format!(
                 "it names the address of {address}, whose password is not in the state"
             ));
@@ -1522,7 +1527,7 @@ fn hold(
         }
     }
     if f.plain && !unknown {
-        let open = (0..dbs.len()).filter(|i| f.texts && dbs[*i].open && !placed.contains(i));
+        let open = (0..dbs.len()).filter(|&i| may_open(i));
         let mut lacks: Vec<String> = open
             .map(login)
             .filter(|l| !held.proven.contains(l) && !assumed.contains(l))
@@ -1634,9 +1639,10 @@ struct Finding {
     /// It is what a component is given, which is no store of credentials: an address or the id of a key in it
     /// says nothing alone.
     plain: bool,
-    /// The databases whose address it names beside a text that may be a password.
+    /// The databases whose address it names.
     addressed: BTreeSet<usize>,
-    /// A text of it may be a password, and nothing but its length says so.
+    /// It has a text that nothing explains, and one as long as the shortest password of RDS.
+    short: bool,
     texts: bool,
     /// A text of it is as long as the secret of a key.
     long: bool,
@@ -1754,6 +1760,10 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
     // The databases whose address a text holds, and whether that text shows a password too.
     let mut addressed: Vec<(usize, bool)> = Vec::new();
     for leaf in leaves {
+        let credentials = match f.plain {
+            true => urls_with_login(&leaf.text),
+            false => leaf.credentials(),
+        };
         let object = beside.entry(leaf.object).or_default();
         let (mut named, mut opened) = (BTreeSet::new(), BTreeSet::new());
         for (i, db) in dbs.iter().enumerate() {
@@ -1775,7 +1785,9 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
                 }
             }
             let key = leaf.key();
-            let by_id = ["dbinstanceidentifier", "dbclusteridentifier"].contains(&key.as_str())
+            // Of what compute is given, no name of a variable decides (docs/compute-roles.md, Decision 6).
+            let by_id = !f.plain
+                && ["dbinstanceidentifier", "dbclusteridentifier"].contains(&key.as_str())
                 && db.identifiers.contains(&leaf.text.to_ascii_lowercase());
             let mut forms = leaf.forms().into_iter();
             let at = forms.any(|t| db.is_at(&t.to_ascii_lowercase()));
@@ -1783,7 +1795,7 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
                 if !f.plain {
                     f.holds.insert(i);
                 }
-                addressed.push((i, leaf.credentials() > 0));
+                addressed.push((i, credentials > 0));
                 named.insert(db.same);
             }
         }
@@ -1802,7 +1814,6 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
             }
             found_keys += usize::from(id || secret);
         }
-        let credentials = leaf.credentials();
         let found = named.union(&opened).count() + found_keys;
         // The text of an address alone is no credential, and explains one beside it.
         if credentials == 0 {
@@ -1811,6 +1822,8 @@ fn compare(f: &mut Finding, leaves: &[Leaf], known: &Known<'_>) {
         object.opened.extend(opened);
         if found == 0 || credentials > found {
             open.push(leaf);
+        } else if f.plain {
+            unmatched_words(f, leaf, known);
         }
     }
     if f.plain {
@@ -1879,8 +1892,12 @@ fn compare_given(
             .collect()
     };
     let opened = all(|b| &b.opened);
-    let password = open.iter().any(|l| l.is_password_like());
-    let secret = open.iter().any(|l| l.may_be_key());
+    for leaf in open {
+        f.short |= !leaf.text.trim().is_empty();
+        f.texts |= leaf.text.chars().count() >= SHORTEST;
+        f.long |= leaf.may_be_key();
+    }
+    let secret = f.long;
     for &(i, itself) in addressed {
         if opened.contains(&dbs[i].same) {
             continue;
@@ -1888,9 +1905,9 @@ fn compare_given(
         let address = &dbs[i].r.address;
         // A replica has the users of its source.
         let same = (0..dbs.len()).filter(|&j| dbs[j].same == dbs[i].same);
-        if itself || password {
+        if itself {
             f.why.insert(format!(
-                "it names the address of {address} beside what may be a password of it"
+                "it holds a URL with the address of {address} and a password"
             ));
             f.likely
                 .extend(same.map(|j| Login::Database(dbs[j].r.address.clone())));
@@ -1931,18 +1948,36 @@ fn compare_given(
                 false => f.remarks.insert(what.to_string()),
             };
         }
-        if leaf.is_password_like() {
-            f.may_be_password |= leaf.may_be_password();
-            f.may_be_short |= leaf.is_no_other();
-            f.may_be_key |= leaf.may_be_key();
+        if urls_with_login(&leaf.text) > 0 {
+            f.may_be_password = true;
+            f.may_be_short = true;
             f.remarks.insert(
-                "what may be a password in it is none that the state gives; it is read as giving \
-                 nothing"
+                "a password in a URL of it is none that the state gives; it gives nothing by itself"
                     .to_string(),
             );
         }
-        f.texts |= leaf.may_be_password();
-        f.long |= leaf.may_be_key();
+    }
+}
+
+/// The words of a text beside the address, the id or the password found in it: a command line with the
+/// address of a database may have the password of it as well.
+fn unmatched_words(f: &mut Finding, leaf: &Leaf, known: &Known<'_>) {
+    let Known { dbs, keys, .. } = known;
+    let ends = |c: char| c.is_whitespace() || "=\"',;&|".contains(c);
+    for word in leaf.text.split(ends).filter(|w| !w.is_empty()) {
+        let lower = word.to_ascii_lowercase();
+        let is_found = dbs
+            .iter()
+            .any(|db| db.is_at(&lower) || db.passwords.iter().any(|p| word.contains(&**p)))
+            || keys.iter().any(|k| {
+                k.id.is_some_and(|id| word.contains(id))
+                    || k.secrets.iter().any(|s| word.contains(&**s))
+            });
+        if !is_found {
+            f.short = true;
+            f.texts |= word.chars().count() >= SHORTEST;
+            f.long |= word.chars().count() >= ACCESS_KEY_SECRET;
+        }
     }
 }
 

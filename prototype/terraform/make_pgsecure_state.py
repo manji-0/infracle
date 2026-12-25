@@ -94,8 +94,10 @@ for r in res:
         sc[0].setdefault("service_account_email", None)
         if not sc[0]["service_account_email"]:
             sc[0]["service_account_email"] = DEFAULT_SA
-        # Neither function has a variable, and a state gives the attribute whether or not it is set.
+        # Neither function has a variable or a secret, and a state gives the attributes all the same.
         sc[0].setdefault("environment_variables", {})
+        sc[0].setdefault("secret_environment_variables", [])
+        sc[0].setdefault("secret_volumes", [])
         for build in v.get("build_config") or []:
             build.setdefault("environment_variables", {})
         sc[0]["service"] = f"projects/{P}/locations/{v['location']}/services/{name}"

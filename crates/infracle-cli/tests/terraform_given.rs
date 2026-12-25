@@ -431,7 +431,7 @@ fn google_kinds() -> Vec<(Value, &'static str, Vec<&'static str>)> {
         (
             res(
                 "google_cloud_run_v2_service.x",
-                of(json!({"template": [{}]})),
+                of(json!({"template": [{}], "build_config": []})),
             ),
             "CloudRunV2ServiceX",
             service.to_vec(),
@@ -439,7 +439,9 @@ fn google_kinds() -> Vec<(Value, &'static str, Vec<&'static str>)> {
         (
             res(
                 "google_cloudfunctions2_function.x",
-                of(json!({"service_config": [{}]})),
+                of(
+                    json!({"service_config": [{"secret_environment_variables": [], "secret_volumes": []}], "build_config": []}),
+                ),
             ),
             "Cloudfunctions2FunctionX",
             [
@@ -474,7 +476,10 @@ fn google_kinds() -> Vec<(Value, &'static str, Vec<&'static str>)> {
         (
             res(
                 "google_compute_region_instance_group_manager.x",
-                of(json!({"region": place, "version": [{"instance_template": LINK}]})),
+                of(
+                    json!({"region": place, "version": [{"instance_template": LINK}],
+                    "all_instances_config": []}),
+                ),
             ),
             "RegionInstanceGroupManagerX",
             vec![
@@ -493,7 +498,10 @@ fn google_kinds() -> Vec<(Value, &'static str, Vec<&'static str>)> {
             vec!["composer.environments.get", "composer.environments.list"],
         ),
         (
-            res("google_container_cluster.x", of(json!({"node_config": []}))),
+            res(
+                "google_container_cluster.x",
+                of(json!({"node_config": [], "node_pool": []})),
+            ),
             "ContainerClusterX",
             vec![
                 "container.secrets.get",
@@ -593,7 +601,8 @@ fn task(definition: Value) -> Value {
         "aws_ecs_task_definition.x",
         json!({"family": "x", "revision": 1, "region": R, "arn": arn("ecs", "task-definition/x:1"),
                "container_definitions": json!([definition]).to_string(),
-               "requires_compatibilities": ["FARGATE"], "task_role_arn": role_arn("run")}),
+               "requires_compatibilities": ["FARGATE"], "task_role_arn": role_arn("run"),
+               "proxy_configuration": [], "volume": []}),
     )
 }
 
@@ -995,11 +1004,60 @@ fn what_matches_no_credential_gives_nothing() {
             assert!(!out.holds("IamRoleAtk", OPS), "{what}\n{}", out.out);
         }
     }
-    // Beside the address, a password that the state does not know is one of another user of the database.
-    let t = task(json!({"name": "c", "environment": [
-        {"name": "DB_HOST", "value": address}, {"name": "DB_PASSWORD", "value": "something-else-9"}]}));
-    let out = import(vec![vec![t, run()], logins(), viewer()]);
-    assert!(out.may("IamRoleAtk", "read", DB), "{}", out.out);
+    // Beside the address, another password may be one of a user that is in no state. No name of a variable
+    // decides, so a note says it, and a URL that has both is the only proof.
+    for name in ["DB_PASSWORD", "X"] {
+        let t = task(json!({"name": "c", "environment": [
+            {"name": "DB_HOST", "value": address}, {"name": name, "value": "something-else-9"}]}));
+        let out = import(vec![vec![t, run()], logins(), viewer()]);
+        assert!(!out.may("IamRoleAtk", "read", DB), "{}", out.out);
+        assert!(
+            out.out
+                .contains("and no password of it that the state gives"),
+            "{}",
+            out.out
+        );
+        let url = format!("postgres://app:something-else-9@{address}/x");
+        let t = task(json!({"name": "c", "environment": [{"name": name, "value": url}]}));
+        let out = import(vec![vec![t, run()], logins(), viewer()]);
+        assert!(out.may("IamRoleAtk", "read", DB), "{}", out.out);
+    }
+}
+
+/// The state may not hold the password of a database. Beside its address any text may be it.
+#[test]
+fn a_password_that_the_state_does_not_give_may_be_beside_the_address() {
+    let address = "db.abc.ap-northeast-1.rds.amazonaws.com";
+    let of = |environment: Value| {
+        let t = task(json!({"name": "c", "environment": environment}));
+        let db = vec![database(json!(null))];
+        import(vec![vec![t, run()], db, viewer()])
+    };
+    for name in ["DB_PASSWORD", "HOST", "port"] {
+        let host = json!({"name": "A", "value": address});
+        let beside = of(json!([host, {"name": name, "value": "something-else-9"}]));
+        assert!(
+            beside.may("IamRoleAtk", "read", DB),
+            "{name}\n{}",
+            beside.out
+        );
+        let alone = of(json!([{"name": name, "value": "something-else-9"}]));
+        assert!(
+            !alone.may("IamRoleAtk", "read", DB),
+            "{name}\n{}",
+            alone.out
+        );
+        assert!(
+            alone
+                .out
+                .contains("so what it is given cannot be compared with it"),
+            "{name}"
+        );
+        let line = format!("mysql -h {address} -psomething-else-9");
+        assert!(of(json!([{"name": name, "value": line}])).may("IamRoleAtk", "read", DB));
+        let host = of(json!([{"name": name, "value": address}]));
+        assert!(!host.may("IamRoleAtk", "read", DB), "{name}\n{}", host.out);
+    }
 }
 
 /// A value of the environment that the state withholds may be any login whose place it does not show.
@@ -1100,7 +1158,18 @@ fn places(text: &str) -> Vec<(&'static str, Value, &'static str)> {
             res(
                 "aws_lambda_function.x",
                 json!({"function_name": "x", "region": R, "arn": arn("lambda", "function:x"),
-                       "role": role_arn("run"), "environment": [{"variables": variables}]}),
+                       "role": role_arn("run"), "environment": [{"variables": variables}],
+                       "image_config": []}),
+            ),
+            "lambda:GetFunctionConfiguration",
+        ),
+        (
+            "LambdaFunctionX",
+            res(
+                "aws_lambda_function.x",
+                json!({"function_name": "x", "region": R, "arn": arn("lambda", "function:x"),
+                       "role": role_arn("run"), "environment": [],
+                       "image_config": [{"command": ["run", text], "entry_point": []}]}),
             ),
             "lambda:GetFunctionConfiguration",
         ),
@@ -1122,6 +1191,23 @@ fn places(text: &str) -> Vec<(&'static str, Value, &'static str)> {
         (
             "EcsTaskDefinitionX",
             task(json!({"command": ["run", format!("--key={text}")], "name": "c"})),
+            "ecs:DescribeTaskDefinition",
+        ),
+        (
+            "EcsTaskDefinitionX",
+            with(
+                task(json!({"name": "c"})),
+                json!({"volume": [{"name": "v", "docker_volume_configuration": [
+                    {"driver_opts": {"o": format!("addr=nas,password={text}")}}]}]}),
+            ),
+            "ecs:DescribeTaskDefinition",
+        ),
+        (
+            "EcsTaskDefinitionX",
+            with(
+                task(json!({"name": "c"})),
+                json!({"proxy_configuration": [{"container_name": "c", "properties": variables}]}),
+            ),
             "ecs:DescribeTaskDefinition",
         ),
         (
@@ -1231,7 +1317,8 @@ fn user_data_that_is_no_text_is_not_read_as_none() {
         (json!({"user_data": ""}), false),
         (json!({}), false),
     ] {
-        let (_, r, action) = places("x").remove(1);
+        let mut all = places("x").into_iter();
+        let (_, r, action) = all.find(|(name, ..)| *name == "InstanceX").unwrap();
         let r = with(with(r, json!({"user_data": null})), more.clone());
         let caller = atk(json!([allow(json!(action), "*")]));
         let out = import(vec![vec![r, run()], logins(), caller]);
@@ -1298,6 +1385,70 @@ fn a_parameter_is_read_by_who_is_inside() {
         "{}",
         out.out
     );
+}
+
+/// The secret is in the container already: no deny on everyone, no key and no other project keeps it.
+#[test]
+fn nothing_keeps_an_injected_secret_of_google_from_who_is_inside() {
+    let (service, ..) = google_kinds().remove(0);
+    let key = format!("projects/{P}/locations/asia-northeast1/keyRings/r/cryptoKeys/k");
+    let of = |project: &str, permissions: &[&str], denied: bool| {
+        let id = format!("projects/{project}/secrets/db");
+        let template = json!({"containers": [{"env": [{"name": "DB", "value": null, "value_source": [
+            {"secret_key_ref": [{"secret": id, "version": "1"}]}]}]}]});
+        let mut all = vec![
+            with(service.clone(), json!({"template": [template]})),
+            with(
+                google_secret("db", project),
+                json!({"replication": [{"user_managed": [{"replicas": [
+                    {"location": "asia-northeast1", "customer_managed_encryption": [{"kms_key_name": key}]}]}]}]}),
+            ),
+            res(
+                "google_kms_crypto_key.k",
+                json!({"id": key, "name": "k", "key_ring": key.rsplit_once("/cryptoKeys").unwrap().0}),
+            ),
+        ];
+        if denied {
+            all.push(res(
+                "google_iam_deny_policy.d",
+                json!({"name": "d", "parent": format!("cloudresourcemanager.googleapis.com%2Fprojects%2F{P}"),
+                       "rules": [{"description": "", "deny_rule": [{
+                           "denied_principals": ["principalSet://goog/public:all"],
+                           "denied_permissions": [
+                               "secretmanager.googleapis.com/versions.access",
+"secretmanager.googleapis.com/backups.restore",
+                               "secretmanager.googleapis.com/secrets.backup",
+                               "cloudkms.googleapis.com/cryptoKeyVersions.useToDecrypt"],
+                           "exception_principals": [], "exception_permissions": [], "denial_condition": []}]}]}),
+            ));
+        }
+        let project = res(
+            "google_project.p",
+            json!({"project_id": P, "number": "123456789012"}),
+        );
+        import(vec![all, holds(permissions), vec![project]])
+    };
+    let secret = "SecretManagerSecretDb";
+    let inside = ["run.services.update", "iam.serviceAccounts.actAs"];
+    let direct = [
+        "secretmanager.versions.access",
+        "cloudkms.cryptoKeyVersions.useToDecrypt",
+    ];
+    for project in [P, "elsewhere"] {
+        for denied in [false, true] {
+            let out = of(project, &inside, denied);
+            assert!(
+                out.may("ServiceAccountAtk", "read", secret),
+                "{project} {denied}\n{}",
+                out.out
+            );
+            out.is_followed();
+        }
+    }
+    let read = |denied| of(P, &direct, denied).may("ServiceAccountAtk", "read", secret);
+    assert!(read(false));
+    let out = of(P, &direct, true);
+    assert!(!read(true), "{}", out.out);
 }
 
 // ---- groups, clusters and what is beside ---------------------------------------------------------------
@@ -1528,14 +1679,14 @@ fn google_places(text: &str) -> Vec<(Vec<Value>, &'static str)> {
         (
             one(
                 1,
-                json!({"service_config": [{"environment_variables": map}], "build_config": []}),
+                json!({"service_config": [{"environment_variables": map, "secret_environment_variables": [], "secret_volumes": []}]}),
             ),
             "cloudfunctions.functions.get",
         ),
         (
             one(
                 1,
-                json!({"service_config": [{"environment_variables": {}}],
+                json!({"service_config": [{"environment_variables": {}, "secret_environment_variables": [], "secret_volumes": []}],
                           "build_config": [{"environment_variables": map}]}),
             ),
             "cloudfunctions.functions.get",
