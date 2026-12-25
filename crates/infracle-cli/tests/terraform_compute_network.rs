@@ -1533,9 +1533,12 @@ fn a_task_is_also_where_what_starts_it_says() {
     assert_eq!(run(vec![]).guards(name), "SecurityGroupDb");
     // By its family alone, and where the state does not say which definition.
     let family = json!(arn("ecs", "task-definition/app"));
+    // The service may have another revision by now.
+    let earlier = json!(arn("ecs", "task-definition/app:7"));
     for start in [
         target(json!(named), open.clone()),
         target(family, open.clone()),
+        target(earlier, open.clone()),
         target(Value::Null, open.clone()),
         schedule,
         pipe,
@@ -1562,6 +1565,8 @@ fn a_task_is_also_where_what_starts_it_says() {
         machine(json!({"TaskDefinition.$": "$.task", "NetworkConfiguration.$": "$.net"})),
         machine(json!({"TaskDefinition": named, "NetworkConfiguration": {
             "AwsvpcConfiguration": {"Subnets.$": "$.subnets", "SecurityGroups": ["web"]}}})),
+        machine(json!({"TaskDefinition": named, "NetworkConfiguration": {
+            "AwsvpcConfiguration": {"Subnets": ["shut", "{% $given %}"], "SecurityGroups": ["web"]}}})),
     ] {
         let out = run(vec![start]);
         assert!(out.attaches(name).contains("Internet"), "{}", out.out);
