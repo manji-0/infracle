@@ -9,7 +9,10 @@
 //! principal of the attacker's own outside, the "outsider". A component with `admits` also asks
 //! its own policy (Decision 6), and one with `encryptedWith` its keys (Decision 7): both are read
 //! per request and per goal, and add no bit. Whoever reads a component with `unlocks` holds those
-//! sets in the next round (Decision 9): one more way to turn an `h` bit on.
+//! sets in the next round (Decision 9): one more way to turn an `h` bit on. Whoever writes a
+//! component writes those that take their code from it (`codeFrom`, docs/compute-roles.md,
+//! Decision 7). The model alone says which those are, at any depth, so a chain of them adds no bit
+//! and no round: a write on one is asked as a write on each of [`Model::code_of`].
 //! A one-hot choice of the attacker's position is made for each request a condition covers, and
 //! the goals are asked under assumptions. Rounds keep a cycle of escalations from holding itself
 //! up; each round turns on a bit or the closure is fixed, so the number of bits bounds them.
@@ -288,6 +291,8 @@ struct Build<'m> {
     /// layers' revokes) and the literal it gave. The same inputs give the same gates, which exist
     /// already, so reusing the literal adds no variable, no clause and no SMT-LIB line.
     perms: FxMap<(usize, Action, Object), (Vec<Lit>, Lit)>,
+    /// Whether a component is written itself at the end, once a goal on one that runs its code asked.
+    written: FxMap<ComponentId, Lit>,
     /// `h[k][s]`, `g[k][s][scope]` (scope: an account's index, or the number of accounts for
     /// none; the sets' rows after one another) and `r[k][layer]` (a set, then the policies, then
     /// the guardrails), per round. Rounds with the same literals share them.
@@ -389,6 +394,7 @@ impl<'m> Build<'m> {
             holders: (0..n).map(|_| None).collect(),
             round: 0,
             perms: Default::default(),
+            written: Default::default(),
             h: Vec::new(),
             g: Vec::new(),
             r: Vec::new(),
@@ -742,8 +748,8 @@ impl<'m> Build<'m> {
             return self.f.either(assumes, passes);
         }
         let mut ways = vec![assumes, passes];
-        for &c in &table.running[t] {
-            ways.push(self.perm(k, s, Action::Write, Object::Component(c)));
+        for x in &table.running[t] {
+            ways.push(self.perm(k, s, Action::Write, Object::Component(x.write)));
         }
         self.f.or(ways)
     }
@@ -895,7 +901,7 @@ impl<'m> Build<'m> {
             let mut h = Rc::clone(&self.h[k]);
             self.visit(Ask::Escalate, asked, &mut escalators);
             for (tt, mut also) in unlocked.into_iter().enumerate() {
-                if table.running[tt].iter().any(|&c| reopened(c)) {
+                if table.running[tt].iter().any(|x| reopened(x.write)) {
                     for &s in &held {
                         escalators.add(tt, s);
                     }
@@ -903,8 +909,8 @@ impl<'m> Build<'m> {
                 self.refresh(k, &mut escalates, tt, moved, &mut escalators, |b, s| {
                     b.escalation(k, s, tt)
                 });
-                for &c in &table.running[tt] {
-                    also.extend(self.outside(k, Action::Write, c));
+                for x in &table.running[tt] {
+                    also.extend(self.outside(k, Action::Write, x.write));
                 }
                 let bit = escalates.or(&mut self.f, tt, self.h[k][tt], also);
                 set_bit(&mut h, tt, bit);
@@ -1041,28 +1047,49 @@ impl<'m> Build<'m> {
 
     /// Some held set, or the outsider, does `a` to `c` at the end. A delete is also one of a key
     /// its data is lost with, and a read asks the reader for a key as well where every key is
-    /// `caller(K)` (docs/data-policies.md, Decision 7).
+    /// `caller(K)` (docs/data-policies.md, Decision 7). A write is also one of a component whose code
+    /// it runs (docs/compute-roles.md, Decision 7).
     fn goal(&mut self, a: Action, c: ComponentId) -> Lit {
-        let k = self.top();
-        let n = self.m.permission_sets.len();
         let keys: Vec<ComponentId> = match a {
             Action::Read => self.m.component(c).caller_keys().collect(),
             _ => Vec::new(),
         };
         let mut any = Vec::new();
-        for on in self.lost_with(a, c) {
-            for s in 0..n {
-                if self.h[k][s] == self.f.falsity() {
-                    continue;
-                }
-                let does = self.does(k, s, a, on, &keys);
-                if does != self.f.falsity() {
-                    any.push(does);
-                }
+        if a == Action::Write && !self.m.component(c).code_from.is_empty() {
+            for on in self.reached_by(a, c) {
+                let written = match self.written.get(&on) {
+                    Some(&l) => l,
+                    None => {
+                        let mut ways = Vec::new();
+                        self.who_does(a, on, &keys, &mut ways);
+                        let l = self.f.or(ways);
+                        self.written.insert(on, l);
+                        l
+                    }
+                };
+                any.push(written);
             }
-            any.extend(self.outside_does(k, a, on, &keys));
+        } else {
+            for on in self.reached_by(a, c) {
+                self.who_does(a, on, &keys, &mut any);
+            }
         }
         self.f.or(any)
+    }
+
+    /// The literals of each held set, and of the outsider, doing `a` to `on` at the end.
+    fn who_does(&mut self, a: Action, on: ComponentId, keys: &[ComponentId], any: &mut Vec<Lit>) {
+        let k = self.top();
+        for s in 0..self.m.permission_sets.len() {
+            if self.h[k][s] == self.f.falsity() {
+                continue;
+            }
+            let does = self.does(k, s, a, on, keys);
+            if does != self.f.falsity() {
+                any.push(does);
+            }
+        }
+        any.extend(self.outside_does(k, a, on, keys));
     }
 
     /// `s` is held after `k` rounds and does `a` to `on`; with `keys`, it may read one of them
@@ -1110,12 +1137,14 @@ impl<'m> Build<'m> {
         Some(self.f.both(p, uses))
     }
 
-    /// The components on which `a` is `a` on `c`: itself, and for a delete the keys its data is
-    /// lost with, nearest first.
-    fn lost_with(&self, a: Action, c: ComponentId) -> Vec<ComponentId> {
+    /// The components on which `a` is `a` on `c`: itself, for a delete the keys its data is lost
+    /// with, and for a write those whose code it runs, nearest first.
+    fn reached_by(&self, a: Action, c: ComponentId) -> Vec<ComponentId> {
         let mut out = vec![c];
-        if a == Action::Delete {
-            out.extend(self.m.keys_of(c));
+        match a {
+            Action::Delete => out.extend(self.m.keys_of(c)),
+            Action::Write => out.extend(self.m.code_of(c)),
+            _ => {}
         }
         out
     }
@@ -1160,7 +1189,7 @@ impl<'m> Build<'m> {
             let mut found: Option<(usize, usize, Action, ComponentId, ComponentId)> = None;
             for &a in check.deed.actions() {
                 for &c in &targets {
-                    for on in self.lost_with(a, c) {
+                    for on in self.reached_by(a, c) {
                         for s in self.t.sets.iter().copied().chain([self.t.outsider()]) {
                             let obj = Object::Component(on);
                             let done = |j: usize| {
@@ -1180,7 +1209,10 @@ impl<'m> Build<'m> {
             if let Some((j, s, a, c, on)) = found {
                 let key = self.key_used(j, s, c).filter(|_| needs_key(m, a, c));
                 last.extend(self.explain_deed(j, s, a, on, key, &mut chain));
-                last.extend(lost_through(m, c, on));
+                last.extend(match a {
+                    Action::Write => runs_code_of(m, on, c),
+                    _ => lost_through(m, c, on),
+                });
             }
         }
         let mut lines = Vec::new();
@@ -1504,10 +1536,10 @@ impl<'m> Build<'m> {
                 (Action::Pass, ts, lines)
             } else {
                 let mut found = None;
-                for &c in &self.t.running[t] {
-                    let obj = Object::Component(c);
+                for x in &self.t.running[t] {
+                    let obj = Object::Component(x.write);
                     if self.can(k, s, Action::Write, obj) {
-                        let comp = m.component(c);
+                        let comp = m.component(x.compute);
                         let names: BTreeSet<&str> = comp
                             .runs_as
                             .iter()
@@ -1516,14 +1548,13 @@ impl<'m> Build<'m> {
                         let names: Vec<&str> = names.into_iter().collect();
                         let mut lines: Vec<String> =
                             self.let_in(k, s, Action::Write, obj).into_iter().collect();
-                        lines.extend([
-                            format!(
-                                "{sname} writes {}{}",
-                                comp.name,
-                                self.from(s, Action::Write, obj)
-                            ),
-                            format!("{} runs as {}", comp.name, names.join(", ")),
-                        ]);
+                        lines.push(format!(
+                            "{sname} writes {}{}",
+                            m.component(x.write).name,
+                            self.from(s, Action::Write, obj)
+                        ));
+                        lines.extend(runs_code_of(m, x.write, x.compute));
+                        lines.push(format!("{} runs as {}", comp.name, names.join(", ")));
                         found = Some((Action::Write, obj, lines));
                         break;
                     }
@@ -1727,6 +1758,16 @@ fn lost_through(m: &Model, c: ComponentId, on: ComponentId) -> Vec<String> {
     }
     lines.reverse();
     lines
+}
+
+/// One line for each component that the code of `source` gets into, up to `c`.
+fn runs_code_of(m: &Model, source: ComponentId, c: ComponentId) -> Vec<String> {
+    let name = |c: ComponentId| &m.component(c).name;
+    let path = m.code_path(source, c);
+    let steps = path.windows(2);
+    steps
+        .map(|w| format!("{} takes its code from {}", name(w[1]), name(w[0])))
+        .collect()
 }
 
 /// Sets a bit of a round's row, copied from the round before when the first one changes.
@@ -2156,6 +2197,57 @@ mod tests {
             Build::new(&table, s0, None, false, &raised, literal),
             Err(Stopped)
         ));
+    }
+
+    /// What takes its code from what is in the model, so a chain of sources adds no round to those of
+    /// the sets, however long it is, and Decision 8 stops at the same one.
+    #[test]
+    fn a_chain_of_sources_adds_no_round() {
+        let model = |n: usize| {
+            let mut text = String::from(
+                r#"
+                const Lan: Network = { label: "lan" }
+                const Wan: Network = { label: "wan" }
+                const A: PermissionSet = { label: "a", allow: [write(C0).from(Lan), assume(B).from(Wan)] }
+                const B: PermissionSet = { label: "b", allow: [write(C0)] }
+                const Got: PermissionSet = { label: "got", allow: [assume(More)], trusts: [] }
+                const More: PermissionSet = { label: "more" }
+                const Not: PermissionSet = { label: "not", trusts: [] }
+                cannot(A, "hold", More)
+                cannot(A, "hold", Not)
+                "#,
+            );
+            text += "const C0: Component = { label: \"c\", type: \"s3\", scope: \"global\" }\n";
+            for i in 1..=n {
+                let from = i - 1;
+                let runs = if i == n { ", runsAs: [Got]" } else { "" };
+                text += &format!(
+                    "const C{i}: Component = {{ label: \"c\", type: \"container\", scope: \"global\", codeFrom: [C{from}]{runs} }}\n"
+                );
+            }
+            let (model, diags) = crate::load(vec![("m.infra".to_string(), text)]);
+            assert!(!crate::diag::has_errors(&diags), "{diags:?}");
+            model
+        };
+        let run = |model: &Model, most: usize| {
+            let table = Table::new(model, formula::TRUTH);
+            let one = |check: &CannotCheck| {
+                let literal = Fixpoint::Literal { most };
+                let never = Stop::never();
+                let mut b =
+                    Build::new(&table, check.subject, None, false, &never, literal).unwrap();
+                let unmet = matches!(b.cannot(check).unwrap(), CannotVerdict::Unmet { .. });
+                (b.top(), unmet)
+            };
+            model.cannot.iter().map(one).collect::<Vec<_>>()
+        };
+        let (short, long) = (model(1), model(300));
+        for most in [MOST_CLAUSES, 0] {
+            let of = run(&long, most);
+            assert_eq!(of, run(&short, most), "{most}");
+            assert!(of[0].1 && !of[1].1, "{of:?}");
+        }
+        assert!(run(&long, 0)[0].0 < run(&long, MOST_CLAUSES)[0].0);
     }
 
     /// `C` has two ways in, each under a condition, so its bit is another literal in every round

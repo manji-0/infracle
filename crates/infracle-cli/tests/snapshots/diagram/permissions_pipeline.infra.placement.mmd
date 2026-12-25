@@ -1,0 +1,18 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph Tokyo["Tokyo<br/>東京"]
+    subgraph Az1["Az1<br/>1a"]
+      Shop["Shop<br/>shop<br/>fulfils Web"]
+      Pinned["Pinned<br/>back office<br/>fulfils Web"]
+      Orders["Orders<br/>注文 DB<br/>fulfils Data"]
+    end
+    Source["Source<br/>ソース"]
+    Build["Build<br/>build"]
+    Images["Images<br/>images"]
+  end
+  Shop ~~~ Pinned
+  Pinned ~~~ Orders
+  Source ~~~ Build
+  Build ~~~ Images
+  classDef spof stroke:#c00,stroke-width:3px

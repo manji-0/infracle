@@ -337,7 +337,7 @@ Compute runs what lies somewhere else: an object in a bucket, an image behind a 
 
 | Option | Effect | Cost |
 |---|---|---|
-| **(a) A field `codeFrom: [C, ...]`: whoever reaches the damage `write` on one of them reaches it on this component** | The source and the compute both keep their meaning, and chains work | One field in the grammar, the evaluator, the encoder and the Lean model; one rule in the oracle |
+| **(a) A field `codeFrom: [C, ...]`: whoever reaches the damage `write` on one of them reaches it on this component** | The source and the compute both keep their meaning, and chains work | One field in the grammar, the evaluator and the encoder; one rule in the oracle. The Lean proofs hold no permissions, so nothing changes there |
 | (b) `runsAs` on the source, with `compromisable: true` | No new field: writing the bucket holds the role | It says that a bucket runs as a role. `cannot(X, "write", Project)` stays `met`, which is false. What the compute is given ([Decision 6](#decision-6-what-the-compute-is-given)) has to be written twice |
 | (c) A note | none | The Composer page states this takeover, and a writer of the bucket gives `met` (`c-pull-01`) |
 
@@ -401,7 +401,7 @@ The columns come from two runs on one machine. In the second, `deploy` and Today
 | `audit-sparse` `compromise` | 200 | 18.38 | 26.08 | 24.73 |
 
 - On `guarded` the compute itself adds to the edges: 400 sets take over 40 s through `write` and `runsAs`, and 4 s through `pass`. With fewer compute on the same 400 sets, 10 take 0.11 s and 20 take 6.62 s. The reasons are below.
-- `codeFrom` is not measured: today's binary has no equivalent. The three rows of `targets.py` with a budget over 10 s were not run with P49's method.
+- `codeFrom` was not measured here: the binary of that day had no equivalent. Since P51g it has two columns of `targets.py`, `source` and `line`, with the budgets of `deploy` ([Implemented (P51g)](#implemented-p51g)). The three rows of `targets.py` with a budget over 10 s were not run with P49's method.
 
 | Option | Effect | Cost |
 |---|---|---|
@@ -1281,6 +1281,22 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 - A null `ipv6_access_config` was "no address".
 
 A task that a program starts by `RunTask` is in no resource, so its network is not read.
+
+## Implemented (P51g)
+
+<!-- constrained-by #decision-7-code-that-is-pulled -->
+<!-- constrained-by #decision-9-cost -->
+<!-- constrained-by ./sat-performance.md#decision-8-the-formula-of-a-check-whose-rounds-do-not-end -->
+
+### The field `codeFrom`
+
+`codeFrom: [C, ...]` on a component names what holds its code. Whoever reaches the damage `write` on `C` reaches it on the component, along a chain too. Nothing else follows: no `read`, no `delete`. The deed is the one on `C`, with its policy, its key, its account and its guardrails. So a deny of `write` on the compute does not stop this way in, and a deny on `C` does ([permissions.md](./permissions.md)).
+
+- **A chain costs no round.** The sources of a component are a set of the model that no attacker changes: `Model::code_of` finds them once, nearest first. The solver asks for the `write` of each beside that of the component itself. No bit of a round belongs to the field, so the bound on the rounds, and the stop of [Decision 8 of sat-performance.md](./sat-performance.md#decision-8-the-formula-of-a-check-whose-rounds-do-not-end), do not see it. `a_chain_of_sources_adds_no_round` compares a chain of 1 with one of 300.
+- **A cycle is legal** and says that each of its components gives the others their code. A component that names itself is an error: it says nothing.
+- **An entry needs no compute.** A bucket may take its content from a build. That is what makes a chain.
+- **No `OrphanComponent`** for a component that some `codeFrom` names, nor for one of `type` `registry`.
+- The Lean proofs hold no permissions, so nothing changes there.
 
 ## Left out
 

@@ -10,6 +10,10 @@ adds what an import would add, and times today's binary:
           edges between unrelated sets for 100 sets. No tracked state looks so.
   pass    the edges of `written` as `pass` between the sets, with no compute: what the edges alone cost.
   hub     the edges of `deploy` as `pass` between the sets, with no compute.
+  source  `idle`, every compute takes its code from one bucket (`codeFrom`, P51g), and two sets write that
+          bucket: what they reach is what they reach in `deploy`, by one write and not by many.
+  line    the same, but only the first compute takes its code from the bucket, and each other one from the
+          compute before it: a chain as long as the number of compute.
   shared  `written`, and one compute in five is a cluster: it runs as six sets, and three sets write it.
 
 Every written compute is an escalation the base model does not have, so the sets reached grow too.
@@ -34,7 +38,7 @@ import bench  # noqa: E402
 import targets  # noqa: E402
 
 OUT = os.path.join("prototype", "permissions", "compute", "out", "perf")
-NAMES = ("base", "idle", "deploy", "hub", "written", "pass", "shared")
+NAMES = ("base", "idle", "deploy", "source", "line", "hub", "written", "pass", "shared")
 
 
 def grown(text, name):
@@ -43,6 +47,11 @@ def grown(text, name):
     sets = re.findall(r"^const (\w+): PermissionSet", text, re.M)
     zone = re.search(r"^const (\w+): Zone", text, re.M).group(1)
     gives, new = {s: [] for s in sets}, []
+    by_code = name in ("source", "line")
+    if by_code:
+        new.append(f'const Code: Component = {{ label: "code", type: "s3", in: {zone} }}')
+        for s in {sets[1], sets[len(sets) // 2]}:
+            gives[s].append("write(Code)")
     for i in range(max(1, len(sets) // 4)):
         cluster = name == "shared" and i % 5 == 0
         runs = [sets[(i * 4 + 2 + k * 11) % len(sets)] for k in range(6 if cluster else 1)]
@@ -53,12 +62,14 @@ def grown(text, name):
         if name == "pass":
             gives[sets[(i * 4 + 1) % len(sets)]].append(f"pass({runs[0]})")
             continue
-        new.append(f'const Compute{i:03}: Component = {{ label: "compute {i}", type: "container", in: {zone}, runsAs: [{", ".join(dict.fromkeys(runs))}] }}')
+        source = "Code" if name == "source" or i == 0 else f"Compute{i - 1:03}"
+        code = f", codeFrom: [{source}]" if by_code else ""
+        new.append(f'const Compute{i:03}: Component = {{ label: "compute {i}", type: "container", in: {zone}, runsAs: [{", ".join(dict.fromkeys(runs))}]{code} }}')
         if name == "deploy":
             for s in {sets[1], sets[len(sets) // 2]}:
                 gives[s].append(f"write(Compute{i:03})")
             continue
-        for k in range(0 if name == "idle" else 3 if cluster else 1):
+        for k in range(0 if name == "idle" or by_code else 3 if cluster else 1):
             gives[sets[(i * 4 + 1 + k * 13) % len(sets)]].append(f"write(Compute{i:03})")
     out = []
     for line in text.splitlines():

@@ -209,6 +209,9 @@ pub struct Component {
     /// The sets whoever reads the component comes to hold (`unlocks`), as a login its value holds
     /// (docs/data-policies.md, Decision 9).
     pub unlocks: Vec<PermissionSetId>,
+    /// The components that hold the code it runs (`codeFrom`, docs/compute-roles.md, Decision 7):
+    /// whoever reaches a `write` on one of them reaches it on this one.
+    pub code_from: Vec<ComponentId>,
     /// Where it lives, for the scope of a pattern (`account`, docs/grant-scope.md).
     pub account: Option<AccountId>,
 }
@@ -1340,6 +1343,46 @@ impl Model {
                     at.insert(0, k.key);
                 }
             }
+        }
+        out
+    }
+
+    /// The components whose code `c` runs: those of its `codeFrom`, and in turn theirs, each once,
+    /// nearest first and without `c`. Each comes with the one that takes its code from it.
+    fn code_steps(&self, c: ComponentId) -> Vec<(ComponentId, ComponentId)> {
+        let mut out: Vec<(ComponentId, ComponentId)> = Vec::new();
+        if self.component(c).code_from.is_empty() {
+            return out;
+        }
+        let mut seen = vec![false; self.components.len()];
+        seen[c.index()] = true;
+        let mut at = c;
+        for next in 0.. {
+            for &source in &self.component(at).code_from {
+                if !std::mem::replace(&mut seen[source.index()], true) {
+                    out.push((source, at));
+                }
+            }
+            match out.get(next) {
+                Some(&(source, _)) => at = source,
+                None => break,
+            }
+        }
+        out
+    }
+
+    /// The components whose code `c` runs, at any depth, nearest first and without `c`.
+    pub fn code_of(&self, c: ComponentId) -> Vec<ComponentId> {
+        self.code_steps(c).into_iter().map(|(s, _)| s).collect()
+    }
+
+    /// The shortest way the code of `source` gets into `c`: `source` first, `c` last. `c` alone when
+    /// they are one.
+    pub fn code_path(&self, source: ComponentId, c: ComponentId) -> Vec<ComponentId> {
+        let steps = self.code_steps(c);
+        let mut out = vec![source];
+        while let Some(&(_, into)) = steps.iter().find(|(s, _)| Some(s) == out.last()) {
+            out.push(into);
         }
         out
     }

@@ -274,6 +274,7 @@ const COMPONENT: &[FieldSpec] = &[
     field("admits", Shape::Statements),
     relation("encryptedWith", &[Root::Component], &["caller"]),
     relation("unlocks", &[Root::PermissionSet], &[]),
+    relation("codeFrom", &[Root::Component], &[]),
     relation("account", &[Root::Account], &[]),
     field("address", Shape::Text),
     field("terraform", Shape::Text),

@@ -371,6 +371,7 @@ impl Resolver {
                     shareable: self.flag(c, "shareable") == Some(true),
                     admits: None,
                     encrypted_with: Vec::new(),
+                    code_from: Vec::new(),
                     unlocks: Vec::new(),
                 };
                 self.model.components.push(component);

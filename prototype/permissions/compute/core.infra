@@ -1,16 +1,105 @@
-// cannot(Pusher, "write", Task) unmet; cannot(Pusher, "hold", TaskRole) unmet; cannot(Reader, "hold", TaskRole) met; cannot(Pusher, "delete", Task) met; cannot(Fenced, "hold", TaskRole) unmet; cannot(Cut, "hold", TaskRole) met
+// cannot(Pusher, "write", Task) unmet; cannot(Pusher, "hold", TaskRole) unmet; cannot(Reader, "hold", TaskRole) met; cannot(Pusher, "delete", Task) met; cannot(Pusher, "read", Task) met; cannot(Eraser, "delete", Task) met; cannot(Eraser, "hold", TaskRole) met; cannot(Fenced, "hold", TaskRole) unmet; cannot(Fenced, "write", Task) unmet; cannot(Cut, "hold", TaskRole) met; cannot(Lifts, "hold", TaskRole) unmet; cannot(Downstream, "write", Src) met; cannot(Turner, "hold", LoopRole) unmet; cannot(Turner, "write", LoopA) unmet; cannot(Idle, "write", LoopA) met; cannot(Climber, "hold", WalledRole) unmet; cannot(Climber, "hold", KeptRole) met; cannot(ByName, "hold", FarRole) unmet; cannot(ByPattern, "hold", FarRole) met; cannot(ByPattern, "hold", LooseRole) unmet; cannot(ByPattern, "write", Loose) unmet; cannot(Rewriter, "hold", SharedRole) unmet; cannot(KeyUser, "hold", SharedRole) met; cannot(Blind, "hold", SharedRole) unmet; cannot(Granter, "hold", FrontRole) unmet; cannot(Outside, "hold", FrontRole) met; cannot(Filler, "hold", VaultLogin) met; cannot(Filler, "hold", SafeLogin) met; cannot(Filler, "write", Safe) unmet; cannot(Maker, "hold", RunnerRole) unmet; cannot(Idle, "hold", PageRole) unmet; cannot(Idle, "hold", PageRole) from Wan met
 const R: Region = { label: "r" }
+const Lan: Network = { label: "lan" }
+const Wan: Network = { label: "wan" }
+const Org: Account = { label: "the organization" }
+const Prod: Account = { label: "production", partOf: Org }
+const Dev: Account = { label: "development", partOf: Org }
+// a chain, and what a deny on either end does
 const Src: Component = { label: "the first source", type: "bucket", in: R }
 const Image: Component = { label: "an image built from it", type: "registry", in: R, codeFrom: [Src] }
 const Task: Component = { label: "a task that runs the image", type: "container", in: R, codeFrom: [Image], runsAs: [TaskRole] }
 const TaskRole: PermissionSet = { label: "the role of the task", allow: [], trusts: [] }
 const Pusher: PermissionSet = { label: "writes the first source", allow: [write(Src)], trusts: [] }
 const Reader: PermissionSet = { label: "reads it", allow: [read(Src)], trusts: [] }
+const Eraser: PermissionSet = { label: "deletes it", allow: [delete(Src)], trusts: [] }
 const Fenced: PermissionSet = { label: "may not write the task itself", allow: [write(Src)], deny: [write(Task)], trusts: [] }
 const Cut: PermissionSet = { label: "may not write the source", allow: [write(Src)], deny: [write(Src)], trusts: [] }
+const Lifts: PermissionSet = { label: "the same, and it may revoke its deny", allow: [write(Src), revoke(Lifts)], deny: [write(Src)], trusts: [] }
+const Downstream: PermissionSet = { label: "writes the task", allow: [write(Task)], trusts: [] }
+// a cycle, and a component of no compute that names one
+const LoopA: Component = { label: "builds B", type: "container", in: R, codeFrom: [LoopB], runsAs: [LoopRole] }
+const LoopB: Component = { label: "builds A", type: "registry", in: R, codeFrom: [LoopA] }
+const LoopRole: PermissionSet = { label: "the role of the loop", allow: [], trusts: [] }
+const Turner: PermissionSet = { label: "writes one of the two", allow: [write(LoopB)], trusts: [] }
+const Idle: PermissionSet = { label: "writes neither", allow: [read(LoopB)], trusts: [] }
+// a guardrail on everyone, on the target and on the source
+const Walled: Component = { label: "a wall on the target", type: "vm", in: R, codeFrom: [OpenSrc], runsAs: [WalledRole] }
+const OpenSrc: Component = { label: "its source", type: "s3", in: R }
+const WalledRole: PermissionSet = { label: "its role", allow: [], trusts: [] }
+const Kept: Component = { label: "a wall on the source", type: "vm", in: R, codeFrom: [ShutSrc], runsAs: [KeptRole] }
+const ShutSrc: Component = { label: "its source", type: "s3", in: R }
+const KeptRole: PermissionSet = { label: "its role", allow: [], trusts: [] }
+const Wall: Guardrail = { label: "nobody writes these two", deny: [write(Walled), write(ShutSrc)], bounds: ["*"] }
+const Climber: PermissionSet = { label: "writes both sources", allow: [write(OpenSrc, ShutSrc)], trusts: [] }
+// the policy of the source, its account, and a pattern that ends at an account
+const Far: Component = { label: "in another account", type: "container", in: R, account: Prod, codeFrom: [Near], runsAs: [FarRole] }
+const Near: Component = { label: "the source, in development", type: "s3", in: R, account: Dev, admits: [write(ByName), read(Dev)] }
+const FarRole: PermissionSet = { label: "its role", allow: [], trusts: [], account: Prod }
+const ByName: PermissionSet = { label: "the policy names it", allow: [], trusts: [], account: Dev }
+const ByPattern: PermissionSet = { label: "the policy does not", allow: [read("*"), write("*")], trusts: [], account: Dev }
+const Loose: Component = { label: "the same without a policy", type: "container", in: R, account: Prod, codeFrom: [LooseSrc], runsAs: [LooseRole] }
+const LooseSrc: Component = { label: "its source", type: "s3", in: R, account: Dev }
+const LooseRole: PermissionSet = { label: "its role", allow: [], trusts: [], account: Prod }
+// a source whose policy is rewritten, and one under a key
+const Shared: Component = { label: "takes code from a bucket with a policy", type: "container", in: R, codeFrom: [Bucket], runsAs: [SharedRole] }
+const Bucket: Component = { label: "the bucket", type: "s3", in: R, account: Dev, shareable: true, encryptedWith: [caller(Key)] }
+const Key: Component = { label: "its key", type: "key", in: R }
+const SharedRole: PermissionSet = { label: "its role", allow: [], trusts: [] }
+const Rewriter: PermissionSet = { label: "rewrites the policy", allow: [grant(Bucket)], deny: [write(Bucket)], trusts: [], account: Dev }
+const KeyUser: PermissionSet = { label: "uses and deletes the key", allow: [read(Key), delete(Key)], trusts: [] }
+const Blind: PermissionSet = { label: "writes without the key", allow: [write(Bucket)], trusts: [] }
+// a policy of the target that is rewritten, and one that admits
+const Front: Component = { label: "has a policy itself", type: "container", in: R, shareable: true, admits: [], codeFrom: [FrontSrc], runsAs: [FrontRole] }
+const FrontSrc: Component = { label: "its source", type: "s3", in: R }
+const FrontRole: PermissionSet = { label: "its role", allow: [], trusts: [] }
+const Granter: PermissionSet = { label: "writes the source of a target that admits nobody", allow: [write(FrontSrc)], trusts: [] }
+const Outside: PermissionSet = { label: "writes the target that admits nobody", allow: [write(Front)], trusts: [] }
+// what the source or the target holds
+const Vault: Component = { label: "a source that holds a login", type: "s3", in: R, unlocks: [VaultLogin] }
+const VaultLogin: PermissionSet = { label: "the login", allow: [], trusts: [] }
+const Safe: Component = { label: "holds a login itself", type: "container", in: R, codeFrom: [Vault], unlocks: [SafeLogin] }
+const SafeLogin: PermissionSet = { label: "the login", allow: [], trusts: [] }
+const Filler: PermissionSet = { label: "writes the source", allow: [write(Vault)], trusts: [] }
+// a set that is created, and one that everyone holds
+const Maker: PermissionSet = { label: "creates and takes a set", allow: [assume(Made), grant(Made)], trusts: [] }
+const Made: PermissionSet = { label: "a new set", allow: [write(MadeSrc)], createdBy: [Maker] }
+const MadeSrc: Component = { label: "a source", type: "s3", in: R }
+const Runner: Component = { label: "runs it", type: "function", in: R, codeFrom: [MadeSrc], runsAs: [RunnerRole] }
+const RunnerRole: PermissionSet = { label: "its role", allow: [], trusts: [] }
+const Public: PermissionSet = { label: "everyone, from the LAN", allow: [write(PublicSrc).from(Lan)], anyone: true }
+const PublicSrc: Component = { label: "a public source", type: "s3", in: R }
+const Page: Component = { label: "runs it", type: "function", in: R, codeFrom: [PublicSrc], runsAs: [PageRole] }
+const PageRole: PermissionSet = { label: "its role", allow: [], trusts: [] }
 cannot(Pusher, "write", Task)
 cannot(Pusher, "hold", TaskRole)
 cannot(Reader, "hold", TaskRole)
 cannot(Pusher, "delete", Task)
+cannot(Pusher, "read", Task)
+cannot(Eraser, "delete", Task)
+cannot(Eraser, "hold", TaskRole)
 cannot(Fenced, "hold", TaskRole)
+cannot(Fenced, "write", Task)
 cannot(Cut, "hold", TaskRole)
+cannot(Lifts, "hold", TaskRole)
+cannot(Downstream, "write", Src)
+cannot(Turner, "hold", LoopRole)
+cannot(Turner, "write", LoopA)
+cannot(Idle, "write", LoopA)
+cannot(Climber, "hold", WalledRole)
+cannot(Climber, "hold", KeptRole)
+cannot(ByName, "hold", FarRole)
+cannot(ByPattern, "hold", FarRole)
+cannot(ByPattern, "hold", LooseRole)
+cannot(ByPattern, "write", Loose)
+cannot(Rewriter, "hold", SharedRole)
+cannot(KeyUser, "hold", SharedRole)
+cannot(Blind, "hold", SharedRole)
+cannot(Granter, "hold", FrontRole)
+cannot(Outside, "hold", FrontRole)
+cannot(Filler, "hold", VaultLogin)
+cannot(Filler, "hold", SafeLogin)
+cannot(Filler, "write", Safe)
+cannot(Maker, "hold", RunnerRole)
+cannot(Idle, "hold", PageRole)
+cannot(Idle, "hold", PageRole).from(Wan)

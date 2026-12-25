@@ -310,8 +310,15 @@ fn an_override_body_completes_like_a_body_of_its_type() {
     // A field a component may carry besides its figures: whether a policy of its own may be
     // rewritten (docs/data-policies.md, Decision 5).
     let web = label_set(&at("override Web { §"));
-    // Whom that policy lets in, and the keys its data is under (Decisions 6 and 7).
-    for field in ["shareable", "admits", "encryptedWith", "unlocks"] {
+    // Whom that policy lets in, and the keys its data is under (Decisions 6 and 7), and where its code
+    // is from (docs/compute-roles.md, Decision 7).
+    for field in [
+        "shareable",
+        "admits",
+        "encryptedWith",
+        "unlocks",
+        "codeFrom",
+    ] {
         assert!(web.contains(field), "{field}: {web:?}");
     }
     let components = label_set(&at("override Web { encryptedWith: [§"));
@@ -324,6 +331,7 @@ fn an_override_body_completes_like_a_body_of_its_type() {
         components
     );
     assert!(label_set(&at("override Web { encryptedWith: [soft(§")).is_empty());
+    assert_eq!(label_set(&at("override Web { codeFrom: [§")), components);
     let fields = label_set(&at("override Tier { needs: 2, §"));
     assert!(fields.contains("label"), "{fields:?}");
     assert!(!fields.contains("needs"), "{fields:?}");
@@ -576,7 +584,7 @@ fn a_name_of_the_model_is_renamed_at_its_declaration_and_every_use() {
     assert!(same.get("error").is_none());
 }
 
-/// The names in `admits`, `encryptedWith` and `unlocks` are uses like any other: renamed with their
+/// The names in `admits`, `encryptedWith`, `unlocks` and `codeFrom` are uses like any other: renamed with their
 /// declaration, and hovered over.
 #[test]
 fn the_names_of_a_component_s_own_policy_and_keys_are_renamed_and_hovered() {
@@ -585,6 +593,7 @@ const App: PermissionSet = { label: "app", account: Prod }
 const Key: Component = { label: "key", type: "key", scope: "global", account: Prod, admits: [read(App), delete(Prod, App)] }
 const Data: Component = { label: "data", type: "s3", scope: "global", account: Prod, encryptedWith: [caller(Key)], unlocks: [User] }
 const User: PermissionSet = { label: "user" }
+const Fn: Component = { label: "fn", type: "function", scope: "global", codeFrom: [Data] }
 "#;
     let (_tmp, dir) = temp();
     let path = dir.join("a.infra");
@@ -596,6 +605,7 @@ const User: PermissionSet = { label: "user" }
         ("Prod", "Prod, App", "Live"),
         ("Key", "Key)", "Root"),
         ("User", "User] }", "Login"),
+        ("Data", "Data] }", "Code"),
     ] {
         let (line, col) = position(model, needle);
         let result = rename(&mut server, &path, line, col, to);
@@ -618,6 +628,10 @@ const User: PermissionSet = { label: "user" }
     for field in ["encryptedWith: [caller(Key)]", "unlocks: [User]"] {
         assert!(shown.contains(field), "{shown}");
     }
+    let (line, col) = position(model, "Fn: ");
+    let hover = server.at("textDocument/hover", &path, line, col);
+    let shown = hover["contents"]["value"].as_str().unwrap();
+    assert!(shown.contains("codeFrom: [Data]"), "{shown}");
 }
 
 /// `text` with every whole word `from` replaced.

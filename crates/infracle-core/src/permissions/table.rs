@@ -13,7 +13,7 @@ use crate::ids::*;
 use crate::model::*;
 use crate::terraform::iam::glob;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// The statements of one document that cover a request.
@@ -150,6 +150,15 @@ struct Base {
     kinds: HashMap<Kind, u32>,
 }
 
+/// A component whose write takes over one that runs as a set.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Takeover {
+    /// What is written: `compute`, or a component whose code it runs (docs/compute-roles.md,
+    /// Decision 7).
+    pub write: ComponentId,
+    pub compute: ComponentId,
+}
+
 /// What a formula reads of the model, whoever its subject is.
 pub(super) struct Table<'m> {
     pub m: &'m Model,
@@ -161,9 +170,9 @@ pub(super) struct Table<'m> {
     bounding: Vec<Vec<usize>>,
     /// The sets whose trust names each set, or an account that holds it.
     trusted_by: Vec<Vec<usize>>,
-    /// The compromisable compute components that run as each set, in name order: a write takes
-    /// them over.
-    pub running: Vec<Vec<ComponentId>>,
+    /// What a write takes over to hold each set: the compromisable compute components that run as
+    /// it, in name order, then those they take their code from.
+    pub running: Vec<Vec<Takeover>>,
     /// The components with `unlocks`, in name order.
     pub unlocking: Vec<ComponentId>,
     /// The components with a policy to rewrite, and the place of each component among them.
@@ -211,16 +220,31 @@ impl<'m> Table<'m> {
             .collect();
         bounding.push(outsider);
         let comps = names_order(m.components.iter().map(|c| c.name.as_str()));
-        let mut running = vec![Vec::new(); n];
+        let mut running: Vec<Vec<Takeover>> = vec![Vec::new(); n];
+        let mut taken: HashSet<(PermissionSetId, ComponentId)> = HashSet::new();
+        let mut by_code: Vec<(PermissionSetId, Takeover)> = Vec::new();
         for &c in &comps {
             let comp = &m.components[c];
-            if comp.compromisable {
-                for s in &comp.runs_as {
-                    let here: &mut Vec<ComponentId> = &mut running[s.index()];
-                    if here.last() != Some(&ComponentId(c as u32)) {
-                        here.push(ComponentId(c as u32));
-                    }
+            if !comp.compromisable || comp.runs_as.is_empty() {
+                continue;
+            }
+            let compute = ComponentId(c as u32);
+            let sources = m.code_of(compute);
+            for s in &comp.runs_as {
+                if taken.insert((*s, compute)) {
+                    let write = compute;
+                    running[s.index()].push(Takeover { write, compute });
                 }
+                by_code.extend(
+                    sources
+                        .iter()
+                        .map(|&write| (*s, Takeover { write, compute })),
+                );
+            }
+        }
+        for (s, x) in by_code {
+            if taken.insert((s, x.write)) {
+                running[s.index()].push(x);
             }
         }
         let shareable: Vec<ComponentId> = (0..m.components.len() as u32)
@@ -748,7 +772,7 @@ impl<'m> Table<'m> {
             .chain(
                 writes
                     .iter()
-                    .map(|&c| (Action::Write, Object::Component(c))),
+                    .map(|x| (Action::Write, Object::Component(x.write))),
             )
     }
 

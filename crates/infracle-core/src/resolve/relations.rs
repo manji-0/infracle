@@ -690,6 +690,22 @@ impl Resolver {
                         });
                 }
             }
+            (Node::Component(c), "codeFrom") => {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
+                    let Node::Component(source) = target else {
+                        continue;
+                    };
+                    if source == c {
+                        let message = format!(
+                            "`{}` takes its code from itself; `codeFrom` names the component that holds the code",
+                            item.name.name
+                        );
+                        self.err(Code::InvalidClause, item.name.span, message);
+                        continue;
+                    }
+                    self.model.components[c.index()].code_from.push(source);
+                }
+            }
             (Node::PermissionSet(p), "trusts") => {
                 let targets = self.targets(field, items, kinds, constraint, owner);
                 let trusted = targets

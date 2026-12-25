@@ -2408,6 +2408,7 @@ mod tests {
                 "backsUp",
                 "compromisable",
                 "address",
+                "codeFrom",
             ],
             Kind::PermissionSet => &["anyone", "createdBy"],
             Kind::Role => &[

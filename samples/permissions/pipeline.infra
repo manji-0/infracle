@@ -1,0 +1,30 @@
+// expect: cannot(Contractor, "hold", ServiceRole) unmet; cannot(Contractor, "delete", Shop) met; cannot(Auditor, "hold", ServiceRole) met; cannot(Contractor, "write", Pinned) met; cannot(Contractor, "write", Shop) unmet
+// Code that is pulled (docs/compute-roles.md, Decision 7): a contractor writes the bucket that a
+// build takes its source from. The build pushes an image, and the service runs that image by its tag.
+// The second service names its image by a digest, so it takes no code from the repository.
+module demo.permissions.pipeline
+
+const Tokyo: Region = { label: "東京" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+
+const Contractor: PermissionSet = { label: "contractor", allow: [write(Source)], deny: [write(Build, Shop)], trusts: [] }
+const Auditor: PermissionSet = { label: "auditor", allow: [read(Source, Images)], trusts: [] }
+const BuildRole: PermissionSet = { label: "role of the build", allow: [read(Source), write(Images)], trusts: [] }
+const ServiceRole: PermissionSet = { label: "role of the shop", allow: [read(Orders), write(Orders)], trusts: [] }
+
+const Source: Component = { label: "ソース", type: "s3", in: Tokyo }
+const Build: Component = { label: "build", type: "container", in: Tokyo, runsAs: [BuildRole], codeFrom: [Source] }
+const Images: Component = { label: "images", type: "registry", in: Tokyo }
+
+const Web: Role = { label: "web", needs: 1 }
+const Data: Role = { label: "data", needs: 1 }
+
+const Shop: Component = { label: "shop", type: "container", in: Az1, runsAs: [ServiceRole], codeFrom: [Images], fulfils: [Web] }
+const Pinned: Component = { label: "back office", type: "container", in: Az1, runsAs: [ServiceRole], fulfils: [Web] }
+const Orders: Component = { label: "注文 DB", type: "rdbms", in: Az1, fulfils: [Data] }
+
+cannot(Contractor, "hold", ServiceRole)
+cannot(Contractor, "delete", Shop)
+cannot(Auditor, "hold", ServiceRole)
+cannot(Contractor, "write", Pinned)
+cannot(Contractor, "write", Shop)

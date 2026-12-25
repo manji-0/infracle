@@ -50,6 +50,7 @@ cannot(Ci, "hold", Admin).from(Internet)
 | Field `allow` | `PermissionSet` | List of statements | What the set may do |
 | Field `deny` | `PermissionSet` | List of statements | What the set may not do, whatever `allow` says |
 | Field `trusts` | `PermissionSet` | List of `PermissionSet` | Who may assume this set (the trust policy). Left out: any set whose own `allow` permits `assume` on it. `trusts: []`: no one |
+| Field `codeFrom` | `Component` | List of `Component` | What holds the code it runs: a `write` on one of them is a `write` on this component, through a chain too (P51g, [compute-roles.md, Decision 7](./compute-roles.md#decision-7-code-that-is-pulled)) |
 | Field `runsAs` | `Component` | List of `PermissionSet` | The identities the component's code runs as (instance profile, Lambda role, service account) |
 | Check `cannot` | | `(PermissionSet or Component, "action", target)` | Assertion: an attacker holding the subject never does `action` on `target`, by any chain of escalations |
 | Chain method `.from(N)` | `cannot` | `Network` | The attacker sends its requests from `N` or a network that is part of it. Left out: from anywhere |
@@ -112,7 +113,7 @@ The attacker starts by **holding** the subject (a permission set, or every set i
 - **pass:** if `s` permits `pass` on `T`, the attacker holds `T`.
 - **grant:** if `s` permits `grant` on a set `T`, `T` is granted `any("*")` within `T`'s scope; on an account `A`, `s` is granted `any("*")` within `A`. The grant adds a document and lifts nothing: every deny, `Policy` and guardrail still binds. Since `any` includes `revoke`, a granted set may lift its own deny one round later, unless that deny also covers `revoke`.
 - **revoke:** if `s` permits `revoke` on a set, a `Policy` or a `Guardrail`, that layer is lifted for every later request. A pattern reaches a `Guardrail` with an `account` in `s`'s scope, or with a `managedFrom` account within it; a guardrail with neither is lifted only by name.
-- **write on compute:** if `s` permits `write` on a component that can be taken over (the rule of [component roles](./compromise.md#component-roles): `type` `"vm"`, `"container"` or `"function"`, or `compromisable: true`), the attacker runs its own code there and holds every set in that component's `runsAs` (`lambda:UpdateFunctionCode`, `ssm:SendCommand`).
+- **write on compute:** if `s` permits `write` on a component that can be taken over (the rule of [component roles](./compromise.md#component-roles): `type` `"vm"`, `"container"` or `"function"`, or `compromisable: true`), the attacker runs its own code there and holds every set in that component's `runsAs` (`lambda:UpdateFunctionCode`, `ssm:SendCommand`). A `write` on a component that its `codeFrom` names, or on one of theirs, does the same (P51g).
 - **created sets:** a set whose `createdBy` names a held set is held through its `trusts` or a `pass` like any other set. No pattern matches it, and no deny of its creator binds it.
 
 Rounds repeat until nothing changes. **Damage** is then every (action, component) with action `read`, `write` or `delete` that some held set permits, and every held set.

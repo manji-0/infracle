@@ -7,11 +7,14 @@ budgets are for one core of the machine the memo measured on (Apple M5 Max); on 
 scale them by the ratio of `audit-chain 100 verify` on the reference binary (0.45 s there).
 
 Each model is also grown with one compute per four sets (../compute/perf.py): `idle`, which nobody
-writes, and `deploy`, which two sets write all of, have the budget of the model they grow. `written`
-and `shared` are timed on the rows with a budget of 10 s or less and have none.
+writes, and `deploy`, which two sets write all of, have the budget of the model they grow. So have
+`source` and `line` (P51g): the two sets write one bucket, and every compute takes its code from it, or
+each from the one before, in a chain as long as the number of compute. They reach what they reach in
+`deploy`, so they get no more time. `written` and `shared` are timed on the rows with a budget of 10 s
+or less and have none.
 
 Run from the repository root:  python3 prototype/permissions/perf/targets.py B [--scale X] [--env NAME=VALUE] [--only COLUMN,COLUMN]
-Columns: base (P49's rows and the real states), idle, deploy, written, shared.
+Columns: base (P49's rows and the real states), idle, deploy, source, line, written, shared.
 """
 
 import argparse
@@ -42,7 +45,7 @@ BUDGET = {
 REAL_BUDGET = 0.05
 
 
-COLUMNS = ("base", "idle", "deploy", "written", "shared")
+COLUMNS = ("base", "idle", "deploy", "source", "line", "written", "shared")
 NO_BUDGET = ("written", "shared")
 
 

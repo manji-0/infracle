@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [--given] [--canary] [--net] [NAME...]: does some check see a mistake in the rows and the
-conditions of P51b to P51f?
+"""mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [--given] [--canary] [--net] [--field] [NAME...]: does some check see a mistake in the rows and the
+conditions of P51b to P51g?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): each row of
 `iam_actions.rs` on compute that runs as a role is taken out, and each condition of MISTAKES is broken. A
@@ -11,7 +11,8 @@ with `eks.py` over 1,500 states and the tests `terraform_eks`, and those of GKE 
 and the tests `terraform_gke`. The rows that read what compute is given and the conditions of GIVEN are broken with
 `given.py` over 4,500 states and the tests `terraform_given`, and what CANARY writes has to be found by
 `canary.py`. The conditions of NET, on the networks, the guards and the senders of the compute and on what
-`drift` compares of them, are broken with `net.py` over 3,000 states and the tests of its family. Fails when a mistake
+`drift` compares of them, are broken with `net.py` over 3,000 states and the tests of its family. Those of
+FIELD, on what the solver makes of `codeFrom`, are broken with `oracle.py` over 300 models. Fails when a mistake
 goes unseen, when the code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root (about an hour and a half with 5 jobs).
@@ -258,6 +259,7 @@ FAMILIES = {
     # The number of its states, which canary.py takes as its seed.
     "canary": ("canary.py", "915", ["terraform_given"]),
     "net": ("net.py", "3000", ["terraform_compute_network", "terraform_compute_drift", "terraform_compute", "terraform_compute_aws", "terraform_compute_gcp", "terraform_pgsecure"]),
+    "field": ("oracle.py", "300", ["code_from"]),
 }
 GOOGLE = {
     "need: a group asks for actAs": (G, "            _ => Need::Nothing,\n", "            (Deed::Write, Kind::Group) => Need::ActAs,\n            _ => Need::Nothing,\n"),
@@ -652,6 +654,18 @@ NET = {
     "drift: an assumed sender has to stay": (DR, "            if runs_as(part).is_none_or(|sets| !by.any(|k| sets.contains(&k))) {", "            if false && runs_as(part).is_none_or(|sets| !by.any(|k| sets.contains(&k))) {"),
     "drift: a sender may go beside its role": (DR, "            if runs_as(part).is_none_or(|sets| !by.any(|k| sets.contains(&k))) {", "            if runs_as(part).is_none_or(|sets| !by.any(|k| sets.contains(&k)) || true) {"),
 }
+TB, PM = "../permissions/table.rs", "../permissions/mod.rs"
+FIELD = {
+    "what takes the code of a source is not asked": (PM, "            ways.push(self.perm(k, s, Action::Write, Object::Component(x.write)));", "            ways.push(self.perm(k, s, Action::Write, Object::Component(x.compute)));"),
+    "a write of a source decides no set": (TB, "                    .map(|x| (Action::Write, Object::Component(x.write))),", "                    .map(|x| (Action::Write, Object::Component(x.compute))),"),
+    "a source whose policy is rewritten is not asked again": (PM, "any(|x| reopened(x.write))", "any(|x| reopened(x.compute))"),
+    "a principal outside writes no source": (PM, "also.extend(self.outside(k, Action::Write, x.write));", "also.extend(self.outside(k, Action::Write, x.compute));"),
+    "the chain names no source": (PM, "                    let obj = Object::Component(x.write);", "                    let obj = Object::Component(x.compute);"),
+    "a write goes one step": ("../model.rs", "            match out.get(next) {\n                Some(&(source, _)) => at = source,", "            match out.get(next).filter(|_| false) {\n                Some(&(source, _)) => at = source,"),
+    "the goal asks for no source": (PM, "Action::Write => out.extend(self.m.code_of(c)),", "Action::Write => {}"),
+    "a delete of a source deletes what runs it": (PM, "            Action::Delete => out.extend(self.m.keys_of(c)),", "            Action::Delete => {\n                out.extend(self.m.keys_of(c));\n                out.extend(self.m.code_of(c));\n            }"),
+    "a store that only codeFrom names is an orphan": ("../check.rs", ".map(|k| k.key).chain(c.code_from.clone())", ".map(|k| k.key)"),
+}
 CANARY = {
     "a note has a value": (VA, '"it is given the {kind} {text}, which is not in the state; what that holds is not read"', '"it is given the {kind} {text}, which is not in the state; what that holds is not read{:?}", parameters.values().collect::<Vec<_>>()'),
     "a note has the length of a text": (V, 'self.lack(format!("{what} is no Base64"));', 'self.lack(format!("{what} is no Base64: {}", text.len()));'),
@@ -679,6 +693,7 @@ def mutants():
     out |= {f"Given: {k}": (*x, "given") for k, x in GIVEN.items()}
     out |= {f"Canary: {k}": (*x, "canary") for k, x in CANARY.items()}
     out |= {f"Net: {k}": (*x, "net") for k, x in NET.items()}
+    out |= {f"Field: {k}": (*x, "field") for k, x in FIELD.items()}
     for m in re.finditer(r'^    \(\s*"([\w.]+)",\s*Kind::(\w+),\s*(?:Inference|Page),?\s*\),\n', open(os.path.join(ROOT, CODE, RD)).read(), re.M):
         out[f"Read row: {m[1]} {m[2]}"] = (RD, m[0], m[0].replace(m[1], "x.y.z"), "given")
     text = open(os.path.join(ROOT, CODE, A)).read()

@@ -1,12 +1,13 @@
 """The P50 loader (../datastores/load.py) with `codeFrom`, evaluated by oracle.py of this directory.
 
 Run: python3 prototype/permissions/compute/load.py FILE.infra
-     python3 prototype/permissions/compute/load.py --core   core.infra against its first line; each mutant
-                                                            of oracle.py must change a check
+     python3 prototype/permissions/compute/load.py --core [BINARY]   core.infra against its first line, by
+           oracle.py and by BINARY; each mutant of oracle.py must change a check
 """
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,21 +40,35 @@ def evaluate(path, mutant=None):
     return "\n".join(f"{O.D.P.check_line(ch)}: {sem.verdict(ch)}" for ch in m.checks)
 
 
-def core():
-    path = os.path.join(HERE, "core.infra")
-    want = dict(re.findall(r"(cannot\([^;]*\)) (met|unmet)", open(path).readline()))
+VERDICTS = r"(cannot\([^;:]*\)(?: from \w+)?):? (met|unmet)"
 
-    def got(mutant=None):
-        return dict(re.findall(r"^(cannot\(.*\)): (met|unmet)$", evaluate(path, mutant), re.M))
-    bad = [f"{c}: want {want.get(c)}, got {v}" for c, v in got().items() if want.get(c) != v]
-    bad += [f"no check catches the mutant {m}" for m in O.MUTANTS if got(m) == want]
+
+def core(binary=None):
+    path = os.path.join(HERE, "core.infra")
+    first = open(path).readline()
+    want = dict(re.findall(VERDICTS, first))
+    assert len(want) == first.count("cannot("), "a check of the first line has no verdict"
+
+    def verdicts(out):
+        return dict(re.findall(f"^{VERDICTS}$", out, re.M))
+    runs = [("oracle.py", evaluate(path))]
+    if binary:
+        run = subprocess.run([os.path.abspath(binary), "verify", path], capture_output=True, text=True)
+        runs.append(("the binary", run.stdout))
+    bad = []
+    for who, out in runs:
+        got = verdicts(out)
+        bad += [f"{c}: want {want.get(c)}, {who} gives {got.get(c)}"
+                for c in sorted(set(want) | set(got)) if want.get(c) != got.get(c)]
+    bad += [f"no check catches the mutant {m}" for m in O.MUTANTS if verdicts(evaluate(path, m)) == want]
     for b in bad:
         print(f"  FAIL {b}")
-    print(f"load.py --core: {len(want)} checks, {len(O.MUTANTS)} mutants, failures {len(bad)}")
+    print(f"load.py --core: {len(want)} checks by {' and '.join(w for w, _ in runs)}, {len(O.MUTANTS)} mutants, "
+          f"failures {len(bad)}")
     return 1 if bad else 0
 
 
 if __name__ == "__main__":
     if "--core" in sys.argv:
-        sys.exit(core())
+        sys.exit(core(*[a for a in sys.argv[1:] if a != "--core"]))
     print(evaluate(sys.argv[1]))
