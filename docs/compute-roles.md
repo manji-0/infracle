@@ -1134,9 +1134,9 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | `checks.py` | The flips of `c-env-*` and `c-gr-05` |
 | The older checkers of P47 to P51d | The same counts as before, on the same seeds |
 | The tracked states | 17 of the 30 differ, and no verdict of a tracked model does. Twelve differ only in notes: the null of user data, of metadata and of arguments, and shorter notes on what is not read. In four, `cortex-gcp`, `pgsecure` and both of `gcp-iam-escalation`, a set gains `read` of compute. `gcp-cloudrun-sql` gains a login: the environment of its service names the address of a database whose password is not in the state |
-| `given.py` | 48,000 random states (seeds 41, 42, 43 and 44; 439,318 checks), each form of 82 places in each run, judged by what was planted: no false `met` but for the readings named above, which are counted. Each needs its note, but for the injected secret whose value is the password of two databases (6 of the checks). Its first lines list what it does not build |
-| `canary.py` | A value of its own in each form of each place: no value, no Base64 and no hash of one in some 52,500 outputs of 20 commands and views, and the same model for values of another length |
-| `mutants.py --given --canary` | Each of the 72 rows taken out, 90 conditions broken and 3 values printed, one at a time: each is seen |
+| `given.py` | 64,000 random states (seeds 7, 31337, 555001 and 20261225; 586,152 checks), each form of 83 places in each run, judged by what was planted: no false `met` but for the readings named above, which are counted. Each needs its note, but for the injected secret whose value is the password of two databases (20 of the checks). Its first lines list what it does not build |
+| `canary.py` | A value of its own in each form of each place: no value, no Base64 and no hash of one in some 54,000 outputs of 20 commands and views, and the same model for values of another length |
+| `mutants.py --given --canary` | Each of the 72 rows taken out, 101 conditions broken and 3 values printed, one at a time: each is seen |
 
 ## Left out
 
