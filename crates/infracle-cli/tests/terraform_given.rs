@@ -2137,6 +2137,42 @@ fn a_trigger_gives_its_arguments_to_the_job_it_starts() {
     assert!(!of("y"));
 }
 
+/// Where every credential has a place of its own, what cannot be read gives none, and a note says that it is there.
+#[test]
+fn what_cannot_be_read_has_a_note_where_it_gives_nothing() {
+    let secret = with(
+        secret_in(A, "db"),
+        json!({"id": secret_arn("db"), "arn": secret_arn("db")}),
+    );
+    let version = res(
+        "aws_secretsmanager_secret_version.db",
+        json!({"secret_id": secret_arn("db"), "secret_string": PASSWORD}),
+    );
+    let packed = "H4sIAAAAAAAAA0vOzy0oSi0uTk1RKC4pysxLVyjJSFVIzs8tKEotLk5NAQDrU1eTIAAAAA==";
+    for (value, lack) in [
+        (json!(packed), "a part of it is compressed"),
+        (
+            json!(null),
+            "the state does not give the value of a variable in its containers",
+        ),
+    ] {
+        let t = task(json!({"name": "c", "environment": [{"name": "X", "value": value}]}));
+        let out = import(vec![
+            vec![
+                t,
+                run(),
+                database(json!(PASSWORD)),
+                secret.clone(),
+                version.clone(),
+            ],
+            viewer(),
+        ]);
+        assert!(!out.may("IamRoleAtk", "read", DB), "{}", out.out);
+        let said = |l: &str| l.contains("what it is given is not all read: ") && l.contains(lack);
+        assert!(out.out.lines().any(said), "{lack}\n{}", out.out);
+    }
+}
+
 /// Values that stand in none of the attributes are named by a note.
 #[test]
 fn what_gives_values_from_elsewhere_has_a_note() {

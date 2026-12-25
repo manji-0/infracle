@@ -1093,6 +1093,7 @@ A false `met`, each with a note unless the line says otherwise:
 
 - **The three readings of the table above.**
 - **A credential whose place is known**, in a value that cannot be read. Decision 9 of P50 looks only for those that are in no secret of the state. A second copy in an environment that is not shown is `met`, and a note says that what the component is given is not all read.
+- **An injected secret whose value is the password of one database**, where another one with the same password is in the state without it. P50 reads the secret as the login of the first. *No note.*
 - **Containers whose references are not shown** may be given a secret of another account or project. The import reads those of their own.
 - **A secret or a parameter outside the state.** What it holds is not known.
 - **Older versions that can still be described**: a revision of a task definition, a version of a launch template, a published version of a function, a revision of a Cloud Run service. The state holds the latest or the one in use. *No note.*
@@ -1127,7 +1128,7 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | The tracked states | 17 of the 30 differ, and no verdict of a tracked model does. Twelve differ only in notes: the null of user data, of metadata and of arguments, and shorter notes on what is not read. In four, `cortex-gcp`, `pgsecure` and both of `gcp-iam-escalation`, a set gains `read` of compute. `gcp-cloudrun-sql` gains a login: the environment of its service names the address of a database whose password is not in the state |
 | `given.py` | 48,000 random states (seeds 41, 42, 43 and 44; 439,318 checks), each form of 82 places in each run, judged by what was planted: no false `met` but for the readings named above, which are counted and need their note. Its first lines list what it does not build |
 | `canary.py` | A value of its own in each form of each place: no value, no Base64 and no hash of one in some 52,500 outputs of 20 commands and views, and the same model for values of another length |
-| `mutants.py --given --canary` | Each of the 72 rows taken out, 85 conditions broken and 3 values printed, one at a time: each is seen |
+| `mutants.py --given --canary` | Each of the 72 rows taken out, 86 conditions broken and 3 values printed, one at a time: each is seen |
 
 ## Left out
 

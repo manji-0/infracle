@@ -1411,17 +1411,23 @@ pub(super) fn unlocks(ids: &Ids<'_>, given: Vec<Given<'_>>) -> Unlocks {
             for p in g.pieces.iter().filter(|p| p.shown || inside) {
                 read_given(&mut f, p, &known);
             }
-            hold(f, &known, settled, &who)
+            let unread = if f.unknown {
+                f.why.clone()
+            } else {
+                BTreeSet::new()
+            };
+            let (held, remarks) = hold(f, &known, settled, &who);
+            (held, remarks, unread)
         };
-        let (shown, more) = look(&g.lacks, false);
-        let (inside, remarks) = look(&g.lacks_inside, true);
+        let (shown, more, _) = look(&g.lacks, false);
+        let (inside, remarks, unread) = look(&g.lacks_inside, true);
         let mut notes = g.notes;
         // Whoever is inside may hold more, by a value that is for nobody else.
         let more = more.difference(&remarks);
         notes.extend(more.map(|n| format!("for whoever may read its settings, {n}")));
         notes.extend(remarks.iter().cloned());
-        if some && !g.lacks_inside.is_empty() && inside.assumed.is_empty() {
-            let lacks: Vec<&str> = g.lacks_inside.iter().map(String::as_str).collect();
+        if some && !unread.is_empty() && inside.assumed.is_empty() {
+            let lacks: Vec<&str> = unread.iter().map(String::as_str).collect();
             notes.push(format!(
                 "what it is given is not all read: {}",
                 lacks.join("; ")

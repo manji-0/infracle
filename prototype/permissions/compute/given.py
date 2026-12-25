@@ -71,6 +71,8 @@ BUCKETS = {
     # P50, Decision 9: a credential whose place is known is not looked for in a value that is not. The note is on
     # the component, or on the secret that is injected and has the value.
     "placed": "not proved (|not all read|the state does not give its value",
+    # P50: a secret whose value is that of one login is not read as that of another, whose password is not in the state.
+    "unlocks": "",
 }
 
 
@@ -796,7 +798,8 @@ def gets(w, plant):
             yield f"secret {x['i']}", miss
         if x["holds"]:
             # What a secret of the state unlocks is P50's to say.
-            yield x["holds"], miss or (None if x["in"] and x["shown"] and is_known(w, x["holds"]) else "placed")
+            of = "placed" if not (x["in"] and x["shown"]) else None if is_known(w, x["holds"]) else "unlocks"
+            yield x["holds"], miss or of
         return
     cred, how, _ = what
     if cred is None:

@@ -395,6 +395,7 @@ GIVEN = {
     "match: a word beside the address is nothing": (S, "            unmatched_words(f, leaf, known);", "            let _ = unmatched_words;"),
     "match: a word beside the address of a database after its port": (S, "true => words.extend(", "true => drop("),
     "match: a password in a line of pgpass is cut": (S, "words.extend(fields.nth(3).filter(|_| is_at(host)));", "let _ = (fields.nth(3), host);"),
+    "note: what is not read and gives nothing has none": (S, "if some && !unread.is_empty() && inside.assumed.is_empty() {", "if false && some && !unread.is_empty() && inside.assumed.is_empty() {"),
     "note: a file of variables has none": (V, "        for f in files.as_array().into_iter().flatten() {", "        for f in files.as_array().into_iter().flatten().take(0) {"),
     "note: a reference in a stack has none": (VA, "if to.pieces.iter().any(resolves) {", "if false && to.pieces.iter().any(resolves) {"),
     "note: a build specification of the source has none": (VA, "    if elsewhere {\n", "    if false && elsewhere {\n"),
