@@ -13,6 +13,7 @@ use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_names::{account_in, may_share_account, Group, Names, On};
 use super::iam_sets::{identity_base, Doc, Draft, GuardDraft, Item, Outside};
+use super::images;
 use super::logins;
 use super::messaging::Notes;
 use super::secrets::Unlocks;
@@ -755,11 +756,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             ("aws_dynamodb_table", Target::Table),
             ("aws_secretsmanager_secret", Target::Secret),
             ("aws_kms_key", Target::Key),
+            (images::ECR, Target::Repository),
+            (images::ECR_PUBLIC, Target::Repository),
             ("aws_iam_role", Target::Role),
             ("aws_iam_user", Target::User),
         ];
         let types: Vec<&str> = kinds.iter().map(|(t, _)| *t).collect();
         let compute = self.p.compute;
+        let repositories = self.p.repository_ways();
         let more = compute.list.iter().map(|c| Declared {
             address: &c.of.address,
             target: c.target,
@@ -795,6 +799,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         Target::Instance => compute.instances.get(&r.address).map(|(_, w)| w),
                         Target::Role => compute.passed.get(&r.address),
                         Target::Function => Some(&compute.functions),
+                        Target::Repository => repositories.get(&r.address),
                         _ => None,
                     },
                 })
@@ -2295,7 +2300,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             acts.then(|| {
                                 ways.iter().all(|w| {
                                     by.covers_every(r.action, &Template(&w.on))
-                                        || w.also.as_ref().is_some_and(|(action, on)| {
+                                        || w.also.iter().any(|(action, on)| {
                                             by.covers_every(action, &Template(on))
                                         })
                                 })
@@ -2638,7 +2643,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                     };
                                     ways.iter().any(|w| {
                                         names(action, &w.on)
-                                            || w.also.as_ref().is_some_and(|(a, on)| names(a, on))
+                                            || w.also.iter().any(|(a, on)| names(a, on))
                                     })
                                 })
                             })
@@ -2988,6 +2993,20 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         self.read_store_policies(drafts, &grantable);
+        // "Anyone" pulls from a public registry (Amazon ECR Public).
+        for r in self
+            .ids
+            .of_type(images::ECR_PUBLIC)
+            .iter()
+            .filter(|r| self.p.is_declared(&r.address))
+        {
+            let anyone = self.outside.get("*", || "IdentityAnyone".to_string());
+            anyone.allow.push(Item {
+                deed: Deed::Read,
+                target: Grantee::Decl(Identity::Resource(r.address.clone())),
+                conditions: Vec::new(),
+            });
+        }
         self.give_other_accounts();
         grantable
     }
@@ -3147,8 +3166,14 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// Whether the row acts on something of the state. The rows of [`RowReading::Way`] are not there for
     /// a state without the compute they are on.
     fn live(&self, row: &iam_actions::Row) -> bool {
-        !matches!(row.reading, RowReading::Way(_))
-            || self.declared.iter().any(|d| !d.ways_of(row).is_empty())
+        match row.reading {
+            RowReading::Way(_) => self.declared.iter().any(|d| !d.ways_of(row).is_empty()),
+            _ if row.target == Target::RepositoryPolicy => {
+                let mut all = self.declared.iter();
+                all.any(|d| d.target == Target::Repository && d.acts(row.action))
+            }
+            _ => true,
+        }
     }
 
     /// Whether some row that acts on something of the state is of the service, for the note on an unknown
@@ -3166,7 +3191,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     fn second_actions(&self) -> BTreeSet<(&'static str, &'a str)> {
         let ways = self.declared.iter().filter_map(|d| d.ways);
         ways.flat_map(|w| w.values().flatten())
-            .filter_map(|w| w.also.as_ref())
+            .flat_map(|w| &w.also)
             .map(|(action, on)| (*action, on.as_str()))
             .collect()
     }
@@ -3208,6 +3233,32 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
+    /// The statements that may allow the second action of a way on `x` to the set: its own, and those of the resource
+    /// policy of `x` that let it in. For a statement of that policy itself, whose set is `x`, every other one of the
+    /// policy and of the sets, since the way does not say whom it is for.
+    fn seconds_of<'s>(&'s self, set: &'a Address, x: &Declared<'_>) -> Vec<&'s Statement> {
+        let policy = || {
+            self.resource_policies
+                .get(x.address)
+                .into_iter()
+                .flat_map(|p| &p.statements)
+        };
+        let allows = policy()
+            .map(|(_, s)| s)
+            .filter(|s| s.effect == Effect::Allow);
+        if set == x.address {
+            return allows.chain(self.seconds.values().flatten()).collect();
+        }
+        let own = self.seconds.get(set).into_iter().flatten();
+        let arn = self
+            .principals
+            .iter()
+            .find(|r| &r.address == set)
+            .and_then(|r| r.arn());
+        own.chain(allows.filter(|s| arn.is_some_and(|a| admits(s, a).is_some())))
+            .collect()
+    }
+
     /// The ways of the row on `x` that the Allow `st` opens for `who`: for each, the conditions of the
     /// statement of the set that allows its second action, none where it needs none. "Both allowed to the
     /// caller": what two sets hold together opens nothing.
@@ -3219,41 +3270,61 @@ impl<'p, 'a> Reading<'p, 'a> {
         who: Who<'a>,
     ) -> (Vec<Vec<Condition>>, Vec<String>) {
         let mut out: Vec<Vec<Condition>> = Vec::new();
-        let (mut notes, mut missing) = (Vec::new(), Vec::new());
+        let mut notes = Vec::new();
+        // What each way that the set lacks something for needs.
+        let mut missing: Vec<&str> = Vec::new();
         for w in x.ways_of(row).iter().filter(|w| self.names_way(st, &w.on)) {
-            let (Some((action, on)), Who::Set(set), false) = (&w.also, who, self.in_ceiling) else {
+            let (Who::Set(set), false, false) = (who, self.in_ceiling, w.also.is_empty()) else {
                 return (vec![Vec::new()], notes);
             };
-            let own = self.seconds.get(set).into_iter().flatten();
-            let own: Vec<&Statement> = own
-                .filter(|s| gives(s, action) && s.action.covers(action, false))
-                .filter(|s| self.names_way(s, on))
-                .collect();
-            if own.is_empty() {
-                missing.push(format!(
-                    "{} on {} needs {action} too, which no policy of the set allows; read as giving \
-                     nothing",
-                    row.action, x.address
-                ));
+            // The conditions of the statements that allow all of them, one choice of statements each.
+            let mut all: Vec<Vec<Condition>> = vec![Vec::new()];
+            for (action, on) in &w.also {
+                let own = self.seconds_of(set, x);
+                let own: Vec<&Statement> = own
+                    .into_iter()
+                    .filter(|s| gives(s, action) && s.action.covers(action, false))
+                    .filter(|s| self.names_way(s, on))
+                    .collect();
+                if own.is_empty() && !missing.contains(action) {
+                    missing.push(action);
+                }
+                let mut next: Vec<Vec<Condition>> = Vec::new();
+                for s in own {
+                    let (conditions, unread) = self.conditions(s);
+                    if !unread.is_empty() {
+                        notes.push(format!(
+                            "the condition on {} is not read; the Allow is read without it",
+                            unread.join(", ")
+                        ));
+                    }
+                    for have in &all {
+                        let mut both = have.clone();
+                        both.extend(conditions.iter().filter(|c| !have.contains(c)).cloned());
+                        both.sort();
+                        if !next.contains(&both) {
+                            next.push(both);
+                        }
+                    }
+                }
+                all = next;
             }
-            for s in own {
-                let (conditions, unread) = self.conditions(s);
-                if !unread.is_empty() {
-                    notes.push(format!(
-                        "the condition on {} is not read; the Allow is read without it",
-                        unread.join(", ")
-                    ));
-                }
-                if conditions.is_empty() {
-                    return (vec![Vec::new()], notes);
-                }
+            if all.contains(&Vec::new()) {
+                return (vec![Vec::new()], notes);
+            }
+            for conditions in all {
                 if !out.contains(&conditions) {
                     out.push(conditions);
                 }
             }
         }
-        if out.is_empty() {
-            notes.extend(missing);
+        if out.is_empty() && !missing.is_empty() {
+            notes.push(format!(
+                "{} on {} needs {} too, which no policy of the set allows; read as giving nothing",
+                row.action,
+                x.address,
+                missing.join(" or ")
+            ));
         }
         (out, notes)
     }

@@ -4,13 +4,15 @@
 
 use super::channels;
 use super::cloudflare::Origins;
-use super::code::{self, Code};
+use super::code::{self, Code, Codes};
 use super::compute_aws::Computes;
+use super::compute_aws::Ways;
 use super::compute_gcp;
 use super::gcp::Gcp;
 use super::given;
 use super::hybrid::Hybrid;
 use super::iam_sets;
+use super::images;
 use super::position::Door;
 use super::pubsub;
 use super::registry::{self, Disposition};
@@ -77,7 +79,17 @@ pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildE
     notes.extend(gcp_notes.first.iter().map(|n| vec![Piece::Text(n.clone())]));
     let compute = Computes::analyze(&ids);
     let compute_gcp = compute_gcp::Computes::analyze(&ids, &gcp);
-    let mut pass = Pass::new(&ids, &hybrid, &gcp, &compute, &compute_gcp, notes, previous);
+    let given = OnceCell::new();
+    let mut pass = Pass::new(
+        &ids,
+        &hybrid,
+        &gcp,
+        &compute,
+        &compute_gcp,
+        &given,
+        notes,
+        previous,
+    );
     for note in gcp_notes.last {
         pass.note_late(note);
     }
@@ -263,7 +275,7 @@ pub struct Pass<'a> {
     /// The components whose `runsAs` the import reads.
     runs_as: BTreeSet<Address>,
     /// What the secrets of the state unlock, and what each component is given.
-    unlocks: OnceCell<(Unlocks, Vec<(Address, Code)>)>,
+    given: &'a OnceCell<GivenOf<'a>>,
     /// What the state does not prove of the fields it writes.
     assumed: Assumed,
     /// The declarations whose `guardedBy` `drift` compares, and the load balancers and
@@ -274,13 +286,22 @@ pub struct Pass<'a> {
     entries: BTreeSet<Address>,
 }
 
+/// What follows from what compute is given, which only the permission checks ask for.
+struct GivenOf<'a> {
+    unlocks: Unlocks,
+    codes: Codes,
+    ways: BTreeMap<&'a Address, Ways>,
+}
+
 impl<'a> Pass<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         ids: &'a Ids<'a>,
         hybrid: &'a Hybrid<'a>,
         gcp: &'a Gcp<'a>,
         compute: &'a Computes<'a>,
         compute_gcp: &'a compute_gcp::Computes<'a>,
+        given: &'a OnceCell<GivenOf<'a>>,
         notes: Vec<Vec<Piece>>,
         previous: Previous,
     ) -> Self {
@@ -315,7 +336,7 @@ impl<'a> Pass<'a> {
             sets: Vec::new(),
             set_notes: Vec::new(),
             runs_as: BTreeSet::new(),
-            unlocks: OnceCell::new(),
+            given,
             assumed: Assumed::default(),
             guarded: BTreeSet::new(),
             relays: BTreeSet::new(),
@@ -573,19 +594,28 @@ impl<'a> Pass<'a> {
 
     /// What the secrets of the state unlock, and what each component is given, found once.
     pub(super) fn unlocks(&self) -> &Unlocks {
-        &self.given().0
+        &self.given().unlocks
     }
 
     /// What each component takes its code from (docs/compute-roles.md, Implemented (P51g)).
     pub(super) fn code(&self) -> &[(Address, Code)] {
-        &self.given().1
+        &self.given().codes.of
     }
 
-    fn given(&self) -> &(Unlocks, Vec<(Address, Code)>) {
-        self.unlocks.get_or_init(|| {
+    /// The ways of the rows on each repository of ECR.
+    pub(super) fn repository_ways(&self) -> &'a BTreeMap<&'a Address, Ways> {
+        &self.given().ways
+    }
+
+    fn given(&self) -> &'a GivenOf<'a> {
+        self.given.get_or_init(|| {
             let mut given = given::all(self.ids, self.compute, self.compute_gcp);
-            let code = code::of_all(self.ids, &mut given);
-            (secrets::unlocks(self.ids, given), code)
+            let codes = code::of_all(self.ids, &mut given);
+            GivenOf {
+                unlocks: secrets::unlocks(self.ids, given),
+                ways: images::ways(self.ids, &codes.used),
+                codes,
+            }
         })
     }
 

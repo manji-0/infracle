@@ -1110,7 +1110,10 @@ fn cluster_ways(ways: &mut Ways, c: &Cluster<'_>, on: Target) {
     // "Note that you can't change the authentication mode back to a mode that removes the EKS API and access
     // entries": a cluster without them has first to get them.
     let config = c.mode == Some("CONFIG_MAP");
-    let also = config.then(|| ("eks:UpdateClusterConfig", arn.clone()));
+    let also: Vec<_> = config
+        .then(|| ("eks:UpdateClusterConfig", arn.clone()))
+        .into_iter()
+        .collect();
     way_with(ways, "eks:CreateAccessEntry", on, arn.clone(), also.clone());
     way_with(ways, "eks:UpdateAccessEntry", on, entry, also);
     for action in ["eks:AssociateIdentityProviderConfig", "eks:CreateAddon"] {
@@ -1127,6 +1130,6 @@ fn cluster_ways(ways: &mut Ways, c: &Cluster<'_>, on: Target) {
         "eks:UpdateNodegroupVersion",
         on,
         group,
-        Some(("ec2:CreateLaunchTemplateVersion", template)),
+        vec![("ec2:CreateLaunchTemplateVersion", template)],
     );
 }

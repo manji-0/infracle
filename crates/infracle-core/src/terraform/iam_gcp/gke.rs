@@ -228,7 +228,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         mine.map(|m| Identity::Credential(m.clone())).collect()
     }
 
-    /// The permissions beside those of [`WRITES`] that each set holds, by the cluster or the node pool.
+    /// The permissions beside those of [`WRITES`], and beside a push, that each set holds, by the cluster, the node pool
+    /// or the repository.
     pub(super) fn seconds_held(
         &mut self,
         grants: &[Grant<'a>],
@@ -236,11 +237,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut out = BTreeSet::new();
         for g in grants {
             let held = self.permissions(&g.role, &g.owner);
-            for p in seconds().filter(|p| held.contains(p)) {
+            let all = seconds().map(|p| (p, Kind::Kubernetes));
+            let all = all.chain(repositories::seconds().map(|p| (p, Kind::Repository)));
+            for (p, kind) in all.filter(|(p, _)| held.contains(p)) {
                 let Some(holder) = self.holder(&g.member, &g.owner) else {
                     continue;
                 };
-                for on in self.under(&g.scope, Kind::Kubernetes, p) {
+                for on in self.under(&g.scope, kind, p) {
                     out.insert((holder.clone(), p, on));
                 }
             }

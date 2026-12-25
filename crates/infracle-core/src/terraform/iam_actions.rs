@@ -42,6 +42,8 @@ pub(super) enum Target {
     Secret,
     /// A KMS key.
     Key,
+    /// A repository of images of ECR, private or public (docs/compute-roles.md, Implemented (P51g)).
+    Repository,
     Role,
     User,
     /// Each user in the group whose ARN the resource names.
@@ -78,6 +80,8 @@ pub(super) enum Target {
     KeyPolicy,
     QueuePolicy,
     TopicPolicy,
+    /// Of a repository, with the policy of its registry.
+    RepositoryPolicy,
     /// The public access block of the bucket (Decision 4b).
     BucketBlock,
     /// The public access block of the account; its action has no resource type.
@@ -115,6 +119,7 @@ pub(super) fn compute_kind(target: Target) -> Option<&'static str> {
         | Target::Table
         | Target::Secret
         | Target::Key
+        | Target::Repository
         | Target::Role
         | Target::User
         | Target::GroupMembers
@@ -136,6 +141,7 @@ pub(super) fn compute_kind(target: Target) -> Option<&'static str> {
         | Target::KeyPolicy
         | Target::QueuePolicy
         | Target::TopicPolicy
+        | Target::RepositoryPolicy
         | Target::BucketBlock
         | Target::AccountBlock
         | Target::KeyGrantee
@@ -147,7 +153,7 @@ pub(super) fn compute_kind(target: Target) -> Option<&'static str> {
 impl Target {
     /// A data store that only the permission checks read (docs/data-policies.md).
     pub(super) fn is_store(self) -> bool {
-        matches!(self, Bucket | Table | Secret | Key)
+        matches!(self, Bucket | Table | Secret | Key | Repository)
     }
 
     /// It has a resource policy the import reads: what a `grant` on it rewrites (Decision 5).
@@ -165,6 +171,7 @@ impl Target {
             Key => Some(KeyPolicy),
             Queue => Some(QueuePolicy),
             Topic => Some(TopicPolicy),
+            Repository => Some(RepositoryPolicy),
             _ => None,
         }
     }
@@ -1372,7 +1379,138 @@ pub(super) const ROWS: &[Row] = &[
     row("kms:ReEncryptFrom", Read, Key, Inference),
     row("kms:ScheduleKeyDeletion", Delete, Key, Page),
     row("kms:DeleteImportedKeyMaterial", Delete, Key, Inference),
+    // ---- repositories of images (docs/compute-roles.md, Implemented (P51g)): `images.rs` says which second action a
+    // push needs where the tags are immutable. A push that names layers which are there needs no other action ----
+    way("ecr:PutImage", Write, Repository, &["repository"], Page),
+    way(
+        "ecr:ReplicateImage",
+        Write,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    // The caller's own upstream for the images of a prefix.
+    way(
+        "ecr:CreatePullThroughCacheRule",
+        Write,
+        Repository,
+        &[""],
+        Inference,
+    ),
+    way(
+        "ecr:UpdatePullThroughCacheRule",
+        Write,
+        Repository,
+        &[""],
+        Inference,
+    ),
+    way(
+        "ecr:GetDownloadUrlForLayer",
+        Read,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    // Each push goes to a registry of the caller's.
+    way(
+        "ecr:PutReplicationConfiguration",
+        Read,
+        Repository,
+        &[""],
+        Inference,
+    ),
+    way(
+        "ecr:BatchDeleteImage",
+        Delete,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    way(
+        "ecr:DeleteRepository",
+        Delete,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    way(
+        "ecr:PutLifecyclePolicy",
+        Delete,
+        Repository,
+        &["repository"],
+        Inference,
+    ),
+    way(
+        "ecr:ReplicateImageDelete",
+        Delete,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    way(
+        "ecr:SetRepositoryPolicy",
+        Grant,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    way("ecr:PutRegistryPolicy", Grant, Repository, &[""], Inference),
+    row("ecr:SetRepositoryPolicy", Revoke, RepositoryPolicy, Page),
+    row("ecr:DeleteRepositoryPolicy", Revoke, RepositoryPolicy, Page),
+    row("ecr:PutRegistryPolicy", Revoke, RepositoryPolicy, Inference),
+    row(
+        "ecr:DeleteRegistryPolicy",
+        Revoke,
+        RepositoryPolicy,
+        Inference,
+    ),
+    way(
+        "ecr-public:PutImage",
+        Write,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    way(
+        "ecr-public:BatchDeleteImage",
+        Delete,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    way(
+        "ecr-public:DeleteRepository",
+        Delete,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    way(
+        "ecr-public:SetRepositoryPolicy",
+        Grant,
+        Repository,
+        &["repository"],
+        Page,
+    ),
+    row(
+        "ecr-public:SetRepositoryPolicy",
+        Revoke,
+        RepositoryPolicy,
+        Page,
+    ),
+    row(
+        "ecr-public:DeleteRepositoryPolicy",
+        Revoke,
+        RepositoryPolicy,
+        Page,
+    ),
 ];
+
+/// Whether an action of a repository is one of the service whose ARN it has: the private and the public registries
+/// are two services.
+pub(super) fn is_of_service(action: &str, arn: &str) -> bool {
+    action.split(':').next() == arn.split(':').nth(2)
+}
 
 /// Actions known to give nothing (Decision D-unmapped): control-plane reads, tags, logs, and
 /// invoking a function, which runs its own code. Patterns, matched without regard to case.
@@ -1396,6 +1534,15 @@ pub(super) const NOTHING: &[&str] = &[
     // use of the KMS key" (KMS, DisableKey).
     "s3:DeleteBucket",
     "kms:DisableKey",
+    // A login to a registry, what a pull or a push asks beside its row, and layers that no image names yet.
+    "ecr*:GetAuthorizationToken",
+    "ecr*:BatchCheckLayerAvailability",
+    "ecr:BatchGetImage",
+    "ecr*:InitiateLayerUpload",
+    "ecr*:UploadLayerPart",
+    "ecr*:CompleteLayerUpload",
+    "ecr*:Get*Policy*",
+    "ecr:Get*Configuration",
 ];
 
 /// A row whose action takes an Aurora cluster's identifier ("DBClusterIdentifier The DB cluster
@@ -1551,6 +1698,8 @@ mod tests {
             AccessGrants => &["accessgrantsinstance"],
             // The action has no resource type: a statement names it on "*".
             AccountBlock => &[""],
+            // So do the policy of a registry and its rules.
+            Repository | RepositoryPolicy => &["repository", ""],
             Table => &["table", "index", "stream", "backup"],
             Secret => &["Secret"],
             Key => &["key"],

@@ -182,6 +182,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_dynamodb_table", stores::aws),
     declares("aws_secretsmanager_secret", stores::aws),
     declares("aws_kms_key", stores::aws),
+    declares("aws_ecr_repository", stores::aws),
+    declares("aws_ecrpublic_repository", stores::aws),
     declares("google_storage_bucket", stores::gcs),
     declares("google_secret_manager_secret", stores::google_secret),
     declares(
@@ -189,6 +191,10 @@ pub(super) const MAPPINGS: &[Mapping] = &[
         stores::google_secret,
     ),
     declares("google_kms_crypto_key", stores::google_key),
+    declares(
+        "google_artifact_registry_repository",
+        stores::google_repository,
+    ),
     // A firewall rule that allows is a `Firewall`; one that denies, is disabled or is for egress
     // is a note or nothing. They are read after every mapping (security.rs).
     folded("google_compute_firewall"),
@@ -277,6 +283,16 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_iam_access_key"),
     folded("aws_iam_user_login_profile"),
     folded("aws_kms_key_policy"),
+    folded("aws_ecr_repository_policy"),
+    folded("aws_ecr_registry_policy"),
+    folded("aws_ecrpublic_repository_policy"),
+    // Where the images of a repository come from (images.rs).
+    folded("aws_ecr_replication_configuration"),
+    folded("aws_ecr_pull_through_cache_rule"),
+    // They change neither who may push nor what a tag names.
+    ignored("aws_ecr_registry_scanning_configuration"),
+    ignored("aws_ecr_pull_time_update_exclusion"),
+    ignored("aws_ecr_account_setting"),
     folded("aws_kms_grant"),
     folded("aws_kms_replica_key"),
     folded("aws_lambda_permission"),
@@ -347,6 +363,9 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("google_kms_crypto_key_iam_member"),
     folded("google_kms_crypto_key_iam_binding"),
     folded("google_kms_crypto_key_iam_policy"),
+    folded("google_artifact_registry_repository_iam_member"),
+    folded("google_artifact_registry_repository_iam_binding"),
+    folded("google_artifact_registry_repository_iam_policy"),
     folded("google_kms_key_ring_iam_member"),
     folded("google_kms_key_ring_iam_binding"),
     folded("google_kms_key_ring_iam_policy"),

@@ -22,6 +22,9 @@ pub(super) fn all<'a>(ids: &'a Ids<'a>, compute: &compute_gcp::Computes<'a>) -> 
             read(&mut reading, r);
         }
         reading.sure = true;
+        if [gke::CLUSTER, gke::NODES].contains(&address.tf_type()) {
+            reading.code.any_image();
+        }
         let this = ids.resources().iter().find(|r| &r.address == address);
         if let Some(this) = this.filter(|r| is_machines(&r.tf_type)) {
             for r in compute_gcp::project_metadata(ids, this) {
@@ -56,6 +59,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             let template = what("template");
             to.blocks_of(a, "template", &template);
             to.expect_in(a, "template", &CONTAINERS, &template);
+            to.images_of(a, "template", false, &template);
             to.expect_in(a, "template", &[&["volumes"]], &template);
             let name = what("environment of the build");
             for b in to.blocks(a, "build_config", &name) {
@@ -74,6 +78,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             to.blocks_of(a, "template", &template);
             for t in a.blocks("template") {
                 to.expect_in(t, "template", &CONTAINERS, &template);
+                to.images_of(t, "template", false, &template);
                 to.expect_in(t, "template", &[&["volumes"]], &template);
             }
         }

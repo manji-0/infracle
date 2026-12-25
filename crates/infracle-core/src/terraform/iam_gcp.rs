@@ -12,6 +12,7 @@ use super::compute_gcp::{self, Runs, DEFAULT_ACCOUNT};
 use super::gcp_names::{self, Same, Thing, CRYPTO_KEY, FUNCTION, INSTANCE, JOB, SECRETS, SERVICE};
 use super::gcp_roles;
 use super::iam_sets::{identity_base, Draft, Item, Outside};
+use super::images;
 use super::messaging::Notes;
 use super::pubsub::{first, full_name, google_managed, policy_bindings};
 use super::skeleton::{Deed, Grantee, Identity};
@@ -22,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 mod deny;
 mod gke;
 mod reads;
+mod repositories;
 mod storage;
 
 /// The kinds of declaration a GCP row applies to.
@@ -39,6 +41,8 @@ enum Kind {
     Secret,
     /// A crypto key of Cloud KMS with its versions (Decision 12).
     Key,
+    /// A repository of images of Artifact Registry (docs/compute-roles.md, Implemented (P51g)).
+    Repository,
     /// Every instance of the project the grant is on.
     ProjectInstances,
     /// The project, folder or organization the grant is on, as an `Account`: what its allow
@@ -91,7 +95,10 @@ enum Kind {
 impl Kind {
     /// A store that only the permission checks read: its project may not be in the state.
     fn is_store(self) -> bool {
-        matches!(self, Kind::Bucket | Kind::Secret | Kind::Key)
+        matches!(
+            self,
+            Kind::Bucket | Kind::Secret | Kind::Key | Kind::Repository
+        )
     }
 }
 
@@ -111,7 +118,7 @@ enum Need {
 }
 
 impl Need {
-    fn of(permission: &str, deed: Deed, kind: Kind) -> Need {
+    fn of(permission: &str, deed: Deed, kind: Kind, r: Option<&Resource>) -> Need {
         match (deed, kind) {
             (
                 Deed::Write,
@@ -126,6 +133,7 @@ impl Need {
             (Deed::Pass, Kind::Attached) => Need::Template,
             (Deed::Assume, Kind::Pools) => Need::ActAsAny,
             (Deed::Write, Kind::Kubernetes) => gke::beside(permission),
+            (Deed::Write, Kind::Repository) => repositories::beside(permission, r),
             (Deed::Write, Kind::Nodes) if permission != "compute.instanceGroupManagers.update" => {
                 Need::ActAs
             }
@@ -689,7 +697,8 @@ const CREATE: &str = "iam.serviceAccounts.create";
 /// does (docs/managed-templates.md, Decision 13).
 fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
     let own = ROWS.iter().map(|(p, d, k, i, _)| (*p, *d, *k, *i));
-    own.chain(gke::rows()).chain(reads::rows()).chain([
+    let more = gke::rows().chain(reads::rows()).chain(repositories::rows());
+    own.chain(more).chain([
         ("cloudsql.users.create", Deed::Write, Kind::Sql, false),
         ("cloudsql.users.update", Deed::Read, Kind::Sql, false),
         ("cloudsql.instances.login", Deed::Write, Kind::Sql, false),
@@ -760,6 +769,7 @@ pub(super) fn reads(permission: &str, compute: &str) -> bool {
             | Kind::Bucket
             | Kind::Secret
             | Kind::Key
+            | Kind::Repository
             | Kind::Policy
             | Kind::FolderPolicy
             | Kind::OrganizationPolicy
@@ -784,6 +794,7 @@ pub(super) fn read_permissions() -> Vec<&'static str> {
     out.extend([CREATE, OPEN_ID_TOKEN]);
     out.extend(TEMPLATES);
     out.extend(gke::seconds());
+    out.extend(repositories::seconds());
     out.extend(deny::DENY_ADMIN_PERMISSIONS);
     out.sort_unstable();
     out.dedup();
@@ -791,7 +802,7 @@ pub(super) fn read_permissions() -> Vec<&'static str> {
 }
 
 /// The grant resource types the sets are read from.
-pub(super) const GRANTS: [&str; 48] = [
+pub(super) const GRANTS: [&str; 51] = [
     "google_project_iam_member",
     "google_project_iam_binding",
     "google_project_iam_policy",
@@ -837,6 +848,9 @@ pub(super) const GRANTS: [&str; 48] = [
     "google_kms_crypto_key_iam_member",
     "google_kms_crypto_key_iam_binding",
     "google_kms_crypto_key_iam_policy",
+    "google_artifact_registry_repository_iam_member",
+    "google_artifact_registry_repository_iam_binding",
+    "google_artifact_registry_repository_iam_policy",
     "google_kms_key_ring_iam_member",
     "google_kms_key_ring_iam_binding",
     "google_kms_key_ring_iam_policy",
@@ -1151,6 +1165,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             (SECRETS[0], Kind::Secret),
             (SECRETS[1], Kind::Secret),
             (CRYPTO_KEY, Kind::Key),
+            (images::DOCKER, Kind::Repository),
         ];
         let types: Vec<&str> = kinds.iter().map(|(t, _)| *t).collect();
         let declared = ids
@@ -2025,7 +2040,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         super::stores::note_unread(self.ids, "google_", self.notes);
         self.find_encryption();
-        let mut stores = vec!["google_storage_bucket", CRYPTO_KEY];
+        let mut stores = vec!["google_storage_bucket", CRYPTO_KEY, images::DOCKER];
         stores.extend(SECRETS);
         for r in self.ids.of_types(&stores) {
             if own_project(self.ids, r).is_none() {
@@ -2263,6 +2278,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                         ),
                     );
                 }
+                let on = match &target {
+                    Identity::Resource(a) if kind == Kind::Repository => {
+                        self.ids.resources().iter().find(|r| &r.address == a)
+                    }
+                    _ => None,
+                };
+                if on.is_some_and(|r| !repositories::applies(permission, deed, r)) {
+                    continue;
+                }
+                let need = Need::of(permission, deed, kind, on);
                 items.push((
                     Item {
                         deed,
@@ -2270,7 +2295,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         conditions: Vec::new(),
                     },
                     permission,
-                    Need::of(permission, deed, kind),
+                    need,
                 ));
             }
             // The member's own created service accounts in the projects this grant covers: the
@@ -2639,6 +2664,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             Thing::Function => &[FUNCTION],
             Thing::Instance => &[INSTANCE],
             Thing::Job => &[JOB],
+            Thing::Repository => &[images::DOCKER],
             Thing::Template
             | Thing::RegionalTemplate
             | Thing::Cluster
@@ -3300,7 +3326,7 @@ fn project_of_resource(r: &Resource) -> Option<&str> {
 /// ([`gcp_names::home`]), and of any other as the state writes it.
 fn project_in<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
     let t = r.tf_type.as_str();
-    if SECRETS.contains(&t) || t == CRYPTO_KEY {
+    if SECRETS.contains(&t) || [CRYPTO_KEY, images::DOCKER].contains(&t) {
         gcp_names::home(ids, r)
     } else if compute_gcp::KINDS.contains(&t) || gcp_names::INSTANCE_TEMPLATES.contains(&t) {
         let written = gcp_names::projects_written(r);

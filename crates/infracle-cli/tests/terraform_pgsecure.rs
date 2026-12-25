@@ -419,10 +419,12 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
                 // What compute is given (docs/compute-roles.md, P51e).
                 || n.contains("the state gives null for")
                 || n.contains("what it is given cannot be compared")
+                // The images of the two services (docs/compute-roles.md, P51g).
+                || n.contains("it runs images from outside the state")
         })
         .count();
     // The managed group has one more, on its load balancer (P51f).
-    assert_eq!(sets, 22, "{notes:?}");
+    assert_eq!(sets, 24, "{notes:?}");
     assert_eq!(at("PrincipalSyncPartnerProject"), notes.len() - 2 - sets);
     assert_eq!(
         at("google_compute_global_forwarding_rule.app: it forwards to"),
@@ -512,6 +514,7 @@ const CloudRunV2ServiceIntake: CloudRun = { label: "google_cloud_run_v2_service.
 const GcpProjectShopSynthetic: Account = { label: "shop-synthetic" }
 
 // note: google_cloud_run_v2_service.intake: ingress INGRESS_TRAFFIC_ALL lets the Internet call the service; that path is not modeled
+// note: google_cloud_run_v2_service.intake: it runs images from outside the state, of projects/shop-synthetic/locations/asia-northeast1/repositories/app: whoever may push there runs code in it, and who may is not read
 "##
     );
     // A subscription whose topic is not in the state: its project is still an `Account` of the

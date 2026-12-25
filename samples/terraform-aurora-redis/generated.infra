@@ -33,4 +33,5 @@ const AwsAccount111111111111: Account = { label: "111111111111" }
 // note: aws_elasticache_replication_group.main: no switchover is written: AWS documents a failover of "typically just a few seconds", which is no figure; check stops with SwitchoverMissing until intent.infra writes a bound you trust, such as `override ElasticacheReplicationGroupMain { switchover: 30s }`
 // note: aws_elasticache_replication_group.main: replication is async and the state bounds no lag, so no maxLag is written; meetsRpo is not decided where a failover to a replica sets the loss
 // note: aws_ecs_service.app: it serves aws_lb_target_group.app; whoever gets to it through a load balancer is not read as connecting to it, and resistsCompromise sees that path only through a member of that role written by hand
+// note: aws_ecs_service.app: it runs images from outside the state, of 111111111111.dkr.ecr.ap-northeast-1.amazonaws.com/orders: whoever may push there runs code in it, and who may is not read
 // not modeled: aws_ecs_cluster.main (aws_ecs_cluster)

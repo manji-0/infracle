@@ -29,5 +29,6 @@ const ServiceAccountApi: PermissionSet = { label: "google_service_account.api", 
 // note: google_compute_backend_service.api: backend projects/patterns-synthetic/regions/asia-northeast1/networkEndpointGroups/api-neg is not an instance group in the state
 // note: google_cloud_run_v2_service.api: the state gives null for args in its template and command in its template, as the provider also writes what is not set; it is read as giving nothing
 // note: google_cloud_run_v2_service.api: what it is given is not proved (it names the address of google_sql_database_instance.main, whose password is not in the state), so whoever gets into it is read as holding the login of google_sql_database_instance.main, and so is whoever may read its settings where it may be there; an `override CloudRunV2ServiceApi` of its runsAs and its unlocks narrows it
+// note: google_cloud_run_v2_service.api: it runs images from outside the state, of projects/shop-synthetic/locations/asia-northeast1/repositories/app: whoever may push there runs code in it, and who may is not read
 // not modeled: google_compute_managed_ssl_certificate.api (google_compute_managed_ssl_certificate)
 // not modeled: google_compute_region_network_endpoint_group.api (google_compute_region_network_endpoint_group)

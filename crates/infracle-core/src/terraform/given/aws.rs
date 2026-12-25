@@ -44,6 +44,9 @@ pub(super) fn all<'a>(ids: &'a Ids<'a>, compute: &compute_aws::Computes<'a>) -> 
         }
         reading.inside = false;
         reading.sure = true;
+        if ["aws_eks_cluster", "aws_eks_node_group"].contains(&address.tf_type()) {
+            reading.code.any_image();
+        }
         let this = ids.resources().iter().find(|r| &r.address == address);
         if let Some(this) = this {
             builds::pipelines(&mut reading, ids, this);
@@ -89,6 +92,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         }
         "aws_ecs_task_definition" => {
             to.json_in(a, "container_definitions", &what("containers"));
+            to.images_of(a, "container_definitions", true, &what("containers"));
             let proxy = what("proxy");
             for p in to.blocks(a, "proxy_configuration", &proxy) {
                 to.map_of(p, "properties", &proxy, false);
@@ -111,6 +115,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             to.blocks_of(a, "primary_container", &container);
             let parts: [&[&str]; 3] = [&["environment"], &["secret"], &["command"]];
             to.expect_in(a, "primary_container", &parts, &container);
+            to.images_of(a, "primary_container", true, &container);
         }
         // Its task definitions are sources of their own.
         "aws_ecs_service" => {
@@ -223,12 +228,14 @@ fn batch(to: &mut Reading<'_>, r: &Resource) {
         if r.attrs.is_set(key) || r.attrs.is_partial(key) {
             some = true;
             to.json_in(&r.attrs, key, &what);
+            to.images_of(&r.attrs, key, key == "container_properties", &what);
         }
     }
     if r.attrs.is_set("eks_properties") {
         some = true;
         to.kubernetes = true;
         to.blocks_of(&r.attrs, "eks_properties", &what);
+        to.images_of(&r.attrs, "eks_properties", false, &what);
         for name in ["env", "args", "command"] {
             for kind in ["containers", "init_containers"] {
                 let path: &[&str] = &["pod_properties", kind, name];

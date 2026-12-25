@@ -46,6 +46,16 @@ pub(super) fn project(to: &mut Reading<'_>, r: &Resource) {
             specification_at(to, s, &to.call("build specification", r));
         }
     }
+    // Every project names an image; the reading of its environment finds it (given.rs).
+    let environments = r.attrs.blocks("environment");
+    let named = |e: &&Attrs| {
+        e.text("image")
+            .is_some_and(|i| !i.is_empty() && !is_masked(i))
+    };
+    let whole = is_whole_list(&r.attrs, "environment") && !environments.is_empty();
+    if !whole || !environments.iter().all(named) {
+        to.lack_image(&to.call("image", r));
+    }
     let what = to.call("cache", r);
     for c in r.attrs.blocks("cache") {
         // What a build takes from its cache another build may run.
@@ -285,6 +295,15 @@ fn pipeline_source(to: &mut Reading<'_>, p: &Resource, action: &Attrs) {
     if c.has("S3Bucket") || action.text("provider") == Some("S3") {
         return to.bucket(c.text("S3Bucket"), &what, true);
     }
+    if action.text("provider") == Some("ECR") {
+        // The registry of the pipeline.
+        let mut at = p.arn().unwrap_or_default().split(':').skip(3);
+        let (region, account) = (at.next().unwrap_or("$R"), at.next().unwrap_or("$A"));
+        let name = c.text("RepositoryName").unwrap_or("$NAME");
+        let tag = c.text("ImageTag").unwrap_or("latest");
+        let image = format!("{account}.dkr.ecr.{region}.amazonaws.com/{name}:{tag}");
+        return to.image(Some(&image), &what);
+    }
     let owned = c
         .text("Owner")
         .zip(c.text("Repo"))
@@ -461,6 +480,8 @@ fn override_of(to: &mut Reading<'_>, map: &Map<String, Value>, what: &str) {
                 Value::Object(m) if !dynamic => arguments(to, m, what),
                 _ => to.lack_code(&format!("the arguments of {what}")),
             }
+        } else if same_key(key, "ImageOverride") {
+            to.image(v.as_str().filter(|_| !dynamic), what);
         } else if is_any(key, &["environmentFiles", "environment_file"]) {
             to.files(v, what);
         }

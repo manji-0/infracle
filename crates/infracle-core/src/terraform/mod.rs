@@ -28,6 +28,7 @@ mod iam_aws;
 mod iam_gcp;
 mod iam_names;
 mod iam_sets;
+mod images;
 mod logins;
 mod messaging;
 mod position;

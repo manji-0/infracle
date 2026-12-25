@@ -5,6 +5,7 @@
 
 use super::build::Ids;
 use super::compute_gcp::gke::{CLUSTER, NODES};
+use super::images::DOCKER;
 use super::state::Resource;
 
 /// What is named, by the collections of its full name after the project.
@@ -24,6 +25,8 @@ pub(super) enum Thing {
     Network,
     Subnetwork,
     Connector,
+    /// Of Artifact Registry.
+    Repository,
 }
 
 impl Thing {
@@ -41,6 +44,7 @@ impl Thing {
             Thing::Network => &["networks"],
             Thing::Subnetwork => &["regions", "subnetworks"],
             Thing::Connector => &["locations", "connectors"],
+            Thing::Repository => &["locations", "repositories"],
             Thing::Template => &["instanceTemplates"],
             Thing::RegionalTemplate => &["regions", "instanceTemplates"],
         }
@@ -75,6 +79,7 @@ impl Thing {
             Thing::Function => "cloud_function",
             Thing::Instance => "instance_name",
             Thing::Cluster => "cluster",
+            Thing::Repository => "repository",
         }
     }
 
@@ -99,6 +104,7 @@ impl Thing {
                 (INSTANCE, Thing::Instance),
                 (JOB, Thing::Job),
                 (CLUSTER, Thing::Cluster),
+                (DOCKER, Thing::Repository),
                 (NODES, Thing::Cluster),
                 (INSTANCE_TEMPLATES[0], Thing::Template),
                 (INSTANCE_TEMPLATES[1], Thing::RegionalTemplate),
@@ -248,6 +254,9 @@ pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
         out.extend(short(thing.named_by()));
     } else if [SERVICE, FUNCTION, INSTANCE, JOB].contains(&tf_type) {
         out.extend([full("id"), short("name")].into_iter().flatten());
+    } else if tf_type == DOCKER {
+        let all = [full("id"), short("repository_id"), short("name")];
+        out.extend(all.into_iter().flatten());
     } else if tf_type == NODES {
         // By the cluster it is of.
         out.extend(short("cluster"));

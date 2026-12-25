@@ -57,7 +57,7 @@ const KINDS: [(&str, Target); 11] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Way {
     pub on: String,
-    pub also: Option<(&'static str, String)>,
+    pub also: Vec<(&'static str, String)>,
 }
 
 /// The resource of an action that has no resource type: only a `"*"` names it.
@@ -494,15 +494,15 @@ fn aligned(pattern: &[&str], on: &[&str]) -> bool {
 
 /// Adds a way unless it is there.
 fn way(ways: &mut Ways, action: &'static str, target: Target, on: String) {
-    way_with(ways, action, target, on, None);
+    way_with(ways, action, target, on, Vec::new());
 }
 
-fn way_with(
+pub(super) fn way_with(
     ways: &mut Ways,
     action: &'static str,
     target: Target,
     on: String,
-    also: Option<(&'static str, String)>,
+    also: Vec<(&'static str, String)>,
 ) {
     let w = Way { on, also };
     let list = ways.entry((action, target)).or_default();
@@ -1498,7 +1498,10 @@ impl<'a> Reader<'a> {
         // "You can't turn on ECS Exec for existing tasks", and `UpdateService` has the switch and starts new
         // ones. Null is not known.
         let off = t.of.attrs.flag("enable_execute_command") == Some(false);
-        let also = off.then(|| ("ecs:UpdateService", own.clone()));
+        let also: Vec<_> = off
+            .then(|| ("ecs:UpdateService", own.clone()))
+            .into_iter()
+            .collect();
         let task = t.at.arn("ecs", &format!("task/{cluster}/?*"));
         for action in ["ecs:ExecuteCommand", "ssm:StartSession"] {
             way_with(&mut ways, action, Target::Ecs, task.clone(), also.clone());
@@ -1659,7 +1662,7 @@ impl<'a> Reader<'a> {
                 "cloudformation:ExecuteChangeSet",
                 Target::Stack,
                 arn.clone(),
-                Some(("cloudformation:CreateChangeSet", arn.clone())),
+                vec![("cloudformation:CreateChangeSet", arn.clone())],
             );
             // "If no role is available, CloudFormation uses a temporary session that is generated from your
             // user credentials": a stack without one runs as its caller.
@@ -2123,7 +2126,7 @@ fn by_template(ways: &mut Ways, target: Target, l: &Launch<'_>) {
             "ec2:ModifyLaunchTemplate",
             target,
             l.arn.clone(),
-            Some((CREATE, l.arn.clone())),
+            vec![(CREATE, l.arn.clone())],
         ),
         Version::Fixed => {}
     }
@@ -2231,13 +2234,13 @@ fn onto_hosts(ways: &mut Ways, at: &Place<'_>, cluster: Option<&str>) {
         ("ecs:CreateService", &service),
         ("ecs:CreateTaskSet", &set),
     ] {
-        let also = Some(("ecs:RegisterTaskDefinition", definition.clone()));
+        let also = vec![("ecs:RegisterTaskDefinition", definition.clone())];
         way_with(ways, action, on, arn.clone(), also);
     }
     let daemon = at.arn("ecs", &format!("daemon/{cluster}/?*"));
     for action in ["ecs:CreateDaemon", "ecs:UpdateDaemon"] {
         let definition = at.arn("ecs", "daemon-task-definition/?*:?*");
-        let also = Some(("ecs:RegisterDaemonTaskDefinition", definition));
+        let also = vec![("ecs:RegisterDaemonTaskDefinition", definition)];
         way_with(ways, action, on, daemon.clone(), also);
     }
 }

@@ -1,5 +1,5 @@
 //! What a component takes its code from (docs/compute-roles.md, Decision 7, Implemented (P51g)): the buckets of
-//! the state whose objects it runs or is set up with. [`given`](super::given) reads the attributes, once for the
+//! the state whose objects it runs or is set up with, and the repositories of its images ([`images`]). [`given`](super::given) reads the attributes, once for the
 //! values and for the code, and collects here what they name; [`resolve`] finds the component that each name
 //! means. Whoever writes that one writes the compute: `codeFrom`.
 //!
@@ -10,6 +10,7 @@
 use super::build::Ids;
 use super::given::Given;
 use super::iam_names::joined;
+use super::images::{self, Tags};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,6 +35,8 @@ enum Named {
     Bucket(Cloud, String),
     /// A text that runs: each object and each bucket of the state that it names.
     Script(String),
+    /// A reference to an image.
+    Image(String),
 }
 
 /// What the attributes of one component name.
@@ -42,6 +45,10 @@ pub(super) struct Refs {
     list: Vec<Ref>,
     /// The attributes that may name an object and that the state does not give.
     lacks: BTreeSet<String>,
+    /// Those that may name an image.
+    lacks_images: BTreeSet<String>,
+    /// The state never holds every image it runs: a cluster, of which another note says so.
+    any_image: bool,
     notes: BTreeSet<String>,
 }
 
@@ -68,6 +75,18 @@ impl Refs {
 
     pub(super) fn lack(&mut self, what: impl Into<String>) {
         self.lacks.insert(what.into());
+    }
+
+    pub(super) fn image(&mut self, what: &str, text: &str, sure: bool) {
+        self.push(what, sure, Named::Image(text.trim().to_string()));
+    }
+
+    pub(super) fn lack_image(&mut self, what: impl Into<String>) {
+        self.lacks_images.insert(what.into());
+    }
+
+    pub(super) fn any_image(&mut self) {
+        self.any_image = true;
     }
 
     pub(super) fn note(&mut self, text: impl Into<String>) {
@@ -322,8 +341,17 @@ fn is_bucket(r: &Resource, key: &str, name: &str) -> Is {
     }
 }
 
-/// The code of every component of the state that is given something, by its address.
-pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Vec<(Address, Code)> {
+/// What the components of the state take their code from.
+#[derive(Default)]
+pub(super) struct Codes {
+    /// By the address of each that is given something.
+    pub of: Vec<(Address, Code)>,
+    /// The tags by which they name the images of each repository.
+    pub used: BTreeMap<Address, Tags>,
+}
+
+pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Codes {
+    let mut used: BTreeMap<Address, Tags> = BTreeMap::new();
     let mut out: Vec<(Address, Code)> = given
         .iter_mut()
         .map(|g| {
@@ -333,7 +361,7 @@ pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Vec<(Address, Co
             };
             (
                 g.of.clone(),
-                resolve(ids, cloud, std::mem::take(&mut g.code)),
+                resolve(ids, cloud, std::mem::take(&mut g.code), &mut used),
             )
         })
         .collect();
@@ -350,30 +378,43 @@ pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Vec<(Address, Co
             }
         }
     }
-    out
+    Codes { of: out, used }
 }
 
 const CLUSTERS: [&str; 2] = ["aws_eks_cluster", "google_container_cluster"];
 const NODES: [&str; 2] = ["aws_eks_node_group", "google_container_node_pool"];
 
-struct Finder<'a> {
+struct Finder<'a, 'u> {
     ids: &'a Ids<'a>,
     cloud: Cloud,
     code: Code,
     /// What it may take from any bucket.
     open: BTreeSet<String>,
+    /// What it may take from any repository of images.
+    open_images: BTreeSet<String>,
+    /// The images that come from outside the state.
+    outside: BTreeSet<String>,
+    used: &'u mut BTreeMap<Address, Tags>,
     notes: BTreeSet<String>,
     /// The sources that only may be the ones, with why.
     assumed: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Finds what the attributes of one component name, a component of `cloud`.
-fn resolve<'a>(ids: &'a Ids<'a>, cloud: Cloud, refs: Refs) -> Code {
+fn resolve<'a>(
+    ids: &'a Ids<'a>,
+    cloud: Cloud,
+    refs: Refs,
+    used: &mut BTreeMap<Address, Tags>,
+) -> Code {
     let mut f = Finder {
         ids,
         cloud,
         code: Code::default(),
         open: refs.lacks,
+        open_images: refs.lacks_images,
+        outside: BTreeSet::new(),
+        used,
         notes: refs.notes,
         assumed: BTreeMap::new(),
     };
@@ -385,12 +426,19 @@ fn resolve<'a>(ids: &'a Ids<'a>, cloud: Cloud, refs: Refs) -> Code {
             }
             Named::Object(text) => f.object(text, r),
             Named::Script(text) => f.script(text, r),
+            Named::Image(text) => f.image(text, r.sure, &r.what),
+        }
+    }
+    if refs.any_image {
+        for r in images::all(ids, cloud == Cloud::Google) {
+            f.add(&r.address, false, "what runs in it");
+            f.used.entry(r.address.clone()).or_default().insert(None);
         }
     }
     f.done()
 }
 
-impl<'a> Finder<'a> {
+impl<'a> Finder<'a, '_> {
     fn add(&mut self, source: &Address, sure: bool, what: &str) {
         *self.code.from.entry(source.clone()).or_default() |= sure;
         if !sure {
@@ -478,7 +526,33 @@ impl<'a> Finder<'a> {
         }
     }
 
+    fn image(&mut self, text: &str, sure: bool, what: &str) {
+        let found = images::find(self.ids, text);
+        for (r, tag, proven) in found.list {
+            self.add(&r.address, sure && proven, what);
+            self.used.entry(r.address.clone()).or_default().insert(tag);
+        }
+        self.outside.extend(found.outside);
+        if found.unknown {
+            self.open_images.insert(format!("the image of {what}"));
+        }
+    }
+
     fn script(&mut self, text: &str, r: &Ref) {
+        for image in images::in_text(text) {
+            // Its tag may stand beside it.
+            let bare = !image
+                .rsplit('/')
+                .next()
+                .unwrap_or(image)
+                .contains([':', '@']);
+            let image = if bare {
+                format!("{image}:$TAG")
+            } else {
+                image.to_string()
+            };
+            self.image(&image, false, &r.what);
+        }
         let mut some = false;
         for cloud in [Cloud::Aws, Cloud::Google] {
             let key = cloud.buckets().1;
@@ -516,23 +590,64 @@ impl<'a> Finder<'a> {
         }
     }
 
-    fn done(mut self) -> Code {
-        if !self.open.is_empty() {
-            let open: Vec<String> = std::mem::take(&mut self.open).into_iter().collect();
-            let what = joined(&open, "and");
-            let all = self.all(self.cloud);
-            for b in &all {
-                self.code.from.entry(b.address.clone()).or_default();
+    /// Takes each bucket and each repository of the state as a source where the state does not give which one is.
+    fn any_of_the_state(&mut self) {
+        let buckets = self.all(self.cloud);
+        let repositories = images::all(self.ids, self.cloud == Cloud::Google);
+        for r in repositories.iter().filter(|_| !self.open_images.is_empty()) {
+            self.code.from.entry(r.address.clone()).or_default();
+            self.used.entry(r.address.clone()).or_default().insert(None);
+        }
+        for b in buckets.iter().filter(|_| !self.open.is_empty()) {
+            self.code.from.entry(b.address.clone()).or_default();
+        }
+        let both = self.open.intersection(&self.open_images).cloned().collect();
+        let objects = self.open.difference(&self.open_images).cloned().collect();
+        let images = self.open_images.difference(&self.open).cloned().collect();
+        for (open, of_buckets, of_images) in [
+            (both, true, true),
+            (objects, true, false),
+            (images, false, true),
+        ] {
+            let open: Vec<String> = open;
+            if open.is_empty() {
+                continue;
             }
-            self.notes.insert(match all.is_empty() {
-                true => format!(
-                    "the state does not give {what}: who may change its code there is not read"
-                ),
+            let mut from = Vec::new();
+            if of_buckets && !buckets.is_empty() {
+                from.push("each bucket".to_string());
+            }
+            if of_images && !repositories.is_empty() {
+                from.push("each repository of images".to_string());
+            }
+            let what = joined(&open, "and");
+            self.notes.insert(match from.is_empty() {
+                true => format!("the state does not give {what}: who may change its code there is not read"),
                 false => format!(
-                    "the state does not give {what}: it is read as taking code from each bucket of the state; an \
-                     override of its codeFrom narrows it"
+                    "the state does not give {what}: it is read as taking code from {} of the state; an override of \
+                     its codeFrom narrows it",
+                    joined(&from, "and")
                 ),
             });
+        }
+    }
+
+    fn done(mut self) -> Code {
+        self.any_of_the_state();
+        // Google keeps the base images of Cloud Run (Cloud Run, Configure automatic base image updates).
+        let of_google = |p: &String| p.starts_with("projects/serverless-runtimes/");
+        let outside: Vec<String> = self
+            .outside
+            .iter()
+            .filter(|p| !of_google(p))
+            .cloned()
+            .collect();
+        if !outside.is_empty() {
+            self.notes.insert(format!(
+                "it runs images from outside the state, of {}: whoever may push there runs code in it, and who may \
+                 is not read",
+                joined(&outside, "and")
+            ));
         }
         let unsure = |a: &String| {
             !self

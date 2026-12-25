@@ -290,8 +290,24 @@ impl<'a> Reading<'a> {
 
     /// The attribute may name the code of the component, and the state does not give it.
     fn lack_code(&mut self, what: &str) {
+        self.lack_image(what);
         if self.runs {
             self.code.lack(what);
+        }
+    }
+
+    fn lack_image(&mut self, what: &str) {
+        if self.runs {
+            self.code.lack_image(what);
+        }
+    }
+
+    /// The image of a container, which it takes at its next start or deployment.
+    fn image(&mut self, text: Option<&str>, what: &str) {
+        match text.filter(|t| !t.trim().is_empty() && !is_masked(t)) {
+            Some(t) if self.runs => self.code.image(what, t, self.sure),
+            Some(_) => {}
+            None => self.lack_image(what),
         }
     }
 
@@ -429,6 +445,32 @@ impl<'a> Reading<'a> {
 
     /// What the member `k` of the settings of a container, or of what holds containers, says of its code.
     fn code_at(&mut self, k: &str, v: &Value, what: &str) {
+        if is_any(k, &["image", "base_image_uri"]) {
+            match v {
+                Value::String(t) => self.image(Some(t), what),
+                // A volume of Kubernetes, and the values of a chart.
+                Value::Object(m) => {
+                    let part = |name: &str| {
+                        member(m, name)
+                            .and_then(Value::as_str)
+                            .filter(|t| !t.is_empty())
+                    };
+                    if let Some(name) = part("reference").or_else(|| part("repository")) {
+                        let host = part("registry")
+                            .map(|h| format!("{h}/"))
+                            .unwrap_or_default();
+                        let tag = match (part("digest"), part("tag")) {
+                            _ if part("reference").is_some() => String::new(),
+                            (Some(d), _) => format!("@{d}"),
+                            (None, t) => format!(":{}", t.unwrap_or("$TAG")),
+                        };
+                        self.image(Some(&format!("{host}{name}{tag}")), what);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let texts = |v: &Value| -> Vec<String> {
             let all = v.as_array().into_iter().flatten().filter_map(Value::as_str);
             all.map(str::to_string).collect()
@@ -725,6 +767,38 @@ impl<'a> Reading<'a> {
         }
     }
 
+    /// Each container of `value` names the image it runs. `is_container`: `value` is one, or a list of them.
+    fn need_images(&mut self, value: &Value, is_container: bool, what: &str) {
+        match value {
+            Value::Array(l) => l
+                .iter()
+                .for_each(|v| self.need_images(v, is_container, what)),
+            Value::Object(map) => {
+                let named = member(map, "image").and_then(Value::as_str);
+                if is_container && named.is_none_or(|t| t.trim().is_empty() || is_masked(t)) {
+                    self.lack_image(&format!("the image of a container in {what}"));
+                }
+                for (k, v) in map {
+                    self.need_images(v, is_any(k, &OF_CONTAINERS), what);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The same of the attribute `name`, blocks or a JSON text. That the state does not give it is said elsewhere.
+    fn images_of(&mut self, attrs: &Attrs, name: &str, is_container: bool, what: &str) {
+        match attrs.get(name) {
+            Some(Attr::Text(t)) => {
+                if let Ok(v) = serde_json::from_str::<Value>(t) {
+                    self.need_images(&v, is_container, what);
+                }
+            }
+            Some(a) => self.need_images(&json_of(a), is_container, what),
+            None => {}
+        }
+    }
+
     /// Each part of `value` at the end of `path` has to be there. The lists on the way hold any number, and
     /// the providers write each attribute of a block that they have, as null where it is not set.
     fn expect(&mut self, value: &Value, path: &[&str], what: &str) {
@@ -928,6 +1002,14 @@ pub(super) fn is_empty(a: &Attr) -> bool {
 /// The members of a container that may name what it runs, which its provider always writes.
 const CODE: [&str; 4] = ["args", "command", "entry_point", "volumes"];
 
+/// The members that hold containers, a list or one.
+const OF_CONTAINERS: [&str; 4] = [
+    "containers",
+    "init_containers",
+    "container",
+    "ephemeral_containers",
+];
+
 /// Whether some entry of a list has a name with a value or a source.
 fn is_list_of_names(list: &[Value]) -> bool {
     let named = |e: &Value| {
@@ -976,9 +1058,12 @@ impl Reading<'_> {
             Value::Object(map) => {
                 for (k, v) in map {
                     match ["container", "init_container"].contains(&k.as_str()) {
-                        true => ["env", "args", "command"]
-                            .iter()
-                            .for_each(|name| self.expect(v, &[name], what)),
+                        true => {
+                            ["env", "args", "command"]
+                                .iter()
+                                .for_each(|name| self.expect(v, &[name], what));
+                            self.need_images(v, true, what);
+                        }
                         false => self.containers_of(v, what),
                     }
                 }
@@ -988,6 +1073,16 @@ impl Reading<'_> {
     }
 
     /// What the Kubernetes provider puts in a cluster.
+    /// Each text of a value, which may be a manifest, the values of a chart, or one of them.
+    fn scripts_in(&mut self, value: &Value, what: &str) {
+        match value {
+            Value::String(t) => self.script(t, what),
+            Value::Array(l) => l.iter().for_each(|v| self.scripts_in(v, what)),
+            Value::Object(m) => m.values().for_each(|v| self.scripts_in(v, what)),
+            _ => {}
+        }
+    }
+
     fn cluster(&mut self, r: &Resource) {
         let t = r.tf_type.as_str();
         let what = r.address.to_string();
@@ -1007,6 +1102,10 @@ impl Reading<'_> {
         } else if ["kubernetes_manifest", "helm_release", "kubectl_manifest"].contains(&t) {
             let value = json(&r.attrs);
             self.settings(&value, &what);
+            self.scripts_in(&value, &what);
+            if let ("kubernetes_manifest", Some(m)) = (t, value.get("manifest")) {
+                self.need_images(m, false, &what);
+            }
             let text = match t {
                 "kubernetes_manifest" => "manifest",
                 "helm_release" => "values",

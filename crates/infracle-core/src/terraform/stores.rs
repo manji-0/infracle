@@ -12,13 +12,14 @@ use super::secrets::MADE_FOR;
 use super::skeleton::{Field, Ty};
 use super::state::{Attrs, Resource};
 
-/// An S3 bucket, a DynamoDB table, a Secrets Manager secret or a KMS key, in the region its
+/// An S3 bucket, a DynamoDB table, a Secrets Manager secret, a KMS key or a repository of images, in the region its
 /// `region` or its ARN names.
 pub(super) fn aws(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let word = match r.tf_type.as_str() {
         "aws_s3_bucket" => "s3",
         "aws_dynamodb_table" => "dynamodb",
         "aws_secretsmanager_secret" => "secret",
+        super::images::ECR | super::images::ECR_PUBLIC => "registry",
         _ => "key",
     };
     if r.arn().is_some_and(|a| a.contains(['*', '?'])) {
@@ -43,6 +44,23 @@ pub(super) fn aws(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         })
         .map(str::to_string);
     declare(r, p, word, region, "the state does not name its region");
+    Ok(())
+}
+
+/// A repository of images of Artifact Registry, in its location: a region, or a multi-region as `us`. One of another
+/// format holds packages, which no attribute of the compute that the import reads names.
+pub(super) fn google_repository(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    if !super::images::is_docker(r) {
+        p.not_modeled(r);
+        return Ok(());
+    }
+    let location = r.attrs.text("location").map(str::to_lowercase);
+    let region = location.clone().filter(|l| l.contains('-'));
+    let why = match &location {
+        Some(l) => format!("its location {l} is no single region"),
+        None => "the state does not name its location".to_string(),
+    };
+    declare(r, p, "registry", region, &why);
     Ok(())
 }
 
@@ -545,6 +563,12 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
                     _ => {}
                 }
             }
+            super::images::ECR | super::images::DOCKER if super::images::may_be_fixed(r) => notes.add(
+                &r.address,
+                "it keeps its tags immutable: who may push to it, and may also take a tag from its image or end \
+                 that setting, is read as writing it; that whoever may only push gives an image to a tag that \
+                 has none yet is not read",
+            ),
             "aws_s3_bucket" => notes.add(
                 &r.address,
                 "its ARN names no account, so it is read as in every account, and a guardrail over \

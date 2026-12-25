@@ -7,6 +7,7 @@
 use super::super::build::base_name;
 use super::super::channels::{for_services, is_session_of};
 use super::super::iam_actions::{Row, Target};
+use super::super::images;
 use super::super::stores::is_for_bucket;
 use super::*;
 
@@ -25,6 +26,9 @@ const PARTS: &[(&str, Target)] = &[
     ("aws_kms_grant", Target::Key),
     ("aws_kms_replica_key", Target::Key),
     ("aws_lambda_permission", Target::Function),
+    ("aws_ecr_repository_policy", Target::Repository),
+    ("aws_ecr_registry_policy", Target::Repository),
+    ("aws_ecrpublic_repository_policy", Target::Repository),
 ];
 
 /// Whether the state holds a component with a policy of its own, which says who reaches it with or
@@ -38,6 +42,8 @@ pub(in super::super) fn has_policied(ids: &Ids<'_>) -> bool {
         "aws_sqs_queue",
         "aws_sns_topic",
         "aws_lambda_function",
+        images::ECR,
+        images::ECR_PUBLIC,
     ]
     .iter()
     .any(|t| !ids.of_type(t).is_empty())
@@ -69,6 +75,7 @@ fn is_part_of(r: &Resource, of: &Resource) -> bool {
             named("key_id", &[of.arn(), of.id(), of.attrs.text("key_id")])
         }
         "aws_kms_replica_key" => named("primary_key_arn", &[of.arn()]),
+        t if t.starts_with("aws_ecr") => images::is_policy_of(r, of),
         "aws_lambda_permission" => {
             // A name, an ARN, or the account and the name; a version or an alias may follow.
             let on = r.attrs.text("function_name").unwrap_or_default();
@@ -191,6 +198,8 @@ pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
         "aws_dynamodb_table" => parts("aws_dynamodb_resource_policy"),
         "aws_secretsmanager_secret" => parts("aws_secretsmanager_secret_policy"),
         "aws_kms_key" => parts("aws_kms_key_policy"),
+        images::ECR => parts("aws_ecr_repository_policy"),
+        images::ECR_PUBLIC => parts("aws_ecrpublic_repository_policy"),
         _ => Vec::new(),
     };
     // The policy of a table's stream says nothing of the table's own.
@@ -223,6 +232,18 @@ pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
             // `""`: the provider's read found no policy.
             None if p.attrs.has("policy") => {}
             None => out.known = false,
+        }
+    }
+    // "Amazon ECR allows all ECR actions in the policy and enforces the registry policy in all ECR requests." It names
+    // the repositories that it is for.
+    if r.tf_type == images::ECR {
+        for p in parts("aws_ecr_registry_policy") {
+            match p.attrs.text("policy").map(iam::statements) {
+                Some(Ok(list)) => out
+                    .statements
+                    .extend(list.into_iter().map(|st| (p.address.to_string(), st))),
+                _ => out.known = false,
+            }
         }
     }
     if r.tf_type == "aws_kms_key" {
@@ -376,6 +397,7 @@ impl Declared<'_> {
             && (self.tenants || !iam_actions::needs_tenants(action))
             && (self.lists || !iam_actions::needs_lists(action))
             && (self.multi_region || !iam_actions::replicates(action))
+            && (self.target != Target::Repository || iam_actions::is_of_service(action, self.arn))
     }
 
     /// Whether `by` covers the row on this declaration: for an allow (`some`) on a part of it, for
@@ -1124,12 +1146,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .declared
                 .iter()
                 .any(|d| d.target == t && d.acts(row.action)),
-            BucketPolicy | TablePolicy | SecretPolicy | KeyPolicy | QueuePolicy | TopicPolicy => {
-                self.guards.iter().any(|g| {
-                    g.made == Made::Policy
-                        && self.declared_at(g.of).target.policy() == Some(row.target)
-                })
-            }
+            BucketPolicy | TablePolicy | SecretPolicy | KeyPolicy | QueuePolicy | TopicPolicy
+            | RepositoryPolicy => self.guards.iter().any(|g| {
+                g.made == Made::Policy && self.declared_at(g.of).target.policy() == Some(row.target)
+            }),
             BucketBlock => self.guards.iter().any(|g| g.made == Made::Block),
             AccountBlock => self.guards.iter().any(|g| g.made == Made::AccountBlock),
             _ => true,

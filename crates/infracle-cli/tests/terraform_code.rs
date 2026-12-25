@@ -584,3 +584,690 @@ fn compute_of_google_names_its_files() {
         neither.out
     );
 }
+
+// ---- images -----------------------------------------------------------------------------------------------
+
+const HOST: &str = "111111111111.dkr.ecr.ap-northeast-1.amazonaws.com";
+const TOKYO: &str = "asia-northeast1";
+
+fn ecr_in(resource: &str, account: &str, region: &str, name: &str, more: Value) -> Value {
+    let own = json!({"name": name, "id": name, "registry_id": account, "region": region,
+        "arn": format!("arn:aws:ecr:{region}:{account}:repository/{name}"),
+        "repository_url": format!("{account}.dkr.ecr.{region}.amazonaws.com/{name}"),
+        "image_tag_mutability": "MUTABLE", "image_tag_mutability_exclusion_filter": []});
+    with(res(&format!("aws_ecr_repository.{resource}"), own), more)
+}
+
+fn ecr(name: &str, more: Value) -> Value {
+    ecr_in(name, A, R, name, more)
+}
+
+fn runs(image: &str) -> Value {
+    task(json!([{"name": "c", "image": image}]))
+}
+
+/// `aws_iam_role.atk` with a policy of one statement for each action.
+fn atk(actions: &[&str], on: &str) -> Vec<Value> {
+    let st: Vec<Value> = actions
+        .iter()
+        .map(|a| json!({"Effect": "Allow", "Action": a, "Resource": on}))
+        .collect();
+    let doc = json!({"Version": "2012-10-17", "Statement": st}).to_string();
+    vec![
+        role("atk", "events.amazonaws.com"),
+        res(
+            "aws_iam_role_policy.atk",
+            json!({"name": "p", "role": "atk", "policy": doc}),
+        ),
+    ]
+}
+
+impl Import {
+    /// Whether `cannot` is `met` in the import.
+    fn met(&self, who: &str, deed: &str, what: &str) -> bool {
+        let model = self.dir.path().join("asked.infra");
+        let check = format!("\ncannot({who}, \"{deed}\", {what})\n");
+        std::fs::write(&model, self.out.clone() + &check).unwrap();
+        let run = infracle(&["verify", model.to_str().unwrap()]);
+        assert!(
+            run.code == 0 || run.code == 1,
+            "{}{}\n{}",
+            run.stdout,
+            run.stderr,
+            self.out
+        );
+        assert_ne!(
+            run.stdout.contains("unmet"),
+            run.code == 0,
+            "{}",
+            run.stdout
+        );
+        run.code == 0
+    }
+}
+
+#[test]
+fn an_image_is_in_the_repository_that_its_reference_names() {
+    let other = ecr("other", json!({}));
+    for (image, code, note) in [
+        (format!("{HOST}/web:v1"), "EcrRepositoryWeb", ""),
+        (format!("{HOST}/web"), "EcrRepositoryWeb", ""),
+        (
+            "111111111111.dkr-ecr.ap-northeast-1.on.aws/web:v1".into(),
+            "EcrRepositoryWeb",
+            "",
+        ),
+        (format!("{HOST}/web@sha256:00ff"), "", ""),
+        (format!("{HOST}/web:v1@sha256:00ff"), "", ""),
+        (
+            format!("{HOST}/gone:v1"),
+            "",
+            "of 111111111111.dkr.ecr.ap-northeast-1.amazonaws.com/gone",
+        ),
+        (
+            "222222222222.dkr.ecr.ap-northeast-1.amazonaws.com/web:v1".into(),
+            "",
+            "of 222222222222.dkr",
+        ),
+        (
+            "111111111111.dkr.ecr.eu-west-1.amazonaws.com/web:v1".into(),
+            "",
+            "of 111111111111.dkr.ecr.eu-west-1",
+        ),
+        (
+            "nginx:1.27".into(),
+            "",
+            "images from outside the state, of nginx:",
+        ),
+        (
+            "public.ecr.aws/nginx/nginx:1".into(),
+            "",
+            "of public.ecr.aws/nginx/nginx:",
+        ),
+        ("ghcr.io/o/r:1".into(), "", "of ghcr.io/o/r:"),
+        (
+            "$IMAGE".into(),
+            "EcrRepositoryOther, EcrRepositoryWeb",
+            "the state does not give the image",
+        ),
+    ] {
+        let out = aws(vec![ecr("web", json!({})), other.clone(), runs(&image)]);
+        assert_eq!(out.code(TASK), code, "{image}\n{}", out.out);
+        assert!(out.notes(TASK).contains(note), "{image}\n{}", out.out);
+        assert!(
+            !note.is_empty() || !out.notes(TASK).contains("image"),
+            "{image}\n{}",
+            out.out
+        );
+    }
+    // A repository whose Region the state does not give may be the one.
+    let unplaced = json!({"region": null, "arn": null, "repository_url": null});
+    let out = aws(vec![ecr("web", unplaced), runs(&format!("{HOST}/web:v1"))]);
+    assert_eq!(out.code(TASK), "EcrRepositoryWeb", "{}", out.out);
+    assert!(
+        out.notes(TASK).contains("may take code from"),
+        "{}",
+        out.out
+    );
+    assert_eq!(out.drift(", codeFrom: [EcrRepositoryWeb]", "").code, 0);
+    // A container that names none, and texts that cannot be read.
+    for containers in [
+        json!([{"name": "c"}]),
+        json!([{"name": "c", "image": null}]),
+        json!("x"),
+        json!([1]),
+    ] {
+        let out = aws(vec![ecr("web", json!({})), task(containers.clone())]);
+        assert!(
+            out.code(TASK).contains("EcrRepositoryWeb"),
+            "{containers}\n{}",
+            out.out
+        );
+    }
+    // A repository changes nothing that `check` says, and nothing requires it.
+    let (_dir, path) = fixture(&aws(vec![ecr("web", json!({}))]).out);
+    let run = infracle(&["check", &path]);
+    assert!(!run.stdout.contains("OrphanComponent"), "{}", run.stdout);
+}
+
+#[test]
+fn a_tag_is_moved_by_a_push_or_freed_first() {
+    let on = "*";
+    let fixed = json!({"image_tag_mutability": "IMMUTABLE"});
+    let but = |setting: &str, filter: &str| {
+        json!({"image_tag_mutability": setting,
+               "image_tag_mutability_exclusion_filter": [{"filter": filter, "filter_type": "WILDCARD"}]})
+    };
+    let push = "ecr:PutImage";
+    for (setting, actions, met) in [
+        (json!({}), vec![push], false),
+        (json!({"image_tag_mutability": null}), vec![push], false),
+        (json!({}), vec!["ecr:BatchDeleteImage"], true),
+        (
+            json!({}),
+            vec!["ecr:UploadLayerPart", "ecr:CompleteLayerUpload"],
+            true,
+        ),
+        (json!({}), vec!["ecr:SetRepositoryPolicy"], false),
+        (json!({}), vec!["ecr:PutRegistryPolicy"], false),
+        (json!({}), vec!["ecr:CreatePullThroughCacheRule"], false),
+        (fixed.clone(), vec![push], true),
+        (fixed.clone(), vec![push, "ecr:BatchDeleteImage"], false),
+        (
+            fixed.clone(),
+            vec![push, "ecr:PutImageTagMutability"],
+            false,
+        ),
+        (fixed.clone(), vec![push, "ecr:PutLifecyclePolicy"], false),
+        (fixed.clone(), vec![push, "ecr:DeleteRepository"], true),
+        (
+            fixed.clone(),
+            vec![push, "ecr:DeleteRepository", "ecr:CreateRepository"],
+            false,
+        ),
+        (
+            fixed.clone(),
+            vec!["ecr:BatchDeleteImage", "ecr:PutImageTagMutability"],
+            true,
+        ),
+        (but("IMMUTABLE_WITH_EXCLUSION", "v*"), vec![push], false),
+        (but("IMMUTABLE_WITH_EXCLUSION", "dev-*"), vec![push], true),
+        (but("MUTABLE_WITH_EXCLUSION", "v*"), vec![push], true),
+        (but("MUTABLE_WITH_EXCLUSION", "dev-*"), vec![push], false),
+    ] {
+        let mut all = vec![ecr("web", setting.clone()), runs(&format!("{HOST}/web:v1"))];
+        all.extend(atk(&actions, on));
+        let out = aws(all);
+        let got = out.met("IamRoleAtk", "write", "EcsTaskDefinitionWeb");
+        assert_eq!(got, met, "{setting} {actions:?}\n{}", out.out);
+        assert_eq!(
+            out.met("IamRoleAtk", "hold", "IamRoleRun"),
+            met,
+            "{setting} {actions:?}"
+        );
+    }
+}
+
+/// The two halves of a push onto a tag that is taken may be in a policy of the caller and in that of the repository.
+#[test]
+fn a_repository_policy_gives_what_its_registry_and_it_say() {
+    let atk_arn = format!("arn:aws:iam::{A}:role/atk");
+    let policy = |ty: &str, action: Value| {
+        let on = if ty == "aws_ecr_registry_policy" {
+            json!({"Effect": "Allow", "Action": action, "Principal": {"AWS": atk_arn},
+                   "Resource": format!("arn:aws:ecr:{R}:{A}:repository/*")})
+        } else {
+            json!({"Effect": "Allow", "Action": action, "Principal": {"AWS": atk_arn}})
+        };
+        let doc = json!({"Version": "2012-10-17", "Statement": [on]}).to_string();
+        res(
+            &format!("{ty}.p"),
+            json!({"repository": "web", "registry_id": A, "region": R, "policy": doc}),
+        )
+    };
+    let fixed = json!({"image_tag_mutability": "IMMUTABLE"});
+    let ask = |own: &[&str], given: Vec<Value>| {
+        let mut all = vec![ecr("web", fixed.clone()), runs(&format!("{HOST}/web:v1"))];
+        all.extend(atk(own, "*"));
+        all.extend(given);
+        let out = aws(all);
+        out.met("IamRoleAtk", "write", "EcsTaskDefinitionWeb")
+    };
+    let (of_repository, of_registry) = ("aws_ecr_repository_policy", "aws_ecr_registry_policy");
+    let both = json!(["ecr:PutImage", "ecr:BatchDeleteImage"]);
+    assert!(!ask(
+        &["ecr:ListImages"],
+        vec![policy(of_repository, both.clone())]
+    ));
+    assert!(!ask(&["ecr:ListImages"], vec![policy(of_registry, both)]));
+    assert!(!ask(
+        &["ecr:PutImage"],
+        vec![policy(of_repository, json!("ecr:BatchDeleteImage"))]
+    ));
+    assert!(!ask(
+        &["ecr:BatchDeleteImage"],
+        vec![policy(of_repository, json!("ecr:PutImage"))]
+    ));
+    assert!(ask(
+        &["ecr:ListImages"],
+        vec![policy(of_repository, json!("ecr:PutImage"))]
+    ));
+    assert!(ask(
+        &["ecr:PutImage"],
+        vec![policy(of_repository, json!("ecr:DescribeImages"))]
+    ));
+}
+
+#[test]
+fn a_push_elsewhere_reaches_a_replica_and_a_cache() {
+    let far = "eu-west-1";
+    let source = ecr_in("source", A, far, "web", json!({}));
+    let rule = |filter: Value| json!([{"rule": [{"destination": [{"region": R, "registry_id": A}], "repository_filter": filter}]}]);
+    let replication = |filter: Value| {
+        res(
+            "aws_ecr_replication_configuration.r",
+            json!({"registry_id": A, "region": far, "replication_configuration": rule(filter)}),
+        )
+    };
+    let run = runs(&format!("{HOST}/web:v1"));
+    let both = "EcrRepositorySource, EcrRepositoryWeb";
+    let some = json!([{"filter": "we", "filter_type": "PREFIX_MATCH"}]);
+    let none = json!([{"filter": "api", "filter_type": "PREFIX_MATCH"}]);
+    for (filter, code) in [(json!([]), both), (some, both), (none, "EcrRepositoryWeb")] {
+        let out = aws(vec![
+            ecr("web", json!({})),
+            source.clone(),
+            replication(filter),
+            run.clone(),
+        ]);
+        assert_eq!(out.code(TASK), code, "{}", out.out);
+        assert!(!out.notes(TASK).contains("may take code"), "{}", out.out);
+    }
+    // An image that is replicated onto a tag that is taken does not get it, unless deletes are replicated too.
+    let fixed = ecr("web", json!({"image_tag_mutability": "IMMUTABLE"}));
+    let out = aws(vec![fixed, source.clone(), replication(json!([])), run]);
+    assert_eq!(out.code(TASK), both, "{}", out.out);
+    assert!(
+        out.notes(TASK)
+            .contains("may take code from aws_ecr_repository.source"),
+        "{}",
+        out.out
+    );
+
+    let cache = |upstream: &str| {
+        res(
+            "aws_ecr_pull_through_cache_rule.c",
+            json!({"registry_id": A, "region": R, "ecr_repository_prefix": "mirror", "upstream_registry_url": upstream,
+                   "upstream_repository_prefix": "ROOT"}),
+        )
+    };
+    let run = runs(&format!("{HOST}/mirror/web:v1"));
+    let up = format!("{A}.dkr.ecr.{far}.amazonaws.com");
+    let out = aws(vec![source.clone(), cache(&up), run.clone()]);
+    assert_eq!(out.code(TASK), "EcrRepositorySource", "{}", out.out);
+    let out = aws(vec![source, cache("quay.io"), run]);
+    assert_eq!(out.code(TASK), "", "{}", out.out);
+    assert!(out.notes(TASK).contains("quay.io/web"), "{}", out.out);
+}
+
+#[test]
+fn a_public_repository_is_read_by_anyone_and_has_no_immutable_tag() {
+    let public = res(
+        "aws_ecrpublic_repository.web",
+        json!({"repository_name": "web", "id": "web", "registry_id": A, "region": "us-east-1",
+               "arn": format!("arn:aws:ecr-public::{A}:repository/web"),
+               "repository_uri": "public.ecr.aws/x1y2/web"}),
+    );
+    let mut all = vec![public, runs("public.ecr.aws/x1y2/web:v1")];
+    all.extend(atk(&["ecr-public:PutImage"], "*"));
+    let out = aws(all.clone());
+    assert_eq!(out.code(TASK), "EcrpublicRepositoryWeb", "{}", out.out);
+    assert!(!out.met("IamRoleAtk", "write", "EcsTaskDefinitionWeb"));
+    assert!(!out.met("IdentityAnyone", "read", "EcrpublicRepositoryWeb"));
+    // The actions of a private registry do nothing on it.
+    all.truncate(2);
+    all.extend(atk(&["ecr:PutImage", "ecr:SetRepositoryPolicy"], "*"));
+    let out = aws(all);
+    assert!(
+        out.met("IamRoleAtk", "write", "EcsTaskDefinitionWeb"),
+        "{}",
+        out.out
+    );
+}
+
+#[test]
+fn each_place_of_an_image_is_read() {
+    let image = format!("{HOST}/web:v1");
+    let run = format!("arn:aws:iam::{A}:role/run");
+    let batch = |key: &str, text: Value| {
+        let own = json!({"name": "j", "arn": arn("batch", "job-definition/j:1"), "type": "container",
+            "platform_capabilities": ["FARGATE"], "parameters": {}, "eks_properties": []});
+        let more = json!({key: text.to_string()});
+        with(res("aws_batch_job_definition.j", own), more)
+    };
+    let cluster = res(
+        "aws_eks_cluster.k",
+        json!({"name": "k", "arn": arn("eks", "cluster/k"), "role_arn": run,
+        "vpc_config": [], "compute_config": [], "access_config": []}),
+    );
+    let start = json!({"ProjectName": "build", "ImageOverride": image});
+    let machine = res(
+        "aws_sfn_state_machine.m",
+        json!({"name": "m", "arn": arn("states", "stateMachine:m"),
+        "role_arn": run, "definition": json!({"States": {"S": {"Parameters": start}}}).to_string()}),
+    );
+    let release = res(
+        "helm_release.h",
+        json!({"name": "h", "chart": "app",
+        "values": [format!("image:\n  repository: {HOST}/web\n  tag: v1\n")], "set": []}),
+    );
+    for (address, all) in [
+        (
+            "aws_batch_job_definition.j",
+            vec![batch(
+                "container_properties",
+                json!({"image": image, "jobRoleArn": run}),
+            )],
+        ),
+        (
+            "aws_batch_job_definition.j",
+            vec![batch(
+                "ecs_properties",
+                json!({"taskProperties": [{"taskRoleArn": run, "containers": [{"name": "c", "image": image}]}]}),
+            )],
+        ),
+        (
+            "aws_batch_job_definition.j",
+            vec![batch(
+                "node_properties",
+                json!({"nodeRangeProperties": [{"targetNodes": "0:", "container": {"image": image, "jobRoleArn": run}}]}),
+            )],
+        ),
+        (
+            BUILD,
+            vec![build(
+                json!({"environment": [{"type": "LINUX_CONTAINER", "image": image,
+                                                    "environment_variable": []}]}),
+            )],
+        ),
+        (BUILD, vec![build(json!({})), machine]),
+        ("aws_eks_cluster.k", vec![cluster.clone()]),
+        ("aws_eks_cluster.k", vec![cluster, release]),
+    ] {
+        let mut all = all;
+        all.push(ecr("web", json!({})));
+        let out = aws(all);
+        assert_eq!(
+            out.code(address),
+            "EcrRepositoryWeb",
+            "{address}\n{}",
+            out.out
+        );
+    }
+    // The images that CodeBuild keeps are no repository of anybody's.
+    let out = aws(vec![build(json!({})), ecr("web", json!({}))]);
+    assert_eq!(out.code(BUILD), "", "{}", out.out);
+    assert!(!out.notes(BUILD).contains("image"), "{}", out.out);
+}
+
+fn docker(name: &str, more: Value) -> Value {
+    let id = format!("projects/{P}/locations/{TOKYO}/repositories/{name}");
+    let own = json!({"id": id, "name": name, "repository_id": name, "location": TOKYO, "project": P,
+        "format": "DOCKER", "mode": "STANDARD_REPOSITORY", "docker_config": [], "virtual_repository_config": [],
+        "remote_repository_config": []});
+    with(
+        res(&format!("google_artifact_registry_repository.{name}"), own),
+        more,
+    )
+}
+
+fn cloud_run(image: &str) -> Value {
+    res(
+        "google_cloud_run_v2_service.s",
+        json!({"name": "s", "location": TOKYO, "project": P, "build_config": [],
+               "template": [{"service_account": format!("run@{P}.iam.gserviceaccount.com"), "volumes": [],
+                             "containers": [{"name": "c", "image": image, "env": [], "command": [], "args": []}]}]}),
+    )
+}
+
+#[test]
+fn a_repository_of_google_is_found_by_each_name_of_an_image() {
+    let at = "google_cloud_run_v2_service.s";
+    let own = format!("{TOKYO}-docker.pkg.dev/{P}/web/app");
+    let up = |name: &str| format!("projects/{P}/locations/{TOKYO}/repositories/{name}");
+    let facade = docker(
+        "web",
+        json!({"mode": "VIRTUAL_REPOSITORY", "virtual_repository_config": [
+        {"upstream_policies": [{"id": "a", "priority": 1, "repository": up("real")}]}]}),
+    );
+    let remote = |uri: String| {
+        docker(
+            "web",
+            json!({"mode": "REMOTE_REPOSITORY", "remote_repository_config": [
+        {"common_repository": [{"uri": uri}], "docker_repository": []}]}),
+        )
+    };
+    let hub = docker(
+        "web",
+        json!({"mode": "REMOTE_REPOSITORY", "remote_repository_config": [
+        {"common_repository": [], "docker_repository": [{"public_repository": "DOCKER_HUB", "custom_repository": []}]}]}),
+    );
+    let web = "ArtifactRegistryRepositoryWeb";
+    let both = "ArtifactRegistryRepositoryReal, ArtifactRegistryRepositoryWeb";
+    let old = res(
+        "google_artifact_registry_repository.old",
+        json!({"repository_id": "eu.gcr.io", "location": "europe",
+        "project": P, "format": "DOCKER"}),
+    );
+    let real = docker("real", json!({}));
+    for (image, all, code, note) in [
+        (format!("{own}:v1"), vec![docker("web", json!({}))], web, ""),
+        (own.clone(), vec![docker("web", json!({}))], web, ""),
+        (
+            format!("{own}@sha256:00ff"),
+            vec![docker("web", json!({}))],
+            "",
+            "",
+        ),
+        (
+            format!("{own}:v1"),
+            vec![docker("web", json!({"format": "NPM"}))],
+            "",
+            "from outside the state",
+        ),
+        (
+            format!("{own}:v1"),
+            vec![docker("api", json!({}))],
+            "",
+            "from outside the state",
+        ),
+        (format!("{own}:v1"), vec![facade, real.clone()], both, ""),
+        (
+            format!("{own}:v1"),
+            vec![remote(up("real")), real.clone()],
+            both,
+            "",
+        ),
+        (
+            format!("{own}:v1"),
+            vec![
+                remote(format!("https://{TOKYO}-docker.pkg.dev/{P}/real")),
+                real,
+            ],
+            both,
+            "",
+        ),
+        (format!("{own}:v1"), vec![hub], web, "of DOCKER_HUB"),
+        (
+            format!("eu.gcr.io/{P}/app:v1"),
+            vec![old.clone()],
+            "ArtifactRegistryRepositoryOld",
+            "",
+        ),
+        (
+            format!("gcr.io/{P}/app:v1"),
+            vec![old],
+            "",
+            "from outside the state",
+        ),
+        (
+            "nginx".to_string(),
+            vec![docker("web", json!({}))],
+            "",
+            "of nginx",
+        ),
+    ] {
+        let mut all = all;
+        all.push(cloud_run(&image));
+        let out = google(all);
+        assert_eq!(out.code(at), code, "{image}\n{}", out.out);
+        assert!(out.notes(at).contains(note), "{image} {note}\n{}", out.out);
+    }
+}
+
+fn holds(permissions: &[&str]) -> Vec<Value> {
+    vec![
+        res(
+            "google_service_account.atk",
+            json!({"account_id": "atk", "project": P,
+            "email": format!("atk@{P}.iam.gserviceaccount.com")}),
+        ),
+        res(
+            "google_project_iam_custom_role.r",
+            json!({"role_id": "r", "project": P, "stage": "GA", "deleted": false,
+            "id": format!("projects/{P}/roles/r"), "name": format!("projects/{P}/roles/r"), "permissions": permissions}),
+        ),
+        res(
+            "google_artifact_registry_repository_iam_member.m",
+            json!({"repository": "web", "location": TOKYO,
+            "project": P, "role": format!("projects/{P}/roles/r"), "condition": [],
+            "member": format!("serviceAccount:atk@{P}.iam.gserviceaccount.com")}),
+        ),
+    ]
+}
+
+#[test]
+fn a_tag_of_google_is_moved_by_a_push_unless_it_is_immutable() {
+    let push = "artifactregistry.repositories.uploadArtifacts";
+    let update = "artifactregistry.repositories.update";
+    let fixed = json!({"docker_config": [{"immutable_tags": true}]});
+    let facade = json!({"mode": "VIRTUAL_REPOSITORY", "virtual_repository_config": [{"upstream_policies": []}]});
+    for (setting, permissions, met) in [
+        (json!({}), vec![push], false),
+        (json!({}), vec!["artifactregistry.tags.update"], false),
+        (json!({}), vec!["artifactregistry.tags.create"], true),
+        (
+            json!({}),
+            vec![
+                "artifactregistry.tags.create",
+                "artifactregistry.tags.delete",
+            ],
+            false,
+        ),
+        (
+            json!({}),
+            vec!["artifactregistry.repositories.setIamPolicy"],
+            false,
+        ),
+        (
+            json!({}),
+            vec!["artifactregistry.repositories.downloadArtifacts", update],
+            true,
+        ),
+        (
+            json!({"docker_config": [{"immutable_tags": null}]}),
+            vec![push],
+            false,
+        ),
+        (
+            fixed.clone(),
+            vec![
+                push,
+                "artifactregistry.tags.update",
+                "artifactregistry.versions.delete",
+            ],
+            true,
+        ),
+        (fixed.clone(), vec![push, update], false),
+        (
+            fixed.clone(),
+            vec![push, "artifactregistry.repositories.delete"],
+            false,
+        ),
+        (facade.clone(), vec![push], true),
+        (facade, vec![update], false),
+    ] {
+        let mut all = vec![docker("web", setting.clone())];
+        all.push(cloud_run(&format!("{TOKYO}-docker.pkg.dev/{P}/web/app:v1")));
+        all.extend(holds(&permissions));
+        let out = google(all);
+        let got = out.met("ServiceAccountAtk", "hold", "ServiceAccountRun");
+        assert_eq!(got, met, "{setting} {permissions:?}\n{}", out.out);
+    }
+}
+
+// ---- end to end -------------------------------------------------------------------------------------------
+
+/// Whoever writes the bucket of the source of a build, whose role pushes to a repository, gets the role of the service
+/// that runs an image of it by its tag.
+#[test]
+fn a_write_of_a_source_reaches_the_role_of_the_service_on_aws() {
+    let pusher = json!({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "ecr:PutImage",
+        "Resource": format!("arn:aws:ecr:{R}:{A}:repository/web")}]});
+    let ask = |image: &str, put: &str, version: &str| {
+        let mut all = vec![
+            role("ship", "codebuild.amazonaws.com"),
+            res(
+                "aws_iam_role_policy.ship",
+                json!({"name": "p", "role": "ship", "policy": pusher.to_string()}),
+            ),
+            build(
+                json!({"service_role": format!("arn:aws:iam::{A}:role/ship"), "source_version": version,
+                "source": [{"type": "S3", "location": "code-bucket/app.zip", "buildspec": ""}]}),
+            ),
+            ecr("web", json!({})),
+            runs(image),
+        ];
+        all.extend(atk(&["s3:PutObject"], put));
+        let out = aws(all);
+        (
+            out.met("IamRoleAtk", "hold", "IamRoleRun"),
+            out.met("IamRoleAtk", "hold", "IamRoleShip"),
+        )
+    };
+    let (tag, digest) = (format!("{HOST}/web:v1"), format!("{HOST}/web@sha256:00ff"));
+    let (code, other) = ("arn:aws:s3:::code-bucket/*", "arn:aws:s3:::other-bucket/*");
+    assert_eq!(ask(&tag, code, ""), (false, false));
+    assert_eq!(ask(&digest, code, ""), (true, false));
+    assert_eq!(ask(&tag, other, ""), (true, true));
+    assert_eq!(ask(&tag, code, "version-1"), (true, true));
+}
+
+#[test]
+fn a_write_of_a_source_reaches_the_account_of_the_service_on_google() {
+    let ask = |image: &str, on: &str| {
+        let ship = format!("ship@{P}.iam.gserviceaccount.com");
+        let grant = |ty: &str, more: Value| {
+            with(
+                res(&format!("{ty}.g"), json!({"project": P, "condition": []})),
+                more,
+            )
+        };
+        let atk = format!("atk@{P}.iam.gserviceaccount.com");
+        // The DAGs of an environment build the image and push it.
+        let all = vec![
+            res(
+                "google_service_account.ship",
+                json!({"account_id": "ship", "email": ship, "project": P}),
+            ),
+            res(
+                "google_service_account.atk",
+                json!({"account_id": "atk", "email": atk, "project": P}),
+            ),
+            res(
+                "google_composer_environment.a",
+                json!({"name": "a", "region": TOKYO, "project": P,
+                "storage_config": [], "config": [{"dag_gcs_prefix": "gs://code-bucket/dags",
+                "node_config": [{"service_account": ship}],
+                "software_config": [{"env_variables": {}, "airflow_config_overrides": {}}]}]}),
+            ),
+            docker("web", json!({})),
+            cloud_run(image),
+            grant(
+                "google_artifact_registry_repository_iam_member",
+                json!({"repository": "web", "location": TOKYO,
+                "role": "roles/artifactregistry.writer", "member": format!("serviceAccount:{ship}")}),
+            ),
+            grant(
+                "google_storage_bucket_iam_member",
+                json!({"bucket": on, "role": "roles/storage.objectAdmin",
+                "member": format!("serviceAccount:{atk}")}),
+            ),
+        ];
+        google(all).met("ServiceAccountAtk", "hold", "ServiceAccountRun")
+    };
+    let image = format!("{TOKYO}-docker.pkg.dev/{P}/web/app");
+    assert!(!ask(&format!("{image}:v1"), "code-bucket"));
+    assert!(ask(&format!("{image}@sha256:00ff"), "code-bucket"));
+    assert!(ask(&format!("{image}:v1"), "other-bucket"));
+}
