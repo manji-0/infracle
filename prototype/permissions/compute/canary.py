@@ -235,7 +235,7 @@ def main():
         failures += 1
         print("  no query was written, or no state was refused")
     runs = sum(n for k, n in total.items() if k not in ("files of --smt2", "broken, and it says so"))
-    print(f"canary.py: seed {SEED}, {ran} states of {len(given.LOCATIONS)} places, {runs} outputs searched, {total['files of --smt2']} of them files of queries; "
+    print(f"canary.py: seed {SEED}, {ran} states (each form of {len(given.LOCATIONS)} places), {runs} outputs searched, {total['files of --smt2']} of them files of queries; "
           f"{total['broken, and it says so']} imports of a broken state refused; failures {failures}")
     sys.exit(bool(failures))
 

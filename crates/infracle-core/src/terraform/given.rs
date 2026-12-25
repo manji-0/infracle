@@ -458,9 +458,6 @@ impl<'a> Reading<'a> {
         for (k, v) in map {
             match v {
                 Value::Null => self.lack(format!("the state does not give a value in {what}")),
-                Value::String(t) if is_masked(t) => {
-                    self.lack(format!("a value in {what} is masked"));
-                }
                 v => {
                     // A script under a key is a text of its own, too.
                     if v.as_str().is_some_and(|t| t.contains('\n')) {

@@ -629,7 +629,12 @@ impl Leaf {
                     .any(|c| c.is_alphanumeric())
             })
         };
-        if forms.iter().any(word) {
+        // A word too short for [`coded_parts`] may be the Base64 of a short password.
+        let is_code = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '-' | '_');
+        let coded = password.len() < SHORTEST
+            && (self.text.split(|c| !is_code(c)))
+                .any(|w| base64_bytes(w).is_some_and(|b| b == password.as_bytes()));
+        if coded || forms.iter().any(word) {
             return Some(true);
         }
         forms.iter().any(|t| t.contains(password)).then_some(false)
@@ -1999,6 +2004,10 @@ fn unmatched_words(f: &mut Finding, leaf: &Leaf, known: &Known<'_>) {
         let ends = |c: char| c.is_whitespace() || c == '"' || c == '\'';
         let mut words: Vec<&str> = Vec::new();
         for word in text.split(ends) {
+            // A line of `.pgpass` is `hostname:port:database:username:password`, whatever is in the last.
+            let mut fields = word.splitn(5, ':');
+            let host = fields.next().unwrap_or_default();
+            words.extend(fields.nth(3).filter(|_| is_at(host)));
             match is_at(word) {
                 true => words.extend(
                     word.split([':', '@', '/', ',', ';', '&', '='])

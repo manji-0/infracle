@@ -1182,7 +1182,7 @@ fn places(text: &str) -> Vec<(&'static str, Value, &'static str)> {
             res(
                 "aws_glue_job.x",
                 json!({"name": "x", "region": R, "role_arn": role_arn("run"), "arn": arn("glue", "job/x"),
-                       "default_arguments": {}, "non_overridable_arguments": {}}),
+                       "default_arguments": {}, "non_overridable_arguments": {}, "connections": []}),
             ),
             more,
         )
@@ -1420,6 +1420,72 @@ fn a_parameter_is_read_by_who_is_inside() {
         "{}",
         out.out
     );
+}
+
+/// The secret that RDS makes for a master password is no resource, and a task is given it all the same. Its
+/// reader needs the key, and whoever is inside does not.
+#[test]
+fn a_secret_that_rds_makes_is_injected_too() {
+    let key = arn("kms", "key/k");
+    let secret = arn("secretsmanager", "secret:rds!db-1234-AbCdEf");
+    let db = with(
+        database(json!(null)),
+        json!({"master_user_secret": [{"secret_arn": secret, "kms_key_id": key, "secret_status": "active"}],
+               "manage_master_user_password": true}),
+    );
+    let other = json!([{"Effect": "Allow", "Action": "kms:*", "Resource": "*",
+                        "Principal": {"AWS": role_arn("other")}}]);
+    let kms = res(
+        "aws_kms_key.k",
+        json!({"arn": key, "key_id": "k", "region": R, "policy": document(other)}),
+    );
+    let t = task(
+        json!({"name": "c", "secrets": [{"name": "X", "valueFrom": format!("{secret}:password::")}]}),
+    );
+    let of = |caller: Vec<Value>| {
+        let others = role("other", "ec2.amazonaws.com");
+        import(vec![
+            vec![db.clone(), kms.clone(), t.clone(), run(), others],
+            caller,
+        ])
+    };
+    let out = of(inside());
+    assert!(out.may("IamRoleAtk", "read", DB), "{}", out.out);
+    out.is_followed();
+    let direct = of(atk(json!([allow(
+        json!("secretsmanager:GetSecretValue"),
+        "*"
+    )])));
+    assert!(!direct.may("IamRoleAtk", "read", DB), "{}", direct.out);
+}
+
+/// A file of credentials in a script or a command line, of a key that is in no state.
+#[test]
+fn a_file_of_credentials_is_found_in_a_longer_text() {
+    let file = json!({"type": "service_account", "private_key": "-----BEGIN PRIVATE KEY-----\nabc\n-----END",
+                      "client_email": format!("ops@{P}.iam.gserviceaccount.com")});
+    let file = serde_json::to_string_pretty(&file).unwrap();
+    for text in [
+        format!("--credentials={file}"),
+        format!("cat > k <<E\n{file}\nE\nrun\n"),
+    ] {
+        let (service, ..) = google_kinds().remove(0);
+        let service = with(
+            service,
+            json!({"template": [{"containers": [{"args": ["run", text]}]}]}),
+        );
+        let ops = res(
+            "google_service_account.ops",
+            json!({"account_id": "ops", "project": P, "email": format!("ops@{P}.iam.gserviceaccount.com")}),
+        );
+        let out = import(vec![vec![service, ops], holds(&["run.services.get"])]);
+        assert!(
+            out.holds("ServiceAccountAtk", "ServiceAccountOps"),
+            "{}",
+            out.out
+        );
+        assert!(!out.out.contains("BEGIN"));
+    }
 }
 
 /// The secret is in the container already: no deny on everyone, no key and no other project keeps it.
@@ -1889,4 +1955,168 @@ fn drift_lets_an_override_take_out_what_is_not_proved() {
     );
     let said = unknown.drift("LambdaFunctionX", &[("runsAs", "")]).stdout;
     assert!(said.contains("runsAs: model"), "{said}");
+}
+
+/// Where the state does not hold what the compute starts from, that may give it any login.
+#[test]
+fn what_starts_the_compute_and_is_not_shown_never_gives_nothing() {
+    let group = |launch: Value| {
+        let g = res(
+            "aws_autoscaling_group.x",
+            json!({"name": "x", "min_size": 1, "region": R,
+                   "arn": arn("autoscaling", "autoScalingGroup:1:autoScalingGroupName/x")}),
+        );
+        vec![with(g, launch)]
+    };
+    let service = res(
+        "aws_ecs_service.x",
+        json!({"name": "x", "region": R, "arn": arn("ecs", "service/c/x"), "cluster": arn("ecs", "cluster/c"),
+               "launch_type": "FARGATE", "service_connect_configuration": [],
+               "task_definition": arn("ecs", "task-definition/gone:1")}),
+    );
+    let mut nodes = eks();
+    nodes[2]["values"]["launch_template"] = json!([{"id": "lt-gone", "version": "1"}]);
+    let job = |connections: Value| {
+        let job = json!({"name": "x", "region": R, "role_arn": role_arn("run"), "arn": arn("glue", "job/x"),
+                         "default_arguments": {}, "non_overridable_arguments": {}});
+        vec![with(res("aws_glue_job.x", job), connections), run()]
+    };
+    let cases = [
+        (
+            group(json!({"launch_template": [{"id": "lt-gone", "version": "1"}]})),
+            "ssm:SendCommand",
+            "the state does not show the launch template lt-gone",
+        ),
+        (
+            group(json!({"launch_configuration": "gone"})),
+            "ssm:SendCommand",
+            "the state does not show the launch configuration gone",
+        ),
+        (
+            group(json!({})),
+            "ssm:SendCommand",
+            "the state does not say what it launches",
+        ),
+        (
+            vec![service],
+            "ecs:ExecuteCommand",
+            "the state does not show its task definition",
+        ),
+        (
+            nodes,
+            "ssm:SendCommand",
+            "the state does not show the launch template lt-gone",
+        ),
+        (
+            job(json!({"connections": ["gone"]})),
+            "glue:UpdateJob",
+            "the state does not show its connection gone",
+        ),
+        (
+            job(json!({})),
+            "glue:UpdateJob",
+            "the state does not say which connections it uses",
+        ),
+    ];
+    for (resources, action, lack) in cases {
+        let caller = atk(json!([allow(json!(action), "*")]));
+        let out = import(vec![resources, logins(), caller]);
+        assert!(out.may("IamRoleAtk", "read", DB), "{lack}\n{}", out.out);
+        let said = |l: &str| l.contains(lack) && l.contains("what it is given is not proved");
+        assert!(out.out.lines().any(said), "{lack}\n{}", out.out);
+    }
+}
+
+/// An add-on that the state shows to have no settings tells whoever describes it nothing.
+#[test]
+fn an_add_on_without_settings_shows_nothing() {
+    let of = |settings: Value| {
+        let addon = res(
+            "aws_eks_addon.s",
+            json!({"cluster_name": "c", "addon_name": "a", "region": R, "arn": arn("eks", "addon/c/a/1"),
+                   "configuration_values": settings}),
+        );
+        let caller = atk(json!([allow(json!("eks:DescribeAddon"), "*")]));
+        import(vec![eks(), vec![addon], caller]).may("IamRoleAtk", "read", "EksClusterC")
+    };
+    assert!(of(json!("{}")));
+    assert!(!of(json!(null)) && !of(json!("")));
+}
+
+/// The metadata of a project is for the machines of that project.
+#[test]
+fn the_metadata_of_another_project_is_not_read() {
+    let of = |project: &str| {
+        let vm = res(
+            "google_compute_instance.x",
+            json!({"name": "x", "project": P, "zone": "asia-northeast1-a", "service_account": [],
+                   "metadata": {}, "metadata_startup_script": null}),
+        );
+        let all = res(
+            "google_compute_project_metadata.all",
+            json!({"id": project, "project": project, "metadata": {"x": PASSWORD}}),
+        );
+        let caller = holds(&["compute.instances.get", "compute.projects.get"]);
+        import(vec![vec![vm, all], cloud_sql(), caller]).may("ServiceAccountAtk", "read", SQL)
+    };
+    assert!(of(P));
+    assert!(!of("another-project"));
+}
+
+/// A pod starts on a node, and whoever is on a node has what its pods have.
+#[test]
+fn a_cluster_and_its_nodes_have_what_the_other_is_given() {
+    let of = |user_data: bool, more: Vec<Value>, action: &str| {
+        let mut all = eks();
+        // The role of the nodes would lead from one to the other.
+        all.remove(0);
+        all[1]["values"]["launch_template"] = json!([{"id": "lt-1", "version": "1"}]);
+        let text = if user_data { script() } else { String::new() };
+        let template = group("1", 1, json!(coded(&text))).remove(0);
+        let caller = atk(json!([allow(json!(action), "*")]));
+        let out = import(vec![all, vec![template], more, logins(), caller]);
+        out.may("IamRoleAtk", "read", DB)
+    };
+    let admitted = vec![
+        res(
+            "aws_eks_access_entry.a",
+            json!({"cluster_name": "c", "principal_arn": role_arn("atk"), "type": "STANDARD", "region": R,
+                   "kubernetes_groups": [], "access_entry_arn": arn("eks", "access-entry/c/role/1/atk/1")}),
+        ),
+        res(
+            "aws_eks_access_policy_association.a",
+            json!({"cluster_name": "c", "principal_arn": role_arn("atk"), "region": R,
+                   "policy_arn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy",
+                   "access_scope": [{"type": "cluster", "namespaces": []}]}),
+        ),
+    ];
+    assert!(of(true, admitted.clone(), "eks:ListClusters"));
+    assert!(!of(false, admitted, "eks:ListClusters"));
+    let secret = res(
+        "kubernetes_secret_v1.s",
+        json!({"data": {"x": PASSWORD}, "binary_data": null}),
+    );
+    assert!(of(false, vec![secret], "ssm:SendCommand"));
+    assert!(!of(false, Vec::new(), "ssm:SendCommand"));
+}
+
+/// A job has the arguments of the triggers that start it, and of no other.
+#[test]
+fn a_trigger_gives_its_arguments_to_the_job_it_starts() {
+    let of = |started: &str| {
+        let job = res(
+            "aws_glue_job.x",
+            json!({"name": "x", "region": R, "role_arn": role_arn("run"), "arn": arn("glue", "job/x"),
+                   "default_arguments": {}, "non_overridable_arguments": {}, "connections": []}),
+        );
+        let trigger = res(
+            "aws_glue_trigger.t",
+            json!({"name": "t", "region": R, "arn": arn("glue", "trigger/t"),
+                   "actions": [{"job_name": started, "arguments": {"--x": PASSWORD}}]}),
+        );
+        let caller = atk(json!([allow(json!("glue:UpdateJob"), "*")]));
+        import(vec![vec![job, trigger, run()], logins(), caller]).may("IamRoleAtk", "read", DB)
+    };
+    assert!(of("x"));
+    assert!(!of("y"));
 }

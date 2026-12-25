@@ -155,6 +155,9 @@ class Place:
         self.unset, self.empty, self.text, self.js, self.coded, self.versioned = unset, empty, text, js, coded, versioned
         self.refs = False
 
+    def is_nested(self):
+        return any(isinstance(k, int) for k in self.path)
+
     def forms(self):
         out = ["present", "present", "null", "absent", "empty", "encoded", "packed", "masked"]
         if self.js:
@@ -166,7 +169,7 @@ class Place:
             out += ["hashed"] if self.path[-1] == "user_data" else []
         else:
             out += ["inner null", "beside a null"]
-        return out + (["another version"] if self.versioned else []) + ["withheld"]
+        return out + ["another version"] * self.versioned + ["withheld"] + ["no block", "null for its block"] * self.is_nested()
 
 
 class Refs(Place):
@@ -178,7 +181,7 @@ class Refs(Place):
 
     def forms(self):
         out = ["present"] * 3 + ["null", "absent", "empty"] + ["inner null"] * (not self.text or self.js)
-        return out + (["unparseable"] if self.js else []) + ["withheld"]
+        return out + ["unparseable"] * self.js + ["withheld"] + ["no block", "null for its block"] * self.is_nested()
 
 
 def container(key, build):
@@ -294,6 +297,8 @@ def places():
     yield Place("gke", "pods", ["kubernetes_deployment_v1.d", "spec"], pod, ["container.pods.get", "container.pods.list"], empty=[])
 
 
+# What leads to the place is not there, or is null.
+ABOVE = ["no block", "null for its block"]
 LOCATIONS = list(places())
 FORMS = [(p, f) for p in LOCATIONS for f in dict.fromkeys(p.forms())]
 KINDS = sorted({p.kind for p in LOCATIONS})
@@ -391,6 +396,8 @@ def compute(kind):
 
 # ---- the world ---------------------------------------------------------------------------------------------
 PASSWORDS = ["Tr0ub4dor-one", "Tr0ub4dor-two", "Tr0ub4dor-one-more", "pa$$w%rd+one", "zu-lang&geheim=1", "eleven;chars"]
+# Google Cloud has no least length.
+SHORT = "q7$Z"
 
 
 def make(rng, forced=None):
@@ -402,6 +409,8 @@ def make(rng, forced=None):
     one, two = rng.sample(PASSWORDS, 2)
     if not sure and rng.random() < 0.2:
         two = one
+    if google and rng.random() < 0.2:
+        two = SHORT
     far = rng.random() < 0.5
     if google:
         places = [(PA, G), (PB if far else PA, G)]
@@ -426,18 +435,21 @@ def make(rng, forced=None):
         {"i": i, "name": n, "holds": rng.choice(creds + [None]), "shown": sure or rng.random() < 0.7, "in": sure or rng.random() < 0.85}
         for i, n in enumerate(rng.sample(["/app/pw", "pw", "/pw/x"], 2))]
     here = [p for p in LOCATIONS if p.kind == kind]
-    taken, w["plants"] = set(), []
+    taken, above, w["plants"] = set(), set(), []
     picked = rng.sample(here, min(len(here), rng.choice([1, 1, 2, 3])))
     if forced:
         picked = [forced[0]] + [p for p in picked if p is not forced[0]]
+    tops = Counter(tuple(p.path[:2]) for p in picked)
     for p in picked:
+        if tuple(p.path[:2]) in above:
+            continue
         if tuple(p.path[:2]) in taken and (p.js or p.path[1] in ("environment", "actions", "primary_container")):
             continue
         # The provider writes the user data of a machine into one of its two attributes.
         if p.kind in ("instance", "old group") and any(t[0] == p.path[0] for t in taken):
             continue
         taken.add(tuple(p.path[:2]))
-        form = rng.choice([f for f in p.forms() if f in ("present", "empty", "encoded")] if sure else p.forms())
+        form = rng.choice([f for f in p.forms() if (f in ("present", "empty", "encoded") if sure else f not in ABOVE or tops[tuple(p.path[:2])] == 1)])
         if forced and p is forced[0]:
             form = forced[1]
         if p.refs:
@@ -446,6 +458,9 @@ def make(rng, forced=None):
                 continue
         else:
             what = contents(rng, w)
+        if form in ABOVE:
+            above.add(tuple(p.path[:2]))
+            w["plants"] = [x for x in w["plants"] if x["place"].path[:2] != p.path[:2]]
         w["plants"].append({"place": p, "form": form, "what": what})
     w["closed"] = rng.random() < 0.4
     acts = sorted({a for p in here for a in p.shows})
@@ -487,7 +502,7 @@ def contents(rng, w):
         return ("key", how, noise + {"both": [("ID", KEY_ID), (name, KEY)], "secret": [(name, KEY)],
                                      "one line": [(name, f"{KEY_ID}:{KEY}")]}[how])
     host, password = login(w, "one two".split().index(pick))
-    how = rng.choice(["password", "beside", "url", "json", "json in base64", "words", "lines", "another password", "url of another"])
+    how = rng.choice(["password", "beside", "url", "json", "json in base64", "words", "lines", "line of pgpass", "another password", "url of another"])
     other = "Of-an-SQL-user-3"
     texts = {
         "password": [(name, password)],
@@ -496,6 +511,7 @@ def contents(rng, w):
         "json": [(name, json.dumps({"host": host, "username": "app", "password": password}))],
         "json in base64": [(name, b64(json.dumps({"host": host, "password": password})))],
         "words": [(name, f"mysql -h {host} -u app -p{password} x")],
+        "line of pgpass": [(name, f"{host}:5432:x:app:{password}")],
         "lines": [(name, f"H={host}\nP={password}\n")],
         "another password": [("H", host), (name, other)],
         "url of another": [(name, f"mysql://app:{other}@{host}:3306/x")],
@@ -557,6 +573,7 @@ def shown_value(p, form, pairs):
     if p.refs:
         none = [(n, None) for n, _ in pairs]
         return {"present": lambda: p.build(pairs), "null": lambda: None, "absent": lambda: None, "withheld": lambda: None, "empty": lambda: p.empty,
+                **{f: lambda: p.empty for f in ABOVE},
                 "inner null": lambda: p.build(none), "unparseable": lambda: p.build(pairs)[:-9]}[form]()
     each = lambda f: [(n, f(v)) for n, v in pairs]
     text = lambda f: f(as_script(pairs) if p.build is not as_spec else as_spec(pairs))
@@ -566,6 +583,7 @@ def shown_value(p, form, pairs):
         "null": lambda: None,
         "absent": lambda: None,
         "withheld": lambda: None,
+        **{f: lambda: p.empty for f in ABOVE},
         "another version": lambda: p.empty,
         "empty": lambda: p.empty,
         "encoded": lambda: b64(b64(as_script(pairs))) if p.coded else text(b64) if whole else p.build(each(b64)),
@@ -624,6 +642,12 @@ def state_of(w):
                         t["version"] = "1"
             else:
                 out[p.path[0]]["values"].update(revision=2, arn=arn("ecs", "task-definition/x:2"))
+    for plant in w["plants"]:
+        values, top = out[plant["place"].path[0]]["values"], plant["place"].path[1]
+        if plant["form"] == "no block":
+            del values[top]
+        elif plant["form"] == "null for its block":
+            values[top] = None
     out = list(out.values())
     for i, (n, db) in enumerate(zip(("one", "two"), w["dbs"])):
         account, region = db["place"]

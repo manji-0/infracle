@@ -1578,6 +1578,10 @@ impl<'a> Reader<'a> {
             return out;
         }
         let at = Place::of(r);
+        if !r.attrs.has("connections") && !r.attrs.is_null("connections") {
+            let lack = "the state does not say which connections it uses";
+            out.lacks.push(lack.to_string());
+        }
         for name in r.attrs.texts("connections") {
             let found = self.named("aws_glue_connection", "name", name, &at);
             if !self.is_sure(&found, &at) {
@@ -1589,7 +1593,8 @@ impl<'a> Reader<'a> {
         for t in self.ids.of_type("aws_glue_trigger") {
             let actions = t.attrs.blocks("actions");
             let mut starts = actions.iter().map(|a| a.text("job_name"));
-            let named = starts.any(|n| n.is_none() || n == r.attrs.text("name"));
+            let is_open = !t.attrs.has("actions");
+            let named = is_open || starts.any(|n| n.is_none() || n == r.attrs.text("name"));
             if named && Place::of(t).near(&at) {
                 out.from.push(t);
             }

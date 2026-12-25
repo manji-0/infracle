@@ -207,7 +207,9 @@ fn build(to: &mut Reading<'_>, r: &Resource) {
                 None => elsewhere |= s.text("type") != Some("NO_SOURCE"),
             }
         }
-        elsewhere |= !is_whole_list(&r.attrs, key);
+        if !is_whole_list(&r.attrs, key) {
+            to.lack_all(format!("the state does not give {what}"));
+        }
     }
     if elsewhere {
         to.notes.insert(

@@ -90,7 +90,10 @@ pub(super) fn shows<'a>(ids: &Ids<'a>, permission: &str, r: &'a Resource) -> boo
                 Some(a) => !given::is_empty(a),
                 None => !c.is_null("metadata") || c.is_partial("metadata"),
             };
-            nodes.any(|n| !n.has("node_config") || n.blocks("node_config").into_iter().any(some))
+            let is_missing = r.tf_type == CLUSTER && !r.attrs.has("node_pool");
+            is_missing
+                || nodes
+                    .any(|n| !n.has("node_config") || n.blocks("node_config").into_iter().any(some))
         }
         _ => true,
     }
