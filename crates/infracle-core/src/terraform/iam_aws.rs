@@ -9,14 +9,13 @@ use super::channels::{
 };
 use super::compute_actions;
 use super::compute_aws::{own_arn, some_of, Caller, Way, Ways};
-use super::given;
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_names::{account_in, may_share_account, Group, Names, On};
 use super::iam_sets::{identity_base, Doc, Draft, GuardDraft, Item, Outside};
 use super::logins;
 use super::messaging::Notes;
-use super::secrets::{self, Unlocks};
+use super::secrets::Unlocks;
 use super::skeleton::{Condition, Deed, Grantee, Identity};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -891,8 +890,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.note_compute_actions(&principals, &policies);
         self.find_created(&principals, &policies);
         self.find_encryption();
-        let given = given::all(self.ids, self.p.compute, self.p.compute_gcp);
-        self.unlocks = secrets::unlocks(self.ids, given);
+        self.unlocks = self.p.unlocks().clone();
         self.find_copies(&principals, &policies);
         self.read_policies(&policies);
         self.find_data_api(&principals, &policies);

@@ -5,12 +5,13 @@
 //! are declared, because it names them.
 
 use super::build::{require, BuildError, Ids, Pass};
-use super::compute_aws::Computes;
 use super::iam::{self, Effect, Principal, Statement, SOURCE_KEYS};
-use super::iam_names::{joined, Names, On};
+use super::iam_names::{Names, On};
 use super::messaging::{self, Notes, Senders};
+use super::secrets::Login;
 use super::skeleton::{Field, Fulfil, Identity, Preset, Target, Ty};
 use super::state::{Address, Resource};
+use super::takers::{self, Taker};
 use std::collections::{BTreeSet, HashMap};
 
 /// The label of the external component that stands for another AWS account.
@@ -58,6 +59,8 @@ impl Kind {
     }
 }
 
+const USER: &str = "aws_iam_user";
+
 /// One queue or topic as the policies read it.
 struct Channel<'a> {
     resource: &'a Resource,
@@ -68,6 +71,8 @@ struct Channel<'a> {
     /// The components that take a role that may send, the other accounts a resource policy
     /// lets send, and whether anyone may.
     senders: Senders<'a>,
+    /// Those of the parts that the state does not prove.
+    assumed: takers::Assumed<'a>,
     /// The functions, queues and topics it delivers to, in the order found.
     readers: Vec<&'a Address>,
 }
@@ -90,6 +95,9 @@ struct Iam<'a> {
     /// The policies of each role already read.
     read: HashMap<&'a Address, Vec<Policy>>,
 }
+
+/// The action that takes a message out of a queue.
+const RECEIVE: &str = "sqs:ReceiveMessage";
 
 /// One policy of a role: where it comes from, as a note names it, and its statements.
 struct Policy {
@@ -123,14 +131,32 @@ impl<'a> Iam<'a> {
         })
     }
 
-    /// The policies of the role `r`: the inline ones, by name, then the ones attached, by ARN. One that
-    /// only may be on it ([`Names`]) is read without its Denies; the permission sets write the note.
+    /// The policies of the role or the user `r`: the inline ones, by name, then the ones attached, by ARN, with
+    /// those of a user's groups. One that only may be on it ([`Names`]) is read without its Denies; the
+    /// permission sets write the note.
     fn load(&mut self, r: &'a Resource, notes: &mut Notes) {
         if self.read.contains_key(&r.address) {
             return;
         }
         let mut policies = Vec::new();
-        for On { what: p, sure } in self.names.inline(r) {
+        let mut inline = self.names.inline(r);
+        let mut attached = self.names.attached(r);
+        if r.tf_type == USER {
+            for On { what: g, sure } in self.names.groups_of(r) {
+                let own = |on: bool| on && sure;
+                let more = self.names.inline_of_group(g, r).into_iter();
+                inline.extend(more.map(|p| On {
+                    sure: own(p.sure),
+                    ..p
+                }));
+                let more = self.names.attached_to_group(g, r).into_iter();
+                attached.extend(more.map(|a| On {
+                    sure: own(a.sure),
+                    ..a
+                }));
+            }
+        }
+        for On { what: p, sure } in inline {
             let owner = match p.by {
                 Some(by) if !sure => by.address.to_string(),
                 _ => format!("{} ({})", r.address, p.name),
@@ -139,7 +165,6 @@ impl<'a> Iam<'a> {
             statements.retain(|st| sure || st.effect == Effect::Allow);
             policies.push(Policy { owner, statements });
         }
-        let mut attached = self.names.attached(r);
         attached.sort_by_key(|a| a.what.arn);
         for On { what, sure } in attached {
             let arn = what.arn;
@@ -242,10 +267,13 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     }
     let mut notes = Notes::default();
     let mut iam = Iam::new(ids);
-    let takers = takers(ids, &iam);
+    let takers = takers(p, &iam);
     find_readers(ids, &mut channels, functions, &mut notes);
     find_senders(ids, &mut channels, &takers, &mut iam, &mut notes);
-    note_untaken_roles(&channels, &takers, p.compute, &mut iam, &mut notes);
+    note_untaken_roles(&channels, &takers, &mut iam, &mut notes);
+    note_pollers(p, &channels, &takers, &mut iam, &mut notes);
+    let assumed = channels.iter().map(|c| (&c.resource.address, &c.assumed));
+    takers::settle(p, &assumed.collect::<Vec<_>>(), &mut notes);
     let fulfils = messaging::readers_fulfils(
         channels
             .iter()
@@ -270,28 +298,46 @@ fn channels_of<'a>(ids: &'a Ids<'a>) -> Result<Vec<Channel<'a>>, BuildError> {
             arn: r.arn().expect("arn_parts found it"),
             region,
             senders: Senders::default(),
+            assumed: takers::Assumed::default(),
             readers: Vec::new(),
         });
     }
     Ok(channels)
 }
 
-/// The roles some part of the state takes, each with the instances and the functions that do.
-type Takers<'a> = Vec<(&'a Resource, Vec<&'a Address>)>;
+/// The roles and the users that some part of the state acts as, each with the parts that do.
+type Takers<'a> = Vec<(&'a Resource, Vec<Taker<'a>>)>;
 
-/// Who takes each role: an instance through its profile, a function directly. One whose role the state
-/// does not show takes each it may.
-fn takers<'a>(ids: &'a Ids<'a>, iam: &Iam<'a>) -> Takers<'a> {
-    let mut takers: Takers<'a> = iam.roles.iter().map(|r| (*r, Vec::new())).collect();
+/// Who takes each role: an instance through its profile, a function directly, and the compute of P51; and who
+/// has a login of each user. One whose role the state does not show takes each it may.
+fn takers<'a>(p: &Pass<'a>, iam: &Iam<'a>) -> Takers<'a> {
+    let ids: &'a Ids<'a> = p.ids;
+    let compute = iam.roles.iter().map(|r| (*r, takers::of_role(p, r)));
+    let mut takers: Takers<'a> = compute.collect();
     for ty in ["aws_instance", "aws_lambda_function"] {
         for part in ids.of_type(ty) {
             for role in iam.names.roles_run_by(part) {
                 if let Some((_, parts)) = takers.iter_mut().find(|t| t.0.address == role.address) {
-                    parts.push(&part.address);
+                    parts.push(Taker {
+                        part: &part.address,
+                        by: Identity::Resource(role.address.clone()),
+                        sure: true,
+                    });
                 }
             }
         }
     }
+    let users = ids.of_type(USER).iter().copied();
+    let mut logins: Takers<'a> = users.map(|u| (u, Vec::new())).collect();
+    for (login, taker) in takers::logins(p) {
+        let Login::User(user) = login else {
+            continue;
+        };
+        if let Some((_, parts)) = logins.iter_mut().find(|(u, _)| u.address == user) {
+            parts.push(taker);
+        }
+    }
+    takers.extend(logins);
     takers.retain(|(_, parts)| !parts.is_empty());
     takers
 }
@@ -409,7 +455,7 @@ fn find_senders<'a>(
                     continue;
                 }
             }
-            c.senders.parts.extend(parts);
+            takers::add(parts, &mut c.senders.parts, &mut c.assumed);
         }
         for st in statements {
             if st.effect == Effect::Allow && writes(&st, c.kind, arn) {
@@ -522,7 +568,7 @@ fn read_grant<'a>(
                             continue;
                         }
                     }
-                    c.senders.parts.extend(parts);
+                    takers::add(parts, &mut c.senders.parts, &mut c.assumed);
                 }
             } else {
                 c.senders
@@ -643,7 +689,6 @@ fn writes(st: &Statement, kind: Kind, arn: &str) -> bool {
 fn note_untaken_roles<'a>(
     channels: &[Channel<'a>],
     takers: &Takers<'a>,
-    compute: &Computes<'a>,
     iam: &mut Iam<'a>,
     notes: &mut Notes,
 ) {
@@ -656,24 +701,46 @@ fn note_untaken_roles<'a>(
             .map(|c| c.resource.address.as_str())
             .collect();
         if !reach.is_empty() {
-            // What `compute_aws` declares is no sender yet (docs/compute-roles.md, Decision 10, P51f).
-            let by: Vec<String> = compute
-                .list
-                .iter()
-                .filter(|c| c.roles.iter().any(|r| r.address == role.address))
-                .map(|c| c.of.address.to_string())
-                .collect();
-            let who = if by.is_empty() {
-                "no part of the state takes the role".to_string()
-            } else {
-                format!(
-                    "of what runs as it, {} is not read as a sender yet",
-                    joined(&by, "and")
-                )
-            };
             notes.add(
                 &role.address,
-                format!("may send to {}; {who}", reach.join(", ")),
+                format!(
+                    "may send to {}; no part of the state takes the role",
+                    reach.join(", ")
+                ),
+            );
+        }
+    }
+}
+
+/// The compute of P51 that may take messages out of a queue. It is a reader that `deliversTo` cannot name, as it
+/// fulfils no role (docs/compute-roles.md, Decision 1), so what a message does to it is not followed.
+fn note_pollers<'a>(
+    p: &Pass<'a>,
+    channels: &[Channel<'a>],
+    takers: &Takers<'a>,
+    iam: &mut Iam<'a>,
+    notes: &mut Notes,
+) {
+    for c in channels.iter().filter(|c| c.kind == Kind::Queue) {
+        let mut by: BTreeSet<&str> = BTreeSet::new();
+        for (role, parts) in takers {
+            let of_compute = parts.iter().filter(|t| p.compute.get(t.part).is_some());
+            let of_compute: Vec<&str> = of_compute.map(|t| t.part.as_str()).collect();
+            // A condition is not read here either, and the note below says all there is.
+            let quiet = &mut Notes::default();
+            if !of_compute.is_empty() && iam.may_send(role, RECEIVE, c.arn, quiet) {
+                by.extend(of_compute);
+            }
+        }
+        if !by.is_empty() {
+            let by: Vec<&str> = by.into_iter().collect();
+            notes.add(
+                &c.resource.address,
+                format!(
+                    "{} may take messages out of it, and fulfils no role that it delivers to: what a \
+                     message does to such a reader is not read, so resistsCompromise says nothing of that way",
+                    by.join(", ")
+                ),
             );
         }
     }

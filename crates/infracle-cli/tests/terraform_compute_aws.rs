@@ -1208,30 +1208,6 @@ fn a_wildcard_goes_over_a_colon_only_where_the_caller_chooses_the_name() {
     assert!(!task.may("write", "EcsServiceApp"));
 }
 
-/// What it may send is for the network stage, and is said.
-#[test]
-fn a_service_that_may_send_is_no_sender_yet() {
-    let queue = arn("sqs", R, A, "jobs");
-    let send = document(json!([allow(json!("sqs:SendMessage"), "*")]));
-    let out = import(vec![vec![
-        role("web", TASKS),
-        res(
-            "aws_iam_role_policy.web",
-            json!({"name": "p", "role": "web", "policy": send}),
-        ),
-        definition("web"),
-        service(),
-        res(
-            "aws_sqs_queue.jobs",
-            json!({"id": "x", "name": "jobs", "arn": queue, "region": R}),
-        ),
-    ]]);
-    out.noted(
-        "aws_iam_role.web",
-        "may send to aws_sqs_queue.jobs; of what runs as it, aws_ecs_service.app is not read as a sender yet",
-    );
-}
-
 /// The groups a service or a group is behind, by each attribute that names one.
 #[test]
 fn a_group_behind_a_target_group_asks_too() {

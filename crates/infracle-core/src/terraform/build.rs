@@ -7,18 +7,20 @@ use super::cloudflare::Origins;
 use super::compute_aws::Computes;
 use super::compute_gcp;
 use super::gcp::Gcp;
+use super::given;
 use super::hybrid::Hybrid;
 use super::iam_sets;
 use super::pubsub;
 use super::registry::{self, Disposition};
-use super::secrets;
+use super::secrets::{self, Unlocks};
 use super::security;
 use super::skeleton::{
-    Decl, DeclName, Field, Fulfil, Identity, Kind, NotModeled, Place, Preset, RouteEntry, RouteKey,
-    Skeleton, Ty, Wrap,
+    Assumed, Decl, DeclName, Field, Fulfil, Identity, Kind, NotModeled, Place, Preset, RouteEntry,
+    RouteKey, Skeleton, Ty, Wrap,
 };
 use super::state::{Address, Resource, State};
 use infracle_syntax::escape;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
@@ -258,6 +260,10 @@ pub struct Pass<'a> {
     set_notes: Vec<String>,
     /// The components whose `runsAs` the import reads.
     runs_as: BTreeSet<Address>,
+    /// What the secrets of the state unlock, and what each component is given.
+    unlocks: OnceCell<Unlocks>,
+    /// What the state does not prove of the fields it writes.
+    assumed: Assumed,
     /// The declarations whose `guardedBy` `drift` compares, and the load balancers and
     /// forwarding rules whose `forwardsTo`, `keepsSource` and `passthrough` it compares.
     guarded: BTreeSet<Address>,
@@ -307,6 +313,8 @@ impl<'a> Pass<'a> {
             sets: Vec::new(),
             set_notes: Vec::new(),
             runs_as: BTreeSet::new(),
+            unlocks: OnceCell::new(),
+            assumed: Assumed::default(),
             guarded: BTreeSet::new(),
             relays: BTreeSet::new(),
             entries: BTreeSet::new(),
@@ -556,6 +564,28 @@ impl<'a> Pass<'a> {
         {
             decl.fields.push(Field::RunsAs(sets));
         }
+    }
+
+    /// What the secrets of the state unlock, and what each component is given, found once.
+    pub(super) fn unlocks(&self) -> &Unlocks {
+        self.unlocks.get_or_init(|| {
+            secrets::unlocks(
+                self.ids,
+                given::all(self.ids, self.compute, self.compute_gcp),
+            )
+        })
+    }
+
+    /// Records that the state does not prove that `part` sends to `channel`: it may send by the sets `by`, and
+    /// a model whose `part` runs as none of them may leave it out.
+    pub(super) fn may_leave_sender(
+        &mut self,
+        channel: &Address,
+        part: &Address,
+        by: BTreeSet<Identity>,
+    ) {
+        let key = (channel.clone(), part.clone());
+        self.assumed.senders.insert(key, by);
     }
 
     /// The name of the declaration of each resource declared so far.
@@ -1150,6 +1180,7 @@ impl<'a> Pass<'a> {
             relays: self.relays,
             entries: self.entries,
             runs_as: self.runs_as,
+            assumed: self.assumed,
             tables: Vec::new(),
         }
     }

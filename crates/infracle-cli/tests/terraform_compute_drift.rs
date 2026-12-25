@@ -1,5 +1,5 @@
-//! What `drift` says of the `runsAs` of the compute that runs as a role (docs/compute-roles.md, Implemented
-//! (P51f)): a set that the state names for the component itself has to be there, one that is only read toward
+//! The `runsAs` of the compute that runs as a role and the queues and topics that it may send to
+//! (docs/compute-roles.md, Implemented (P51f)), and what `drift` says of both: a set that the state names for the component itself has to be there, one that is only read toward
 //! reachable may be left out by the `override` that the notes recommend, and one that the state does not give
 //! is a difference.
 
@@ -516,4 +516,261 @@ fn the_environment_of_a_neighbour_is_assumed() {
         let run = out.overridden(name, &sets);
         assert_eq!(run.code, code, "without {gone}: {}", run.stdout);
     }
+}
+
+// ---- senders ------------------------------------------------------------------------------------------
+
+const QUEUE: &str = "SqsQueueJobs";
+const TOPIC: &str = "PubsubTopicNews";
+
+fn document(statements: Value) -> String {
+    json!({"Version": "2012-10-17", "Statement": statements}).to_string()
+}
+
+fn queue() -> Value {
+    let own = arn("sqs", "jobs");
+    res(
+        "aws_sqs_queue.jobs",
+        json!({"id": "jobs", "name": "jobs", "region": R, "arn": own, "policy": ""}),
+    )
+}
+
+/// The role or the user of a declaration of the import may do `action` on every queue.
+fn may(set: &str, action: &str) -> Value {
+    let (kind, name) = match set.strip_prefix("IamRole") {
+        Some(name) => ("role", name),
+        None => ("user", set.strip_prefix("IamUser").unwrap()),
+    };
+    let allow = json!([{"Effect": "Allow", "Action": action, "Resource": "*"}]);
+    let mut values = json!({"name": "send", "policy": document(allow)});
+    values[kind] = json!(name.to_lowercase());
+    res(&format!("aws_iam_{kind}_policy.send"), values)
+}
+
+fn publishes(member: &str) -> Vec<Value> {
+    vec![
+        res(
+            "google_pubsub_topic.news",
+            json!({"name": "news", "project": P}),
+        ),
+        res(
+            "google_pubsub_topic_iam_member.m",
+            json!({"topic": "news", "project": P, "role": "roles/pubsub.publisher", "member": member,
+                   "condition": []}),
+        ),
+    ]
+}
+
+impl Import {
+    fn senders(&self, channel: &str) -> Vec<String> {
+        let front = format!("const {channel}: ");
+        let line = self.out.lines().find(|l| l.starts_with(&front)).unwrap();
+        let senders = line.split_once("senders: [").unwrap().1;
+        let senders = senders.split(']').next().unwrap().split(", ");
+        senders
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Whether `drift` finds a difference where an `override` takes `part` out of the senders, and `gone` out
+    /// of its `runsAs`.
+    fn differs_without(&self, channel: &str, part: &str, gone: &[&str]) -> bool {
+        let keep = |all: Vec<String>, gone: &[&str]| {
+            let all = all.into_iter().filter(|s| !gone.contains(&s.as_str()));
+            all.collect::<Vec<_>>().join(", ")
+        };
+        let text = format!(
+            "extends \"./generated.infra\"\nconst Far: Network = {{ label: \"far\" }}\noverride {channel} {{ senders: [{}] }}\n\
+             override {part} {{ runsAs: [{}] }}\nresistsCompromise({channel}, 1).from(Far)\n",
+            keep(self.senders(channel), &[part]),
+            keep(self.runs_as(part), gone),
+        );
+        let path = self.dir.path().join("senders.infra");
+        std::fs::write(&path, text).unwrap();
+        let run = infracle(&["drift", &path.display().to_string(), &self.state]);
+        let said = run.code == 1 && run.stdout.contains("senders: model");
+        assert!(run.code == 0 || said, "{}{}", run.stdout, run.stderr);
+        said
+    }
+
+    fn noted(&self, owner: &str, text: &str) {
+        let front = format!("// note: {owner}: ");
+        let mut notes = self.out.lines().filter(|l| l.starts_with(&front));
+        assert!(notes.any(|n| n.contains(text)), "{text}\n{}", self.out);
+    }
+}
+
+#[test]
+fn whatever_runs_as_a_role_that_may_send_is_a_sender() {
+    let google = of_google().into_iter().map(|k| (k, TOPIC));
+    for (kind, channel) in of_aws().into_iter().map(|k| (k, QUEUE)).chain(google) {
+        let name = kind.name;
+        let sets = kind.proved.iter().map(|s| (*s, true));
+        for (set, proved) in sets.chain(kind.assumed.iter().map(|s| (*s, false))) {
+            let mut state = kind.state.clone();
+            if channel == QUEUE {
+                state.extend([queue(), may(set, "sqs:SendMessage")]);
+            } else {
+                let who = set.strip_prefix("ServiceAccount").unwrap().to_lowercase();
+                state.extend(publishes(&format!(
+                    "serviceAccount:{who}@{P}.iam.gserviceaccount.com"
+                )));
+            }
+            let out = import(state);
+            assert!(
+                out.senders(channel).iter().any(|s| s == name),
+                "{name} by {set}: {}",
+                out.out
+            );
+            // It stays while its `runsAs` holds the set, and goes with an assumed one alone.
+            assert!(out.differs_without(channel, name, &[]), "{name} by {set}");
+            assert_eq!(
+                out.differs_without(channel, name, &[set]),
+                proved,
+                "{name} by {set}: {}",
+                out.out
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cluster_sends_as_the_role_that_trusts_its_issuer() {
+    let issuer = format!("oidc.eks.{R}.amazonaws.com/id/AA");
+    let provider = format!("arn:aws:iam::{A}:oidc-provider/{issuer}");
+    let trust = json!([{"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity",
+                        "Principal": {"Federated": provider}}]);
+    let irsa = with(
+        role("irsa", "x.amazonaws.com"),
+        json!({"assume_role_policy": document(trust)}),
+    );
+    let out = import(
+        [
+            eks(),
+            vec![irsa, queue(), may("IamRoleIrsa", "sqs:SendMessage")],
+        ]
+        .concat(),
+    );
+    assert_eq!(out.senders(QUEUE), ["EksClusterC", "EksNodeGroupN"]);
+    let own = out.runs_as("EksClusterC");
+    let issuer = own.iter().find(|s| s.starts_with("Identity")).unwrap();
+    assert!(out.differs_without(QUEUE, "EksClusterC", &[issuer]));
+    assert!(!out.differs_without(QUEUE, "EksNodeGroupN", &[issuer]));
+}
+
+/// A pod acts as the account that a grant lets its workload identity act as.
+#[test]
+fn a_gke_cluster_sends_as_the_account_of_its_pods() {
+    let pool = format!("{P}.svc.id.goog");
+    let email = format!("app@{P}.iam.gserviceaccount.com");
+    let state = |member: &str| {
+        let mut out = vec![
+            res(
+                "google_service_account.app",
+                json!({"account_id": "app", "project": P, "email": email}),
+            ),
+            res(
+                "google_service_account_iam_member.pod",
+                json!({"service_account_id": format!("projects/{P}/serviceAccounts/{email}"),
+                       "role": "roles/iam.workloadIdentityUser", "member": member, "condition": []}),
+            ),
+            res(
+                "google_container_cluster.c",
+                json!({"name": "c", "project": P, "location": "asia-northeast1", "node_pool": [],
+                       "cluster_autoscaling": [], "node_config": [{"service_account": "n@x.com"}],
+                       "workload_identity_config": [{"workload_pool": pool}]}),
+            ),
+        ];
+        out.extend(publishes(&format!("serviceAccount:{email}")));
+        out
+    };
+    let out = import(state(&format!("serviceAccount:{pool}[shop/app]")));
+    assert_eq!(out.senders(TOPIC), ["ContainerClusterC"]);
+    let out = import(state("serviceAccount:q.svc.id.goog[shop/app]"));
+    assert!(out.senders(TOPIC).is_empty(), "{}", out.out);
+}
+
+/// Whoever is in a component has the access key that it is given, in plain text or by a secret.
+#[test]
+fn a_component_sends_as_the_user_whose_key_it_is_given() {
+    let id = "AKIAIOSFODNN7EXAMPLE";
+    let key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+    let secret = arn("secretsmanager", "secret:key");
+    let of = |container: Value| {
+        let containers = json!([container]).to_string();
+        import(vec![
+            role("run", TASKS),
+            with(
+                definition("FARGATE"),
+                json!({"container_definitions": containers}),
+            ),
+            res(
+                "aws_iam_user.ops",
+                json!({"name": "ops", "arn": format!("arn:aws:iam::{A}:user/ops")}),
+            ),
+            res(
+                "aws_iam_access_key.ops",
+                json!({"id": id, "user": "ops", "secret": key}),
+            ),
+            res(
+                "aws_secretsmanager_secret.key",
+                json!({"name": "key", "region": R, "id": secret, "arn": secret}),
+            ),
+            res(
+                "aws_secretsmanager_secret_version.key",
+                json!({"secret_id": secret, "secret_string": key, "region": R}),
+            ),
+            queue(),
+            may("IamUserOps", "sqs:SendMessage"),
+        ])
+    };
+    let name = "EcsTaskDefinitionApp";
+    for (container, by) in [
+        (
+            json!({"name": "c", "environment": [{"name": "X", "value": key}]}),
+            "IamUserOps",
+        ),
+        (
+            json!({"name": "c", "secrets": [{"name": "X", "valueFrom": secret}]}),
+            "EcsTaskDefinitionAppEnvironment",
+        ),
+    ] {
+        let out = of(container);
+        assert_eq!(out.senders(QUEUE), [name], "{}", out.out);
+        assert!(out.differs_without(QUEUE, name, &[by]), "{by}");
+    }
+    let out = of(json!({"name": "c"}));
+    assert!(out.senders(QUEUE).is_empty(), "{}", out.out);
+}
+
+#[test]
+fn a_reader_that_fulfils_no_role_is_a_note() {
+    let out = import(vec![
+        role("run", TASKS),
+        definition("FARGATE"),
+        queue(),
+        may("IamRoleRun", "sqs:ReceiveMessage"),
+    ]);
+    out.noted(
+        "aws_sqs_queue.jobs",
+        "aws_ecs_task_definition.app may take messages out of it, and fulfils no role",
+    );
+    assert!(out.senders(QUEUE).is_empty());
+    let mut state = of_google().remove(0).state;
+    let member = format!("serviceAccount:run@{P}.iam.gserviceaccount.com");
+    state.extend(publishes("user:a@example.com"));
+    state.push(res(
+        "google_pubsub_subscription.s",
+        json!({"name": "s", "topic": "news", "project": P, "push_config": []}),
+    ));
+    state.push(res(
+        "google_pubsub_subscription_iam_member.s",
+        json!({"subscription": "s", "project": P, "role": "roles/pubsub.subscriber", "member": member,
+               "condition": []}),
+    ));
+    import(state).noted(
+        "google_pubsub_subscription.s",
+        "google_compute_region_instance_group_manager.web may pull it, and fulfils no role",
+    );
 }

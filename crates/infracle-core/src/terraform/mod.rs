@@ -39,6 +39,7 @@ pub mod state;
 mod stores;
 #[cfg(test)]
 mod tables;
+mod takers;
 mod tgw;
 
 pub use build::{build, build_after, BuildError, Previous};

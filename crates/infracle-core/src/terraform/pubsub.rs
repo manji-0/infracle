@@ -6,18 +6,19 @@
 //! an instance may publish, and may read a topic.
 
 use super::build::{camel, require, BuildError, Ids, Pass};
-use super::compute_gcp;
+use super::compute_gcp::gke::pool_of;
 use super::gcp_roles;
 use super::iam_gcp::{self, Member};
-use super::iam_names::joined;
 use super::messaging::{self, Notes, Senders};
+use super::secrets::Login;
 use super::skeleton::{Field, Fulfil, Identity, Preset, Ty};
 use super::state::{Address, Attrs, Resource};
+use super::takers::{self, Taker};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
 /// The types whose resources grant a role.
-const GRANTS: [&str; 7] = [
+const GRANTS: [&str; 10] = [
     "google_pubsub_topic_iam_member",
     "google_pubsub_topic_iam_binding",
     "google_pubsub_topic_iam_policy",
@@ -25,6 +26,9 @@ const GRANTS: [&str; 7] = [
     "google_pubsub_subscription_iam_binding",
     "google_project_iam_member",
     "google_project_iam_binding",
+    "google_service_account_iam_member",
+    "google_service_account_iam_binding",
+    "google_service_account_iam_policy",
 ];
 
 /// What a grant may allow.
@@ -32,6 +36,8 @@ const GRANTS: [&str; 7] = [
 enum Permission {
     Publish,
     Consume,
+    /// Act as a service account.
+    Impersonate,
 }
 
 impl Permission {
@@ -39,6 +45,7 @@ impl Permission {
         match self {
             Permission::Publish => "pubsub.topics.publish",
             Permission::Consume => "pubsub.subscriptions.consume",
+            Permission::Impersonate => "iam.serviceAccounts.getAccessToken",
         }
     }
 }
@@ -50,6 +57,8 @@ enum Scope {
     Topic(String),
     Subscription(String),
     Projects(Vec<String>),
+    /// A service account, by its email.
+    Account(String),
 }
 
 /// One member's grant of one role.
@@ -226,6 +235,9 @@ fn grants_of<'a>(ids: &Ids<'_>, r: &'a Resource) -> Vec<Grant<'a>> {
         "google_project_iam_member" | "google_project_iam_binding" => {
             project.map(|p| Scope::Projects(iam_gcp::projects_named(ids, p).0))
         }
+        t if t.starts_with("google_service_account_") => a
+            .text("service_account_id")
+            .map(|v| Scope::Account(v.rsplit('/').next().unwrap_or(v).to_string())),
         t if t.starts_with("google_pubsub_topic_") => a
             .text("topic")
             .map(|v| Scope::Topic(full_name(v, project, "topics"))),
@@ -243,7 +255,7 @@ fn grants_of<'a>(ids: &Ids<'_>, r: &'a Resource) -> Vec<Grant<'a>> {
         condition,
         owner: &r.address,
     };
-    if r.tf_type == "google_pubsub_topic_iam_policy" {
+    if r.tf_type.ends_with("_iam_policy") {
         return policy_bindings(a.text("policy_data"))
             .into_iter()
             .flat_map(|(role, members, condition)| {
@@ -338,6 +350,8 @@ struct Topic<'a> {
     /// Its full name.
     key: String,
     senders: Senders<'a>,
+    /// Those of its senders that the state does not prove.
+    assumed: takers::Assumed<'a>,
     /// What its subscriptions and the triggers deliver to, in the order found.
     readers: Vec<&'a Address>,
 }
@@ -347,6 +361,8 @@ struct Topic<'a> {
 struct Unrun<'a> {
     member: String,
     owner: String,
+    /// Some part may run as it.
+    may: bool,
     topics: Vec<&'a Address>,
 }
 
@@ -387,8 +403,12 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
         s.read_subscription(sub);
     }
     s.read_triggers();
+    let logins = takers::logins(p);
     for i in 0..s.topics.len() {
-        s.read_senders(i);
+        s.read_senders(p, &logins, i);
+    }
+    for sub in subscriptions {
+        s.note_pullers(p, sub);
     }
     let fulfils = messaging::readers_fulfils(
         s.topics
@@ -399,7 +419,10 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     s.declare_services(p, &fulfils)?;
     add_readers_to_parts(p, &fulfils);
     s.declare_principals(p);
-    s.note_unrun(p.compute_gcp);
+    s.note_unrun();
+    let assumed = s.topics.iter().map(|t| (&t.resource.address, &t.assumed));
+    let assumed: Vec<_> = assumed.collect();
+    takers::settle(p, &assumed, &mut s.notes);
     p.channel_notes(s.notes.sorted(ids));
     Ok(())
 }
@@ -413,6 +436,7 @@ fn topics_of<'a>(ids: &'a Ids<'a>) -> Result<Vec<Topic<'a>>, BuildError> {
                 resource: r,
                 key: full_name(require(r, "name")?, r.attrs.text("project"), "topics"),
                 senders: Senders::default(),
+                assumed: takers::Assumed::default(),
                 readers: Vec::new(),
             })
         })
@@ -552,7 +576,7 @@ impl<'a> Reading<'a> {
     }
 
     /// Who may publish to the topic `i`: the members of the grants on it and on its project.
-    fn read_senders(&mut self, i: usize) {
+    fn read_senders(&mut self, p: &Pass<'a>, logins: &[(Login, Taker<'a>)], i: usize) {
         let key = self.topics[i].key.clone();
         let (topic, project) = (Scope::Topic(key.clone()), project_of(&key).to_string());
         let holders = self.iam.holders(
@@ -561,11 +585,15 @@ impl<'a> Reading<'a> {
             &mut self.notes,
         );
         let mut senders = Senders::default();
+        let mut assumed = takers::Assumed::default();
         for (member, owner) in holders {
-            senders.all |= self.read_member(&member, i, owner, &mut senders);
+            let takers = self.takers(p, logins, &member);
+            takers::add(&takers, &mut senders.parts, &mut assumed);
+            senders.all |= self.read_member(&member, i, owner, &takers, &mut senders);
         }
         let t = &mut self.topics[i];
         t.senders = senders;
+        t.assumed = assumed;
         if t.readers.is_empty() {
             self.notes.add(
                 &t.resource.address,
@@ -574,13 +602,100 @@ impl<'a> Reading<'a> {
         }
     }
 
+    /// The compute of P51 that runs, or may run, as a member, and what has a login of it.
+    fn takers(
+        &mut self,
+        p: &Pass<'a>,
+        logins: &[(Login, Taker<'a>)],
+        member: &str,
+    ) -> Vec<Taker<'a>> {
+        let mut out = Vec::new();
+        let mut pods: Vec<String> = Vec::new();
+        let (mut email, mut account) = ("", None);
+        if pool_of(member).is_some() {
+            pods.push(member.to_string());
+        } else if let Member::ServiceAccount(who) = iam_gcp::member(member) {
+            (email, account) = (who, self.iam.accounts.get(who).copied());
+            // "Workload Identity Federation for GKE" has a pod act as an account by a grant on that.
+            let in_pools = p.compute_gcp.list.iter().any(|c| c.has_pool());
+            let domain = who.rsplit('@').next().unwrap_or_default();
+            let home = domain.strip_suffix(".iam.gserviceaccount.com");
+            let on = |s: &Scope| match s {
+                Scope::Account(a) => a == who,
+                Scope::Projects(ps) => home.is_some_and(|h| ps.iter().any(|p| p == h)),
+                _ => false,
+            };
+            if in_pools {
+                let quiet = &mut Notes::default();
+                let acting = self.iam.holders(Permission::Impersonate, on, quiet);
+                pods.extend(
+                    acting
+                        .into_iter()
+                        .map(|(m, _)| m)
+                        .filter(|m| pool_of(m).is_some()),
+                );
+            }
+        } else {
+            return out;
+        }
+        out.extend(takers::of_account(p, email, account, &pods));
+        let mine = logins.iter().filter(|(l, _)| match l {
+            Login::User(a) => account == Some(a),
+            Login::Member(m) => m == member,
+            _ => false,
+        });
+        out.extend(mine.map(|(_, t)| t.clone()));
+        out
+    }
+
+    /// The compute of P51 that may pull a subscription. It fulfils no role (docs/compute-roles.md, Decision 1), so
+    /// the topic cannot deliver to it, and what a message does to it is not followed.
+    fn note_pullers(&mut self, p: &Pass<'a>, sub: &'a Resource) {
+        let a = &sub.attrs;
+        let kinds = ["push_config", "bigquery_config", "cloud_storage_config"];
+        let pushes = |c: &Attrs| c.text("push_endpoint").is_some();
+        if first(a, kinds[0]).is_some_and(pushes)
+            || kinds[1..].iter().any(|k| first(a, k).is_some())
+        {
+            return;
+        }
+        let name = a.text("name").unwrap_or_default();
+        let key = full_name(name, a.text("project"), "subscriptions");
+        let (scope, project) = (
+            Scope::Subscription(key.clone()),
+            project_of(&key).to_string(),
+        );
+        let holders = self.iam.holders(
+            Permission::Consume,
+            |s| *s == scope || matches!(s, Scope::Projects(ps) if ps.contains(&project)),
+            &mut Notes::default(),
+        );
+        let mut by: BTreeSet<&'a Address> = BTreeSet::new();
+        for (member, _) in holders {
+            by.extend(self.takers(p, &[], &member).iter().map(|t| t.part));
+        }
+        if !by.is_empty() {
+            let by: Vec<&str> = by.iter().map(|a| a.as_str()).collect();
+            self.notes.add(
+                &sub.address,
+                format!(
+                    "{} may pull it, and fulfils no role that the topic delivers to: what a message does to \
+                     such a reader is not read, so resistsCompromise says nothing of that way",
+                    by.join(", ")
+                ),
+            );
+        }
+    }
+
     /// Adds what `member` means to `senders`: the parts that run as it, or a part outside the
-    /// state an attacker may take over. Returns whether it means anyone.
+    /// state an attacker may take over. `takers`: what else acts, or may act, as it. Returns whether it
+    /// means anyone.
     fn read_member(
         &mut self,
         member: &str,
         topic: usize,
         owner: &Address,
+        takers: &[Taker<'a>],
         senders: &mut Senders<'a>,
     ) -> bool {
         // The permission sets' reading of the member (Decision 15).
@@ -589,8 +704,10 @@ impl<'a> Reading<'a> {
             Member::ServiceAccount(who) => {
                 if let Some(parts) = self.iam.runs_as.get(who) {
                     senders.parts.extend(parts);
+                } else if takers.iter().any(|t| t.sure) && pool_of(member).is_none() {
+                    // What runs as it is of the state.
                 } else if self.iam.own(who) {
-                    self.unrun_publishes(member, who, topic);
+                    self.unrun_publishes(member, who, !takers.is_empty(), topic);
                 } else {
                     senders
                         .outside
@@ -614,7 +731,7 @@ impl<'a> Reading<'a> {
 
     /// Records that `member`, an account of the state's projects no part runs as, may publish to
     /// the topic `topic`.
-    fn unrun_publishes(&mut self, member: &str, email: &str, topic: usize) {
+    fn unrun_publishes(&mut self, member: &str, email: &str, may: bool, topic: usize) {
         let address = &self.topics[topic].resource.address;
         if let Some(u) = self.unrun.iter_mut().find(|u| u.member == member) {
             u.topics.push(address);
@@ -628,6 +745,7 @@ impl<'a> Reading<'a> {
         self.unrun.push(Unrun {
             member: member.to_string(),
             owner,
+            may,
             topics: vec![address],
         });
     }
@@ -704,25 +822,22 @@ impl<'a> Reading<'a> {
 
     /// The accounts of the state's projects that may publish and that no part runs as: someone
     /// outside the state uses them.
-    fn note_unrun(&mut self, compute: &compute_gcp::Computes<'_>) {
+    fn note_unrun(&mut self) {
         for u in &self.unrun {
-            // What `compute_gcp` declares is no sender yet (docs/compute-roles.md, Decision 10, P51f).
-            let email = u.member.strip_prefix("serviceAccount:");
-            let by = compute.run_as(email.unwrap_or(&u.member));
-            let who = match by.is_empty() {
-                true => format!("no part of the state runs as {}", u.member),
-                false => format!(
-                    "of what runs or may run as {}, {} is not read as a sender yet",
-                    u.member,
-                    joined(&by, "and")
-                ),
-            };
             let mut topics: Vec<&str> = u.topics.iter().map(|a| a.as_str()).collect();
             topics.sort_unstable();
             topics.dedup();
             self.notes.add(
                 &u.owner,
-                format!("may publish to {}; {who}", topics.join(", ")),
+                format!(
+                    "may publish to {}; no part of the state {} as {}",
+                    topics.join(", "),
+                    match u.may {
+                        true => "is proved to run",
+                        false => "runs",
+                    },
+                    u.member
+                ),
             );
         }
     }
@@ -773,7 +888,11 @@ mod tests {
     #[test]
     fn every_permission_s3c_reads_is_in_the_projection() {
         let read = super::super::iam_gcp::read_permissions();
-        for p in [super::Permission::Publish, super::Permission::Consume] {
+        for p in [
+            super::Permission::Publish,
+            super::Permission::Consume,
+            super::Permission::Impersonate,
+        ] {
             assert!(read.contains(&p.name()), "{}", p.name());
         }
     }

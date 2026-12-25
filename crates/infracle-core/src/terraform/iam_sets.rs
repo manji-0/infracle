@@ -10,12 +10,10 @@
 
 use super::build::{camel, Ids, Pass};
 use super::compute;
-use super::given;
 use super::iam_aws;
 use super::iam_gcp;
 use super::logins;
 use super::messaging::Notes;
-use super::secrets;
 use super::skeleton::{Condition, DeclName, Deed, Field, Grantee, Identity, Statement, Ty};
 use super::state::Address;
 use std::collections::{BTreeMap, BTreeSet};
@@ -376,7 +374,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
         reading.place_only();
     }
     if gcp && !aws {
-        let unlocks = secrets::unlocks(ids, given::all(ids, p.compute, p.compute_gcp));
+        let unlocks = p.unlocks().clone();
         logins::write(p, unlocks, &mut notes, &mut outside, &mut drafts);
     }
     let mut reading = iam_gcp::Reading::new(p, &mut notes, &mut outside);

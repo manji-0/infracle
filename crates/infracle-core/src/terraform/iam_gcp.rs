@@ -2892,19 +2892,10 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// The Compute Engine default service account of a project: by its email where the state gives the number
     /// of the project, and by what it is where it does not.
     fn default_of(&self, project: &str) -> RuntimeAccount {
-        let number = match gcp_names::is_number(project) {
-            true => Some(project),
-            false => gcp_names::number_of(self.ids, project),
-        };
-        let (label, base) = match number {
-            Some(n) => (
-                format!("serviceAccount:{n}{DEFAULT_ACCOUNT}"),
-                String::new(),
-            ),
-            None => (
-                format!("the Compute Engine default service account of {project}"),
-                format!("IdentityCompute{}", camel(project)),
-            ),
+        let label = default_label(self.ids, project);
+        let base = match label.starts_with("serviceAccount:") {
+            true => String::new(),
+            false => format!("IdentityCompute{}", camel(project)),
         };
         RuntimeAccount {
             label,
@@ -3168,6 +3159,18 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             _ => true,
         }
+    }
+}
+
+/// The label of the set of the Compute Engine default service account of `project`, an id or a number.
+pub(super) fn default_label(ids: &Ids<'_>, project: &str) -> String {
+    let number = match gcp_names::is_number(project) {
+        true => Some(project),
+        false => gcp_names::number_of(ids, project),
+    };
+    match number {
+        Some(n) => format!("serviceAccount:{n}{DEFAULT_ACCOUNT}"),
+        None => format!("the Compute Engine default service account of {project}"),
     }
 }
 

@@ -11,6 +11,15 @@ use super::state::Address;
 use super::{gcp_names::SECRETS, iam_aws, iam_gcp};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The label of the set of what the machines or the containers of a component are given.
+pub(super) fn environment_label(of: &Address) -> String {
+    let what = match is_machine(of.tf_type()) {
+        true => "machines",
+        false => "containers",
+    };
+    format!("what the {what} of {of} are given")
+}
+
 /// Whether what a component is given is on its machines, and in no container.
 fn is_machine(tf_type: &str) -> bool {
     ["aws_instance", "aws_autoscaling_group", "google_compute_"]
@@ -167,11 +176,7 @@ pub(super) fn write(
         if !secrets.is_empty() {
             let r = p.ids.resources().iter().find(|r| r.address == g.of);
             let base = r.map(base_name).unwrap_or_default();
-            let what = match is_machine(g.of.tf_type()) {
-                true => "machines",
-                false => "containers",
-            };
-            let label = format!("what the {what} of {} are given", g.of);
+            let label = environment_label(&g.of);
             let home = outside.derived_home();
             let d = outside.get(&label, || format!("{base}Environment"));
             d.account = Some(home);

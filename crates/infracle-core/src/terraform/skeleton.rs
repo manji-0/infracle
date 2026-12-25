@@ -998,6 +998,15 @@ pub struct NotModeled {
     pub tf_type: String,
 }
 
+/// What a state does not prove of the fields that are written toward reachable, beside those that hold it
+/// themselves ([`Field::RunsAs`]). A model may leave it out (docs/compute-roles.md, Implemented (P51f)).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Assumed {
+    /// By a channel and one of its senders: the sets of the sender's `runsAs` by which it may send. It may go
+    /// where the model gives it none of them.
+    pub senders: BTreeMap<(Address, Address), BTreeSet<Identity>>,
+}
+
 /// Everything a state generates.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Skeleton {
@@ -1024,8 +1033,9 @@ pub struct Skeleton {
     /// zone: the roles it forwards to require its edge instead.
     pub entries: BTreeSet<Address>,
     /// The components whose `runsAs` the import reads, which `drift` compares for a model with a
-    /// `cannot` (docs/iam-import.md): instances, functions and services.
+    /// `cannot` (docs/iam-import.md): instances, functions and services, and the compute of P51.
     pub runs_as: BTreeSet<Address>,
+    pub assumed: Assumed,
     /// The generated tables the import read, with their fetch dates (docs/managed-templates.md,
     /// Decision 4), which the file's first line names.
     pub tables: Vec<String>,

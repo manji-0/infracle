@@ -841,20 +841,6 @@ fn an_account_that_only_a_grant_names_may_be_the_one_a_lost_template_names() {
 }
 
 #[test]
-fn an_account_that_a_job_runs_as_is_no_sender_yet() {
-    let grant = res(
-        "google_pubsub_topic_iam_member.g",
-        json!({"topic": "t", "project": P, "role": "roles/pubsub.publisher", "condition": [],
-               "member": format!("serviceAccount:{}", email("run", P))}),
-    );
-    let out = import(vec![vec![job(), topic(P), grant]]);
-    out.noted(
-        "google_service_account.run",
-        "google_cloud_run_v2_job.job is not read as a sender yet",
-    );
-}
-
-#[test]
 fn an_editor_named_by_a_number_may_be_the_default_account_of_the_project() {
     let member = "serviceAccount:1001-compute@developer.gserviceaccount.com";
     let out = import(vec![vec![

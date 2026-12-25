@@ -92,6 +92,7 @@ pub(super) struct Held {
 }
 
 /// What a component is given, as logins and as secrets.
+#[derive(Clone)]
 pub(super) struct Plain {
     pub of: Address,
     /// The logins that whoever may describe it reads, and those that whoever is inside it has.
@@ -105,7 +106,7 @@ pub(super) struct Plain {
 }
 
 /// What the secrets of the state unlock.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Unlocks {
     pub secrets: BTreeMap<Address, Held>,
     pub given: Vec<Plain>,

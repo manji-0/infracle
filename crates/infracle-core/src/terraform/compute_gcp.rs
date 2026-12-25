@@ -82,6 +82,13 @@ pub(super) struct Compute<'a> {
     pub machines: bool,
 }
 
+impl Compute<'_> {
+    /// Whoever is in it may be an identity of a workload pool.
+    pub(super) fn has_pool(&self) -> bool {
+        self.runs.iter().any(|r| matches!(r, Runs::Pool(_)))
+    }
+}
+
 /// The compute of a state.
 #[derive(Default)]
 pub(super) struct Computes<'a> {
@@ -388,20 +395,6 @@ impl<'a> Computes<'a> {
     /// `address` is read into a component, and is none itself.
     pub(super) fn folds(&self, address: &Address) -> bool {
         self.folded.contains(address)
-    }
-
-    /// The components that run as `email`, or that may.
-    pub(super) fn run_as(&self, email: &str) -> Vec<String> {
-        let may_be = |r: &Runs<'_>| match r {
-            Runs::Nobody | Runs::Pool(_) => false,
-            Runs::As(e) => *e == email,
-            Runs::Default(_) => email.ends_with(DEFAULT_ACCOUNT),
-            Runs::Unknown { .. } => true,
-        };
-        let all = self.list.iter();
-        all.filter(|c| c.runs.iter().any(may_be))
-            .map(|c| c.of.address.to_string())
-            .collect()
     }
 
     pub(super) fn note(&self, notes: &mut Notes) {

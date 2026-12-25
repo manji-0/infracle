@@ -207,6 +207,28 @@ struct ChannelView {
     delivers: BTreeSet<String>,
 }
 
+impl ChannelView {
+    /// Takes out the senders that the state does not prove and that `found` does not have, where the model gives
+    /// them none of the sets by which they may send (docs/compute-roles.md, Implemented (P51f)).
+    fn leave_out<'m>(
+        &mut self,
+        found: &ChannelView,
+        skeleton: &Skeleton,
+        channel: &Address,
+        runs_as: impl Fn(&Address) -> Option<&'m BTreeSet<String>>,
+    ) {
+        for ((of, part), by) in &skeleton.assumed.senders {
+            if of != channel || found.senders.contains(part.as_str()) {
+                continue;
+            }
+            let mut by = by.iter().map(identity_key);
+            if runs_as(part).is_none_or(|sets| !by.any(|k| sets.contains(&k))) {
+                self.senders.remove(part.as_str());
+            }
+        }
+    }
+}
+
 impl View {
     /// The references to `apart` are not compared. For the model, `apart` is the addresses the
     /// state does not have: the missing declaration is the one finding of their cause. For the
@@ -2193,6 +2215,12 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         let mut found = t.view.clone().without(&apart);
         if let Some(roles) = &mut found.roles {
             roles.retain(|role| fulfilled_by_resources(&skeleton, role));
+        }
+        if let (Some(expected), Some(found)) = (&mut expected.channel, &found.channel) {
+            expected.leave_out(found, &skeleton, &t.address, |part| {
+                let own = tracked.iter().find(|x| &x.address == part)?;
+                own.view.runs_as.as_ref()
+            });
         }
         let differences = found.differences(&expected);
         if !differences.is_empty() {
