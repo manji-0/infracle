@@ -879,23 +879,32 @@ def seen(name, file, code, mistake, family, dst):
     if build.returncode:
         sys.exit(f"mutants.py: {name} does not build\n{build.stderr[-2500:]}")
     b, by = os.path.join(dst, "target", "release", "infracle"), []
-    script = FAMILIES[family]
-    states = run(sys.executable, os.path.join(here, script[0]), b, script[1], "77")
-    if f" {script[1]} states (" not in states.stdout:
-        sys.exit(f"mutants.py: {name}: {script[0]} did not run\n{states.stdout[-500:]}{states.stderr[-1500:]}")
-    if states.returncode:
-        lines = states.stdout.splitlines()
-        by.append(script[0] + " (" + ("a wrong met" if any("false met" in x for x in lines) else "too wide or too narrow") + ")")
-    if not by and run(sys.executable, os.path.join(here, "checks.py"), b).returncode:
-        by.append("checks.py")
-    if not by:
-        tests = [x for t in script[2] for x in ("--test", t)]
-        test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", *tests)
+    script, count, tests = FAMILIES[family]
+
+    def states(count):
+        """What the random check of the family says over `count` states."""
+        out = run(sys.executable, os.path.join(here, script), b, count, "77")
+        if f" {count} states (" not in out.stdout:
+            sys.exit(f"mutants.py: {name}: {script} did not run\n{out.stdout[-500:]}{out.stderr[-1500:]}")
+        if not out.returncode:
+            return []
+        wrong = any("false met" in x for x in out.stdout.splitlines())
+        return [script + " (" + ("a wrong met" if wrong else "too wide or too narrow") + ")"]
+
+    def fixed():
+        """What checks.py and the CLI tests say."""
+        if run(sys.executable, os.path.join(here, "checks.py"), b).returncode:
+            return ["checks.py"]
+        test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", *[x for t in tests for x in ("--test", t)])
         failed = re.findall(r"^test (\w+) \.\.\. FAILED|^    (\w+)$", test.stdout, re.M)
         if test.returncode and not failed:
             sys.exit(f"mutants.py: {name}: the tests did not run\n{test.stderr[-1500:]}")
-        if test.returncode:
-            by.append("the CLI tests: " + ", ".join(sorted({a or b for a, b in failed})[:2]))
+        return ["the CLI tests: " + ", ".join(sorted({a or b for a, b in failed})[:2])] if test.returncode else []
+
+    # Most mistakes show in a few states, and the rest more often in a test than in the states that are left. canary.py
+    # has one number of states.
+    few = [] if family == "canary" else states(str(int(count) // 8))
+    by += few or fixed() or states(count)
     return by
 
 
