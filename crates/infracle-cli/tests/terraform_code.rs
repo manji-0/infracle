@@ -1021,7 +1021,7 @@ fn each_place_of_an_image_is_read() {
         ),
         (BUILD, vec![build(json!({})), machine]),
         ("aws_eks_cluster.k", vec![cluster.clone()]),
-        ("aws_eks_cluster.k", vec![cluster, release]),
+        ("aws_eks_cluster.k", vec![cluster.clone(), release]),
     ] {
         let mut all = all;
         all.push(ecr("web", json!({})));
@@ -1033,6 +1033,14 @@ fn each_place_of_an_image_is_read() {
             out.out
         );
     }
+    // Its workloads may be in no state, and their images with them.
+    let alone = aws(vec![cluster]);
+    let note = "its pods may run images of repositories that the state does not hold";
+    assert!(
+        alone.notes("aws_eks_cluster.k").contains(note),
+        "{}",
+        alone.out
+    );
     // The images that CodeBuild keeps are no repository of anybody's.
     let out = aws(vec![build(json!({})), ecr("web", json!({}))]);
     assert_eq!(out.code(BUILD), "", "{}", out.out);

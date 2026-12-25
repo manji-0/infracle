@@ -1356,7 +1356,7 @@ One reader, `given.rs`, reads each setting for P51e and for this. `code.rs` find
 | `metadata` and `metadata_startup_script` of machines, templates, managed groups, per-instance configurations, GKE nodes and the project: `startup-script-url` and the other keys that end in `script-url` | proved | at each boot |
 | the same: `startup-script`, `shutdown-script`, `user-data` and any text with several lines | a script | at each boot |
 | the same: `gce-container-declaration` | an image | at each boot |
-| `aws_eks_cluster`, `aws_eks_node_group`, `google_container_cluster`, `google_container_node_pool` | every repository of the cloud, assumed, because workloads may be in no state | |
+| `aws_eks_cluster`, `aws_eks_node_group`, `google_container_cluster`, `google_container_node_pool` | every repository of the cloud, assumed, because workloads may be in no state, and a note on those that the state does not hold | |
 | `image` in the workloads, manifests and Helm values of the state; `bucketName` of the Cloud Storage driver | an image; a bucket, assumed | at the next start of a pod |
 | `aws_lambda_function`: `s3_bucket`, `image_uri`, `layers`; `aws_lambda_layer_version`; `google_cloudfunctions2_function`: `build_config.source` | not read, on purpose. A function takes its code when it is updated: "Lambda does not automatically update the function". A layer version is "an immutable snapshot" | never |
 | `aws_sfn_state_machine` | has no code of its own; what it starts has | |
@@ -1432,7 +1432,7 @@ The pages and quotes are in `data/image-rows.tsv`. An inference is marked with *
 
 A false `met`, each with a note:
 
-- **A source outside the state**: a bucket, a registry, a Git host, an index of packages, a file system, a machine image. The note names it.
+- **A source outside the state**: a bucket, an image of a pod, a registry, a Git host, an index of packages, a file system, a machine image. The note names it.
 - **An attribute that is null** although something is set (a sensitive value, for example).
 - **A bucket or a repository that the state gives without its name and its ARN**, whose grants P50 cannot match.
 - **A policy of a repository or of a registry that the state does not hold.**
@@ -1470,13 +1470,13 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | Check | What it shows |
 |---|---|
 | `checks.py` | `c-pull-01` to `c-pull-03` flip, and the earlier ones still do |
-| `code_from.py` | @@CF@@ |
+| `code_from.py` | 60,000 random states (seeds 7, 31337, 555001, 20261226 and 90210; 206,054 checks), 459 forms of 71 places in each run, judged by a search over what was planted: no false `met` but for four readings, which are counted and need their note. In the 16,069 states that say all, every answer is exact but for the wider readings above. Its first lines list what it does not build |
 | `terraform_code.rs` | The source bucket of a build whose role pushes to a repository gives the role of the service that runs an image of it by its tag, imported, on each cloud |
 | `sources.py` | Each writing action of ECR, ECR Public and Artifact Registry has a row or one reason |
 | `availability.py` | Repositories and `codeFrom` change no figure. The compute itself makes a cost `not decided`, as before |
 | `mutants.py --code --field` | @@MU@@ |
 | The older checkers of P47 to P51f | The same counts as on the base, on the same seeds |
-| The tracked models | @@TR@@ |
+| The tracked models | 1,398 models on `check`, `verify`, `cost` and `compromise`: no verdict changes. Of the 30 tracked states 14 differ, and only in notes |
 
 `code_from.py` found false `met`s in the first version: a log router's file that was null or that a run fills in, a Batch job whose properties the state leaves out, blocks that the state leaves out, a repository without its ARN, a cache or a replication whose settings are not known. Each is now read as reachable.
 

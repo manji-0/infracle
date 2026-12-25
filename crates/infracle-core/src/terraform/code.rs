@@ -47,7 +47,7 @@ pub(super) struct Refs {
     lacks: BTreeSet<String>,
     /// Those that may name an image.
     lacks_images: BTreeSet<String>,
-    /// The state never holds every image it runs: a cluster, of which another note says so.
+    /// The state never holds every image it runs: a cluster.
     any_image: bool,
     notes: BTreeSet<String>,
 }
@@ -444,6 +444,11 @@ fn resolve<'a>(
             f.add(&r.address, false, "what runs in it");
             f.used.entry(r.address.clone()).or_default().insert(None);
         }
+        f.notes.insert(
+            "its pods may run images of repositories that the state does not hold: whoever may push there runs code in \
+             it, and who may is not read"
+                .to_string(),
+        );
     }
     f.done()
 }

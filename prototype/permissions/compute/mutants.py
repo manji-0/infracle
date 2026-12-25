@@ -702,6 +702,7 @@ CODE_OF = {
             self.used.entry(r.address.clone()).or_default().insert(None);""", """            self.code.from.entry(r.address.clone()).or_default();
             self.used.entry(r.address.clone()).or_default().insert(Some("v1".into()));"""),
     "what runs in a cluster is no image of the state": (CO, "    if refs.any_image {", "    if false {"),
+    "a cluster has no note on the images outside the state": (CO, "        f.notes.insert(\n", "        let _ = (\n"),
     "an image outside the state has no note": (CO, "        if !outside.is_empty() {", "        if false {"),
     "an assumed source has no note": (CO, "        for (why, sources) in by_why {", "        for (why, sources) in by_why.into_iter().take(0) {"),
     "an assumed source is proved": (CO, "        *self.code.from.entry(source.clone()).or_default() |= sure;", "        *self.code.from.entry(source.clone()).or_default() |= true || sure;"),
