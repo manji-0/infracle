@@ -683,6 +683,10 @@ fn whatever_runs_as_a_role_that_may_send_is_a_sender() {
                 "{name} by {set}: {}",
                 out.out
             );
+            assert!(
+                !out.out.contains("no part of the state takes the role"),
+                "{name} by {set}"
+            );
             // It stays while its `runsAs` holds the set, and goes with an assumed one alone.
             assert!(out.differs_without(channel, name, &[]), "{name} by {set}");
             assert_eq!(

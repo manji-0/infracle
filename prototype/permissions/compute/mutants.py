@@ -4,7 +4,7 @@ conditions of P51b to P51f?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): each row of
 `iam_actions.rs` on compute that runs as a role is taken out, and each condition of MISTAKES is broken. A
-mistake is seen when `hosts.py` fails over 600 states, or `checks.py`, or the tests `terraform_compute_aws`
+mistake is seen when `hosts.py` fails over 1,500 states, or `checks.py`, or the tests `terraform_compute_aws`
 and `terraform_compute`. The rows of `iam_gcp.rs` on the compute of P51c and the conditions of GOOGLE are
 broken the same way, with `groups.py` over 1,500 states and the tests of GOOGLE_TESTS, and those of EKS
 with `eks.py` over 1,500 states and the tests `terraform_eks`, and those of GKE with `gke.py` over 1,500 states
@@ -250,7 +250,7 @@ GKE = {
 GOOGLE_TESTS = ["terraform_compute_gcp", "terraform_gcp_names", "terraform_compute", "terraform_pgsecure"]
 # What looks for a mistake of each family: a random check, its states, and the tests.
 FAMILIES = {
-    "aws": ("hosts.py", "600", ["terraform_compute_aws", "terraform_compute"]),
+    "aws": ("hosts.py", "1500", ["terraform_compute_aws", "terraform_compute", "terraform_compute_drift"]),
     "eks": ("eks.py", "1500", ["terraform_eks", "terraform_compute"]),
     "google": ("groups.py", "1500", GOOGLE_TESTS),
     "gke": ("gke.py", "1500", ["terraform_gke", "terraform_compute", "terraform_compute_gcp"]),
