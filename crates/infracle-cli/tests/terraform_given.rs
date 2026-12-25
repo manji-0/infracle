@@ -2181,3 +2181,17 @@ fn a_short_password_of_google_is_read() {
     assert!(of(json!(null), "10.0.0.5 q7$Z".to_string()));
     assert!(!of(json!(null), "10.0.0.5".to_string()));
 }
+
+/// A word that has the address in it may have the password too: a DSN has no scheme.
+#[test]
+fn a_password_in_the_word_of_the_address_is_read() {
+    let host = "db.abc.ap-northeast-1.rds.amazonaws.com";
+    let of = |text: String| {
+        let t = task(json!({"name": "c", "environment": [{"name": "X", "value": text}]}));
+        let out = import(vec![vec![t, run(), database(json!(null))], viewer()]);
+        out.may("IamRoleAtk", "read", DB)
+    };
+    assert!(of(format!("app:unknown-one@{host}:3306/x")));
+    assert!(of(format!("{host}:5432:x:app:one;two;3")));
+    assert!(!of(format!("{host}:3306/x")));
+}
