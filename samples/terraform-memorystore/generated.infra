@@ -27,6 +27,7 @@ const ServiceAccountApi: PermissionSet = { label: "google_service_account.api", 
 // note: google_redis_instance.cache: switchover 30s is Google's average unavailability during an automated repair, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
 // note: google_redis_instance.cache: replication is async and the state bounds no lag, so no maxLag is written; meetsRpo is not decided where a failover to a replica sets the loss
 // note: google_compute_backend_service.api: backend projects/patterns-synthetic/regions/asia-northeast1/networkEndpointGroups/api-neg is not an instance group in the state
+// note: google_cloud_run_v2_service.api: the state gives null for args in its template and command in its template, as the provider also writes what is not set; it is read as giving nothing
 // note: google_cloud_run_v2_service.api: what it is given is not proved (it names the address of google_sql_database_instance.main, whose password is not in the state), so whoever gets into it is read as holding the login of google_sql_database_instance.main, and so is whoever may read its settings where it may be there; an `override CloudRunV2ServiceApi` of its runsAs and its unlocks narrows it
 // not modeled: google_compute_managed_ssl_certificate.api (google_compute_managed_ssl_certificate)
 // not modeled: google_compute_region_network_endpoint_group.api (google_compute_region_network_endpoint_group)

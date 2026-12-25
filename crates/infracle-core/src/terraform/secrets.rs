@@ -712,6 +712,9 @@ fn read_text(text: &str, key: Option<&str>, object: usize, depth: usize, to: &mu
         let inner_key = key.unwrap_or_default();
         whole = read_text(&inner, Some(inner_key), object, depth + 1, to);
     } else if depth < 8 {
+        for v in objects_in(text) {
+            read_value(&v, None, object, depth + 1, to);
+        }
         to.packed |= is_packed(text);
         for part in coded_parts(text) {
             if is_packed(&part) {
@@ -764,6 +767,23 @@ fn settings(text: &str) -> Option<Vec<Option<(&str, &str)>>> {
             }))
         })
         .collect()
+}
+
+/// The JSON objects in a text: a command line or a script may have a file of credentials in it.
+fn objects_in(text: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices('{').take(200) {
+        if at < from {
+            continue;
+        }
+        let mut found = serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>();
+        if let Some(Ok(v @ Value::Object(_))) = found.next() {
+            from = at + found.byte_offset();
+            out.push(v);
+        }
+    }
+    out
 }
 
 /// The parts of a text that may be Base64: each word of it, and each run of lines that hold nothing else, as
@@ -1388,10 +1408,13 @@ pub(super) fn unlocks(ids: &Ids<'_>, given: Vec<Given<'_>>) -> Unlocks {
             }
             hold(f, &known, settled, &who)
         };
-        let (shown, _) = look(&g.lacks, false);
+        let (shown, more) = look(&g.lacks, false);
         let (inside, remarks) = look(&g.lacks_inside, true);
         let mut notes = g.notes;
-        notes.extend(remarks);
+        // Whoever is inside may hold more, by a value that is for nobody else.
+        let more = more.difference(&remarks);
+        notes.extend(more.map(|n| format!("for whoever may read its settings, {n}")));
+        notes.extend(remarks.iter().cloned());
         if some && !g.lacks_inside.is_empty() && inside.assumed.is_empty() {
             let lacks: Vec<&str> = g.lacks_inside.iter().map(String::as_str).collect();
             notes.push(format!(
@@ -1959,21 +1982,32 @@ fn compare_given(
     }
 }
 
-/// The words of a text beside the address, the id or the password found in it: a command line with the
-/// address of a database may have the password of it as well.
+/// The words of a text beside the address or the key found in it: a command line with the address of a
+/// database may have the password of it as well, and one password may be that of two databases.
 fn unmatched_words(f: &mut Finding, leaf: &Leaf, known: &Known<'_>) {
     let Known { dbs, keys, .. } = known;
-    let ends = |c: char| c.is_whitespace() || "=\"',;&|".contains(c);
-    for word in leaf.text.split(ends).filter(|w| !w.is_empty()) {
+    let is_at = |word: &str| {
         let lower = word.to_ascii_lowercase();
-        let is_found = dbs
-            .iter()
-            .any(|db| db.is_at(&lower) || db.passwords.iter().any(|p| word.contains(&**p)))
-            || keys.iter().any(|k| {
-                k.id.is_some_and(|id| word.contains(id))
-                    || k.secrets.iter().any(|s| word.contains(&**s))
-            });
-        if !is_found {
+        dbs.iter().any(|db| db.is_at(&lower))
+    };
+    for mut text in leaf.forms() {
+        for k in keys {
+            for found in k.id.into_iter().chain(k.secrets.iter().map(|s| &**s)) {
+                text = text.replace(found, " ");
+            }
+        }
+        let ends = |c: char| c.is_whitespace() || c == '"' || c == '\'';
+        let mut words: Vec<&str> = Vec::new();
+        for word in text.split(ends) {
+            match is_at(word) {
+                true => words.extend(
+                    word.split([':', '@', '/', ',', ';', '&', '='])
+                        .filter(|w| !is_at(w)),
+                ),
+                false => words.push(word.trim_matches([':', '/'])),
+            }
+        }
+        for word in words.into_iter().filter(|w| !w.is_empty()) {
             f.short = true;
             f.texts |= word.chars().count() >= SHORTEST;
             f.long |= word.chars().count() >= ACCESS_KEY_SECRET;

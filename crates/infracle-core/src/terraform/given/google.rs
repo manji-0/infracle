@@ -28,6 +28,13 @@ pub(super) fn all<'a>(ids: &'a Ids<'a>, compute: &compute_gcp::Computes<'a>) -> 
     of.into_iter().map(one).collect()
 }
 
+/// Where a container of Cloud Run is given something.
+const CONTAINERS: [&[&str]; 3] = [
+    &["containers", "env"],
+    &["containers", "args"],
+    &["containers", "command"],
+];
+
 /// Whether the machines of a component read the metadata of their project.
 fn is_machines(tf_type: &str) -> bool {
     tf_type == INSTANCE
@@ -41,13 +48,23 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
     let a = &r.attrs;
     match r.tf_type.as_str() {
         SERVICE => {
-            to.blocks_of(a, "template", &what("template"));
+            let template = what("template");
+            to.blocks_of(a, "template", &template);
+            to.expect_in(a, "template", &CONTAINERS, &template);
+            to.expect_in(a, "template", &[&["volumes"]], &template);
             let name = what("environment of the build");
             for b in to.blocks(a, "build_config", &name) {
                 to.map_of(b, "environment_variables", &name, false);
             }
         }
-        gcp_names::JOB => to.blocks_of(a, "template", &what("template")),
+        gcp_names::JOB => {
+            let template = what("template");
+            to.blocks_of(a, "template", &template);
+            for t in a.blocks("template") {
+                to.expect_in(t, "template", &CONTAINERS, &template);
+                to.expect_in(t, "template", &[&["volumes"]], &template);
+            }
+        }
         FUNCTION => {
             let configs = a.blocks("service_config");
             if configs.is_empty() {
@@ -130,9 +147,7 @@ fn machine(to: &mut Reading<'_>, r: &Resource) {
     let what = |part: &str| call(own, part, r);
     to.map_of(&r.attrs, "metadata", &what("metadata"), false);
     let script = what("startup script");
-    if !matches!(form(&r.attrs, "metadata_startup_script"), Form::Absent) {
-        to.text_of(&r.attrs, "metadata_startup_script", &script, false);
-    }
+    to.text_of(&r.attrs, "metadata_startup_script", &script, false);
 }
 
 /// The configurations of nodes in `of`. Where the state holds none, a note on the cluster says what is not
@@ -140,13 +155,8 @@ fn machine(to: &mut Reading<'_>, r: &Resource) {
 fn nodes(to: &mut Reading<'_>, of: &Attrs, what: &str) {
     for config in to.blocks(of, "node_config", what) {
         to.settings(&json(config), what);
-        match form(config, "metadata") {
-            Form::Is(_) => {}
-            Form::Null => {
-                to.unsaid.insert(format!("the metadata of {what}"));
-            }
-            _ => to.lack(format!("the state does not give the metadata of {what}")),
-        }
+        let metadata = format!("the metadata of {what}");
+        to.map_of(config, "metadata", &metadata, false);
     }
 }
 
@@ -214,14 +224,13 @@ fn find<'a>(
             gcp_names::same_project(ids, of, &theirs) != Same::No
         };
         let all: Vec<&'a Resource> = all.iter().copied().filter(here).collect();
-        if !all.is_empty() {
-            secrets.extend(all.iter().map(|s| &s.address));
-            notes.push(
-                "the state does not show every secret it is given; it is read as given each secret of its \
+        secrets.extend(all.iter().map(|s| &s.address));
+        notes.push(match all.is_empty() {
+            true => aws::NO_SECRET.to_string(),
+            false => "the state does not show every secret it is given; it is read as given each secret of its \
                  project that the state holds; an override of its runsAs narrows it"
-                    .to_string(),
-            );
-        }
+                .to_string(),
+        });
     }
     reading.done(sources, secrets, Map::new(), notes)
 }

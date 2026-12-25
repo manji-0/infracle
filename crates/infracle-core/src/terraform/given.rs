@@ -143,7 +143,10 @@ fn form<'a>(attrs: &'a Attrs, name: &str) -> Form<'a> {
     }
 }
 
-/// The attributes as JSON, a null as null, and a null in place of what is left out.
+/// What stands for a null that the state marks as a sensitive value.
+const WITHHELD: &str = "(sensitive value)";
+
+/// The attributes as JSON, a null as null, and a null in place of what is left out of a list.
 fn json(attrs: &Attrs) -> Value {
     let mut out: Map<String, Value> = Map::new();
     for (k, v) in attrs.iter() {
@@ -153,11 +156,11 @@ fn json(attrs: &Attrs) -> Value {
         }
         out.insert(k.to_string(), v);
     }
-    for k in attrs
-        .nulls()
-        .chain(attrs.partial().filter(|k| !attrs.has(k)))
-    {
+    for k in attrs.nulls() {
         out.insert(k.to_string(), Value::Null);
+    }
+    for k in attrs.partial().filter(|k| !attrs.has(k)) {
+        out.insert(k.to_string(), WITHHELD.into());
     }
     Value::Object(out)
 }
@@ -190,11 +193,13 @@ fn is_any(k: &str, names: &[&str]) -> bool {
 }
 
 /// The text another tool or an API writes in place of a value: the asterisks of a CloudFormation parameter
-/// with `NoEcho`, and the words of `terraform show`.
+/// with `NoEcho`, and the words of `terraform show`. A line may have the asterisks as one word of it.
 fn is_masked(text: &str) -> bool {
     let bare = text.trim();
-    let stars = bare.len() >= 3 && bare.bytes().all(|b| b == b'*');
-    stars || ["(sensitive value)", "(sensitive)", "(known after apply)"].contains(&bare)
+    let is_stars = |t: &str| t.len() >= 3 && t.bytes().all(|b| b == b'*');
+    let mut words = bare.split([' ', '=', ':', '"', '\'']);
+    let stars = !bare.contains('\n') && words.any(is_stars);
+    stars || [WITHHELD, "(sensitive)", "(known after apply)"].contains(&bare)
 }
 
 /// The lists of variables, each entry a name with a value or a place it comes from.
@@ -525,6 +530,41 @@ impl<'a> Reading<'a> {
         }
     }
 
+    /// Each part of `value` at the end of `path` has to be there. The lists on the way hold any number, and
+    /// the providers write each attribute of a block that they have, as null where it is not set.
+    fn expect(&mut self, value: &Value, path: &[&str], what: &str) {
+        let Some((name, rest)) = path.split_first() else {
+            return;
+        };
+        match value {
+            Value::Array(l) => l.iter().for_each(|v| self.expect(v, path, what)),
+            Value::Object(map) => match map.get(*name) {
+                Some(Value::String(t)) if t == WITHHELD => {
+                    self.lack_all(format!("the state withholds {name} in {what}"));
+                }
+                // A command injects nothing.
+                None if ["args", "command", "entry_point"].contains(name) => {
+                    self.lack(format!("the state does not give {name} in {what}"));
+                }
+                None => self.lack_all(format!("the state does not give {name} in {what}")),
+                Some(Value::Null) => {
+                    self.unsaid.insert(format!("{name} in {what}"));
+                }
+                Some(v) => self.expect(v, rest, what),
+            },
+            _ => {}
+        }
+    }
+
+    /// [`Self::expect`] of the blocks `name` of `attrs`, for each of `paths`.
+    fn expect_in(&mut self, attrs: &Attrs, name: &str, paths: &[&[&str]], what: &str) {
+        if let Some(blocks) = attrs.get(name).map(json_of) {
+            for path in paths {
+                self.expect(&blocks, path, what);
+            }
+        }
+    }
+
     /// The blocks `name` of `attrs`, read as [`Self::settings`].
     fn blocks_of(&mut self, attrs: &Attrs, name: &str, what: &str) {
         if let Some(Attr::List(l)) = attrs.get(name) {
@@ -557,12 +597,14 @@ impl<'a> Reading<'a> {
     fn user_data(&mut self, attrs: &Attrs, text: &str, coded: &str, what: &str) {
         let mut said = false;
         let mut null = false;
+        let mut missing = false;
         for (name, is_coded) in [(text, false), (coded, true)] {
             if name.is_empty() {
                 continue;
             }
             match form(attrs, name) {
-                Form::Absent => {}
+                // One of the two is not null. What the state leaves out may be that one.
+                Form::Absent => missing |= !is_coded,
                 Form::Null => null = true,
                 Form::Is(Attr::Text(t)) => {
                     said = true;
@@ -574,7 +616,7 @@ impl<'a> Reading<'a> {
                 }
             }
         }
-        match (said, null) {
+        match (said, null && !missing) {
             (true, _) => {}
             (false, true) => {
                 self.unsaid.insert(what.to_string());
@@ -653,7 +695,7 @@ fn is_whole_list(attrs: &Attrs, name: &str) -> bool {
     matches!(form(attrs, name), Form::Is(Attr::List(_)))
 }
 
-fn is_empty(a: &Attr) -> bool {
+pub(super) fn is_empty(a: &Attr) -> bool {
     match a {
         Attr::Text(t) => t.trim().is_empty(),
         Attr::List(l) => l.is_empty(),
@@ -703,32 +745,56 @@ pub(super) fn is_config_map(tf_type: &str) -> bool {
 }
 
 impl Reading<'_> {
+    /// What each container of a workload is given, as deep as its kind has them.
+    fn containers_of(&mut self, value: &Value, what: &str) {
+        match value {
+            Value::Array(l) => l.iter().for_each(|v| self.containers_of(v, what)),
+            Value::Object(map) => {
+                for (k, v) in map {
+                    match ["container", "init_container"].contains(&k.as_str()) {
+                        true => ["env", "args", "command"]
+                            .iter()
+                            .for_each(|name| self.expect(v, &[name], what)),
+                        false => self.containers_of(v, what),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// What the Kubernetes provider puts in a cluster.
     fn cluster(&mut self, r: &Resource) {
         let t = r.tf_type.as_str();
         let what = r.address.to_string();
         self.kubernetes = true;
         if t.starts_with("kubernetes_secret") || is_config_map(t) {
-            let mut some = false;
-            for name in ["data", "binary_data"] {
-                if !matches!(form(&r.attrs, name), Form::Absent | Form::Null) {
-                    some = true;
-                    self.map_of(&r.attrs, name, &what, true);
-                }
-            }
-            if !some {
-                match is_config_map(t) && r.attrs.is_null("data") {
-                    true => {
-                        self.unsaid.insert(what);
-                    }
-                    false => self.lack(format!("the state does not give the data of {what}")),
-                }
-            }
+            self.map_of(&r.attrs, "data", &what, !is_config_map(t));
+            self.map_of(
+                &r.attrs,
+                "binary_data",
+                &format!("the binary data of {what}"),
+                false,
+            );
         } else if is_workload(t) {
             self.blocks_of(&r.attrs, "spec", &what);
+            let spec = r.attrs.get("spec").map(json_of).unwrap_or(Value::Null);
+            self.containers_of(&spec, &what);
         } else if ["kubernetes_manifest", "helm_release", "kubectl_manifest"].contains(&t) {
             let value = json(&r.attrs);
             self.settings(&value, &what);
+            let text = match t {
+                "kubernetes_manifest" => "manifest",
+                "helm_release" => "values",
+                _ => "yaml_body",
+            };
+            self.expect(&value, &[text], &what);
+            for name in ["data", "stringData", "binaryData"] {
+                if let Some(Value::Object(data)) = value.get(text).and_then(|m| m.get(name)) {
+                    let data = self.map(data, &what);
+                    self.push(data);
+                }
+            }
             self.notes.insert(format!(
                 "what {what} makes in it is read as far as the state holds the text of it"
             ));

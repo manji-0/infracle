@@ -421,7 +421,7 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
                 || n.contains("what it is given cannot be compared")
         })
         .count();
-    assert_eq!(sets, 19, "{notes:?}");
+    assert_eq!(sets, 21, "{notes:?}");
     assert_eq!(at("PrincipalSyncPartnerProject"), notes.len() - 2 - sets);
     assert_eq!(
         at("google_compute_global_forwarding_rule.app: it forwards to"),

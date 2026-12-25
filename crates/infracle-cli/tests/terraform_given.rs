@@ -84,7 +84,40 @@ struct Import {
     out: String,
 }
 
-fn import(parts: Vec<Vec<Value>>) -> Import {
+/// The containers in `v` with each attribute that a provider writes for them, those left out as empty.
+fn whole(v: &mut Value) {
+    match v {
+        Value::Array(l) => l.iter_mut().for_each(whole),
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                let is_container =
+                    ["containers", "container", "primary_container"].contains(&k.as_str());
+                for c in v
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                    .filter(|_| is_container)
+                {
+                    let c = c.as_object_mut().unwrap();
+                    for name in ["env", "environment", "secret", "args", "command"] {
+                        c.entry(name).or_insert(json!([]));
+                    }
+                }
+                whole(v);
+            }
+            if map.contains_key("containers") {
+                map.entry("volumes").or_insert(json!([]));
+                map.entry("init_containers").or_insert(json!([]));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn import(mut parts: Vec<Vec<Value>>) -> Import {
+    for r in parts.iter_mut().flatten() {
+        whole(&mut r["values"]);
+    }
     let resources: Vec<Value> = parts.into_iter().flatten().collect();
     let state = json!({"format_version": "1.0", "terraform_version": "1.9.0",
                        "values": {"root_module": {"resources": resources}}});
@@ -468,7 +501,9 @@ fn google_kinds() -> Vec<(Value, &'static str, Vec<&'static str>)> {
         (
             res(
                 "google_compute_instance.x",
-                of(json!({"zone": "asia-northeast1-a", "network_interface": []})),
+                of(
+                    json!({"zone": "asia-northeast1-a", "network_interface": [], "metadata_startup_script": null}),
+                ),
             ),
             "InstanceX",
             vec!["compute.instances.get", "compute.instances.list"],
@@ -1762,7 +1797,10 @@ fn google_places(text: &str) -> Vec<(Vec<Value>, &'static str)> {
                     6,
                     json!({"node_config": [], "cluster_autoscaling": [], "node_pool": []}),
                 ),
-                vec![res("kubernetes_secret.s", json!({"data": map}))],
+                vec![res(
+                    "kubernetes_secret.s",
+                    json!({"data": map, "binary_data": null}),
+                )],
             ]
             .concat(),
             "container.secrets.get",
@@ -1773,7 +1811,10 @@ fn google_places(text: &str) -> Vec<(Vec<Value>, &'static str)> {
                     6,
                     json!({"node_config": [], "cluster_autoscaling": [], "node_pool": []}),
                 ),
-                vec![res("kubernetes_config_map_v1.s", json!({"data": map}))],
+                vec![res(
+                    "kubernetes_config_map_v1.s",
+                    json!({"data": map, "binary_data": null}),
+                )],
             ]
             .concat(),
             "container.configMaps.get",

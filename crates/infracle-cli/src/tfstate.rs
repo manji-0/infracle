@@ -142,7 +142,7 @@ fn attrs(object: &Map<String, Value>, marks: Option<&Map<String, Value>>) -> Att
     Attrs::new(
         object
             .iter()
-            .filter_map(|(k, v)| attr(v).map(|a| (k.clone(), a))),
+            .filter_map(|(k, v)| attr(v, marks.and_then(|m| m.get(k))).map(|a| (k.clone(), a))),
     )
     .with_nulls(nulls.map(|(k, _)| k.clone()))
     .with_partial(partial.map(|(k, _)| k.clone()))
@@ -152,7 +152,7 @@ fn attrs(object: &Map<String, Value>, marks: Option<&Map<String, Value>>) -> Att
 fn is_partial(value: &Value) -> bool {
     match value {
         Value::Array(items) => items.iter().any(|v| v.is_null() || is_partial(v)),
-        Value::Number(_) => attr(value).is_none(),
+        Value::Number(_) => attr(value, None).is_none(),
         _ => false,
     }
 }
@@ -160,7 +160,7 @@ fn is_partial(value: &Value) -> bool {
 /// The kinds of value a mapping reads. A null, or a number that is not an integer, is left out
 /// and reads as absent; a number written with a fraction that is zero, such as a
 /// `capacity_scaler` of `0.0`, is the integer.
-fn attr(value: &Value) -> Option<Attr> {
+fn attr(value: &Value, marks: Option<&Value>) -> Option<Attr> {
     match value {
         Value::String(s) => Some(Attr::Text(s.clone())),
         Value::Bool(b) => Some(Attr::Flag(*b)),
@@ -172,8 +172,13 @@ fn attr(value: &Value) -> Option<Attr> {
                     .map(|f| f as i64)
             })
             .map(Attr::Int),
-        Value::Array(items) => Some(Attr::List(items.iter().filter_map(attr).collect())),
-        Value::Object(o) => Some(Attr::Block(attrs(o, None))),
+        Value::Array(items) => {
+            let mark = |i: usize| marks.and_then(|m| m.get(i));
+            let items = items.iter().enumerate();
+            let items = items.filter_map(|(i, v)| attr(v, mark(i)));
+            Some(Attr::List(items.collect()))
+        }
+        Value::Object(o) => Some(Attr::Block(attrs(o, marks.and_then(Value::as_object)))),
         Value::Null => None,
     }
 }

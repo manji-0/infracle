@@ -45,7 +45,14 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
                 to.map_of(b, "variables", &environment, true);
             }
             // The command of a container image, in place of its own.
-            to.texts_of(a, "image_config", &what("command"));
+            let command = what("command");
+            to.texts_of(a, "image_config", &command);
+            to.expect_in(
+                a,
+                "image_config",
+                &[&["command"], &["entry_point"]],
+                &command,
+            );
         }
         "aws_instance" => {
             to.user_data(a, "user_data", "user_data_base64", &what("user data"));
@@ -56,12 +63,23 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         }
         "aws_ecs_task_definition" => {
             to.json_in(a, "container_definitions", &what("containers"));
-            to.texts_of(a, "proxy_configuration", &what("proxy"));
+            let proxy = what("proxy");
+            for p in to.blocks(a, "proxy_configuration", &proxy) {
+                to.map_of(p, "properties", &proxy, false);
+            }
             // The options of a driver may hold the login of a file server.
-            to.texts_of(a, "volume", &what("volumes"));
+            let volumes = what("volumes");
+            for v in to.blocks(a, "volume", &volumes) {
+                for d in to.blocks(v, "docker_volume_configuration", &volumes) {
+                    to.map_of(d, "driver_opts", &volumes, false);
+                }
+            }
         }
         "aws_ecs_express_gateway_service" => {
-            to.blocks_of(a, "primary_container", &what("container"));
+            let container = what("container");
+            to.blocks_of(a, "primary_container", &container);
+            let parts: [&[&str]; 3] = [&["environment"], &["secret"], &["command"]];
+            to.expect_in(a, "primary_container", &parts, &container);
         }
         // Its task definitions are sources of their own.
         "aws_ecs_service" => {
@@ -105,6 +123,12 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             );
             let login = what("way to log in");
             to.blocks_of(a, "authentication_configuration", &login);
+            to.expect_in(
+                a,
+                "authentication_configuration",
+                &[&["secret_arn"]],
+                &login,
+            );
             let secret = |of: Option<&Attrs>, name: &str| of?.text(name).map(str::to_string);
             let properties = match a.get("connection_properties") {
                 Some(Attr::Block(b)) => Some(b),
@@ -146,6 +170,12 @@ fn batch(to: &mut Reading<'_>, r: &Resource) {
         some = true;
         to.kubernetes = true;
         to.blocks_of(&r.attrs, "eks_properties", &what);
+        for name in ["env", "args", "command"] {
+            for kind in ["containers", "init_containers"] {
+                let path: &[&str] = &["pod_properties", kind, name];
+                to.expect_in(&r.attrs, "eks_properties", &[path], &what);
+            }
+        }
         to.kubernetes = false;
     }
     if !some {
@@ -159,15 +189,21 @@ fn batch(to: &mut Reading<'_>, r: &Resource) {
 fn build(to: &mut Reading<'_>, r: &Resource) {
     let what = to.call("environment", r);
     to.blocks_of(&r.attrs, "environment", &what);
+    to.expect_in(&r.attrs, "environment", &[&["environment_variable"]], &what);
     let mut elsewhere = false;
+    let what = to.call("build specification", r);
     for key in ["source", "secondary_sources"] {
+        to.expect_in(&r.attrs, key, &[&["buildspec"]], &what);
         for s in r.attrs.blocks(key) {
             match s.text("buildspec") {
                 Some(t) if t.contains('\n') || t.trim_start().starts_with('{') => {
-                    let what = to.call("build specification", r);
                     specification(to, t, &what);
                 }
-                Some(_) => elsewhere = true,
+                Some(t) if is_masked(t) => to.lack_all(format!("{what} is masked")),
+                Some(t) => {
+                    elsewhere = true;
+                    to.push(Value::String(t.to_string()));
+                }
                 None => elsewhere |= s.text("type") != Some("NO_SOURCE"),
             }
         }
@@ -320,10 +356,11 @@ fn find<'a>(
     if reading.any_secret {
         let all = ids.of_type(SECRET).iter().copied();
         let all: Vec<&'a Resource> = all.filter(|r| near(r) != Near::No).collect();
-        if !all.is_empty() {
-            secrets.extend(all.iter().map(|r| &r.address));
-            notes.push(EVERY_SECRET.to_string());
-        }
+        secrets.extend(all.iter().map(|r| &r.address));
+        notes.push(match all.is_empty() {
+            true => NO_SECRET.to_string(),
+            false => EVERY_SECRET.to_string(),
+        });
     }
     reading.done(sources, secrets, parameters, notes)
 }
@@ -340,15 +377,23 @@ fn whole(text: &str) -> &str {
 /// Whether `r` is what the ARN names. "Secrets Manager automatically adds a hyphen and six random characters
 /// after the secret name at the end of the ARN", which a reference may leave out.
 fn by_arn(r: &Resource, arn: &str, is_secret: bool) -> Near {
-    let Some(own) = r.arn() else {
+    let is_whole = |a: &&str| a.starts_with("arn:") && !a.contains(['*', '?']);
+    let shown = r.arn().filter(is_whole).or(r.id().filter(is_whole));
+    let Some(own) = shown.or(r.arn()) else {
         let name = arn.rsplit(':').next().unwrap_or_default();
-        return match by_name(r, name.strip_prefix("parameter").unwrap_or(name)) {
+        let name = name.strip_prefix("parameter").unwrap_or(name);
+        let short = name.rsplit_once('-').map(|(front, _)| front);
+        return match by_name(r, name) || (is_secret && short.is_some_and(|n| by_name(r, n))) {
             true => Near::Maybe,
             false => Near::No,
         };
     };
     if own.contains(['*', '?']) {
-        let some = Match::Is(vec![arn.to_string()]).covers_some(&Template(own), true);
+        let whole = match is_secret {
+            true => vec![arn.to_string(), format!("{arn}-??????")],
+            false => vec![arn.to_string()],
+        };
+        let some = Match::Is(whole).covers_some(&Template(own), true);
         return if some { Near::Maybe } else { Near::No };
     }
     let short = own.rsplit_once('-').filter(|(_, end)| end.len() == 6);
@@ -370,6 +415,9 @@ fn by_name(r: &Resource, name: &str) -> bool {
         None => r.arn().is_none_or(|a| a.contains(['*', '?'])),
     }
 }
+
+pub(super) const NO_SECRET: &str =
+    "the state does not show every secret it is given, and holds none that it may be; none is read";
 
 pub(super) const EVERY_SECRET: &str =
     "the state does not show every secret it is given; it is read as \

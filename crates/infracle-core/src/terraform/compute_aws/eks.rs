@@ -937,7 +937,8 @@ impl<'a> Reader<'a> {
                 given.add_from(a);
                 // One that the state shows to have no settings tells whoever describes it nothing.
                 let key = "configuration_values";
-                if a.attrs.is_set(key) || !(a.attrs.has(key) || a.attrs.is_null(key)) {
+                let has_none = a.attrs.has(key) || a.attrs.is_null(key);
+                if a.attrs.is_set(key) || a.attrs.is_partial(key) || !has_none {
                     let rest = format!("addon/{}/?*/?*", c.name.unwrap_or("?*"));
                     let on = c.at.arn("eks", &rest);
                     way(&mut ways, "eks:DescribeAddon", Target::Eks, on);

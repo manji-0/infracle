@@ -3,6 +3,7 @@
 
 use super::super::given;
 use super::*;
+use crate::terraform::state::Attrs;
 use Source::{Inference, Page};
 
 pub(super) const READS: [(&str, Kind, Source); 41] = [
@@ -85,12 +86,11 @@ pub(super) fn shows<'a>(ids: &Ids<'a>, permission: &str, r: &'a Resource) -> boo
         {
             let pools = r.attrs.blocks("node_pool");
             let mut nodes = pools.into_iter().chain([&r.attrs]);
-            nodes.any(|n| {
-                let configs = n.blocks("node_config");
-                configs
-                    .iter()
-                    .any(|c| c.is_set("metadata") || !(c.has("metadata") || c.is_null("metadata")))
-            })
+            let some = |c: &Attrs| match c.get("metadata") {
+                Some(a) => !given::is_empty(a),
+                None => !c.is_null("metadata") || c.is_partial("metadata"),
+            };
+            nodes.any(|n| !n.has("node_config") || n.blocks("node_config").into_iter().any(some))
         }
         _ => true,
     }
