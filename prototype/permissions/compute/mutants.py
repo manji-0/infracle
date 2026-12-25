@@ -550,7 +550,7 @@ NET = {
     "EKS: a cluster is not where its nodes are": (E, "                c.place.add(nodes.assumed());", "                let _ = nodes;"),
     "EKS: a cluster is proved to be where its nodes are": (E, "                c.place.add(nodes.assumed());", "                c.place.add(nodes);"),
     "EKS: the group of the cluster is on no node": (W, "            Block::None => with_cluster = true,", "            Block::None => {}"),
-    "EKS: SSH is closed": (W, "            Block::Given(access) => {\n                let from", "            Block::Given(access) if false => {\n                let from"),
+    "EKS: SSH is closed": (W, "            Block::Given(access) => {\n                let from", "            Block::Given(_) => {}\n            #[allow(unreachable_patterns)]\n            Block::Given(access) => {\n                let from"),
     "EKS: SSH with a key and no group is closed": (W, """                    _ => vec![From::Cidr("0.0.0.0/0")],""", "                    _ => Vec::new(),"),
     "EKS: null SSH is closed": (W, "            Block::Unsaid => {\n                out.open();\n                out.say(format!(\n                    \"the state does not say who may connect", "            Block::Unsaid => {\n                out.say(format!(\n                    \"the state does not say who may connect"),
     "EKS: the group of an unseen cluster is none there": (W, "if with_cluster && (clusters.is_empty() || clusters.iter().any(Option::is_none)) {", "if false {"),
@@ -561,7 +561,6 @@ NET = {
     "stand: open lets in nobody": (H, """            Stand::Open => ("UnknownRules", vec![Field::AllowsAll]),""", """            Stand::Open => ("UnknownRules", Vec::new()),"""),
     "stand: within lets in no unseen one": (H, "                networks.extend(unseen.iter().cloned());", "                let _ = unseen;"),
     "stand: within lets in no network": (H, "let networks = p.decls().iter().filter(outermost);", "let networks = p.decls().iter().filter(outermost).take(0);"),
-    "stand: within lets in the Internet": (H, "                        && d.identity != Identity::Internet\n", ""),
     "stand: without a guard it is open": (B, "            all.insert(Identity::Stand(Stand::Shut), true);", "            all.insert(Identity::Stand(Stand::Open), true);"),
     # ---- Google Cloud ----
     "Google: a missing subnetwork is none": (NG, "            for s in &subnets {\n                out.at.on(&s.address, false);\n            }\n            out.at.adrift = true;", "            out.at.networks.clear();"),
@@ -709,6 +708,8 @@ def seen(name, file, code, mistake, family, dst):
         tests = [x for t in script[2] for x in ("--test", t)]
         test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", *tests)
         failed = re.findall(r"^test (\w+) \.\.\. FAILED|^    (\w+)$", test.stdout, re.M)
+        if test.returncode and not failed:
+            sys.exit(f"mutants.py: {name}: the tests did not run\n{test.stderr[-1500:]}")
         if test.returncode:
             by.append("the CLI tests: " + ", ".join(sorted({a or b for a, b in failed})[:2]))
     return by

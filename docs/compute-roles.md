@@ -1222,7 +1222,7 @@ An unknown reading is not rare in a state made by `plan` or by a mock, and is ra
 - **An assumed role that may send makes a sender too**, with a note that names the role.
 - **The pods of a cluster send** as the roles whose trust names its issuer, and as the accounts that its workload pool may impersonate.
 - **A login of P51e sends.** The access key of an `aws_iam_user` in plain text, in a secret, or in the environment of a neighbour makes the component a sender by the policies of the user and its groups. The key of a service account does the same on Pub/Sub. A login of a database or a signing key sends nothing.
-- **`drift` and an override of `runsAs`.** A sender by an assumed set may be left out of `senders` only when the model's `runsAs` no longer has any set by which it sends. So the two fields cannot contradict each other, and the override that the notes recommend, applied to both, is no difference. An override of `runsAs` alone gives a difference on `senders`, which says that the queue still names the component.
+- **`drift` and an override of `runsAs`.** A sender by an assumed set may be left out of `senders` only when the model's `runsAs` no longer has any set by which it sends. So the override that the notes recommend, applied to both fields, is no difference, and a model that drops the sender but keeps the role is one. An override of `runsAs` alone is no difference either: the component stays a sender until you take it out there, which is the wide reading.
 - **A component that takes messages out of a queue** is no reader, because it fulfils no role that `deliversTo` could name. What a message does to it is not followed. A note on the queue or the subscription says so.
 
 ### Load balancers
@@ -1237,7 +1237,6 @@ A false `met`, each with a note:
 - What services, ingresses and pods of a cluster expose, and the security groups of single pods.
 - A message that a component reads itself.
 - The endpoint of the GKE cluster that a Composer environment runs in.
-- A `cannot` over a component of CloudFormation or Step Functions says who writes it. `resistsCompromise` has no verdict on it.
 
 A false `met` without a note:
 
@@ -1247,7 +1246,7 @@ A false `met` without a note:
 An `unmet` that is too wide:
 
 - `UnknownRules` admits everybody whom the routes carry, on all ports.
-- A component is one node of the search. A cluster with a private control plane and a public node group is reached as a whole.
+- A component is one node of the search, in all of its networks and behind all of its firewalls. A cluster with a private control plane and a public node group is reached as a whole.
 - A public address that is off, as above.
 - A Batch job definition whose only environment the state shows is still anywhere.
 - An EKS or GKE endpoint is read as reached by whom it lets in, although Kubernetes or IAM still has to admit the caller.

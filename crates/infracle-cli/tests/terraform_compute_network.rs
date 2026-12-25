@@ -1051,3 +1051,295 @@ fn a_range_of_an_endpoint_that_changes_is_a_difference() {
     assert_eq!(run.code, 1);
     assert!(run.stdout.contains("guardedBy: model"), "{}", run.stdout);
 }
+
+// ---- one form at a time -------------------------------------------------------------------------------------
+
+/// Takes `address` out of the state and puts `with` in its place.
+fn swap(state: &[Value], address: &str, with: Option<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = state
+        .iter()
+        .filter(|r| r["address"] != address)
+        .cloned()
+        .collect();
+    assert_eq!(out.len() + 1, state.len(), "{address}");
+    out.extend(with);
+    out
+}
+
+fn found(state: &[Value], address: &str) -> Value {
+    let mut all = state.iter();
+    all.find(|r| r["address"] == address).unwrap().clone()
+}
+
+/// An association that names a table the state does not hold says nothing of its routes.
+#[test]
+fn a_route_table_that_the_state_does_not_hold_may_be_public() {
+    let kind = &of_aws()[0];
+    let own = put(&kind.own, kind.subnets, Some(json!(["shut"])));
+    let state = swap(&state_of(kind, own), "aws_route_table.shut", None);
+    assert_eq!(import(state).attaches(kind.name), "Internet SubnetShut");
+}
+
+/// A private range that is no part of the VPC of the rule: who may be in a network that the state does not hold has
+/// an address there, and who is in another VPC of the state has none.
+#[test]
+fn a_range_of_no_network_of_the_state_lets_in_what_may_be_in_one_that_it_does_not_hold() {
+    let kind = &of_aws()[0];
+    let with = |range: &str, group: &str| {
+        let own = put(&kind.own, kind.subnets, Some(json!(["gone"])));
+        let own = put(&own, kind.groups, Some(json!([group])));
+        let state = state_of(kind, own);
+        let db = put(
+            &found(&state, "aws_security_group.db"),
+            "ingress.cidr_blocks",
+            Some(json!([range])),
+        );
+        let out = import(swap(&state, "aws_security_group.db", Some(db)));
+        let allows = out.list("SecurityGroupDb", "allows");
+        allows.iter().any(|a| a == "EcsServiceApp")
+    };
+    assert!(with("172.16.0.0/16", "gone"));
+    assert!(!with("172.16.0.0/16", "far-group"));
+    // The build names a VPC that the state does not hold.
+    let kind = &of_aws()[3];
+    let block = json!([{"subnets": ["gone"], "security_group_ids": ["gone"], "vpc_id": "gone"}]);
+    let state = state_of(kind, put(&kind.own, "vpc_config", Some(block)));
+    let mut db = found(&state, "aws_security_group.db");
+    db = put(&db, "ingress.cidr_blocks", Some(json!(["172.16.0.0/16"])));
+    let out = import(swap(&state, "aws_security_group.db", Some(db)));
+    let allows = out.list("SecurityGroupDb", "allows");
+    assert!(allows.iter().any(|a| a == kind.name), "{}", out.out);
+    // A subnet that the state holds has only what is in it.
+    assert!(with("10.0.9.0/24", "web"));
+    assert!(!with("10.0.1.0/24", "web"));
+}
+
+#[test]
+fn a_template_that_does_not_settle_its_groups_lets_in_whoever_gets_there() {
+    let kind = &of_aws()[2];
+    let state = state_of(kind, kind.own.clone());
+    let made = json!([{"security_groups": ["db"], "network_interface_id": "eni-1"}]);
+    for (key, value) in [
+        ("network_interfaces", Some(Value::Null)),
+        ("network_interfaces", Some(made)),
+        ("security_group_names", None),
+    ] {
+        let t = put(&template(), key, value);
+        let out = import(swap(&state, "aws_launch_template.t", Some(t)));
+        assert_eq!(out.attaches(kind.name), "SubnetOpen", "{key}");
+        assert!(out.guards(kind.name).contains("UnknownRules"), "{key}");
+    }
+    // A configuration that the state does not hold.
+    let own = put(&kind.own, "launch_template", Some(json!([])));
+    let own = put(&own, "launch_configuration", Some(json!("gone")));
+    let out = import(swap(&state, "aws_autoscaling_group.g", Some(own)));
+    assert_eq!(out.attaches(kind.name), "SubnetOpen");
+    assert!(out.guards(kind.name).contains("UnknownRules"));
+}
+
+/// A build in a VPC has no public address: whoever connects to it is inside, whatever its groups say.
+#[test]
+fn a_build_in_a_vpc_is_reached_from_inside() {
+    let kind = &of_aws()[3];
+    let own = put(&kind.own, kind.subnets, None);
+    let own = put(&own, kind.groups, None);
+    let out = import(state_of(kind, own));
+    assert!(out.attaches(kind.name).contains("Internet"));
+    let guards = out.guards(kind.name);
+    assert!(guards.ends_with("UnknownRulesWithin"), "{guards}");
+    let within = out.list("UnknownRulesWithin", "allows");
+    assert!(within.iter().any(|a| a == "VpcOwn"), "{within:?}");
+    assert!(!within.iter().any(|a| a == "Internet"), "{within:?}");
+}
+
+#[test]
+fn a_batch_job_is_in_a_subnet_that_another_account_shares_with_an_environment() {
+    let job = |on_eks: Value| {
+        let container = json!({"image": "x", "jobRoleArn": run_arn()}).to_string();
+        res(
+            "aws_batch_job_definition.x",
+            json!({"name": "x", "region": R, "type": "container", "revision": 1, "eks_properties": on_eks,
+                   "platform_capabilities": ["FARGATE"], "container_properties": container,
+                   "arn": arn("batch", "job-definition/x:1")}),
+        )
+    };
+    let shared = res(
+        "aws_subnet.shared",
+        json!({"id": "shared", "vpc_id": "theirs", "cidr_block": "10.9.0.0/24", "region": R,
+               "availability_zone": "ap-northeast-1a",
+               "arn": format!("arn:aws:ec2:{R}:222222222222:subnet/shared")}),
+    );
+    let environment = res(
+        "aws_batch_compute_environment.e",
+        json!({"name": "e", "region": R, "arn": arn("batch", "compute-environment/e"),
+               "compute_resources": [{"type": "FARGATE", "subnets": ["shared"], "security_group_ids": ["db"]}]}),
+    );
+    let theirs = res(
+        "aws_vpc.theirs",
+        json!({"id": "theirs", "arn": format!("arn:aws:ec2:{R}:222222222222:vpc/theirs"), "region": R,
+               "cidr_block": "10.9.0.0/16"}),
+    );
+    let beside = vec![role(), theirs, shared, environment];
+    let name = "BatchJobDefinitionX";
+    let out = import([vpc(), beside.clone(), vec![job(json!([]))]].concat());
+    assert!(out.attaches(name).contains("SubnetShared"), "{}", out.out);
+    // It only may be the one.
+    assert!(!overridden(&out, name, "attaches", &["SubnetOpen"]));
+    assert!(!overridden(&out, name, "guardedBy", &["SecurityGroupWeb"]));
+    let pods = json!([{"pod_properties": []}]);
+    let out = import([vpc(), beside, vec![job(pods)]].concat());
+    assert_eq!(
+        out.attaches(name),
+        "Internet SubnetFar SubnetOpen SubnetShut VpcFar VpcOwn"
+    );
+    out.noted(
+        "aws_batch_job_definition.x",
+        "its jobs run in an EKS cluster",
+    );
+}
+
+#[test]
+fn a_cluster_may_be_left_out_of_the_places_of_its_nodes() {
+    let (c, n) = eks();
+    let out = import([vpc(), vec![role(), c, n]].concat());
+    let differs = |list: &[&str]| overridden(&out, "EksClusterC", "attaches", list);
+    assert!(!differs(&["SubnetShut"]));
+    assert!(differs(&["SubnetOpen"]));
+}
+
+#[test]
+fn a_model_keeps_a_guard_where_each_is_assumed() {
+    let kind = &of_aws()[0];
+    let out = import(state_of(kind, put(&kind.own, kind.groups, None)));
+    let differs = |list: &[&str]| overridden(&out, kind.name, "guardedBy", list);
+    assert!(differs(&[]));
+    assert!(!differs(&["SecurityGroupDb"]));
+    // The group of its hosts is no unknown rule, for which a firewall by hand could stand.
+    let provider = json!({"name": "cp", "region": R, "arn": arn("ecs", "capacity-provider/cp"),
+        "auto_scaling_group_provider": [{"auto_scaling_group_arn":
+            arn("autoscaling", "autoScalingGroup:1:autoScalingGroupName/g")}]});
+    let own = put(&service(json!([])), "launch_type", Some(Value::Null));
+    let on = json!([{"capacity_provider": "cp"}]);
+    let own = put(&own, "capacity_provider_strategy", Some(on));
+    let more = vec![
+        role(),
+        profile(),
+        definition(json!("bridge")),
+        own,
+        res("aws_ecs_capacity_provider.cp", provider),
+        template(),
+        group(),
+    ];
+    let out = import([vpc(), more].concat());
+    assert_eq!(out.guards(kind.name), "SecurityGroupWeb");
+    assert!(overridden(&out, kind.name, "guardedBy", &["Hand"]));
+}
+
+/// A rule of the network `main` by these fields.
+fn rule(name: &str, fields: Value) -> Value {
+    let mut out = json!({"name": name, "project": P, "network": format!("projects/{P}/global/networks/main"),
+        "direction": "INGRESS", "deny": [], "allow": [{"protocol": "tcp"}], "source_ranges": []});
+    for (k, v) in fields.as_object().unwrap() {
+        out[k] = v.clone();
+    }
+    res(&format!("google_compute_firewall.{name}"), out)
+}
+
+#[test]
+fn a_rule_names_a_managed_group_by_its_account() {
+    let by_account = rule(
+        "mine",
+        json!({"target_service_accounts": [account()], "source_ranges": ["10.0.0.0/24"]}),
+    );
+    let from_account = rule(
+        "from",
+        json!({"source_service_accounts": [account()], "target_tags": ["x"]}),
+    );
+    let out = google(vec![machines(), by_account, from_account]);
+    let name = "RegionInstanceGroupManagerG";
+    assert_eq!(out.guards(name), "FirewallMine FirewallWeb");
+    assert_eq!(out.list("FirewallFrom", "allows"), [name]);
+}
+
+#[test]
+fn a_network_without_a_rule_in_the_state_has_unknown_ones() {
+    let manager = res(
+        "google_compute_region_instance_group_manager.g",
+        json!({"name": "g", "project": P, "region": L, "update_policy": [{"type": "PROACTIVE"}],
+               "version": [{"instance_template": format!("projects/{P}/global/instanceTemplates/t")}]}),
+    );
+    let mut state = [network(), vec![manager, machines()]].concat();
+    state.retain(|r| r["type"] != "google_compute_firewall");
+    let out = import(state);
+    assert_eq!(out.guards("RegionInstanceGroupManagerG"), "UnknownRules");
+}
+
+/// GKE gives a node the tag `gke-NAME-HASH-node`, and a connector has `vpc-connector-REGION-NAME`.
+#[test]
+fn a_rule_names_a_node_and_a_connector_by_the_tags_that_google_makes() {
+    let nodes = rule(
+        "nodes",
+        json!({"target_tags": ["gke-c-1a2b3c4d-node"], "source_ranges": ["10.0.1.0/24"]}),
+    );
+    let other = rule(
+        "other",
+        json!({"target_tags": ["gke-d-1a2b3c4d-node"], "source_ranges": ["10.0.1.0/24"]}),
+    );
+    let out = import([network(), vec![gke(), nodes, other]].concat());
+    let guards = out.guards("ContainerClusterC");
+    assert!(guards.contains("FirewallNodes"), "{guards}");
+    assert!(!guards.contains("FirewallOther"), "{guards}");
+
+    let job = |connector: &str| {
+        let access =
+            json!([{"egress": "ALL_TRAFFIC", "connector": connector, "network_interfaces": []}]);
+        let inner = json!({"service_account": account(), "containers": [], "vpc_access": access});
+        let job =
+            json!({"name": "j", "project": P, "location": L, "template": [{"template": [inner]}]});
+        let own = format!("projects/{P}/locations/{L}/connectors/link");
+        let link = json!({"name": "link", "project": P, "region": L, "id": own, "self_link": own,
+                          "network": null, "subnet": [{"name": "jobs", "project_id": P}]});
+        let tag = format!("vpc-connector-{L}-link");
+        import(
+            [
+                network(),
+                vec![
+                    res("google_cloud_run_v2_job.j", job),
+                    res("google_vpc_access_connector.link", link),
+                    rule(
+                        "linked",
+                        json!({"source_tags": [tag], "target_tags": ["db"]}),
+                    ),
+                ],
+            ]
+            .concat(),
+        )
+    };
+    let name = "CloudRunV2JobJ";
+    let out = job(&format!("projects/{P}/locations/{L}/connectors/link"));
+    assert_eq!(out.attaches(name), "SubnetworkJobs", "{}", out.out);
+    assert_eq!(out.list("FirewallLinked", "allows"), [name]);
+    let out = job(&format!("projects/{P}/locations/{L}/connectors/gone"));
+    assert!(out.attaches(name).contains("NetworkMain"), "{}", out.out);
+    out.noted("google_cloud_run_v2_job.j", "narrows it");
+}
+
+#[test]
+fn a_node_pool_is_in_its_additional_networks() {
+    let more = json!([{"network": "main", "subnetwork": subnetwork("jobs")}]);
+    let net = json!([{"subnetwork": null, "enable_private_nodes": true, "additional_node_network_configs": more}]);
+    let pool = json!({"name": "n", "project": P, "location": L, "network_config": net,
+        "cluster": format!("projects/{P}/locations/{L}/clusters/c"),
+        "node_config": [{"service_account": account(), "tags": ["db"]}]});
+    let out = import(
+        [
+            network(),
+            vec![gke(), res("google_container_node_pool.n", pool)],
+        ]
+        .concat(),
+    );
+    assert_eq!(
+        out.attaches("ContainerNodePoolN"),
+        "SubnetworkApps SubnetworkJobs"
+    );
+}

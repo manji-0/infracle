@@ -292,9 +292,9 @@ pub(super) fn declare_stands(p: &mut Pass<'_>, used: &BTreeSet<Stand>, unseen: &
         let (base, fields) = match stand {
             Stand::Open => ("UnknownRules", vec![Field::AllowsAll]),
             Stand::Within => {
+                // `Internet` is declared after these.
                 let outermost = |d: &&super::skeleton::Decl| {
                     d.ty.kind() == Kind::Network
-                        && d.identity != Identity::Internet
                         && !d.fields.iter().any(|f| matches!(f, Field::PartOf(_)))
                 };
                 let networks = p.decls().iter().filter(outermost);

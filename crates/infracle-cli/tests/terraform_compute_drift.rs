@@ -747,6 +747,14 @@ fn a_gke_cluster_sends_as_the_account_of_its_pods() {
     };
     let out = import(state(&format!("serviceAccount:{pool}[shop/app]")));
     assert_eq!(out.senders(TOPIC), ["ContainerClusterC"]);
+    // A grant on the project is one on each account of it.
+    let mut on_project = state(&format!("serviceAccount:{pool}[shop/app]"));
+    let member = json!({"project": P, "service_account_id": null});
+    on_project[1] = with(on_project[1].clone(), member);
+    on_project[1]["type"] = json!("google_project_iam_member");
+    on_project[1]["address"] = json!("google_project_iam_member.pod");
+    let out = import(on_project);
+    assert_eq!(out.senders(TOPIC), ["ContainerClusterC"]);
     let out = import(state("serviceAccount:q.svc.id.goog[shop/app]"));
     assert!(out.senders(TOPIC).is_empty(), "{}", out.out);
 }
@@ -832,5 +840,182 @@ fn a_reader_that_fulfils_no_role_is_a_note() {
     import(state).noted(
         "google_pubsub_subscription.s",
         "google_compute_region_instance_group_manager.web may pull it, and fulfils no role",
+    );
+}
+
+/// A set that the state proves decides, whichever comes first: it sends by that one too.
+#[test]
+fn a_sender_by_a_proved_role_and_an_assumed_one_may_not_go_with_the_assumed_one() {
+    for (own, other) in [("IamRoleRun", "IamRoleHost"), ("IamRoleHost", "IamRoleRun")] {
+        let name = match own {
+            "IamRoleRun" => "EcsServiceApp",
+            _ => "AutoscalingGroupWeb",
+        };
+        let mut state = on_hosts();
+        state.push(queue());
+        for (n, set) in [own, other].into_iter().enumerate() {
+            let mut policy = may(set, "sqs:SendMessage");
+            policy["address"] = json!(format!("aws_iam_role_policy.send{n}"));
+            policy["values"]["id"] = json!(format!("send{n}"));
+            state.push(policy);
+        }
+        let out = import(state);
+        assert!(out.differs_without(QUEUE, name, &[other]), "{}", out.out);
+    }
+}
+
+#[test]
+fn a_trust_that_denies_the_issuer_makes_no_sender_of_its_cluster() {
+    let provider = format!("arn:aws:iam::{A}:oidc-provider/oidc.eks.{R}.amazonaws.com/id/AA");
+    let trust = json!([{"Effect": "Deny", "Action": "sts:AssumeRoleWithWebIdentity",
+                        "Principal": {"Federated": provider}}]);
+    let irsa = with(
+        role("irsa", "x.amazonaws.com"),
+        json!({"assume_role_policy": document(trust)}),
+    );
+    // Another role whose trust lets it in, which may send nothing.
+    let trust = json!([{"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity",
+                        "Principal": {"Federated": provider}}]);
+    let other = with(
+        role("other", "x.amazonaws.com"),
+        json!({"assume_role_policy": document(trust)}),
+    );
+    let send = may("IamRoleIrsa", "sqs:SendMessage");
+    let out = import([eks(), vec![irsa, other, queue(), send]].concat());
+    assert!(out.senders(QUEUE).is_empty(), "{}", out.out);
+}
+
+/// The key of a user is in the task beside it, on the same hosts, and a group gives the user the right to send.
+#[test]
+fn a_task_sends_as_the_user_whose_key_its_neighbour_has() {
+    let key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+    let secret = arn("secretsmanager", "secret:key");
+    let task = |family: &str, given: Value| {
+        let containers = json!([given]).to_string();
+        res(
+            &format!("aws_ecs_task_definition.{family}"),
+            json!({"family": family, "revision": 1, "region": R, "requires_compatibilities": ["EC2"],
+                   "arn": arn("ecs", &format!("task-definition/{family}:1")),
+                   "task_role_arn": role_arn("run"), "container_definitions": containers}),
+        )
+    };
+    let allow = json!([{"Effect": "Allow", "Action": "sqs:SendMessage", "Resource": "*"}]);
+    let state = vec![
+        role("run", TASKS),
+        task("one", json!({"name": "c"})),
+        res(
+            "aws_iam_user.ops",
+            json!({"name": "ops", "arn": format!("arn:aws:iam::{A}:user/ops")}),
+        ),
+        res(
+            "aws_iam_access_key.ops",
+            json!({"id": "AKIAIOSFODNN7EXAMPLE", "user": "ops", "secret": key}),
+        ),
+        res(
+            "aws_iam_group.all",
+            json!({"name": "all", "arn": format!("arn:aws:iam::{A}:group/all")}),
+        ),
+        res(
+            "aws_iam_group_membership.all",
+            json!({"name": "all", "group": "all", "users": ["ops"]}),
+        ),
+        res(
+            "aws_iam_group_policy.send",
+            json!({"name": "send", "group": "all", "policy": document(allow)}),
+        ),
+        res(
+            "aws_secretsmanager_secret.key",
+            json!({"name": "key", "region": R, "id": secret, "arn": secret}),
+        ),
+        res(
+            "aws_secretsmanager_secret_version.key",
+            json!({"secret_id": secret, "secret_string": key, "region": R}),
+        ),
+        queue(),
+    ];
+    let with_two = |given: Value| import([state.clone(), vec![task("two", given)]].concat());
+    let out = with_two(json!({"name": "c", "environment": [{"name": "X", "value": key}]}));
+    let (one, two) = ("EcsTaskDefinitionOne", "EcsTaskDefinitionTwo");
+    assert_eq!(out.senders(QUEUE), [one, two], "{}", out.out);
+    assert!(!out.differs_without(QUEUE, one, &["IamUserOps"]));
+    assert!(out.differs_without(QUEUE, two, &["IamUserOps"]));
+    // By a secret it has it in the set of the environment of the other, which a model has to leave out too.
+    let out = with_two(json!({"name": "c", "secrets": [{"name": "X", "valueFrom": secret}]}));
+    let environment = "EcsTaskDefinitionTwoEnvironment";
+    assert!(out.runs_as(one).iter().any(|s| s == environment));
+    assert!(out.differs_without(QUEUE, one, &["IamUserOps"]));
+    assert!(!out.differs_without(QUEUE, one, &["IamUserOps", environment]));
+}
+
+#[test]
+fn a_job_without_an_account_sends_as_the_default_one_of_its_project() {
+    let state = |number: &str| {
+        let template = json!([{"template": [{"service_account": null}]}]);
+        let mut out = vec![
+            res(
+                "google_project.own",
+                json!({"project_id": P, "number": "111", "id": format!("projects/{P}")}),
+            ),
+            res(
+                "google_cloud_run_v2_job.x",
+                json!({"name": "x", "project": P, "location": "asia-northeast1", "template": template}),
+            ),
+        ];
+        let email = format!("{number}-compute@developer.gserviceaccount.com");
+        out.extend(publishes(&format!("serviceAccount:{email}")));
+        import(out)
+    };
+    assert_eq!(state("111").senders(TOPIC), ["CloudRunV2JobX"]);
+    let out = state("222");
+    let own = out.senders(TOPIC).iter().any(|s| s == "CloudRunV2JobX");
+    assert!(!own, "{}", out.out);
+}
+
+/// A template of another project that names no account: the state does not show whose default account it gives.
+#[test]
+fn the_default_account_of_a_template_of_another_project_is_assumed() {
+    let project = |id: &str, number: &str| {
+        res(
+            &format!("google_project.{id}"),
+            json!({"project_id": id, "number": number, "id": format!("projects/{id}")}),
+        )
+    };
+    let link = "projects/far/global/instanceTemplates/web";
+    let out = import(vec![
+        project(P, "111"),
+        project("far", "222"),
+        res(
+            "google_compute_instance_template.web",
+            json!({"id": link, "self_link": link, "name": "web", "project": "far",
+                   "service_account": [{"email": null, "scopes": ["cloud-platform"]}]}),
+        ),
+        res(
+            "google_compute_region_instance_group_manager.web",
+            json!({"name": "web", "project": P, "region": "asia-northeast1",
+                   "update_policy": [{"type": "PROACTIVE"}], "version": [{"instance_template": link}]}),
+        ),
+    ]);
+    let name = "RegionInstanceGroupManagerWeb";
+    let all = out.runs_as(name);
+    assert_eq!(all.len(), 2, "{}", out.out);
+    for gone in &all {
+        let rest: Vec<String> = all.iter().filter(|s| *s != gone).cloned().collect();
+        let run = out.overridden(name, &rest);
+        assert_eq!(run.code, 0, "without {gone}: {}", run.stdout);
+    }
+}
+
+#[test]
+fn a_sender_by_an_assumed_role_has_a_note() {
+    let out = import(
+        [
+            on_hosts(),
+            vec![queue(), may("IamRoleHost", "sqs:SendMessage")],
+        ]
+        .concat(),
+    );
+    out.noted(
+        "aws_ecs_service.app",
+        "the state does not prove that it acts as aws_iam_role.host; it is read as a sender of aws_sqs_queue.jobs",
     );
 }
