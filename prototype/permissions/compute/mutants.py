@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [NAME...]: does some check see a mistake in the rows and the
-conditions of P51b, P51c and P51d?
+"""mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [--given] [--canary] [NAME...]: does some check see a mistake in the rows and the
+conditions of P51b to P51e?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): each row of
 `iam_actions.rs` on compute that runs as a role is taken out, and each condition of MISTAKES is broken. A
@@ -8,7 +8,9 @@ mistake is seen when `hosts.py` fails over 600 states, or `checks.py`, or the te
 and `terraform_compute`. The rows of `iam_gcp.rs` on the compute of P51c and the conditions of GOOGLE are
 broken the same way, with `groups.py` over 1,500 states and the tests of GOOGLE_TESTS, and those of EKS
 with `eks.py` over 1,500 states and the tests `terraform_eks`, and those of GKE with `gke.py` over 1,500 states
-and the tests `terraform_gke`. Fails when a mistake
+and the tests `terraform_gke`. The rows that read what compute is given and the conditions of GIVEN are broken with
+`given.py` over 4,500 states and the tests `terraform_given`, and what CANARY writes has to be found by
+`canary.py`. Fails when a mistake
 goes unseen, when the code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root (about an hour and a half with 5 jobs).
@@ -37,11 +39,11 @@ MISTAKES = {
     "template: $Default is a fixed version": (C, '"$Default" => Version::Default,', '"$Default" => Version::Fixed,'),
     "template: $Default moves with a new version": (C, '"$Default" => Version::Default,', '"$Default" => Version::Latest,'),
     "template: no version is $Latest": (C, 'spec.text("version").unwrap_or("$Default")', 'spec.text("version").unwrap_or("$Latest")'),
-    "template: the state holds every version": (C, "        if !known {\n            return self.launched(", "        if false && !known {\n            return self.launched("),
+    "template: the state holds every version": (C, "        if let Err(lack) = template_held(t, asked) {\n            return self.launched(", "        if let (Err(lack), false) = (template_held(t, asked), true) {\n            return self.launched("),
     "template: a name of any account and Region": (C, '(None, Some(name)) => self.named(TEMPLATE, "name", name, &at),', '(None, Some(name)) => self.named(TEMPLATE, "name", name, &Place::NOWHERE),'),
     "configuration: a name of any account and Region": (C, 'self.named(CONFIGURATION, "name", name, &at)', 'self.named(CONFIGURATION, "name", name, &Place::NOWHERE)'),
-    "configuration: a missing one runs as nobody": (C, "                own.add(self.launched(&what, &at));\n            }\n            for c in found", "                let _ = what;\n            }\n            for c in found"),
-    "template: a missing one runs as nobody": (C, '                own.add(self.launched(\n', '                let _ = (self.launched(\n'),
+    "configuration: a missing one runs as nobody": (C, "                own.add(self.launched(&what, &at));\n", ""),
+    "template: a missing one runs as nobody": (C, '                own.add(self.launched(&lack, &at));\n', ''),
     "template: it passes a role EC2 may not take": (C, "if !lets_in(role, EC2) {", "if false {"),
     "template: it passes a role of another account": (C, "for role in self.of_profiles(l.at.account) {", "for role in self.of_profiles(None) {"),
     "group: the capacity goes to zero whatever the least": (C, 'least.is_none_or(|n| n == 0)', 'least.is_none_or(|_| true)'),
@@ -106,7 +108,7 @@ MISTAKES = {
     "note: runsAs is compared by drift": ("build.rs", "if !super::is_compute_type(address.tf_type()) {", "if true {"),
     "note: the trust of a role that runs is not modeled": (I, "&& !self.p.compute.runs(&role.address, s)", ""),
     "note: an action that is read is noted": (N, "mine.retain(|r| !self.compute.reads(r));", ""),
-    "note: what is outside the state is not": (N, "a.read = a.deed != \"read\" && (reading_of(a).is_some() || is_read_of_clusters(a));", "a.read = true;"),
+    "note: what is outside the state is not": (N, "a.read = reading_of(a).is_some() || is_read_of_clusters(a);", "a.read = true;"),
     "note: a target group is not named": (C, "if groups.is_empty() || roles.is_empty() {", "if true {"),
 }
 
@@ -140,8 +142,8 @@ EKS = {
     "cluster: every machine is its": (E, "        if c.bare {", "        if true {"),
     "node: it does not write the cluster": (E, "            c.admitted.push((Caller::Set(&r.address), by));\n        }\n        c.own.add(roles);", "            let _ = r;\n        }\n        c.own.add(roles);"),
     "node: it is not in runsAs": (E, "        c.own.add(roles);\n    }\n\n    /// The role of an ARN.", "        let _ = roles.notes;\n    }\n\n    /// The role of an ARN."),
-    "node: a group whose cluster is open shows the nodes": (E, "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.shown |= of.sure;", "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.shown = true;"),
-    "node: a group shows no nodes": (E, "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.shown |= of.sure;", "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);"),
+    "node: a group whose cluster is open shows the nodes": (E, "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.given.add_beside(&n.address);\n                c.shown |= of.sure;", "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.given.add_beside(&n.address);\n                c.shown = true;"),
+    "node: a group shows no nodes": (E, "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.given.add_beside(&n.address);\n                c.shown |= of.sure;", "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);"),
     "node: the role of Fargate is not let in": (E, "                self.admit_arn(c, role, &f.address);", "                let _ = role;"),
     "node: the tag of a group is not read": (E, "                    self.joins(&mut clusters[*i], g.of, &g.own.found, of.sure, out);", "                    self.joins(&mut clusters[*i], g.of, &[], of.sure, out);"),
     "node: the tag of an instance is not read": (E, "                    self.joins(&mut clusters[*c], i, &roles, of.sure, out);", "                    self.joins(&mut clusters[*c], i, &[], of.sure, out);"),
@@ -252,6 +254,9 @@ FAMILIES = {
     "eks": ("eks.py", "1500", ["terraform_eks", "terraform_compute"]),
     "google": ("groups.py", "1500", GOOGLE_TESTS),
     "gke": ("gke.py", "1500", ["terraform_gke", "terraform_compute", "terraform_compute_gcp"]),
+    "given": ("given.py", "4500", ["terraform_given", "terraform_compute_gcp", "terraform_gke"]),
+    # The number of its states, which canary.py takes as its seed.
+    "canary": ("canary.py", "889", ["terraform_given"]),
 }
 GOOGLE = {
     "need: a group asks for actAs": (G, "            _ => Need::Nothing,\n", "            (Deed::Write, Kind::Group) => Need::ActAs,\n            _ => Need::Nothing,\n"),
@@ -332,7 +337,105 @@ GOOGLE = {
     "deny: it excepts no account by its number": (D, "if exception && email.ends_with(DEFAULT_ACCOUNT) {", "if false && exception && email.ends_with(DEFAULT_ACCOUNT) {"),
     "deny: it binds no account without a number": (D, "        out.extend(self.unnumbered(&projects));\n", ""),
 }
+V, VA, VG, S, RD, IS, L, TF = ("given.rs", "given/aws.rs", "given/google.rs", "secrets.rs", "iam_gcp/reads.rs", "iam_sets.rs", "logins.rs",
+                               "../../../infracle-cli/src/tfstate.rs")
+GIVEN = {
+    # What a state shows of a value.
+    "form: a missing map is none": (V, "            Form::Null if !needed => {\n                self.unsaid.insert(what.to_string());\n            }\n            _ => self.lack(format!(\"the state does not give {what}\")),\n        }\n    }\n\n    /// The text", "            _ => {}\n        }\n    }\n\n    /// The text"),
+    "form: a null map is none": (V, "            Form::Null if !needed => {\n                self.unsaid.insert(what.to_string());\n            }\n            _ => self.lack(format!(\"the state does not give {what}\")),\n        }\n    }\n\n    /// The text", "            Form::Null => {}\n            _ => self.lack(format!(\"the state does not give {what}\")),\n        }\n    }\n\n    /// The text"),
+    "form: a null in a map is none": (V, 'Value::Null => self.lack(format!("the state does not give a value in {what}")),', "Value::Null => {}"),
+    "form: a null in a list is none": (V, "                if l.contains(&Value::Null) {", "                if false {"),
+    "form: a masked value is one": (V, "            Value::String(t) if is_masked(t) => {\n                self.lack(", "            Value::String(t) if false && is_masked(t) => {\n                self.lack("),
+    "form: a masked text is one": (V, 'Form::Is(Attr::Text(t)) if is_masked(t) => self.lack(format!("{what} is masked")),', 'Form::Is(Attr::Text(t)) if false && is_masked(t) => self.lack(format!("{what} is masked")),'),
+    "form: a variable without a value is none": (V, "            Some(Value::Null) | None => {\n                self.lack_all(", "            Some(Value::Null) | None => {\n                let _ = ("),
+    "form: a list that is not there is none": (V, "        if !is_whole_list(attrs, name) {\n            self.lack_all(", "        if !is_whole_list(attrs, name) {\n            let _ = ("),
+    "form: blocks that are not there are none": (V, "        if !is_whole_list(attrs, name) {\n            self.lack(", "        if !is_whole_list(attrs, name) {\n            let _ = ("),
+    "form: what a block leaves out is none": (V, 'None => self.lack_all(format!("the state does not give {name} in {what}")),', "None => {}"),
+    "form: a command that a block leaves out is none": (V, '                None if ["args", "command", "entry_point"].contains(name) => {\n                    self.lack(', '                None if ["args", "command", "entry_point"].contains(name) => {\n                    let _ = ('),
+    "form: a null in a block has no note": (V, '                    self.unsaid.insert(format!("{name} in {what}"));', ""),
+    "form: what a block withholds is none": (V, "                Some(Value::String(t)) if t == WITHHELD => {", "                Some(Value::String(t)) if false && t == WITHHELD => {"),
+    "form: a null that is withheld is one": (TF, "        Value::Null => withheld(k),", "        Value::Null => false && withheld(k),"),
+    "form: a mark in a block is not read": (TF, "attrs(o, marks.and_then(Value::as_object))", "attrs(o, None)"),
+    "JSON: one that does not parse is none": (V, "                        self.lack_all(format!(\"{what} is no JSON\"));", ""),
+    "JSON: one that is not there is none": (V, "            _ => self.lack_all(format!(\"the state does not give {what}\")),\n        }\n    }\n\n    /// Each part", "            _ => {}\n        }\n    }\n\n    /// Each part"),
+    "user data: a hash is a text": (V, "        if is_hash && !coded {", "        if false && is_hash && !coded {"),
+    "user data: a mask is a text": (V, "        if is_masked(bare) {", "        if false && is_masked(bare) {"),
+    "user data: what is no text is none": (V, '            Some(Err(_)) => self.lack(format!("{what} is compressed, or no text")),', "            Some(Err(_)) => {}"),
+    "user data: what is no Base64 is none": (V, '                self.lack(format!("{what} is no Base64"));', ""),
+    "user data: the attribute that is missing is null": (V, "Form::Absent => missing |= !is_coded,", "Form::Absent => missing |= false && is_coded,"),
+    "user data: two that are missing are none": (V, '            (false, false) => self.lack(format!("the state does not give {what}")),', "            (false, false) => {}"),
+    "user data: another version of the template": (C, "    held.then_some(()).ok_or_else(|| {", "    (held || true).then_some(()).ok_or_else(|| {"),
+    "secrets: one the state does not name is none": (VA, "        secrets.extend(all.iter().map(|r| &r.address));", ""),
+    "secrets: one of Google that it does not name is none": (VG, "        secrets.extend(all.iter().map(|s| &s.address));", ""),
+    "secrets: one outside the state has no note": (VA, "        if !sure {\n", "        if false {\n"),
+    "secrets: one of Google outside the state has no note": (VG, "        if !found.iter().any(|(_, same)| *same == Same::Yes) {", "        if false {"),
+    "secrets: the key of its JSON is of its name": (VA, "let text = if is_secret { whole(text) } else { text };", ""),
+    "secrets: an ARN has its six characters": (VA, "own == arn || (is_secret && short.is_some_and(|(front, _)| front == arn))", "own == arn"),
+    "secrets: a name of any account and Region": (VA, "                false if by_name(r, text) => near(r),", "                false if by_name(r, text) => Near::Yes,"),
+    "secrets: a parameter that is one is a parameter": (VA, "Some((_, secret)) => (true, secret),", "Some((_, _)) => (false, t.as_str()),"),
+    "secrets: a parameter is shown": (V, "                value: Value::Array(vec![Value::Object(parameters), Value::Array(shown)]),\n                shown: false,", "                value: Value::Array(vec![Value::Object(parameters), Value::Array(shown)]),\n                shown: true,"),
+    "secrets: a parameter without a value is none": (VA, "                    let lack = format!(\"the state does not give the value of {}\", r.address);\n                    reading.lacks_inside.insert(lack);", ""),
+    "secrets: a policy closes them": (IS, "            admits.push(Item::on(Deed::Read, set.clone()));", "            let _ = (&admits, Item::on(Deed::Read, set.clone()));"),
+    "secrets: a guardrail closes them": (IS, "    if !outside.guards.iter().any(binds) {", "    if true || !outside.guards.iter().any(binds) {"),
+    "secrets: a guardrail on everyone binds nobody else": (IS, "        g.bounds.extend(others.iter().cloned());", ""),
+    "secrets: their key is asked for": (IS, "                reads.extend(needed.map(|(k, _)| k.clone()));", "                drop(needed);"),
+    # The matcher.
+    "match: the name of a variable decides": (S, "            true => urls_with_login(&leaf.text),", "            true => leaf.credentials(),"),
+    "match: an address alone gives the login": (S, "                if !f.plain {\n                    f.holds.insert(i);", "                if true {\n                    f.holds.insert(i);"),
+    "match: an id alone gives the user": (S, "if secret || (id && !f.plain) {", "if secret || id {"),
+    "match: a URL of another user gives nothing": (S, "        if itself {\n", "        if false && itself {\n"),
+    "match: beside an address the unknown password gives nothing": (S, "        if may_open(i) {", "        if false && may_open(i) {"),
+    "match: the Base64 of a short password is none": (S, "if coded || forms.iter().any(word) {", "if forms.iter().any(word) {"),
+    "match: a short password is none on Google": (S, "let some = if dbs[i].google { f.short } else { f.texts };", "let some = f.texts;"),
+    "match: an address without a password has no note": (S, '                "it names the address of {address}, and no password of it that the state gives; one of a \\\n                 user that is in no state is not read"', '                "it names {address}"'),
+    "match: what cannot be compared has no note": (S, "        if !lacks.is_empty() {\n            remarks.insert(", "        if !lacks.is_empty() {\n            drop("),
+    "match: the note is for who is inside alone": (S, '        notes.extend(more.map(|n| format!("for whoever may read its settings, {n}")));', "        drop(more);"),
+    "match: a compressed part is a text": (S, "        to.packed |= is_packed(text);", ""),
+    "match: a file in a script is a text": (S, "        for v in objects_in(text) {", "        for v in objects_in(text).into_iter().take(0) {"),
+    "match: a word beside the address is nothing": (S, "            unmatched_words(f, leaf, known);", "            let _ = unmatched_words;"),
+    "match: a word beside the address of a database after its port": (S, "true => words.extend(", "true => drop("),
+    "match: a password in a line of pgpass is cut": (S, "words.extend(fields.nth(3).filter(|_| is_at(host)));", "let _ = (fields.nth(3), host);"),
+    "note: a file of variables has none": (V, "        for f in files.as_array().into_iter().flatten() {", "        for f in files.as_array().into_iter().flatten().take(0) {"),
+    "note: a reference in a stack has none": (VA, "if to.pieces.iter().any(resolves) {", "if false && to.pieces.iter().any(resolves) {"),
+    "note: a build specification of the source has none": (VA, "    if elsewhere {\n", "    if false && elsewhere {\n"),
+    # Who gets it.
+    "who: what is for who is inside is shown": (S, "for p in g.pieces.iter().filter(|p| p.shown || inside) {", "for p in g.pieces.iter() {"),
+    "who: what is shown is not for who is inside": (S, "for p in g.pieces.iter().filter(|p| p.shown || inside) {", "for p in g.pieces.iter().filter(|p| p.shown) {"),
+    "who: the containers of a host have nothing of it": (L, "for a in [&g.of].into_iter().chain(&g.beside) {", "for a in [&g.of].into_iter().chain(g.beside.iter().take(0)) {"),
+    "who: no login is shown": (L, "        if !shown.is_empty() {", "        if false && !shown.is_empty() {"),
+    "who: an instance reads nothing of its project": (VG, "            for r in compute_gcp::project_metadata(ids, this) {", "            for r in compute_gcp::project_metadata(ids, this).into_iter().take(0) {"),
+    "who: another project's metadata is read": ("compute_gcp.rs", "        let theirs = gcp_names::projects_written(m);\n        gcp_names::same_project(ids, of, &theirs) != Same::No", "        let theirs = gcp_names::projects_written(m);\n        gcp_names::same_project(ids, of, &theirs) != Same::No || true"),
+    "who: a viewer of clusters reads each": (RD, "            is_missing\n", "            true || is_missing\n"),
+    "who: nodes that the state does not give show nothing": (RD, "            is_missing\n", "            false && is_missing\n"),
+    "who: a viewer of pods reads each cluster": (RD, "in_clusters(given::is_workload)", "(in_clusters(given::is_workload) || true)"),
+    "who: a viewer of config maps reads each cluster": (RD, "            in_clusters(given::is_config_map)", "            in_clusters(given::is_config_map) || true"),
+    "who: a viewer of projects reads each machine": (RD, "!compute_gcp::project_metadata(ids, r).is_empty()", "(!compute_gcp::project_metadata(ids, r).is_empty() || true)"),
+    "who: a grant on a service lists it": (G, "ABOVE.contains(&permission) || reads::LISTS.contains(&permission)", "ABOVE.contains(&permission)"),
+    "who: an add-on without settings is read": (E, "                if a.attrs.is_set(key) || a.attrs.is_partial(key) || !has_none {", "                if true || a.attrs.is_set(key) || a.attrs.is_partial(key) || !has_none {"),
+    "who: a policy of a function shares it with nobody": (I, '    "lambda:GetFunctionConfiguration",\n', '    "x:Y",\n'),
+    "who: a template of nodes that is not shown is none": (E, '                out.lacks.push(format!(\n                    "the state does not show the launch template {called}"\n                ));', "                let _ = called;"),
+    "who: a template of a group that is not shown is none": (C, "                given.lacks.push(lack);\n                let rest", "                let rest"),
+    "who: a definition that is not named is none": (C, '                given.lacks.push(lack.to_string());\n', ""),
+    "who: a definition that is not shown is none": (C, "                own.add(self.unknown(&what, TASKS, at.account));\n                given.lacks.push(what);\n", "                own.add(self.unknown(&what, TASKS, at.account));\n"),
+    "who: a connection is not read": (C, "            out.from.extend(found);\n        }\n        for t in", "            drop(found);\n        }\n        for t in"),
+    "who: a connection that is not shown is none": (C, '                out.lacks\n                    .push(format!("the state does not show its connection {name}"));', ""),
+    "who: connections that are not given are none": (C, 'if !r.attrs.has("connections") && !r.attrs.is_null("connections") {', "if false {"),
+    "who: a trigger whose jobs are not given starts none": (C, 'let is_open = !t.attrs.has("actions");', "let is_open = false;"),
+    "who: a trigger of another job gives its arguments": (C, "if named && Place::of(t).near(&at) {", "if Place::of(t).near(&at) || named {"),
+    "who: a cluster has nothing of its nodes": (E, "                c.given.add_beside(&n.address);\n                c.shown", "                c.shown"),
+    "who: the nodes have nothing of their cluster": (E, "                        given.add_beside(b);", "                        let _ = b;"),
+    "who: a template of a managed group is not read": ("compute_gcp.rs", "                self.source(group).add_from(t);", "                let _ = t;"),
+    "who: an instance of its own is of each group": ("compute_gcp.rs", "if named.is_none() || own.contains(&named) || own.contains(&last) {", "if true || named.is_none() || own.contains(&named) || own.contains(&last) {"),
+    "drift: a login that is not proved has to be there": ("drift.rs", "let lost = lost.filter(|k| !state.may_run_as.contains(*k)).count();", "let lost = lost.count();"),
+    "drift: a login may be left out though it is proved": ("drift.rs", "            if lost > 0 || !found.is_subset(expected) {", "            if !found.is_subset(expected) {"),
+}
+CANARY = {
+    "a note has a value": (VA, '"it is given the {kind} {text}, which is not in the state; what that holds is not read"', '"it is given the {kind} {text}, which is not in the state; what that holds is not read{:?}", parameters.values().collect::<Vec<_>>()'),
+    "a note has the length of a text": (V, 'self.lack(format!("{what} is no Base64"));', 'self.lack(format!("{what} is no Base64: {}", text.len()));'),
+    "a note has the text that is no JSON": (V, 'self.lack_all(format!("{what} is no JSON"));', 'self.lack_all(format!("{what} is no JSON: {t}"));'),
+}
 ROW = re.compile(r'^ +\(\s*"([^"]+)",\s*Deed::(\w+),\s*Kind::(\w+),\s*(?:true|false),?\s*(?:Source::\w+,\s*)?\),\n', re.M)
+READ_ROWS = 41 + 4 + 27
 OF_P51C = ("Group", "Machines", "ProjectMachines", "Attached", "Job", "Composer")
 
 
@@ -350,11 +453,20 @@ def mutants():
     # Each array has a length.
     for m in re.finditer(r'^    \(\s*"((?:container|compute)\.[\w.]+)",(.*?)\),\n', open(os.path.join(ROOT, CODE, X)).read(), re.M | re.S):
         out[f"GKE row: {m[1]} {' '.join(m[2].split())}"] = (X, m[0], m[0].replace(m[1], "x.y.z"), "gke")
+    out |= {f"Given: {k}": (*x, "given") for k, x in GIVEN.items()}
+    out |= {f"Canary: {k}": (*x, "canary") for k, x in CANARY.items()}
+    for m in re.finditer(r'^    \(\s*"([\w.]+)",\s*Kind::(\w+),\s*(?:Inference|Page),?\s*\),\n', open(os.path.join(ROOT, CODE, RD)).read(), re.M):
+        out[f"Read row: {m[1]} {m[2]}"] = (RD, m[0], m[0].replace(m[1], "x.y.z"), "given")
     text = open(os.path.join(ROOT, CODE, A)).read()
+    for m in re.finditer(r'^    row\("([^"]+)", Read, (Function|Instance), \w+\),\n', text, re.M):
+        out[f"Read row: {m[1]} {m[2]}"] = (A, m[0], "", "given")
     for m in re.finditer(r'^    way\(\s*"([^"]+)",\s*(\w+),\s*(\w+),.*?\),\n', text, re.M | re.S):
+        if m[2] == "Read":
+            out[f"Read row: {m[1]} {m[3]}"] = (A, m[0], "", "given")
+            continue
         eks = m[3] in ("Eks", "Nodegroup")
         out[f"{'EKS ' if eks else ''}row: {m[1]} {m[2]} {m[3]}"] = (A, m[0], "", "eks" if eks else "aws")
-    for front, want in (("Google row", 17), ("EKS row", 49), ("GKE row", 76)):
+    for front, want in (("Google row", 17), ("EKS row", 49), ("GKE row", 76), ("Read row", READ_ROWS)):
         rows = sum(k.startswith(front) for k in out)
         if rows != want:
             sys.exit(f"mutants.py: {rows} rows of {front}, not {want}")

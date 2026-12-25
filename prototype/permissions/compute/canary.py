@@ -35,6 +35,11 @@ sys.argv = [sys.argv[0], B]
 sys.path.insert(0, HERE)
 import given  # noqa: E402
 
+given.CUT = lambda v: v
+# Each form of each place, and what gives each place's component more to say: an address without its password, a
+# login in a URL, a password that the state does not give, a parameter and a secret that is not in the state.
+JOBS = [(p, f, False) for p, f in given.FORMS] + [(p, "present", True) for p in given.LOCATIONS]
+
 # Without the letter p: P50 reads a text that has "pass" or "pwd" in it as one that may be a password.
 LETTERS = "abcdefghjkmnqrstuvwxyzABCDEFGHJKLMNQRSTUVWXYZ23456789"
 
@@ -64,7 +69,7 @@ def forms(v):
         yield base64.urlsafe_b64encode(digest.digest()).decode()[:10]
 
 
-def state_of(i, place, form, long):
+def state_of(i, place, form, more, long):
     """The state, the values in it and whether the place has its value."""
     rng = random.Random(SEED * 1000 + i)
     v = values(random.Random(f"{SEED} {i} {long}"), long)
@@ -74,9 +79,21 @@ def state_of(i, place, form, long):
     w["key"], w["pem"], w["none"] = v["key"], v["pem"], v["none"]
     for s in w["secrets"] + w["parameters"]:
         s["shown"] = True
+    if more:
+        w["dbs"][1]["known"] = False
+        w["plants"] = [x for x in w["plants"] if x["place"] is place]
     for plant in w["plants"]:
+        hosts = [db["address"] for db in w["dbs"]]
         if not plant["place"].refs:
-            plant["what"] = ("one", "beside", [("HOST", w["dbs"][0]["address"]), ("A", v["own"]), ("B", v["one"])])
+            plain = [("HOST", hosts[0]), ("A", v["own"]), ("B", v["one"])]
+            if more:
+                plain = [("HOST", hosts[i % 2]), ("A", v["own"]), ("U", f"mysql://app:{v['none']}@elsewhere:3306/x")]
+            plant["what"] = ("one", "beside", plain)
+        elif more:
+            names = [f"projects/{given.PA}/secrets/gone"] if w["google"] else [
+                given.arn("ssm", "parameter/" + w["parameters"][0]["name"].lstrip("/")), given.arn("secretsmanager", "secret:gone-AbCdEf")]
+            plant["what"] = ("secret", None, [(f"S{n}", name) for n, name in enumerate(names)])
+            w["parameters"] = [{**x, "in": True} for x in w["parameters"]]
     state, _ = given.state_of(w)
     return state, list(v.values())
 
@@ -146,11 +163,11 @@ def lsp(path, text):
 
 
 def one(job):
-    i, (place, form) = job
+    i, (place, form, more) = job
     ran, bad = Counter(), []
-    where = f"{place.kind}: {place.name}, {form}"
-    state, vs = state_of(i, place, form, False)
-    other, more = state_of(i, place, form, True)
+    where = f"{place.kind}: {place.name}, {form}{', more' * more}"
+    state, vs = state_of(i, place, form, more, False)
+    other, _ = state_of(i, place, form, more, True)
     marks = {f for v in vs for f in forms(v)}
 
     def look(name, text):
@@ -219,14 +236,14 @@ def main():
         assert any(f in text for f in forms(v)), text
     total, failures, ran = Counter(), 0, 0
     with ThreadPoolExecutor(int(os.environ.get("THREADS", 8))) as pool:
-        for count, bad in pool.map(one, enumerate(given.FORMS)):
+        for count, bad in pool.map(one, enumerate(JOBS)):
             ran += 1
             total += count
             for b in bad:
                 failures += 1
                 if failures <= 40:
                     print("  " + b)
-    want = len(given.FORMS)
+    want = len(JOBS)
     for name in RUNS + [f"broken: {b}" for b in BROKEN]:
         if total[name] != want:
             failures += 1

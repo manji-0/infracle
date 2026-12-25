@@ -2239,3 +2239,67 @@ fn the_metadata_of_one_instance_is_for_its_group() {
     assert!(of("x"));
     assert!(!of("y"));
 }
+
+/// Each permission that shows a part of a cluster reads it where the state has that part.
+#[test]
+fn each_permission_on_a_cluster_reads_it_where_there_is_something_to_read() {
+    let nodes = |metadata: Value| {
+        let (cluster, ..) = google_kinds().remove(6);
+        let bare = json!({"cluster_autoscaling": [], "node_pool": [], "remove_default_node_pool": true,
+                          "node_config": [{"metadata": metadata}]});
+        let pool = res(
+            "google_container_node_pool.p",
+            json!({"name": "p", "cluster": "x", "project": P, "location": "asia-northeast1",
+                   "node_config": [{"metadata": metadata}]}),
+        );
+        vec![with(cluster, bare), pool]
+    };
+    let quiet = || nodes(json!({}));
+    let and = |more: Value| [quiet(), vec![more]].concat();
+    let pod = res(
+        "kubernetes_pod_v1.p",
+        json!({"spec": [{"container": [{"env": [{"name": "X", "value": "y", "value_from": []}]}]}]}),
+    );
+    let map = res(
+        "kubernetes_config_map_v1.m",
+        json!({"data": {"x": "y"}, "binary_data": {}}),
+    );
+    let project = res(
+        "google_compute_project_metadata.all",
+        json!({"id": P, "project": P, "metadata": {"x": "y"}}),
+    );
+    let (cluster, pool) = ("ContainerClusterX", "ContainerNodePoolP");
+    let both = vec![cluster, pool];
+    let metadata = || nodes(json!({"x": "y"}));
+    let cases = [
+        ("container.clusters.get", metadata(), both.clone()),
+        ("container.clusters.list", metadata(), both.clone()),
+        ("compute.instances.get", metadata(), both.clone()),
+        ("compute.instances.list", metadata(), both.clone()),
+        ("compute.instanceTemplates.get", metadata(), both.clone()),
+        ("compute.instanceTemplates.list", metadata(), both.clone()),
+        ("container.pods.get", and(pod.clone()), vec![cluster]),
+        ("container.pods.list", and(pod), vec![cluster]),
+        ("container.configMaps.get", and(map.clone()), vec![cluster]),
+        ("container.configMaps.list", and(map), vec![cluster]),
+        ("compute.projects.get", and(project), both),
+    ];
+    for (permission, resources, read) in cases {
+        let out = import(vec![resources, holds(&[permission])]);
+        for name in read {
+            assert!(
+                out.may("ServiceAccountAtk", "read", name),
+                "{permission} {name}\n{}",
+                out.out
+            );
+        }
+        let out = import(vec![quiet(), holds(&[permission])]);
+        for name in [cluster, pool] {
+            assert!(
+                !out.may("ServiceAccountAtk", "read", name),
+                "{permission} {name}\n{}",
+                out.out
+            );
+        }
+    }
+}

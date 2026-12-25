@@ -569,6 +569,10 @@ def put(values, path, value, form):
         here[path[-1]] = value
 
 
+# The values in JSON that is cut: nothing to find. canary.py leaves them in.
+CUT = lambda v: "x"
+
+
 def shown_value(p, form, pairs):
     if p.refs:
         none = [(n, None) for n, _ in pairs]
@@ -590,7 +594,7 @@ def shown_value(p, form, pairs):
         "packed": lambda: text(packed) if whole else p.build(each(packed)),
         "masked": lambda: "****" if whole else (as_map if "workloads" in p.name else p.build)(each(lambda _: "*****")),
         "hashed": lambda: hashlib.sha1(as_script(pairs).encode()).hexdigest(),
-        "unparseable": lambda: "<<" + p.build(pairs) if p.coded else p.build(each(lambda _: "x"))[:-3],
+        "unparseable": lambda: "<<" + p.build(pairs) if p.coded else p.build(each(CUT))[:-3],
         "inner null": lambda: p.build(each(lambda _: None)),
         "beside a null": lambda: beside_null(p, pairs),
     }[form]()
@@ -626,7 +630,7 @@ def state_of(w):
     seen = Counter()
     for plant in w["plants"]:
         p, form = plant["place"], plant["form"]
-        pairs = [("S", plant["what"][2])] if p.refs else plant["what"][2]
+        pairs = [("S", plant["what"][2])] if isinstance(plant["what"][2], str) else plant["what"][2]
         seen[f"{p.kind}: {p.name}, {form}"] += 1
         put(out[p.path[0]]["values"], p.path[1:], shown_value(p, form, pairs), form)
         if form == "withheld":
