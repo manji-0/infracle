@@ -401,7 +401,7 @@ The columns come from two runs on one machine. In the second, `deploy` and Today
 | `audit-sparse` `compromise` | 200 | 18.38 | 26.08 | 24.73 |
 
 - On `guarded` the compute itself adds to the edges: 400 sets take over 40 s through `write` and `runsAs`, and 4 s through `pass`. With fewer compute on the same 400 sets, 10 take 0.11 s and 20 take 6.62 s. The reasons are below.
-- `codeFrom` was not measured here: the binary of that day had no equivalent. Since P51g it has two columns of `targets.py`, `source` and `line`, with the budgets of `deploy` ([Implemented (P51g)](#implemented-p51g)). The three rows of `targets.py` with a budget over 10 s were not run with P49's method.
+- `codeFrom` was not measured here: the binary of that day had no equivalent. Since P51g it has two columns of `targets.py`, `source` and `line`, with the budgets of `deploy` but for one row ([Implemented (P51g)](#implemented-p51g)). The three rows of `targets.py` with a budget over 10 s were not run with P49's method.
 
 | Option | Effect | Cost |
 |---|---|---|
@@ -1293,6 +1293,7 @@ A task that a program starts by `RunTask` is in no resource, so its network is n
 `codeFrom: [C, ...]` on a component names what holds its code. Whoever reaches the damage `write` on `C` reaches it on the component, along a chain too. Nothing else follows: no `read`, no `delete`. The deed is the one on `C`, with its policy, its key, its account and its guardrails. So a deny of `write` on the compute does not stop this way in, and a deny on `C` does ([permissions.md](./permissions.md)).
 
 - **A chain costs no round.** The sources of a component are a set of the model that no attacker changes: `Model::code_of` finds them once, nearest first. The solver asks for the `write` of each beside that of the component itself. No bit of a round belongs to the field, so the bound on the rounds, and the stop of [Decision 8 of sat-performance.md](./sat-performance.md#decision-8-the-formula-of-a-check-whose-rounds-do-not-end), do not see it. `a_chain_of_sources_adds_no_round` compares a chain of 1 with one of 300.
+- **Cost ([Decision 9](#decision-9-cost)).** `targets.py` has two columns: `source`, where every compute takes its code from one bucket that two sets write, and `line`, where each takes it from the one before, up to 100 deep. `source` keeps the budgets of `deploy`. So does `line`, but for `verify` of `guarded` 400: 0.175 s against 0.083 s, because a round then asks for 5,050 writes and not for 100. That row has a budget of 0.3 s.
 - **A cycle is legal** and says that each of its components gives the others their code. A component that names itself is an error: it says nothing.
 - **An entry needs no compute.** A bucket may take its content from a build. That is what makes a chain.
 - **No `OrphanComponent`** for a component that some `codeFrom` names, nor for one of `type` `registry`.

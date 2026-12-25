@@ -10,7 +10,7 @@ Each model is also grown with one compute per four sets (../compute/perf.py): `i
 writes, and `deploy`, which two sets write all of, have the budget of the model they grow. So have
 `source` and `line` (P51g): the two sets write one bucket, and every compute takes its code from it, or
 each from the one before, in a chain as long as the number of compute. They reach what they reach in
-`deploy`, so they get no more time. `written` and `shared` are timed on the rows with a budget of 10 s
+`deploy`, so they get no more time, but for one row of `line` (`LINE`). `written` and `shared` are timed on the rows with a budget of 10 s
 or less and have none.
 
 Run from the repository root:  python3 prototype/permissions/perf/targets.py B [--scale X] [--env NAME=VALUE] [--only COLUMN,COLUMN]
@@ -41,6 +41,10 @@ BUDGET = {
     ("guarded", 400, "compromise"): 8.0,
     ("guarded", 400, "verify"): 0.1,
 }
+# In `line` the first of the 100 compute of `guarded` 400 has 1 source and the last has 100, so a round asks for
+# 5,050 writes, where `deploy` asks for 100. `verify` took 0.083 s for `deploy` and 0.175 s for `line`. No real
+# chain is near that long, so the row has three times the budget and not a formula of its own.
+LINE = {("guarded", 400, "verify"): 0.3}
 # The largest real states, each command: 50 ms.
 REAL_BUDGET = 0.05
 
@@ -81,6 +85,7 @@ def main():
             free = column in NO_BUDGET
             if free and budget > 10:
                 continue
+            budget = LINE.get((shape, n, command), budget) if column == "line" else budget
             budget *= a.scale
             path = grown(shape, n, column)
             r = bench.bench(a.binary, command, path, a.repeats, cap=max(budget * 4, 10), env=env)
