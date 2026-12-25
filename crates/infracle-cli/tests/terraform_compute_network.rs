@@ -1415,9 +1415,20 @@ fn an_override_of_a_managed_group_may_leave_out_what_is_assumed_alone() {
     let out = google(vec![put(&machines(), "tags", None)]);
     let attaches = |list: &[&str]| overridden(&out, name, "attaches", list);
     let guards = |list: &[&str]| overridden(&out, name, "guardedBy", list);
-    assert!(attaches(&["SubnetworkJobs", "Internet"]));
+    assert!(attaches(&["Internet"]));
     assert!(!guards(&["FirewallWeb"]));
     assert!(!guards(&["Hand"]));
+    // The network is proved, and which subnetwork of it is not.
+    let main = json!(format!("projects/{P}/global/networks/main"));
+    let t = put(&machines(), "network_interface.network", Some(main));
+    let out = google(vec![put(
+        &t,
+        "network_interface.subnetwork",
+        Some(Value::Null),
+    )]);
+    let attaches = |list: &[&str]| overridden(&out, name, "attaches", list);
+    assert!(!attaches(&["NetworkMain", "SubnetworkApps", "Internet"]));
+    assert!(attaches(&["SubnetworkApps", "Internet"]));
     // All of it is given.
     let out = google(vec![machines()]);
     let guards = |list: &[&str]| overridden(&out, name, "guardedBy", list);
