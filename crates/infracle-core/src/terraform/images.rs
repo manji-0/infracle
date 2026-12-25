@@ -7,7 +7,7 @@ use super::build::Ids;
 use super::compute_aws::{way_with, Ways};
 use super::gcp_names::{self, Name, Same, Thing};
 use super::iam_actions::Target;
-use super::state::{Address, Attrs, Resource};
+use super::state::{Address, Attr, Attrs, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const ECR: &str = "aws_ecr_repository";
@@ -346,14 +346,25 @@ impl<'a> Found<'a> {
             };
             let near = asked.near(&own);
             let prefix = rule.attrs.text("ecr_repository_prefix");
-            let rest = match prefix {
-                Some("ROOT") => Some(name),
-                Some(p) => name.strip_prefix(p).and_then(|r| r.strip_prefix('/')),
-                None => Some(name),
-            };
-            let (Some(rest), true) = (rest, near != Same::No) else {
+            if near == Same::No {
                 continue;
+            }
+            // A prefix that the state does not give may be any that the name starts with, or "ROOT".
+            let any = name
+                .match_indices('/')
+                .map(|(at, _)| &name[at + 1..])
+                .chain([name]);
+            let rests: Vec<&str> = match prefix {
+                Some("ROOT") => vec![name],
+                Some(p) => {
+                    let rest = name.strip_prefix(p).and_then(|r| r.strip_prefix('/'));
+                    rest.into_iter().collect()
+                }
+                None => any.collect(),
             };
+            if rests.is_empty() {
+                continue;
+            }
             let Some(host) = rule
                 .attrs
                 .text("upstream_registry_url")
@@ -363,15 +374,17 @@ impl<'a> Found<'a> {
                 continue;
             };
             let front = rule.attrs.text("upstream_repository_prefix");
-            let path = match front.filter(|f| !f.is_empty() && *f != "ROOT") {
-                Some(f) => format!("{f}/{rest}"),
-                None => rest.to_string(),
-            };
             let tag = image.tag.as_deref().unwrap_or("latest");
-            if let Read::Tagged(mut up) = read(&format!("{host}/{path}:{tag}")) {
-                up.tag.clone_from(&image.tag);
-                let sure = sure && near == Same::Yes && prefix.is_some();
-                self.follow(ids, &up, sure, far + 1);
+            for rest in rests {
+                let path = match front.filter(|f| !f.is_empty() && *f != "ROOT") {
+                    Some(f) => format!("{f}/{rest}"),
+                    None => rest.to_string(),
+                };
+                if let Read::Tagged(mut up) = read(&format!("{host}/{path}:{tag}")) {
+                    up.tag.clone_from(&image.tag);
+                    let sure = sure && near == Same::Yes && prefix.is_some();
+                    self.follow(ids, &up, sure, far + 1);
+                }
             }
         }
     }
@@ -385,8 +398,18 @@ impl<'a> Found<'a> {
                 name: Some(name),
                 ..Private::of(c)
             };
-            let rules = c.attrs.blocks("replication_configuration").into_iter();
-            for rule in rules.flat_map(|x| x.blocks("rule")) {
+            let whole = |of: &Attrs, key: &str| {
+                matches!(of.get(key), Some(Attr::List(_))) && !of.is_partial(key)
+            };
+            // Whether it replicates the image to where it is asked for, by each rule.
+            let configs = c.attrs.blocks("replication_configuration");
+            let mut nears: Vec<Same> = Vec::new();
+            if !whole(&c.attrs, "replication_configuration")
+                || configs.iter().any(|x| !whole(x, "rule"))
+            {
+                nears.push(Same::Maybe);
+            }
+            for rule in configs.into_iter().flat_map(|x| x.blocks("rule")) {
                 let filters = rule.blocks("repository_filter");
                 let mine = |f: &&Attrs| f.text("filter").is_none_or(|p| name.starts_with(p));
                 if !filters.is_empty() && !filters.iter().any(mine) {
@@ -400,10 +423,9 @@ impl<'a> Found<'a> {
                     };
                     asked.near(&to)
                 });
-                let near = to.max().unwrap_or(Same::Maybe);
-                if near == Same::No {
-                    continue;
-                }
+                nears.push(to.max().unwrap_or(Same::Maybe));
+            }
+            for near in nears.into_iter().filter(|n| *n != Same::No) {
                 for r in of(ids, ECR) {
                     let same = from.is(&Private::of(r));
                     let there = asked.is(&Private::of(r)) == Same::Yes;
@@ -514,6 +536,16 @@ impl<'t> Private<'t> {
         };
         name.min(self.near(other))
     }
+}
+
+/// The ARNs that a repository of ECR may have whose ARN the state does not give.
+pub(super) fn template(r: &Resource, partition: &str) -> String {
+    let own = Private::of(r);
+    let (region, account) = (own.region.unwrap_or("?*"), own.registry.unwrap_or("?*"));
+    format!(
+        "arn:{partition}:ecr:{region}:{account}:repository/{}",
+        own.name.unwrap_or("?*")
+    )
 }
 
 /// Whether `p`, the policy of a repository or of a registry, may be on `r`. Where the state does not say which one it is

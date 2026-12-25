@@ -350,6 +350,13 @@ pub(super) struct Codes {
     pub used: BTreeMap<Address, Tags>,
 }
 
+/// Whether the state holds something of the cloud that compute may take its code from.
+pub(super) fn has_source(ids: &Ids<'_>, google: bool) -> bool {
+    let cloud = if google { Cloud::Google } else { Cloud::Aws };
+    let buckets = ids.of_type(cloud.buckets().0).iter();
+    buckets.copied().any(|r| !r.is_data()) || !images::all(ids, google).is_empty()
+}
+
 pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Codes {
     let mut used: BTreeMap<Address, Tags> = BTreeMap::new();
     let mut out: Vec<(Address, Code)> = given

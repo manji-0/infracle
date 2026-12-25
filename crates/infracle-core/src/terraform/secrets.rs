@@ -19,6 +19,7 @@ use super::iam_actions::{Target, ROWS};
 use super::iam_aws::{self, managed_doc};
 use super::iam_gcp;
 use super::iam_names::{joined, Names, On};
+use super::images;
 use super::skeleton::Deed;
 use super::state::{Address, Attrs, Resource, State};
 use serde_json::Value;
@@ -139,8 +140,8 @@ impl Unlocks {
 // ---- the secrets the state proves and holds no resource of ---------------------------------------
 
 /// The state with what it proves about secrets it holds no resource of, or whose ARN it does not
-/// give: `None` when there is nothing to add. A secret with no ARN gets the ARNs its name allows, as
-/// a [`Template`]. One that a database, a proxy or a version names, and that is no
+/// give: `None` when there is nothing to add. A secret or a repository of images with no ARN gets the ARNs its
+/// name allows, as a [`Template`]. One that a database, a proxy or a version names, and that is no
 /// `aws_secretsmanager_secret` of the state, is made as a resource at a [made](Address::made)
 /// address. Only a state whose permissions are read needs them.
 pub(super) fn complete(state: &State) -> Option<State> {
@@ -241,7 +242,8 @@ fn complete_aws(state: &State, ids: &Ids<'_>) -> Option<State> {
         .resources
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.tf_type == "aws_secretsmanager_secret" && r.arn().is_none())
+        .filter(|(_, r)| r.arn().is_none())
+        .filter(|(_, r)| r.tf_type == "aws_secretsmanager_secret" || r.tf_type == images::ECR)
         .map(|(i, _)| i)
         .collect();
     if made.is_empty() && bare.is_empty() {
@@ -250,6 +252,11 @@ fn complete_aws(state: &State, ids: &Ids<'_>) -> Option<State> {
     let mut full = state.clone();
     for i in bare {
         let r = full.resources[i].clone();
+        if r.tf_type == images::ECR {
+            let arn = images::template(&r, &home.partition);
+            full.resources[i] = r.with_text("arn", arn);
+            continue;
+        }
         let name = r.attrs.text("name").map(str::to_string).or_else(|| {
             let prefix = r.attrs.text("name_prefix")?;
             Some(format!("{prefix}?*"))
@@ -1423,6 +1430,7 @@ pub(super) fn unlocks(ids: &Ids<'_>, given: Vec<Given<'_>>) -> Unlocks {
     }
     // An environment proves the place of no credential: whoever put one there may have put it elsewhere.
     let some = !dbs.is_empty() || !keys.is_empty();
+    let has_source = [false, true].map(|google| super::code::has_source(ids, google));
     for g in given {
         let settled = &by_cloud[usize::from(g.google)];
         let look = |lacks: &BTreeSet<String>, inside: bool| {
@@ -1457,8 +1465,14 @@ pub(super) fn unlocks(ids: &Ids<'_>, given: Vec<Given<'_>>) -> Unlocks {
                 lacks.join("; ")
             ));
         }
-        if some && !g.unsaid.is_empty() {
-            let what: Vec<String> = g.unsaid.into_iter().collect();
+        // What names code matters where the state holds something to take it from.
+        let source = has_source[usize::from(g.google)];
+        let unsaid = g
+            .unsaid
+            .into_iter()
+            .filter(|(_, code)| some || (*code && source));
+        let what: Vec<String> = unsaid.map(|(what, _)| what).collect();
+        if !what.is_empty() {
             notes.push(format!(
                 "the state gives null for {}, as the provider also writes what is not set; it is read as \
                  giving nothing",

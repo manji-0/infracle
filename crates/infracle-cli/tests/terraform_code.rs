@@ -1,6 +1,6 @@
 //! What compute takes its code from (docs/compute-roles.md, Decision 7 and Implemented (P51g)): the attribute
 //! that names a bucket or an image gives `codeFrom`, and what the state does not settle is assumed with a note.
-//! `prototype/permissions/compute/code.py` checks the same over random states.
+//! `prototype/permissions/compute/code_from.py` checks the same over random states.
 
 mod common;
 use common::*;
@@ -1270,4 +1270,61 @@ fn a_write_of_a_source_reaches_the_account_of_the_service_on_google() {
     assert!(!ask(&format!("{image}:v1"), "code-bucket"));
     assert!(ask(&format!("{image}@sha256:00ff"), "code-bucket"));
     assert!(ask(&format!("{image}:v1"), "other-bucket"));
+}
+
+/// Forms that `code_from.py` found: what the state leaves out stays reachable, and what it says of another is not this.
+#[test]
+fn what_the_state_leaves_out_of_a_repository_stays_reachable() {
+    let run = runs(&format!("{HOST}/mirror/web:v1"));
+    let up = ecr_in("source", A, "eu-west-1", "web", json!({}));
+    let rule = json!({"registry_id": A, "region": R, "ecr_repository_prefix": null,
+        "upstream_registry_url": format!("{A}.dkr.ecr.eu-west-1.amazonaws.com"), "upstream_repository_prefix": "ROOT"});
+    let out = aws(vec![
+        up.clone(),
+        res("aws_ecr_pull_through_cache_rule.c", rule),
+        run,
+    ]);
+    assert_eq!(out.code(TASK), "EcrRepositorySource", "{}", out.out);
+
+    let run = runs(&format!("{HOST}/web:v1"));
+    let config = json!({"registry_id": A, "region": "eu-west-1", "replication_configuration": [{"rule": null}]});
+    let replication = res("aws_ecr_replication_configuration.r", config);
+    let out = aws(vec![up, ecr("web", json!({})), replication, run.clone()]);
+    assert_eq!(
+        out.code(TASK),
+        "EcrRepositorySource, EcrRepositoryWeb",
+        "{}",
+        out.out
+    );
+    assert!(
+        out.notes(TASK)
+            .contains("may take code from aws_ecr_repository.source"),
+        "{}",
+        out.out
+    );
+
+    let mut all = vec![ecr("web", json!({"arn": null})), run];
+    all.extend(atk(
+        &["ecr:PutImage"],
+        &format!("arn:aws:ecr:{R}:{A}:repository/web"),
+    ));
+    let out = aws(all);
+    assert!(
+        !out.met("IamRoleAtk", "write", "EcsTaskDefinitionWeb"),
+        "{}",
+        out.out
+    );
+}
+
+/// The input of a target that starts a build says nothing of a task definition of the same name.
+#[test]
+fn a_start_is_of_the_service_that_its_arn_names() {
+    let target = json!({"rule": "r", "arn": arn("codebuild", "project/web"), "role_arn": null,
+        "input": json!({"sourceLocationOverride": "code-bucket/app.zip"}).to_string()});
+    let out = aws(vec![
+        bucket("code"),
+        task(json!([{"name": "c", "image": "x@sha256:00"}])),
+        res("aws_cloudwatch_event_target.t", target),
+    ]);
+    assert_eq!(out.code(TASK), "", "{}", out.out);
 }

@@ -57,6 +57,7 @@ pub(super) fn project(to: &mut Reading<'_>, r: &Resource) {
         to.lack_image(&to.call("image", r));
     }
     let what = to.call("cache", r);
+    to.code_form(&r.attrs, "cache", &what);
     for c in r.attrs.blocks("cache") {
         // What a build takes from its cache another build may run.
         if c.text("type").is_none_or(|t| t == "S3") {
@@ -125,8 +126,11 @@ fn specification_at(to: &mut Reading<'_>, s: &Attrs, what: &str) {
         Form::Is(Attr::Text(t)) if t.contains('\n') || t.trim_start().starts_with('{') => {
             to.script(t, what);
         }
-        Form::Is(Attr::Text(t)) if object_like(t.trim()) => to.object(Some(t), what, true),
+        Form::Is(Attr::Text(t)) if object_like(t.trim()) || t.starts_with("${") => {
+            to.object(Some(t), what, true);
+        }
         Form::Partial | Form::Absent => to.lack_code(what),
+        Form::Null => to.null(what, true),
         _ => {}
     }
 }
@@ -172,7 +176,8 @@ fn arguments(to: &mut Reading<'_>, map: &Map<String, Value>, what: &str) {
             continue;
         };
         for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-            if object_like(part) {
+            // One that a run fills in may name any object.
+            if object_like(part) || part.contains(['$', '{', '%']) {
                 to.object(Some(part), &what, true);
             } else if *name == "--additional-python-modules" {
                 to.code.note(format!(
@@ -193,7 +198,7 @@ pub(super) fn glue_arguments(to: &mut Reading<'_>, attrs: &Attrs, key: &str, wha
             }
         }
         Said::Unknown => to.lack_code(what),
-        _ => {}
+        _ => to.code_form(attrs, key, what),
     }
 }
 
@@ -215,7 +220,11 @@ pub(super) fn connection(to: &mut Reading<'_>, properties: Option<&Attrs>, what:
         let Some(text) = properties.and_then(|p| p.text(key)) else {
             continue;
         };
-        for part in text.split(',').map(str::trim).filter(|p| object_like(p)) {
+        for part in text
+            .split(',')
+            .map(str::trim)
+            .filter(|p| object_like(p) || p.contains(['$', '{', '%']))
+        {
             to.object(Some(part), &format!("{key} in {what}"), true);
         }
     }
@@ -341,9 +350,9 @@ const OF_BUILDS: [&str; 2] = ["SourceLocationOverride", "BuildspecOverride"];
 /// container. Whether it starts it the name says; one that the state does not settle may be this.
 pub(super) fn overrides(to: &mut Reading<'_>, ids: &Ids<'_>, this: &Resource) {
     let kind = match this.tf_type.as_str() {
-        PROJECT => "ProjectName",
-        JOB => "JobName",
-        "aws_ecs_service" | "aws_ecs_task_definition" => "TaskDefinition",
+        PROJECT => ("ProjectName", ":codebuild:"),
+        JOB => ("JobName", ":glue:"),
+        "aws_ecs_service" | "aws_ecs_task_definition" => ("TaskDefinition", ":task-definition/"),
         _ => return,
     };
     let names: Vec<String> = own_names(this);
@@ -399,16 +408,18 @@ fn in_json(value: &Value) -> Value {
 }
 
 /// The objects that say how one of `names` is started: each that has the member `key`, or the target of a rule or a
-/// schedule whose `arn` is its. A name that a run fills in (`$.project`) is each.
+/// schedule whose `arn` is its, one of `service`. A name that a run fills in (`$.project`) is each.
 fn starts<'v>(
     value: &'v Value,
-    key: &str,
+    (key, service): (&str, &str),
     on: Option<bool>,
     names: &[String],
     out: &mut Vec<&'v Map<String, Value>>,
 ) {
     match value {
-        Value::Array(l) => l.iter().for_each(|v| starts(v, key, on, names, out)),
+        Value::Array(l) => l
+            .iter()
+            .for_each(|v| starts(v, (key, service), on, names, out)),
         Value::Object(map) => {
             let bare = |k: &str| {
                 same_key(k.trim_end_matches(".$"), key) || is_any(k, &["task_definition_arn"])
@@ -429,16 +440,14 @@ fn starts<'v>(
                 let arn = ["arn", "target"]
                     .iter()
                     .find_map(|k| map.get(*k)?.as_str())?;
-                [":codebuild:", ":glue:", ":task-definition/"]
-                    .iter()
-                    .any(|s| arn.contains(s))
-                    .then(|| is_named(arn, names))
+                arn.contains(service).then(|| is_named(arn, names))
             };
             let on = own.or_else(by_arn).or(on);
             if on == Some(true) {
                 out.push(map);
             }
-            map.values().for_each(|v| starts(v, key, on, names, out));
+            map.values()
+                .for_each(|v| starts(v, (key, service), on, names, out));
         }
         _ => {}
     }

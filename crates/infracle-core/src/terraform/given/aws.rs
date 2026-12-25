@@ -136,7 +136,8 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             // Whoever updates the stack with the same URL reads the file again.
             match form(a, "template_url") {
                 Form::Is(Attr::Text(t)) => to.object(Some(t), &what("template"), true),
-                Form::Null | Form::Is(_) => {}
+                Form::Null => to.null(&what("template"), true),
+                Form::Is(_) => {}
                 _ => to.lack_code(&what("template")),
             }
             let resolves = |p: &Piece| p.value.to_string().contains("{{resolve:");
@@ -160,6 +161,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         }
         "aws_glue_trigger" => {
             to.inside = true;
+            to.code_form(a, "actions", &what("arguments"));
             for action in to.blocks(a, "actions", &what("actions")) {
                 builds::glue_arguments(to, action, "arguments", &what("arguments"));
             }
@@ -167,7 +169,11 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         }
         "aws_glue_connection" => {
             to.inside = true;
-            to.map_of(a, "connection_properties", &what("properties"), false);
+            let properties = what("properties");
+            if let super::Said::Unknown = to.map_of(a, "connection_properties", &properties, false)
+            {
+                to.lack_code(&properties);
+            }
             to.map_of(
                 a,
                 "athena_properties",
@@ -187,6 +193,7 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
                 Some(Attr::Block(b)) => Some(b),
                 _ => None,
             };
+            to.code_form(a, "connection_properties", &what("properties"));
             builds::connection(to, properties, &what("properties"));
             let logins = a.blocks("authentication_configuration");
             let secrets = logins.iter().map(|b| secret(Some(b), "secret_arn"));
@@ -245,6 +252,7 @@ fn batch(to: &mut Reading<'_>, r: &Resource) {
         to.kubernetes = false;
     }
     if !some {
+        to.lack_code(&what);
         to.lack_all(format!("the state does not give {what}"));
     }
     let parameters = to.call("parameters", r);

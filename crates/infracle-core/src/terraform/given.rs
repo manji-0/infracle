@@ -84,8 +84,9 @@ pub(super) struct Given<'a> {
     /// What of it cannot be read, for who may describe it and for who is inside.
     pub lacks: BTreeSet<String>,
     pub lacks_inside: BTreeSet<String>,
-    /// The attributes that are null, which is also what the provider writes for one that is not set.
-    pub unsaid: BTreeSet<String>,
+    /// The attributes that are null, which is also what the provider writes for one that is not set, each with
+    /// whether it could name code.
+    pub unsaid: BTreeMap<String, bool>,
     /// The secrets injected into it.
     pub secrets: BTreeSet<&'a Address>,
     pub beside: Vec<&'a Address>,
@@ -141,7 +142,7 @@ struct Reading<'a> {
     pieces: Vec<Piece>,
     lacks: BTreeSet<String>,
     lacks_inside: BTreeSet<String>,
-    unsaid: BTreeSet<String>,
+    unsaid: BTreeMap<String, bool>,
     notes: BTreeSet<String>,
     /// The secrets it names, each with the name of its variable.
     named: Vec<(String, Named)>,
@@ -262,7 +263,7 @@ impl<'a> Reading<'a> {
             pieces: Vec::new(),
             lacks: BTreeSet::new(),
             lacks_inside: BTreeSet::new(),
-            unsaid: BTreeSet::new(),
+            unsaid: BTreeMap::new(),
             notes: BTreeSet::new(),
             named: Vec::new(),
             any_secret: false,
@@ -487,8 +488,12 @@ impl<'a> Reading<'a> {
         }
         // "the full ARN of the Amazon S3 bucket and file" (FireLens). A file in the image is a path.
         if same_key(k, "config-file-value") {
-            if let Some(t) = v.as_str().filter(|t| t.starts_with("arn:")) {
-                self.object(Some(t), &format!("the log configuration of {what}"), false);
+            if !v.as_str().is_some_and(|t| t.starts_with('/')) {
+                self.object(
+                    v.as_str(),
+                    &format!("the log configuration of {what}"),
+                    false,
+                );
             }
             return;
         }
@@ -702,7 +707,7 @@ impl<'a> Reading<'a> {
             }
             Form::Is(a) if is_empty(a) => return Said::Nothing,
             Form::Null if !needed => {
-                self.unsaid.insert(what.to_string());
+                self.null(what, false);
                 return Said::Nothing;
             }
             _ => self.lack(format!("the state does not give {what}")),
@@ -720,7 +725,7 @@ impl<'a> Reading<'a> {
             }
             Form::Is(a) if is_empty(a) => return Said::Nothing,
             Form::Null if !needed => {
-                self.unsaid.insert(what.to_string());
+                self.null(what, false);
                 return Said::Nothing;
             }
             _ => self.lack(format!("the state does not give {what}")),
@@ -733,7 +738,22 @@ impl<'a> Reading<'a> {
         match self.text_of(attrs, name, what, needed) {
             Said::Is(Attr::Text(t)) => self.script(t, what),
             Said::Unknown => self.lack_code(what),
-            _ => {}
+            _ => self.code_form(attrs, name, what),
+        }
+    }
+
+    /// Something is null, which is what the provider writes where it is not set.
+    fn null(&mut self, what: &str, names_code: bool) {
+        *self.unsaid.entry(what.to_string()).or_default() |= names_code && self.runs;
+    }
+
+    /// What the attribute `name`, one of those that name code, says where it holds nothing: a null is what is not set,
+    /// and one that is left out is not known.
+    fn code_form(&mut self, attrs: &Attrs, name: &str, what: &str) {
+        match form(attrs, name) {
+            Form::Null => self.null(what, true),
+            Form::Absent | Form::Partial => self.lack_code(what),
+            Form::Is(_) => {}
         }
     }
 
@@ -826,7 +846,7 @@ impl<'a> Reading<'a> {
                     self.lack_all(format!("the state does not give {name} in {what}"));
                 }
                 Some(Value::Null) => {
-                    self.unsaid.insert(format!("{name} in {what}"));
+                    self.null(&format!("{name} in {what}"), is_any(name, &CODE));
                 }
                 Some(v) => self.expect(v, rest, what),
             },
@@ -898,9 +918,7 @@ impl<'a> Reading<'a> {
         }
         match (said, null && !missing) {
             (true, _) => {}
-            (false, true) => {
-                self.unsaid.insert(what.to_string());
-            }
+            (false, true) => self.null(what, true),
             (false, false) => {
                 self.lack_code(what);
                 self.lack(format!("the state does not give {what}"));
@@ -1072,7 +1090,6 @@ impl Reading<'_> {
         }
     }
 
-    /// What the Kubernetes provider puts in a cluster.
     /// Each text of a value, which may be a manifest, the values of a chart, or one of them.
     fn scripts_in(&mut self, value: &Value, what: &str) {
         match value {
@@ -1083,6 +1100,7 @@ impl Reading<'_> {
         }
     }
 
+    /// What the Kubernetes provider puts in a cluster.
     fn cluster(&mut self, r: &Resource) {
         let t = r.tf_type.as_str();
         let what = r.address.to_string();

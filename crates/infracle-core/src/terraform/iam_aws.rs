@@ -3233,10 +3233,16 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// The statements that may allow the second action of a way on `x` to the set: its own, and those of the resource
-    /// policy of `x` that let it in. For a statement of that policy itself, whose set is `x`, every other one of the
-    /// policy and of the sets, since the way does not say whom it is for.
-    fn seconds_of<'s>(&'s self, set: &'a Address, x: &Declared<'_>) -> Vec<&'s Statement> {
+    /// The statements that may allow the second action of a way on `x`, `action` on `on`, to the set: its own, and those of the resource
+    /// policy of `x` that let it in. `st` is the statement that allows the first. Where that is one of the policy
+    /// itself, whose set is `x`, it is for whom it names.
+    fn seconds_of<'s>(
+        &'s self,
+        set: &'a Address,
+        st: &Statement,
+        x: &Declared<'_>,
+        (action, on): (&str, &str),
+    ) -> Vec<&'s Statement> {
         let policy = || {
             self.resource_policies
                 .get(x.address)
@@ -3247,7 +3253,31 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map(|(_, s)| s)
             .filter(|s| s.effect == Effect::Allow);
         if set == x.address {
-            return allows.chain(self.seconds.values().flatten()).collect();
+            // Where the statement names roles and users of the state alone, what one of them is allowed.
+            let named: Vec<(&Address, &str)> = self
+                .principals
+                .iter()
+                .filter_map(|r| Some((&r.address, r.arn()?)))
+                .filter(|(_, arn)| admits(st, arn).is_some())
+                .collect();
+            let whole = match &st.principal {
+                Principal::Object {
+                    aws: Some(list),
+                    service,
+                    federated,
+                    canonical,
+                } => {
+                    let others = service.len() + federated.len() + canonical.len();
+                    others == 0 && list.iter().all(|p| named.iter().any(|(_, arn)| arn == p))
+                }
+                _ => false,
+            };
+            if !whole {
+                return allows.chain(self.seconds.values().flatten()).collect();
+            }
+            let lets_in = |s: &&Statement| named.iter().any(|(_, a)| admits(s, a).is_some());
+            let own = named.iter().filter_map(|(a, _)| self.seconds.get(*a));
+            return allows.filter(lets_in).chain(own.flatten()).collect();
         }
         let own = self.seconds.get(set).into_iter().flatten();
         let arn = self
@@ -3255,8 +3285,21 @@ impl<'p, 'a> Reading<'p, 'a> {
             .iter()
             .find(|r| &r.address == set)
             .and_then(|r| r.arn());
-        own.chain(allows.filter(|s| arn.is_some_and(|a| admits(s, a).is_some())))
-            .collect()
+        let mut theirs = allows.filter(|s| arn.is_some_and(|a| admits(s, a).is_some()));
+        // "The request is allowed only if both" sides allow it, where the caller is of another account (IAM,
+        // Cross-account policy evaluation logic). A policy that the state does not hold may.
+        let crosses = match (self.account_of_set(set), Self::arn_account(x.arn)) {
+            (Some(mine), Some(home)) => mine != home && !home.contains(['*', '?']),
+            _ => false,
+        };
+        if crosses && !self.unknown_policy.contains(x.address) {
+            let gives = |s: &&Statement| s.action.covers(action, false) && self.names_way(s, on);
+            return match theirs.any(|s| gives(&s)) {
+                true => own.collect(),
+                false => Vec::new(),
+            };
+        }
+        own.chain(theirs).collect()
     }
 
     /// The ways of the row on `x` that the Allow `st` opens for `who`: for each, the conditions of the
@@ -3280,7 +3323,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             // The conditions of the statements that allow all of them, one choice of statements each.
             let mut all: Vec<Vec<Condition>> = vec![Vec::new()];
             for (action, on) in &w.also {
-                let own = self.seconds_of(set, x);
+                let own = self.seconds_of(set, st, x, (action, on));
                 let own: Vec<&Statement> = own
                     .into_iter()
                     .filter(|s| gives(s, action) && s.action.covers(action, false))

@@ -62,13 +62,14 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             to.images_of(a, "template", false, &template);
             to.expect_in(a, "template", &[&["volumes"]], &template);
             let name = what("environment of the build");
+            to.code_form(a, "build_config", &what("source"));
             for b in to.blocks(a, "build_config", &name) {
                 to.map_of(b, "environment_variables", &name, false);
                 // "The Cloud Storage bucket URI where the function source code is located."
                 let source = what("source");
                 match form(b, "source_location") {
                     Form::Is(Attr::Text(t)) => to.object(Some(t), &source, true),
-                    Form::Null => {}
+                    Form::Null => to.null(&source, true),
                     _ => to.lack_code(&source),
                 }
             }
@@ -109,11 +110,13 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             }
         }
         t if compute_gcp::GROUPS.contains(&t) => {
+            to.code_form(a, "all_instances_config", &what("metadata"));
             for b in to.blocks(a, "all_instances_config", &what("metadata")) {
                 metadata(to, b, &what("metadata"), false);
             }
         }
         "google_compute_per_instance_config" | "google_compute_region_per_instance_config" => {
+            to.code_form(a, "preserved_state", &what("metadata"));
             for b in to.blocks(a, "preserved_state", &what("metadata")) {
                 metadata(to, b, &what("metadata"), false);
             }
@@ -185,7 +188,7 @@ fn metadata(to: &mut Reading<'_>, attrs: &Attrs, what: &str, needed: bool) {
     let map = match to.map_of(attrs, "metadata", what, needed) {
         Said::Is(Attr::Block(map)) => map,
         Said::Unknown => return to.lack_code(what),
-        _ => return,
+        _ => return to.code_form(attrs, "metadata", what),
     };
     for (key, value) in map.iter() {
         let called = format!("{key} in {what}");
@@ -202,6 +205,24 @@ fn metadata(to: &mut Reading<'_>, attrs: &Attrs, what: &str, needed: bool) {
 fn run(to: &mut Reading<'_>, key: &str, value: Option<&str>, what: &str) {
     if key.ends_with("script-url") {
         return to.object(value, what, true);
+    }
+    // The declaration of a container, in YAML or in JSON, names its image under this key.
+    if let Some(t) = value.filter(|_| key.contains("container-declaration")) {
+        let images = t.split(['\n', ',', '{', '}']).filter_map(|l| {
+            let (name, image) = l.split_once(':')?;
+            let bare = |t: &str| {
+                let t = t.trim().trim_start_matches("- ");
+                t.trim_matches(['"', '\'', ' ']).to_string()
+            };
+            (bare(name) == "image").then(|| bare(image))
+        });
+        let images: Vec<String> = images.collect();
+        if images.is_empty() {
+            to.lack_image(what);
+        }
+        for image in images {
+            to.image(Some(&image), what);
+        }
     }
     match value {
         Some(t) if t.contains('\n') || RUN.iter().any(|k| key.contains(k)) => to.script(t, what),
@@ -235,6 +256,7 @@ fn bucket(to: &mut Reading<'_>, r: &Resource) {
 /// The configurations of nodes in `of`. Where the state holds none, a note on the cluster says what is not
 /// known of its nodes.
 fn nodes(to: &mut Reading<'_>, of: &Attrs, what: &str) {
+    to.code_form(of, "node_config", what);
     for config in to.blocks(of, "node_config", what) {
         to.settings(&json(config), what);
         let name = format!("the metadata of {what}");
