@@ -2120,3 +2120,40 @@ fn a_trigger_gives_its_arguments_to_the_job_it_starts() {
     assert!(of("x"));
     assert!(!of("y"));
 }
+
+/// Values that stand in none of the attributes are named by a note.
+#[test]
+fn what_gives_values_from_elsewhere_has_a_note() {
+    let stack = |parameters: Value, template: &str| {
+        res(
+            "aws_cloudformation_stack.x",
+            json!({"name": "x", "id": arn("cloudformation", "stack/x/1"), "parameters": parameters,
+                   "outputs": {}, "template_body": template, "iam_role_arn": role_arn("run")}),
+        )
+    };
+    let reference = "{{resolve:secretsmanager:db:SecretString:password}}";
+    let build = res(
+        "aws_codebuild_project.x",
+        json!({"name": "x", "region": R, "service_role": role_arn("run"), "arn": arn("codebuild", "project/x"),
+               "source": [{"type": "GITHUB", "buildspec": "ci/build.yml"}], "secondary_sources": [],
+               "environment": [{"environment_variable": []}]}),
+    );
+    let cases = [
+        (stack(json!({"P": reference}), "{}"), "`{{resolve:...}}`"),
+        (stack(json!({}), reference), "`{{resolve:...}}`"),
+        (
+            task(
+                json!({"name": "c", "environmentFiles": [{"value": "arn:aws:s3:::b/x.env", "type": "s3"}]}),
+            ),
+            "the variables that arn:aws:s3:::b/x.env gives are not read",
+        ),
+        (build, "its build specification is a file of its source"),
+    ];
+    for (r, note) in cases {
+        let out = import(vec![vec![r, run()]]);
+        let said = |l: &str| l.starts_with("// note: ") && l.contains(note);
+        assert!(out.out.lines().any(said), "{note}\n{}", out.out);
+    }
+    let out = import(vec![vec![stack(json!({}), "{}"), run()]]);
+    assert!(!out.out.contains("resolve:"), "{}", out.out);
+}

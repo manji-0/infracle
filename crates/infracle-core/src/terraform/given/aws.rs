@@ -91,11 +91,10 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             to.map_of(a, "parameters", &what("parameters"), false);
             to.map_of(a, "outputs", &what("outputs"), false);
             to.text_of(a, "template_body", &what("template"), true);
-            if a.text("template_body")
-                .is_some_and(|t| t.contains("{{resolve:"))
-            {
+            let resolves = |p: &Piece| p.value.to_string().contains("{{resolve:");
+            if to.pieces.iter().any(resolves) {
                 to.notes.insert(
-                    "its template takes values from other services (`{{resolve:...}}`), which are not read"
+                    "it takes values from other services (`{{resolve:...}}`), which are not read"
                         .to_string(),
                 );
             }

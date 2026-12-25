@@ -319,7 +319,7 @@ impl<'a> Reading<'a> {
         for f in files.as_array().into_iter().flatten() {
             let of = f.as_object().and_then(|f| member(f, "value")?.as_str());
             self.notes.insert(format!(
-                "{what} takes variables from {}, whose content is not read",
+                "{what}: the variables that {} gives are not read",
                 of.unwrap_or("a file that the state does not name")
             ));
         }
