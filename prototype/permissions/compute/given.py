@@ -900,7 +900,9 @@ def one(i):
                 elif verdict == "met" and misses:
                     for m in misses:
                         count[f"met by {m}"] += 1
-                        text = out if m == "placed" else " ".join(notes)
+                        # The import has the secret of what is injected as a component of its own.
+                        mine = re.findall(r"^// note: (?:aws_secretsmanager|google_secret_manager)_secret\.\w+: (.*)", out, re.M)
+                        text = " ".join(notes + (mine if m == "placed" else []))
                         said = any(words in text for words in BUCKETS[m].split("|"))
                         if not said:
                             bad.append(f"met by {m}, and no note says so: {lines[c, t]}")
@@ -935,7 +937,7 @@ def main():
             print(f"  never came up: {f}")
     rarest = min(every, key=lambda f: seen[f])
     print(f"given.py: seed {SEED}, {ran} states ({total['exact']} exact), {total['checks']} checks: {total['unmet']} unmet, {total['met']} met; "
-          f"unmet and not in truth {total['wide']}; met with a note: "
+          f"unmet and not in truth {total['wide']}; met by a reading of BUCKETS: "
           + ", ".join(f"{b} {total[f'met by {b}']}" for b in BUCKETS)
           + f"; {len(LOCATIONS)} places, {len(every)} forms of them, the rarest {rarest}: {seen[rarest]}; failures {failures}")
     sys.exit(bool(failures))

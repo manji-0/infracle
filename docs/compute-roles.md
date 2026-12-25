@@ -983,6 +983,8 @@ Nothing was run against a cloud. Every attribute that is read is in the schemas 
 
 <!-- constrained-by #decision-4-the-rows -->
 <!-- constrained-by #decision-6-what-the-compute-is-given -->
+<!-- constrained-by ./data-policies.md#decision-9-what-a-secret-unlocks -->
+<!-- constrained-by ./iam-import.md#names-and-accounts -->
 <!-- constrained-by ./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers -->
 
 ### Who may read the settings of a component
@@ -1104,7 +1106,9 @@ A false `met`, each with a note unless the line says otherwise:
 - **A password in two parts**, one that the code derives, and an encoding that is not Base64. *No note.*
 - **A password that is found inside a longer password of another database.** P50 then takes its place as proven, so an unknown value is not read as holding it. *No note.*
 - **A caller of another account** who may read a component by a resource policy that the state does not give. A note, as for `GetFunction`.
-- **Compute that the import does not model**: `google_cloudfunctions_function`, `google_cloud_run_service`, `google_cloud_run_v2_worker_pool`, `aws_spot_instance_request`, App Runner and Beanstalk. A `not modeled:` line.
+- **The credentials of an image registry** (`repositoryCredentials`, `registry_credential`), the token of the repository of a Glue job (`source_control_details`) and what a deployment of ECS tells a hook (`hook_details`).
+- **A secret or a parameter whose own account is not in the state** is read as each that may be the one. The note names them.
+- **Compute that the import does not model**: `google_cloudfunctions_function`, `google_cloud_run_service`, `google_cloud_run_v2_worker_pool`, `aws_spot_instance_request`, `aws_spot_fleet_request`, `aws_ec2_fleet`, App Runner and Beanstalk. A `not modeled:` line.
 
 An `unmet` that is too wide:
 
@@ -1126,9 +1130,9 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | `checks.py` | The flips of `c-env-*` and `c-gr-05` |
 | The older checkers of P47 to P51d | The same counts as before, on the same seeds |
 | The tracked states | 17 of the 30 differ, and no verdict of a tracked model does. Twelve differ only in notes: the null of user data, of metadata and of arguments, and shorter notes on what is not read. In four, `cortex-gcp`, `pgsecure` and both of `gcp-iam-escalation`, a set gains `read` of compute. `gcp-cloudrun-sql` gains a login: the environment of its service names the address of a database whose password is not in the state |
-| `given.py` | 48,000 random states (seeds 41, 42, 43 and 44; 439,318 checks), each form of 82 places in each run, judged by what was planted: no false `met` but for the readings named above, which are counted and need their note. Its first lines list what it does not build |
+| `given.py` | 48,000 random states (seeds 41, 42, 43 and 44; 439,318 checks), each form of 82 places in each run, judged by what was planted: no false `met` but for the readings named above, which are counted. Each needs its note, but for the injected secret whose value is the password of two databases (6 of the checks). Its first lines list what it does not build |
 | `canary.py` | A value of its own in each form of each place: no value, no Base64 and no hash of one in some 52,500 outputs of 20 commands and views, and the same model for values of another length |
-| `mutants.py --given --canary` | Each of the 72 rows taken out, 86 conditions broken and 3 values printed, one at a time: each is seen |
+| `mutants.py --given --canary` | Each of the 72 rows taken out, 90 conditions broken and 3 values printed, one at a time: each is seen |
 
 ## Left out
 

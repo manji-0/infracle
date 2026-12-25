@@ -397,6 +397,10 @@ GIVEN = {
     "match: a password in a line of pgpass is cut": (S, "words.extend(fields.nth(3).filter(|_| is_at(host)));", "let _ = (fields.nth(3), host);"),
     "note: what is not read and gives nothing has none": (S, "if some && !unread.is_empty() && inside.assumed.is_empty() {", "if false && some && !unread.is_empty() && inside.assumed.is_empty() {"),
     "note: a file of variables has none": (V, "        for f in files.as_array().into_iter().flatten() {", "        for f in files.as_array().into_iter().flatten().take(0) {"),
+    "note: the credentials of a registry have none": (V, 'if same_key(k, "repository_credentials") && v.is_object() {', "if false {"),
+    "note: the credentials of a registry of a build have none": (VA, "    if registries.next().is_some() {", "    if false && registries.next().is_some() {"),
+    "note: what a hook is told has none": (VA, "            if hooks.any(", "            if false && hooks.any("),
+    "note: the token of a repository has none": (VA, "            if sources.any(", "            if false && sources.any("),
     "note: a reference in a stack has none": (VA, "if to.pieces.iter().any(resolves) {", "if false && to.pieces.iter().any(resolves) {"),
     "note: a build specification of the source has none": (VA, "    if elsewhere {\n", "    if false && elsewhere {\n"),
     # Who gets it.

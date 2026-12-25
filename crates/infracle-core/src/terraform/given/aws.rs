@@ -84,6 +84,12 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
         // Its task definitions are sources of their own.
         "aws_ecs_service" => {
             to.blocks_of(a, "service_connect_configuration", &what("Service Connect"));
+            let hooks = a.blocks("deployment_configuration").into_iter();
+            let mut hooks = hooks.flat_map(|d| d.blocks("lifecycle_hook"));
+            if hooks.any(|h| h.is_set("hook_details") || h.is_partial("hook_details")) {
+                let details = "what its deployment tells a hook is not read, and whoever may describe it reads that";
+                to.notes.insert(details.to_string());
+            }
         }
         "aws_batch_job_definition" => batch(to, r),
         "aws_codebuild_project" => build(to, r),
@@ -103,6 +109,11 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             to.map_of(a, "default_arguments", &what("arguments"), false);
             let fixed = what("arguments that no run changes");
             to.map_of(a, "non_overridable_arguments", &fixed, false);
+            let mut sources = a.blocks("source_control_details").into_iter();
+            if sources.any(|s| s.is_set("auth_token") || s.is_partial("auth_token")) {
+                let token = "the token of its repository is not read, and whoever may describe it may read that";
+                to.notes.insert(token.to_string());
+            }
         }
         "aws_glue_trigger" => {
             to.inside = true;
@@ -189,6 +200,11 @@ fn build(to: &mut Reading<'_>, r: &Resource) {
     let what = to.call("environment", r);
     to.blocks_of(&r.attrs, "environment", &what);
     to.expect_in(&r.attrs, "environment", &[&["environment_variable"]], &what);
+    let environments = r.attrs.blocks("environment").into_iter();
+    let mut registries = environments.flat_map(|e| e.blocks("registry_credential"));
+    if registries.next().is_some() {
+        to.notes.insert(OF_THE_REGISTRY.to_string());
+    }
     let mut elsewhere = false;
     let what = to.call("build specification", r);
     for key in ["source", "secondary_sources"] {

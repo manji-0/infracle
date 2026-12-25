@@ -2199,7 +2199,40 @@ fn what_gives_values_from_elsewhere_has_a_note() {
             ),
             "the variables that arn:aws:s3:::b/x.env gives are not read",
         ),
+        (
+            with(
+                build.clone(),
+                json!({"environment": [{"environment_variable": [], "registry_credential": [
+                       {"credential": secret_arn("registry"), "credential_provider": "SECRETS_MANAGER"}]}]}),
+            ),
+            "credentials of its image registry",
+        ),
         (build, "its build specification is a file of its source"),
+        (
+            task(
+                json!({"name": "c", "repositoryCredentials": {"credentialsParameter": secret_arn("registry")}}),
+            ),
+            "credentials of its image registry",
+        ),
+        (
+            res(
+                "aws_ecs_service.x",
+                json!({"name": "x", "region": R, "arn": arn("ecs", "service/c/x"), "cluster": "c",
+                       "launch_type": "FARGATE", "service_connect_configuration": [],
+                       "task_definition": arn("ecs", "task-definition/x:1"),
+                       "deployment_configuration": [{"lifecycle_hook": [{"hook_details": "{}"}]}]}),
+            ),
+            "what its deployment tells a hook is not read",
+        ),
+        (
+            res(
+                "aws_glue_job.x",
+                json!({"name": "x", "region": R, "role_arn": role_arn("run"), "arn": arn("glue", "job/x"),
+                       "default_arguments": {}, "non_overridable_arguments": {}, "connections": [],
+                       "source_control_details": [{"auth_token": "t"}]}),
+            ),
+            "the token of its repository is not read",
+        ),
     ];
     for (r, note) in cases {
         let out = import(vec![vec![r, run()]]);

@@ -106,6 +106,10 @@ enum Named {
     },
 }
 
+/// What pulls the image has them, and no container.
+const OF_THE_REGISTRY: &str =
+    "it names credentials of its image registry, which are for what pulls the image; who else holds them is not read";
+
 /// A reader of the attributes that hold what one component is given.
 struct Reading<'a> {
     of: &'a Address,
@@ -291,6 +295,9 @@ impl<'a> Reading<'a> {
                         Value::Null if is_any(k, &VARIABLES) => Value::Null,
                         v => self.plain(v, what),
                     };
+                    if same_key(k, "repository_credentials") && v.is_object() {
+                        self.notes.insert(OF_THE_REGISTRY.to_string());
+                    }
                     if same_key(k, "environment_files") {
                         self.files(&v, what);
                     }
