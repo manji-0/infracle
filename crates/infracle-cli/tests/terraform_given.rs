@@ -1927,6 +1927,11 @@ fn whoever_lists_the_clusters_of_a_project_does_not_read_them() {
         ]);
         assert!(!out.may("ServiceAccountAtk", "read", name), "{permission}");
     }
+    // The pools may have metadata that the state does not show.
+    let mut bare = with(cluster, quiet);
+    bare["values"].as_object_mut().unwrap().remove("node_pool");
+    let out = import(vec![vec![bare], holds(&["container.clusters.get"])]);
+    assert!(out.may("ServiceAccountAtk", "read", name), "{}", out.out);
 }
 
 /// A login that the state does not prove may be left out by hand, and one that it proves may not.
