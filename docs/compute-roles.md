@@ -10,7 +10,7 @@
 <!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts, P51d ([below](#implemented-p51d)): EKS and GKE, P51e ([below](#implemented-p51e)): what the compute is given, and P51f ([below](#implemented-p51f)): its networks, its messages, and `drift`. P51g is not.** "Today" is the release binary of `6bd8de1`.
+Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts, P51d ([below](#implemented-p51d)): EKS and GKE, P51e ([below](#implemented-p51e)): what the compute is given, P51f ([below](#implemented-p51f)): its networks, its messages, and `drift`, and P51g ([below](#implemented-p51g)): the code and the images that it runs. P51 is complete.** "Today" is the release binary of `6bd8de1`.
 
 The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
 
@@ -344,9 +344,9 @@ Compute runs what lies somewhere else: an object in a bucket, an image behind a 
 **What is read:**
 
 - **A bucket the state holds:** the source of CodeBuild, the script of a Glue job, the DAGs of Composer, user data that is an object.
-- **An image in a repository the state holds**, when the image is named by a tag. Not when it is named by a digest, and not when the repository's tags are immutable. This needs the repository as a component: `aws_ecr_repository` with `ecr:PutImage`, and `google_artifact_registry_repository`. ECS resolves a tag to a digest at deployment, so the new image runs from the next deployment. That is a delay, and no protection.
+- **An image in a repository the state holds**, when the image is named by a tag. Not when it is named by a digest, and not when the repository's tags are immutable. This needs the repository as a component: `aws_ecr_repository` with `ecr:PutImage`, and `google_artifact_registry_repository`. **P51g found that an immutable tag is only safe from a push alone**: whoever may also delete the image, or turn the setting off, replaces it ([What replaces an image](#what-replaces-an-image)). ECS resolves a tag to a digest at deployment, so the new image runs from the next deployment. That is a delay, and no protection.
 - **A repository host outside the state** gets a note that names it: who may push there runs code as the role.
-- **A function** takes its code when it is updated. `lambda:UpdateFunctionCode` already covers that, so it has no `codeFrom`. I did not find a sentence that says so for images, so this is an inference.
+- **A function** takes its code when it is updated. `lambda:UpdateFunctionCode` already covers that, so it has no `codeFrom`. For images the page of `UpdateFunctionCode` says it: "if you update the image tag to a new image, Lambda does not automatically update the function".
 
 **Recommended and taken (2026-12-24): (a).** `oracle.py` holds the rule, and `load.py --core` its hand-derived verdicts and two mutants. **Strongest argument against:** it is a language change for a route that a note could name, and most sources are Git hosts outside any state, where the field says nothing.
 
@@ -437,7 +437,7 @@ Each stage leaves a note for what the next ones read, so no main in between answ
 | P51d | EKS and GKE |
 | P51e | What the compute is given |
 | P51f | `attaches`, `guardedBy`, `senders`, and `drift` of `runsAs` |
-| P51g | `codeFrom`, and image repositories |
+| P51g | `codeFrom`, buckets that hold code, and image repositories |
 
 | Option | Effect |
 |---|---|
@@ -502,11 +502,12 @@ The house rule resolves what the state does not say toward reachable, with a not
 | `python3 prototype/permissions/compute/checks.py --selfcheck B` | The declarations P51 must write give the verdicts of this memo, by the oracle and by today's binary; each rejected reading changes one |
 | `python3 prototype/permissions/compute/checks.py B` | For the implementation |
 | `python3 prototype/permissions/compute/load.py --core` | `codeFrom` and its mutants |
+| `python3 prototype/permissions/compute/code_from.py B COUNT SEED` | [P51g](#implemented-p51g): what the import reads as code, against a planted world |
 | `python3 prototype/permissions/compute/availability.py B` | Decision 1 |
 | `python3 prototype/permissions/compute/perf.py B` | Decision 9, small sizes; `--sizes` and `--budget` give its tables |
 | `python3 -I prototype/permissions/compute/sources.py --pages DIR` | Rows against the service reference and the role data, a row or a reason for every writing action, quotes against the pages |
 
-**Terraform attributes.** The states follow the tracked ones for ECS, Auto Scaling, EKS clusters and node groups, managed instance groups and GKE. I wrote the attributes of CodeBuild, CloudFormation, Glue, Batch, Step Functions, SageMaker, capacity providers, access entries, Pod Identity, the EKS `identity` and `access_config` blocks, Cloud Run jobs and Composer from memory. The implementation must check each against the provider's documentation. P51b did for its kinds ([result](#the-providers-attributes)), and P51c for its own ([result](#checked-1)).
+**Terraform attributes.** The states follow the tracked ones for ECS, Auto Scaling, EKS clusters and node groups, managed instance groups and GKE. I wrote the attributes of CodeBuild, CloudFormation, Glue, Batch, Step Functions, SageMaker, capacity providers, access entries, Pod Identity, the EKS `identity` and `access_config` blocks, Cloud Run jobs and Composer from memory. The implementation must check each against the provider's documentation. P51b did for its kinds ([result](#the-providers-attributes)), and P51c for its own ([result](#checked-1)). P51g did for the attributes that name code ([the table](#where-the-code-of-a-component-is-named)).
 
 ## Implemented (P51a)
 
@@ -658,7 +659,7 @@ A false `met`:
 - **A cluster on whose machines nothing of the state says a word**: no provider, no service and no task definition on EC2. A group whose user data registers it there is not a host.
 - **An `aws_instance` whose instance profile is not in the state** still runs as nobody, with a note, as since P47. A group of the same kind runs as each role that it may.
 - **An older revision** of a Batch job definition that stays active (`deregister_on_new_revision = false`) may have another role. A note says so.
-- **The code that is pulled**: P51g. P51e has read the environment and the secrets, and P51f the network and `senders`.
+- P51e has read the environment and the secrets, P51f the network and `senders`, and P51g the code that is pulled.
 
 An `unmet` that is too wide:
 
@@ -789,7 +790,7 @@ A false `met`:
 - **A `google_project` with both `folder_id` and `org_id` null.** The provider writes that only for a project without a parent. A grant on a folder or the organization does not reach it.
 - **`storage.hmacKeys.create`** gives a key of an account that is in the state, and not of the default account.
 - **A project-level grant on a Cloud Run service, a function, an instance or a Cloud SQL instance** whose project the state gives only by an unknown number. The kinds of P51c are read as lying in each project they may, and these older kinds are not yet.
-- **Images and the bucket of the DAGs**: P51g. P51e has read the environment and the secrets, and P51f the network and `senders`.
+- P51e has read the environment and the secrets, P51f the network and `senders`, and P51g the images and the bucket of the DAGs.
 
 An `unmet` that is too wide:
 
@@ -806,7 +807,7 @@ An `unmet` that is too wide:
 
 - The notes of P51a on a component's own actions, and on the account it runs as, are gone. They stay for the gaps, and for a template that no group uses.
 - A group has a note that names the open question of Decision 12, also when it runs as nobody. One behind a backend service of the state has a note that asks for its `runsAs` on a member written by hand.
-- A Composer environment has a note that names its bucket: whoever may write it runs code there. That is P51g.
+- A Composer environment had a note that names its bucket. Since P51g the bucket is in its `codeFrom` ([below](#where-the-code-of-a-component-is-named)).
 - Since P51f `drift` compares the `runsAs` of these components ([below](#proved-and-assumed)).
 - `check` gives such a component no `OrphanComponent`.
 
@@ -949,7 +950,7 @@ A false `met`, each with a note unless the line says otherwise:
 - **Hybrid nodes** through Systems Manager, whose ARN is one of a managed instance and not of an instance, and jobs of AWS Batch on EKS. No note.
 - **`actAs` that is granted only on an account outside the state.** The grant is dropped, with a note.
 - **One half of a pair in each of two sets**, as in P51b.
-- **The images**: P51g. P51e has read the `read` rows and the environment, and P51f the network.
+- P51e has read the `read` rows and the environment, P51f the network, and P51g the images.
 
 An `unmet` that is too wide:
 
@@ -1104,7 +1105,7 @@ A false `met`, each with a note unless the line says otherwise:
 - **The user data of hosts of Batch that started from an earlier version** of their launch template. *No note.*
 - **What a run is given by whoever starts it**: overrides of a task, arguments of a Glue run, the input and the history of a state machine, variables of one build. *No note.* `glue:GetJobRun`, `glue:GetJobRuns`, `ecs:DescribeTasks` and `states:GetExecutionHistory` have no row for the same reason.
 - **`glue:GetConnection`, `glue:GetTrigger`, `ec2:GetConsoleOutput`**, and the permissions on the user workloads of Composer. What a connection or a trigger holds is read for who is inside only. *No note.*
-- **An environment file in a bucket** (`environmentFiles`), a build specification in a repository, and `{{resolve:...}}` in a template or a parameter of a stack. Whom the bucket lets in is for P51g.
+- **An environment file in a bucket** (`environmentFiles`), a build specification in a repository, and `{{resolve:...}}` in a template or a parameter of a stack: what they give is not read. Since P51g whoever writes the bucket writes the compute ([below](#where-the-code-of-a-component-is-named)).
 - **Kubernetes objects that no resource of the state holds**: External Secrets, the CSI driver, what a chart makes. The `get` permissions of GKE on workloads other than pods have no row. *No note on the second.*
 - **A password in two parts**, one that the code derives, and an encoding that is not Base64. *No note.*
 - **A password that is found inside a longer password of another database.** P50 then takes its place as proven, so an unknown value is not read as holding it. *No note.*
@@ -1122,7 +1123,7 @@ An `unmet` that is too wide:
 
 ### Notes and `drift` of what is given
 
-- The notes of P51b to P51d no longer say that the environment and the secrets are not read. They name the images where these stay open.
+- The notes of P51b to P51d no longer say that the environment and the secrets are not read. Since P51g the images are read too.
 - `drift` compares `unlocks` on every kind of this section, and `runsAs` on instances, functions and Cloud Run services as before. A login that the state does not prove may be left out by hand: `override LambdaFunctionX { runsAs: [IamRoleRun], unlocks: [] }` is no difference.
 
 ### Checked for P51e
@@ -1299,6 +1300,186 @@ A task that a program starts by `RunTask` is in no resource, so its network is n
 - **No `OrphanComponent`** for a component that some `codeFrom` names, nor for one of `type` `registry`.
 - The Lean proofs hold no permissions, so nothing changes there.
 
+### Which component a source is
+
+| Resource | In the model | `write` on it |
+|---|---|---|
+| `aws_s3_bucket`, `google_storage_bucket` | The component of [P50](./data-policies.md#decision-1-what-a-store-is-in-the-model) | P50's rows. The bucket stands for each of its objects |
+| `aws_ecr_repository` | A `Component` with `type: "registry"` and `shareable: true`, `in` its Region, with its account | [The rows](#the-rows-of-the-repositories) |
+| `aws_ecrpublic_repository` | The same. "Anyone can pull images from a free repository", so everyone reads it | The same |
+| `google_artifact_registry_repository` with `format` `DOCKER`, or with none in the state | The same, `in` its location, in its project | The same |
+| The same in another format, such as `PYTHON` | None, `not modeled:` | A note where something takes code from outside the state |
+| `google_container_registry` | None, `not modeled:`. "All `gcr.io` URLs are hosted on Artifact Registry", so an image of `gcr.io/PROJECT/...` is looked for in the repository `gcr.io` of the project | |
+
+A repository has no figure of availability, no recovery time and no `OrphanComponent`. **It has no cost either, so the total of a model with one is `not decided`** until you write its `monthlyCost`. That is what P50 decided for every store.
+
+A policy on a repository is read as that of a bucket is (P50): `aws_ecr_repository_policy`, `aws_ecr_registry_policy`, `aws_ecrpublic_repository_policy`, and the three IAM resources of Artifact Registry.
+
+- **In one account either of the two policies is enough.** "A user or role only needs to be allowed permission for an action through either a repository policy or an IAM policy but not both", and a Deny in one of them denies.
+- **A caller of another account needs both**, as with a bucket.
+- **The registry policy counts for each repository of its registry**: "Amazon ECR allows all ECR actions in the policy and enforces the registry policy in all ECR requests."
+- A repository whose policy the state does not hold has P50's note, "its resource policy is not in the state".
+
+### Where the code of a component is named
+
+One reader, `given.rs`, reads each setting for P51e and for this. `code.rs` finds the component that a name means. "Assumed" is what an `override` of `codeFrom` may leave out ([Notes and `drift`](#notes-and-drift-of-the-code)). Each attribute is in the schemas of `hashicorp/aws` 6.75.0 and `hashicorp/google`.
+
+| Attribute | Read as | When the new code runs |
+|---|---|---|
+| `aws_codebuild_project`: `source`, `secondary_sources` of type `S3`: `location` | proved. Not when `source_version`, or that of `secondary_source_version`, is set: it is the version of the object | at each build |
+| the same, of type `CODEPIPELINE` | the store of artifacts and the source actions of each `aws_codepipeline` whose action names the project: proved | at each run of the pipeline |
+| the same, of a Git host | a note that names the host. None where the version is the hash of a commit | |
+| `buildspec` with an ARN or a URL | proved. A path in the source is the source, and a text in line is a script | at each build |
+| `environment.image` | an image | at each build |
+| `cache` of type `S3` | assumed: another build may have written it | at each build |
+| `file_system_locations` | a note | |
+| `aws_glue_job`: `command.script_location` | proved | at each run |
+| `default_arguments`, `non_overridable_arguments`; `arguments` of an `aws_glue_trigger`: `--extra-py-files`, `--extra-jars`, `--extra-files`, `--additional-python-modules`, `--python-virtual-env`, `--python-virtual-env-storage-prefix`, `--scriptLocation`, `--s3-py-modules`, `--working-dir` | proved, each path of the list. A package by its name has a note | at each run |
+| `aws_glue_connection.connection_properties`: `JDBC_DRIVER_JAR_URI`, `CONNECTOR_URL` | proved | at each run |
+| `aws_glue_job.source_control_details` | not read. A job is copied from its repository by an update, which has a row | |
+| `aws_cloudformation_stack`: `template_url` | proved. Any update with the same URL reads the file again | at the next update |
+| the same: `template_body`, and `aws_instance`, `aws_launch_template`, `aws_launch_configuration`: user data | a script | at the next update, or at the first start of a machine |
+| `aws_launch_template.image_id` with `resolve:ssm:`, `disk.source_image` of an instance template | a note: a machine image is no component | |
+| `aws_ecs_task_definition.container_definitions`, `aws_ecs_express_gateway_service.primary_container`, and the JSON texts and `eks_properties` of `aws_batch_job_definition`: `image` | an image | at the next deployment or start |
+| the same: `command`, `entryPoint` | a script | |
+| the same: `environmentFiles` | assumed | at the next start of a task |
+| the same: `config-file-value` of the log router, with an ARN | assumed. A path is in the image | at the next start of a task |
+| the same: volumes on EFS, FSx and S3 Files | a note | |
+| `aws_cloudwatch_event_target`, `aws_scheduler_schedule`, `aws_pipes_pipe`, `aws_sfn_state_machine`: what they start a build, a job or a task with (`SourceLocationOverride`, `BuildspecOverride`, `ImageOverride`, `Arguments`, `environmentFiles`) | assumed | at that start |
+| `aws_codepipeline`: an action that deploys an ECS service or a stack | its artifacts, assumed | at each run |
+| `google_cloud_run_v2_service`, `google_cloud_run_v2_job`: `image` of each container and sandbox, `base_image_uri` | an image. The base images that Google keeps have no note | at the next revision or execution |
+| the same: `volumes.gcs` | assumed | as the program reads it |
+| the same: `volumes.nfs` | a note | |
+| `source_code.cloud_storage_source`, `build_config.source_location` of a service | proved. Not with a `generation` | at the next deployment |
+| `google_composer_environment`: `config.dag_gcs_prefix`, `storage_config.bucket` | proved | at once |
+| the same: `pypi_packages` | a note | |
+| `metadata` and `metadata_startup_script` of machines, templates, managed groups, per-instance configurations, GKE nodes and the project: `startup-script-url` and the other keys that end in `script-url` | proved | at each boot |
+| the same: `startup-script`, `shutdown-script`, `user-data` and any text with several lines | a script | at each boot |
+| the same: `gce-container-declaration` | an image | at each boot |
+| `aws_eks_cluster`, `aws_eks_node_group`, `google_container_cluster`, `google_container_node_pool` | every repository of the cloud, assumed, because workloads may be in no state | |
+| `image` in the workloads, manifests and Helm values of the state; `bucketName` of the Cloud Storage driver | an image; a bucket, assumed | at the next start of a pod |
+| `aws_lambda_function`: `s3_bucket`, `image_uri`, `layers`; `aws_lambda_layer_version`; `google_cloudfunctions2_function`: `build_config.source` | not read, on purpose. A function takes its code when it is updated: "Lambda does not automatically update the function". A layer version is "an immutable snapshot" | never |
+| `aws_sfn_state_machine` | has no code of its own; what it starts has | |
+| `aws_codebuild_fleet.image_id`, `aws_codebuild_webhook`, Image Builder, `aws_cloudformation_stack_set`, CodeDeploy, `google_cloudbuild_trigger`, `google_clouddeploy_target`, `google_cloud_run_v2_worker_pool` | not read. Each is listed as `not modeled:`; a fleet is read for its network only | |
+
+- **A script gives each bucket and each image whose name stands in it**, assumed: it may also only write there. That is `s3://`, `gs://`, a URL, an ARN, the bare name of a bucket of the state, and an image with the host of one of the two clouds.
+- **An environment file is assumed.** "The task execution role is required to use this feature": it reads the file, and the container gets the variables. No page says that a variable is code, but `LD_PRELOAD` and `NODE_OPTIONS` are variables. Whoever writes the file gets `write`. Who reads its content is the readers of the bucket.
+- **What an attribute names on another component counts for this one**: the hosts of a task do not take the code of the task, but a node group has the sources of its cluster, since the pods run on its nodes.
+
+### How a name is read
+
+| Named by | Read as |
+|---|---|
+| `arn:aws:s3:::B/k`, `s3://`, `s3a://`, `s3n://`, `gs://` | the bucket |
+| `https://` with the bucket in the host or first in the path; dual-stack, FIPS and accelerated hosts; `storage.googleapis.com`, `storage.cloud.google.com` and the JSON API | the bucket |
+| `?versionId=`, `?generation=`, `gs://B/k#GENERATION` | nobody replaces it, as an image by its digest |
+| an access point, by its ARN, its alias (`-s3alias`) or its host | the bucket of the `aws_s3_access_point` of the state. One that the state does not hold: each bucket, assumed |
+| a name with `$`, `{`, `%`, `<` or `*`; a value that is absent, partial or masked, or JSON that cannot be read | each bucket, or each repository, of the state, assumed, with a note |
+| null of an optional attribute | nothing, with the note of P51e: "the state gives null for ..." |
+| a bucket that the state does not hold | nothing, and the note "is in the bucket B, which is not in the state: whoever may write that runs code in it" |
+
+A prefix is read as its bucket. A grant on another prefix of the bucket gives `write` on the bucket (P50), so it counts here too. That is too wide.
+
+**An image** is `[HOST/]PATH[:TAG][@DIGEST]`:
+
+| Reference | Read as |
+|---|---|
+| `...@sha256:...`, with a tag or without | no source: a digest names its content |
+| no tag | the tag `latest` |
+| `ID.dkr.ecr.REGION.amazonaws.com/NAME`, `dkr.ecr-fips`, and `ID.dkr-ecr.REGION.on.aws/NAME` | the repository of that account, Region and name. Where the state leaves out one of the three, the repository is assumed |
+| the same, below the prefix of an `aws_ecr_pull_through_cache_rule` | the repository, and what is upstream: another one of ECR, or a note that names the host. "Amazon ECR checks the upstream registry for a new version of the image with that specific tag" at least once every 24 hours |
+| the same, where `aws_ecr_replication_configuration` copies into its registry | also the repository of the same name that it copies from. "A replication action only occurs once per image push", so one step |
+| `public.ecr.aws/ALIAS/NAME` | the `aws_ecrpublic_repository` with that URI |
+| `REGION-docker.pkg.dev/PROJECT/REPO/IMAGE`, with a project of a domain too | the repository of that location and project |
+| the same, where the repository is virtual or remote | the repositories that it serves, on and on, or a note that names the host of the remote |
+| `gcr.io`, `us.gcr.io`, `eu.gcr.io`, `asia.gcr.io` | the repository of that name in `us`, `us`, `europe`, `asia` |
+| `nginx`, `org/app`, any other host | a note: "it runs images from outside the state, of ...: whoever may push there runs code in it" |
+
+### What replaces an image
+
+Decision 7 says that an image is not replaceable when the tags of the repository are immutable. **The pages say otherwise, and the import follows the pages.** On ECR an immutable tag is only safe from a push. "After tag immutability is turned on, the ImageTagAlreadyExistsException error is returned if you push an image with a tag that is already in the repository". But `BatchDeleteImage` takes the tag away: "When you remove the last tag from an image, the image is deleted from your repository". Then a push gives the tag to another image. So whoever may delete and push replaces it.
+
+| The tag is | `write` on ECR | `write` on Artifact Registry |
+|---|---|---|
+| mutable, or the state does not say | `ecr:PutImage` alone | `uploadArtifacts` or `tags.update` alone; `tags.create` beside something that frees a tag |
+| immutable | `ecr:PutImage` with one of `ecr:BatchDeleteImage`, `ecr:PutImageTagMutability`, `ecr:PutLifecyclePolicy`, or with both `ecr:DeleteRepository` and `ecr:CreateRepository` | the same beside `repositories.update` or `repositories.delete`. A tag cannot be deleted here: "If a repository has immutable tags enabled, tagged artifacts can't be deleted" |
+
+- **The second action is needed on the same repository**, from the same set. Two sets that share the work are not joined ([Still wrong](#what-p51g-still-gets-wrong)).
+- **Exclusion filters.** With `IMMUTABLE_WITH_EXCLUSION` a tag that a filter names is mutable, and with `MUTABLE_WITH_EXCLUSION` immutable. The import looks at each tag that something of the state uses. One that is mutable, or that the state does not give, makes the repository mutable.
+- **A new tag in an immutable repository** can be pushed by `ecr:PutImage` alone. That is no `write`: nothing runs it until the compute names it, which is a `write` on the compute.
+- **A push needs more actions** (`InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`, `BatchCheckLayerAvailability`, `GetAuthorizationToken`). `PutImage` alone counts: it can put a tag on an image that is there already.
+- **A new image runs at the next deployment or start.** ECS resolves a tag to a digest at each deployment. That is a delay, and no protection (Decision 7).
+- **A virtual or a remote repository takes no push.** `repositories.update` writes it, because its settings say what it serves.
+- **Repositories of ECR Public have no such setting in the provider**, so a push always moves a tag.
+
+### The rows of the repositories
+
+The pages and quotes are in `data/image-rows.tsv`. An inference is marked with *i*.
+
+| Deed | ECR | ECR Public | Artifact Registry |
+|---|---|---|---|
+| `write` | `ecr:PutImage`, `ecr:ReplicateImage` (immutable: with `ecr:ReplicateImageDelete`), `ecr:CreatePullThroughCacheRule` *i*, `ecr:UpdatePullThroughCacheRule` *i* | `ecr-public:PutImage` | `repositories.uploadArtifacts`, `tags.update` *i*, `tags.create` *i*, `repositories.update` *i* of a virtual or remote one |
+| `read` | `ecr:GetDownloadUrlForLayer`, `ecr:PutReplicationConfiguration` *i* | everyone | `repositories.downloadArtifacts`, `repositories.exportArtifacts` *i*, `files.download` *i* |
+| `delete` | `ecr:BatchDeleteImage`, `ecr:DeleteRepository`, `ecr:PutLifecyclePolicy` *i*, `ecr:ReplicateImageDelete` | `ecr-public:BatchDeleteImage`, `DeleteRepository` | `repositories.delete`, `repositories.deleteArtifacts`, `packages.delete`, `versions.delete`, `tags.delete` *i*, `repositories.update` *i* |
+| `grant` | `ecr:SetRepositoryPolicy`, `ecr:PutRegistryPolicy` *i* | `ecr-public:SetRepositoryPolicy` | `repositories.setIamPolicy` |
+| takes a Deny away | `ecr:DeleteRepositoryPolicy`, `ecr:DeleteRegistryPolicy` *i* | `ecr-public:DeleteRepositoryPolicy` | |
+
+- Each other writing action of the three services has one reason in `data/no-row.tsv`.
+- **A deny policy of Google cannot name the permissions to delete a tag, a version or a package, nor to change a tag** (its list on 2026-12-26), so no such policy covers `delete`, nor `write` by `tags.update`.
+- `aws_ecr_repository_creation_template` is `not modeled:`. Its settings "are only applied during repository creation", so they change nothing that the state holds. It may give a repository that a cache makes later a policy that nobody sees here.
+
+### What P51g still gets wrong
+
+A false `met`, each with a note:
+
+- **A source outside the state**: a bucket, a registry, a Git host, an index of packages, a file system, a machine image. The note names it.
+- **An attribute that is null** although something is set (a sensitive value, for example).
+- **A bucket or a repository that the state gives without its name and its ARN**, whose grants P50 cannot match.
+- **A policy of a repository or of a registry that the state does not hold.**
+
+A false `met` without a note:
+
+- **An environment variable, a parameter or a file that only names a bucket or an image**, which the program then runs. The import cannot tell that from data.
+- **A script that names an image without a host** (`docker run app`), or a bucket by a variable whose value stands elsewhere. A script that names a bucket by a variable next to `s3://` has a note.
+- **What deploys from outside**: CodePipeline into a function, CodeDeploy, Cloud Build triggers, Cloud Deploy. Whoever writes their source writes the compute at the next run.
+- **`{{resolve:ssm:...}}`** in a template: whoever writes the parameter changes the stack at its next update.
+- **Two sets that share the two halves of an immutable tag**: one may delete and the other push. An attacker who holds both sets gets neither joined.
+- **What a program starts by an API**, as in P51f.
+
+An `unmet` that is too wide:
+
+- **A cluster runs every image of the state**, and each of its nodes too.
+- **One mutable or unknown tag makes the repository mutable** for all that use it.
+- **A Deny of only some of the actions that write** covers nothing (P44).
+- **A grant on another prefix of a bucket**, as above. Overwriting an object of Cloud Storage without `storage.objects.delete` is read as possible.
+- **A replica or a cache whose own tags are immutable** still follows its source, with a note. For a cache the page says that immutability "will prevent Amazon ECR from updating images using the same tag".
+- **A rule of a cache that is made or changed** writes each repository of its registry.
+- **`repositories.delete` beside a push** on Artifact Registry, without the permission to make the repository again.
+- **A caller of another account** needs no policy of the bucket where the state gives no account of it (P50).
+
+### Notes and `drift` of the code
+
+- The notes of P51b to P51e that named the code and the images as not read are gone. `drift` compares `codeFrom` on every kind of [the table](#where-the-code-of-a-component-is-named).
+- **An assumed source may be left out by hand**: `override EksClusterMain { codeFrom: [] }` is no difference. One that the state proves has to stay. Another component of the state is a difference, and one that you wrote by hand, such as a repository of code, is none.
+- **A model that an older import generated fails `drift` until it is generated again** where the state has a proven source, or a repository of images.
+
+### Checked for P51g
+
+Nothing was run against a cloud. Every attribute is in the schemas of the providers.
+
+| Check | What it shows |
+|---|---|
+| `checks.py` | `c-pull-01` to `c-pull-03` flip, and the earlier ones still do |
+| `code_from.py` | @@CF@@ |
+| `terraform_code.rs` | The source bucket of a build whose role pushes to a repository gives the role of the service that runs an image of it by its tag, imported, on each cloud |
+| `sources.py` | Each writing action of ECR, ECR Public and Artifact Registry has a row or one reason |
+| `availability.py` | Repositories and `codeFrom` change no figure but the cost, which is `not decided` |
+| `mutants.py --code --field` | @@MU@@ |
+| The older checkers of P47 to P51f | The same counts as on the base, on the same seeds |
+| The tracked models | @@TR@@ |
+
+`code_from.py` found false `met`s in the first version: a log router's file that was null or that a run fills in, a Batch job whose properties the state leaves out, blocks that the state leaves out, a repository without its ARN, a cache or a replication whose settings are not known. Each is now read as reachable.
+
 ## Left out
 
 - Metadata restrictions, permissions boundaries of a pod, network policies, and admission control inside a cluster.
@@ -1313,4 +1494,6 @@ A task that a program starts by `RunTask` is in no resource, so its network is n
 2. Does `ecs:RunTask` with a task definition that has no role succeed without `iam:PassRole`? The pages imply it.
 3. Do `codebuild:UpdateProject`, `glue:UpdateJob` and `states:UpdateStateMachine` check `iam:PassRole` when the role does not change? All three are read as `write`.
 4. Should a hand-written member of a target group take the `runsAs` of the generated service, by a rule and not by a note?
-5. The gaps of [Decision 4](#decision-4-the-rows) on instances and functions are not compute of P51. Should they be a stage of their own?
+5. Decision 7 says that nobody replaces an image in a repository with immutable tags. The pages say that whoever may delete and push does, and P51g reads it so ([What replaces an image](#what-replaces-an-image)). Is that wording to be changed?
+6. A repository of images has no price, so the total of a model with one is `not decided`, as P50 decided for every store. Should a store without a price count as nothing in `cost`?
+7. The gaps of [Decision 4](#decision-4-the-rows) on instances and functions are not compute of P51. Should they be a stage of their own?

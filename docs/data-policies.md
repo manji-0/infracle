@@ -656,6 +656,7 @@ The user took these on 2026-12-23. The language and the evaluator did not change
 - Object-level questions, S3 Object Lock and versioning as protection against `delete`, and the waiting periods for keys and secrets: a `delete` is read as final.
 - Multi-Region access points, Object Lambda and S3 Tables. DynamoDB replication between accounts.
 - Services that read a store on their own behalf (CloudFront reading a bucket by its service principal).
+- The policies of repositories of images: since P51g they are read as those of buckets are ([compute-roles.md](./compute-roles.md#which-component-a-source-is)).
 - Secrets passed to a function or machine as environment variables: P51e has them ([compute-roles.md](./compute-roles.md#implemented-p51e)). On Google Cloud, the services of option (c) of [Decision 12](#decision-12-which-other-stores).
 
 ## Open questions
