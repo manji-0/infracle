@@ -1474,7 +1474,7 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | `terraform_code.rs` | The source bucket of a build whose role pushes to a repository gives the role of the service that runs an image of it by its tag, imported, on each cloud |
 | `sources.py` | Each writing action of ECR, ECR Public and Artifact Registry has a row or one reason |
 | `availability.py` | Repositories and `codeFrom` change no figure. The compute itself makes a cost `not decided`, as before |
-| `mutants.py --code --field` | @@MU@@ |
+| `mutants.py --code --field` | 101 conditions broken, 36 rows on repositories taken out, and 9 conditions of the field, one at a time: each is seen. The whole of `mutants.py` ran on the last version: 977 of 980 are seen. The other three are conditions of P51f, and its own version does not see them either: `group: what may carry one is no source`, `Google: a private range lets in no other` and `GKE: the nodes do not get to each other` |
 | The older checkers of P47 to P51f | The same counts as on the base, on the same seeds |
 | The tracked models | 1,398 models on `check`, `verify`, `cost` and `compromise`: no verdict changes. Of the 30 tracked states 14 differ, and only in notes |
 
