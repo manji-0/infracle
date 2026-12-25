@@ -184,7 +184,8 @@ fn cluster_in(label: &str, region: &str, account: &str, id: &str) -> Value {
         json!({"name": "main", "id": "main", "region": region, "arn": arn("eks", region, account, "cluster/main"),
                "role_arn": role_arn(account, "control"),
                "identity": [{"oidc": [{"issuer": format!("https://{}", issuer(region, id))}]}],
-               "access_config": [{"authentication_mode": "API", "bootstrap_cluster_creator_admin_permissions": true}]}),
+               "access_config": [{"authentication_mode": "API", "bootstrap_cluster_creator_admin_permissions": true}],
+               "compute_config": []}),
     )
 }
 
@@ -1148,6 +1149,26 @@ fn what_is_off_is_not_read() {
     };
     assert!(!auto(json!(false)));
     assert!(auto(json!(true)) && auto(json!(null)));
+    // A block that the state does not give says nothing. An empty list says that there is none.
+    let given = |block: Value| {
+        let mut all = cluster();
+        all[0]["values"]["compute_config"] = block;
+        import(vec![all, vec![role("x", EC2)]])
+    };
+    assert_eq!(given(json!([])).runs_as("EksClusterMain"), "IamRoleNode");
+    let out = given(json!(null));
+    assert_eq!(out.runs_as("EksClusterMain"), "IamRoleNode, IamRoleX");
+    out.noted(
+        "aws_eks_cluster.main",
+        "does not say whether Auto Mode makes nodes of it",
+    );
+    // Whichever role it is, the cluster lets it in.
+    let own = out.verdict("IamRoleX", "write", "EksClusterMain");
+    assert_eq!(own, "unmet", "{}", out.out);
+    out.noted(
+        "aws_eks_cluster.main",
+        "each role that its nodes may have is read as writing it",
+    );
 }
 
 /// The map gives a role by its name alone, and the state may lack the ARN of the one it means.

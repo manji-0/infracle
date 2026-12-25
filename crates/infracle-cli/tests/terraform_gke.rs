@@ -300,6 +300,23 @@ fn each_way_an_account_gets_onto_nodes_is_read() {
     ] {
         assert_eq!(of(more.clone()), runs, "{more}");
     }
+    // A block that the state does not give says nothing, for Autopilot too, which always makes its own nodes.
+    let open = |more: Value| {
+        let shown = json!({"node_pool": [{"name": "a", "node_config": named}], "cluster_autoscaling": null});
+        import(vec![vec![with(
+            with(cluster_in("main", P, R, "main"), shown),
+            more,
+        )]])
+    };
+    let out = open(json!({}));
+    let every = "IdentityComputeShop, ServiceAccountAtk, ServiceAccountRun";
+    assert_eq!(out.runs_as(CLUSTER), every, "{}", out.out);
+    out.noted(
+        "google_container_cluster.main",
+        "it makes node pools by itself",
+    );
+    let auto = open(json!({"enable_autopilot": true}));
+    assert_eq!(auto.runs_as(CLUSTER), every, "{}", auto.out);
     // The pool that the resource made first and deleted has no nodes.
     let stale = json!({"node_config": nodes("default")});
     let state = |removed: bool| {

@@ -27,7 +27,8 @@ it, are in the world, get nothing here, and the note that says so has to be in t
 `aws-auth` that the state does not hold, of an entry without a group or a policy, and of a principal of the
 state's accounts that the state does not hold, which has no declaration to ask of.
 
-Not built, so this run says nothing of them: a cluster that neither it nor a node group shows, a node group, an entry or an association that the state does not hold.
+Not built, so this run says nothing of them: a cluster that neither it nor a node group shows, a node group that
+the state does not hold where it shows other nodes or a Fargate profile of the cluster, an entry or an association that it does not hold.
 """
 import json
 import os
@@ -69,7 +70,7 @@ BRANCHES = ["two clusters of a name", "two clusters of a Region", "issuer not in
             "entry with a group", "View alone", "policy not known", "policy not in the state", "association without a principal",
             "aws-auth of one cluster", "aws-auth of several", "aws-auth null", "aws-auth without a key", "aws-auth no YAML", "aws-auth in part",
             "aws-auth as a manifest", "aws-auth of a path", "mode CONFIG_MAP", "second condition", "Deny of all", "Deny of some", "boundary", "user", "creator", "connects",
-            "Auto Mode", "nodes by a tag", "target role", "caller of another account"]
+            "Auto Mode", "Auto Mode, not stated", "nodes not in the state", "nodes by a tag", "target role", "caller of another account"]
 
 
 def glob(pattern, text, fold=False):
@@ -375,10 +376,18 @@ def state_of(rng, w, whole):
             if lost(0.2, "issuer not in the state"):
                 identity = rng.choice([None, [], [{"oidc": []}], [{"oidc": [{"issuer": None}]}]])
             access = [{"authentication_mode": None if lost(0.15) else c["mode"], "bootstrap_cluster_creator_admin_permissions": None if lost(0.1) else True}]
+            auto = [{"enabled": True, "node_role_arn": role_arn(c["auto"]), "node_pools": ["system"]}] if c["auto"] else []
+            if lost(0.1):
+                auto = None
+                if c["auto"]:
+                    seen.add("Auto Mode, not stated")
             put("aws_eks_cluster", "c", what=at, id=n, name=n, arn=e(f"cluster/{n}"), role_arn=role_arn((a, "ctl")), identity=identity,
                 access_config=rng.choice([None, []]) if lost(0.1) else access,
-                compute_config=[{"enabled": True, "node_role_arn": role_arn(c["auto"]), "node_pools": ["system"]}] if c["auto"] else [])
-        for g, role in c["groups"].items():
+                compute_config=auto)
+        # Where the state shows nothing that pods run on. One that shows some of it is read as showing all.
+        others = nodes_of({**c, "groups": {}})
+        hidden = at in held and c["groups"] and not others and not c["fargate"] and lost(0.1, "nodes not in the state")
+        for g, role in ({} if hidden else c["groups"]).items():
             put("aws_eks_node_group", g, what=(*at, g), id=f"{n}:{g}", arn=e(f"nodegroup/{n}/{g}/7"), cluster_name=n, node_group_name=g,
                 node_role_arn=None if lost(0.04) else role_arn(role), scaling_config=[{"min_size": c["least"], "desired_size": 2, "max_size": 3}],
                 resources=[] if lost(0.2) else [{"autoscaling_groups": [{"name": f"eks-{n}-{g}"}]}])

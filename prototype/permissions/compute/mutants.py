@@ -113,6 +113,8 @@ MISTAKES = {
 R, T, G, D = "compute_gcp.rs", "gcp_names.rs", "iam_gcp.rs", "iam_gcp/deny.rs"
 E, Y = "compute_aws/eks.rs", "compute_aws/aws_auth.rs"
 EKS = {
+    "node: one that the state does not show is not let in": (E, "            c.admitted.push((Caller::Set(&r.address), c.say));\n", "            let _ = r;\n"),
+    "cluster: Auto Mode that is not stated is off": (E, 'if !r.attrs.has("compute_config") {', "if false {"),
     "place: the id gives the account": (E, 'let own = ["arn", "access_entry_arn", "association_arn"];', 'let own = ["arn", "access_entry_arn", "association_arn", "principal_arn"];'),
     "issuer: the path does not count": (E, 'format!("eks:{region}/{path}")', '{ let _ = path; format!("eks:{region}/") }'),
     "issuer: the other host is another issuer": (E, 'let rest = ["oidc.eks.", "oidc-eks."];', 'let rest = ["oidc.eks.", "oidc.eks."];'),
@@ -191,6 +193,7 @@ EKS = {
 
 K, X = "compute_gcp/gke.rs", "iam_gcp/gke.rs"
 GKE = {
+    "cluster: auto-provisioning that is not stated is off": (K, 'if !r.attrs.has("cluster_autoscaling") {', "if false {"),
     "node: null is nobody the state names": (K, 'None if !config.is_null("service_account") && !config.has("service_account") => {', "None => {"),
     "node: a missing account is the default one": (K, 'None if !config.is_null("service_account") && !config.has("service_account") => {', "None if false => {"),
     "node: a node pool without its nodes runs as nobody": (K, "    if out.is_empty() {", "    if false {"),

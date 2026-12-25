@@ -32,7 +32,7 @@ const IamRoleNode: PermissionSet = { label: "aws_iam_role.node", allow: [write(E
 const IdentityAnyone: PermissionSet = { label: "*", allow: [read(S3BucketLoki)], trusts: [], anyone: true }
 
 // note: aws_eks_cluster.this: whoever created it administers it, and the state does not say who that is: give the set that created it `write` of this component
-// note: aws_eks_cluster.this: what the bindings in it give whom, by name or by group, and what runs in it, are not in the state; a set that can only connect to it gets nothing
+// note: aws_eks_cluster.this: what the bindings in it give whom, by name or by group, and what runs in it, are not in the state; a set that can only connect to it gets nothing; nodes that the state does not hold beside those it shows are not read
 // note: aws_eks_cluster.this: its map aws-auth may let sets in, and the state holds none; whom it lets in is not read
 // note: aws_eks_cluster.this: the state does not give its issuer; no role of the state trusts one that may be its
 // note: aws_eks_cluster.this: a pod of the caller's may be any service account of it, and a container may take the credentials of its node: whoever writes it is read as holding each; a setting that keeps containers from the metadata service, and a policy that limits an association, are not read

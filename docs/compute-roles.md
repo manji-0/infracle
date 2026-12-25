@@ -923,10 +923,11 @@ Each line is read toward reachable, with a note.
 
 | Missing | Read as |
 |---|---|
-| The nodes of an EKS cluster | Each role of the account that EC2 may take |
+| The nodes of an EKS cluster | Each role of the account that EC2 may take. Each writes the cluster too, as the role of any node does |
 | The role of a node group, an association or a capability | Each role of the account that trusts the service |
 | The issuer of a cluster | Each provider of EKS in its Region that a role trusts and that is no other cluster's |
 | The node pools of a GKE cluster, or the account of one | Each account of its project, the default one included |
+| Whether Auto Mode is on (`compute_config`), or auto-provisioning (`cluster_autoscaling`), where the state does not give the block | On, as each role or account that new nodes may have. An empty list is a statement that it is off |
 | The workload pool of a cluster | Each pool that the state names. An empty list is a statement that there is none, but for Autopilot |
 
 A role or an account that is named and not in the state leaves `runsAs` without it. A note gives its ARN or email.
@@ -942,11 +943,10 @@ A false `met`, each with a note unless the line says otherwise:
 - **An account that a ComputeClass puts on new nodes** of a GKE cluster.
 - **Whoever may use the keys** by which a cluster signs its tokens, and the client certificate of `master_auth`. The second has no note.
 - **A cluster that neither it nor a node group shows.** Its access entries and associations alone make no component. No note.
-- **A node group, a node pool, an entry or an association that the state does not hold**, where it holds another of the cluster. A state with one node group is read as showing the nodes. No note.
+- **A node group, a node pool, an entry or an association that the state does not hold**, where it holds another of the cluster. A state that shows a node group, a node or a Fargate profile is read as showing what the pods run on. The note on the cluster names the nodes, and not the entries.
 - **Hybrid nodes** through Systems Manager, whose ARN is one of a managed instance and not of an instance, and jobs of AWS Batch on EKS. No note.
 - **`actAs` that is granted only on an account outside the state.** The grant is dropped, with a note.
 - **One half of a pair in each of two sets**, as in P51b.
-- **`cluster_autoscaling` that is null** is read as off. No note.
 - **The `read` rows** `container.secrets.*` and `container.validatingWebhookConfigurations.*`, the environment, the network, and images: the later stages. The notes of P51a on them stay.
 
 An `unmet` that is too wide:

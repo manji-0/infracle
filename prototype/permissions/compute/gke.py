@@ -89,7 +89,7 @@ PREDEFINED = ["roles/container.developer", "roles/container.admin", "roles/conta
               "roles/container.viewer", "roles/editor", "roles/viewer", "roles/compute.instanceAdmin.v1", "roles/iam.serviceAccountUser",
               "roles/container.defaultNodeServiceAccount"]
 BRANCHES = ["Autopilot", "zonal", "node pool by the id of its cluster", "node pool by a short name", "node pool without its cluster",
-            "node pool of a cluster that is not in the state", "listed node pool", "auto-provisioning", "no node pool", "null account",
+            "node pool of a cluster that is not in the state", "listed node pool", "auto-provisioning", "auto-provisioning, not stated", "no node pool", "null account",
             "the word default", "account by its full name", "no node_config", "pool of the other project", "no pool, stated", "no pool, not stated",
             "member serviceAccount", "member principal", "member principalSet of a namespace", "member principalSet of a cluster",
             "grant to a workload identity", "grant on the organization", "grant on the folder", "grant on an account", "condition",
@@ -363,8 +363,11 @@ def state_of(rng, w, whole, seen):
             made = [] if v["made"] == (p, "default") and rng.random() < 0.5 else [m]
             values["cluster_autoscaling"] = [{"enabled": rng.choice([False, None]) if v["auto"] else True, "auto_provisioning_defaults": made}]
         else:
-            values["cluster_autoscaling"] = rng.choice([[], None, [{"enabled": False, "auto_provisioning_defaults": []}],
+            values["cluster_autoscaling"] = rng.choice([[], [{"enabled": False, "auto_provisioning_defaults": []}],
                                                         [{"enabled": False, "auto_provisioning_defaults": [{"service_account": "default"}]}]])
+        if lost(0.1):
+            values["cluster_autoscaling"] = rng.choice([None, GONE])
+            seen["auto-provisioning, not stated"] += v["made"] is not None
         if v["wi"] is None:
             values["workload_identity_config"] = []
             seen["no pool, stated"] += 1

@@ -142,7 +142,7 @@ impl<'a> Reader<'a> {
             if !c.shown {
                 c.bare = true;
                 let what = "the state does not show what its pods run on";
-                c.own.add(self.launched(what, &c.at));
+                self.any_nodes(c, what, out);
             }
         }
         let providers = self.providers();
@@ -201,9 +201,15 @@ impl<'a> Reader<'a> {
         out.notes.push((
             &r.address,
             "what the bindings in it give whom, by name or by group, and what runs in it, are not in the \
-             state; a set that can only connect to it gets nothing"
+             state; a set that can only connect to it gets nothing; nodes that the state does not hold \
+             beside those it shows are not read"
                 .to_string(),
         ));
+        if !r.attrs.has("compute_config") {
+            let what =
+                "the state does not say whether Auto Mode makes nodes of it, nor as which role";
+            self.any_nodes(&mut c, what, out);
+        }
         for auto in r.attrs.blocks("compute_config") {
             if auto.flag("enabled") == Some(false) {
                 continue;
@@ -327,6 +333,22 @@ impl<'a> Reader<'a> {
         for r in &roles.found {
             out.run_by.insert((&r.address, EC2));
             c.admitted.push((Caller::Set(&r.address), by));
+        }
+        c.own.add(roles);
+    }
+
+    /// Nodes that the state does not show: each role of an instance may be theirs, and writes the cluster then as
+    /// the role of any node does.
+    fn any_nodes(&self, c: &mut Cluster<'a>, what: &str, out: &mut Computes<'a>) {
+        let roles = self.launched(what, &c.at);
+        if !roles.found.is_empty() {
+            let text =
+                "each role that its nodes may have is read as writing it too: a cluster lets its \
+                        nodes in";
+            out.notes.push((c.say, text.to_string()));
+        }
+        for r in &roles.found {
+            c.admitted.push((Caller::Set(&r.address), c.say));
         }
         c.own.add(roles);
     }

@@ -320,7 +320,7 @@ def eks(node="worker", issuer=ISSUER):
     return [A.res("aws_eks_cluster", "main", arn=arn("eks", "cluster/main"), id="main", name="main", role_arn=A.rarn("app"),
                   region=REGION, version="1.33", identity=[{"oidc": [{"issuer": "https://" + issuer}]}],
                   access_config=[{"authentication_mode": "API", "bootstrap_cluster_creator_admin_permissions": True}],
-                  vpc_config=[{"endpoint_public_access": False, "subnet_ids": SUBNETS}]),
+                  compute_config=[], vpc_config=[{"endpoint_public_access": False, "subnet_ids": SUBNETS}]),
             A.res("aws_eks_node_group", "main", arn=arn("eks", "nodegroup/main/main/0a1b"), id="main:main", cluster_name="main",
                   node_group_name="main", node_role_arn=A.rarn(node), region=REGION, launch_template=[], subnet_ids=SUBNETS,
                   scaling_config=[{"desired_size": 3, "max_size": 6, "min_size": 2}])]

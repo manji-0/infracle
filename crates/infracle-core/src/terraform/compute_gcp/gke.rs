@@ -150,6 +150,14 @@ impl<'a> Computes<'a> {
                 add(&mut c.runs, node(config, r));
             }
         }
+        if !r.attrs.has("cluster_autoscaling") {
+            add(&mut c.runs, unknown);
+            self.say(
+                r,
+                "the state does not say whether, or as which account, it makes node pools by itself; it is read as running as each \
+                 service account of its project too; an override of its runsAs narrows it",
+            );
+        }
         if c.autopilot && c.runs.is_empty() {
             add(&mut c.runs, Runs::Default(r));
         }
@@ -195,7 +203,8 @@ impl<'a> Computes<'a> {
         self.say(
             r,
             "what its RBAC gives whom, by name, by group or to everybody, and what runs in it, are not in \
-             the state; a set that can only connect to it (container.clusters.connect) gets nothing",
+             the state; a set that can only connect to it (container.clusters.connect) gets nothing; a node \
+             pool that the state does not hold beside those it shows is not read",
         );
         self.say(
             r,
