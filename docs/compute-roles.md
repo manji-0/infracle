@@ -983,7 +983,7 @@ Nothing was run against a cloud. Every attribute that is read is in the schemas 
 
 <!-- constrained-by #decision-4-the-rows -->
 <!-- constrained-by #decision-6-what-the-compute-is-given -->
-<!-- constrained-by ./guardrail-import.md#decision-16-denies-that-cover-only-some-rows -->
+<!-- constrained-by ./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers -->
 
 ### Who may read the settings of a component
 
