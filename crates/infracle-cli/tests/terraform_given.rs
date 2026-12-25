@@ -2085,7 +2085,13 @@ fn a_cluster_and_its_nodes_have_what_the_other_is_given() {
         let template = group("1", 1, json!(coded(&text))).remove(0);
         let caller = atk(json!([allow(json!(action), "*")]));
         let out = import(vec![all, vec![template], more, logins(), caller]);
-        out.may("IamRoleAtk", "read", DB)
+        let front = "const EksClusterC: ";
+        let cluster = out.out.lines().find(|l| l.starts_with(front)).unwrap();
+        // The cluster has it too, not only the node group that its writer also writes.
+        let runs = cluster.contains("runsAs: [DbInstanceDbLogin");
+        let may = out.may("IamRoleAtk", "read", DB);
+        assert_eq!(runs, may, "{}", out.out);
+        may
     };
     let admitted = vec![
         res(
