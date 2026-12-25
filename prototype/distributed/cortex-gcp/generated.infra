@@ -37,6 +37,7 @@ const IdentityComputePatternsSynthetic: PermissionSet = { label: "the Compute En
 // note: google_container_cluster.cortex: what its services and ingresses expose, with the rules that GKE makes for them, is in the cluster and not in the state
 // note: google_container_node_pool.cortex: some of its nodes name no service account, so they run as the Compute Engine default service account of its project
 // note: google_container_node_pool.cortex: who may change the images it runs is not read yet
+// note: google_container_node_pool.cortex: what the services and ingresses of its cluster expose on it is in the cluster and not in the state
 // note: the Compute Engine default service account of patterns-synthetic: it is read with roles/editor on patterns-synthetic: Google grants it by default, unless an organization policy (iam.automaticIamGrantsForDefaultServiceAccounts) keeps it from that, and the state does not say; a google_project_iam_binding of roles/editor without it, or an override of its allow, takes it away
 // note: the Google APIs Service Agent of patterns-synthetic: its email needs the number of patterns-synthetic, which no google_project of the state gives, so no grant of the state is read as naming it; it is read with roles/editor
 // note: the Google APIs Service Agent of patterns-synthetic: Google grants it roles/editor where the project was created before April 2026 or has the Cloud Deployment Manager API enabled, which the state does not say; it is read as holding it

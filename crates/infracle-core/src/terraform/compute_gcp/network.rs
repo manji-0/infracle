@@ -656,6 +656,9 @@ impl<'a> Nets<'a, '_> {
             node_rules(&subnets).unwrap_or(Guard::Stand(Stand::Within)),
             true,
         );
+        out.say(
+            "what the services and ingresses of its cluster expose on it is in the cluster and not in the state",
+        );
         out
     }
 }

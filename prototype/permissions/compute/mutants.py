@@ -608,6 +608,8 @@ NET = {
     "GKE: a pool of an unknown cluster is nowhere": (NG, "            return self.unknown_place(\n                n,\n", "            if n.id().is_some() {\n                return At::outside();\n            }\n            return self.unknown_place(\n                n,\n"),
     "GKE: the additional networks are not read": (NG, """net.blocks("additional_node_network_configs").into_iter();""", """net.blocks("additional_node_network_configs").into_iter().take(0);"""),
     # ---- the balancers ----
+    "note: what a cluster exposes on its nodes (AWS)": (W, "        out.say(\n            \"what the services and ingresses of its cluster expose on it", "        let _ = (\n            \"what the services and ingresses of its cluster expose on it"),
+    "note: what a cluster exposes on its nodes (Google)": (NG, "        out.say(\n            \"what the services and ingresses of its cluster expose on it", "        let _ = (\n            \"what the services and ingresses of its cluster expose on it"),
     "note: what a balancer sends to it (AWS)": (C, "            .push((&r.address, through_a_balancer(&joined(&all, \"and\"))));", "            .extend(None::<(&Address, String)>);"),
     "note: what a balancer sends to it (Google)": (R, "        if !all.is_empty() {\n            self.say(r, through", "        if false {\n            self.say(r, through"),
     # ---- drift ----

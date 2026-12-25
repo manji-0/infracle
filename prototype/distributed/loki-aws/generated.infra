@@ -42,8 +42,11 @@ const IdentityAnyone: PermissionSet = { label: "*", allow: [read(S3BucketLoki)],
 // note: aws_eks_cluster.this: what its services and ingresses expose, and the groups that a pod may have of its own, are in the cluster and not in the state
 // note: aws_eks_cluster.this: it names aws_iam_role.cluster (role_arn) too, which its code is not read as running as; who may use a role through it is not read
 // note: aws_eks_node_group.zone["a"]: the state does not settle its security groups; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
+// note: aws_eks_node_group.zone["a"]: what the services and ingresses of its cluster expose on it is in the cluster and not in the state
 // note: aws_eks_node_group.zone["c"]: the state does not settle its security groups; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
+// note: aws_eks_node_group.zone["c"]: what the services and ingresses of its cluster expose on it is in the cluster and not in the state
 // note: aws_eks_node_group.zone["d"]: the state does not settle its security groups; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
+// note: aws_eks_node_group.zone["d"]: what the services and ingresses of its cluster expose on it is in the cluster and not in the state
 // note: aws_iam_role.cluster: eks.amazonaws.com may run code as the role; that is not modeled
 // note: aws_iam_role.cluster: arn:aws:iam::aws:policy/AmazonEKSClusterPolicy is read as v10 (edited February 12, 2026, 17:58 UTC) of the table of managed policies fetched 2026-12-21
 // note: aws_iam_role.cluster: ec2:AttachVolume, ec2:AuthorizeSecurityGroupIngress, ec2:CreateRoute, ec2:CreateSecurityGroup, ec2:CreateVolume, ec2:DeleteNetworkInterface, ec2:DeleteRoute, ec2:DeleteSecurityGroup, ec2:DeleteVolume, ec2:DetachVolume, ec2:ModifyVolume, ec2:RevokeSecurityGroupIngress, iam:CreateServiceLinkedRole map to no deed of the action table; read as giving nothing

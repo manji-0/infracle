@@ -541,6 +541,9 @@ fn a_cluster_is_its_endpoint_its_control_plane_and_its_nodes() {
     assert_eq!(out.guards(cluster), "SecurityGroupDb SecurityGroupDefault");
     assert_eq!(out.attaches(nodes), "SubnetOpen");
     assert_eq!(out.guards(nodes), "SecurityGroupDefault");
+    for owner in ["aws_eks_cluster.c", "aws_eks_node_group.n"] {
+        out.noted(owner, "in the cluster and not in the state");
+    }
     // The public endpoint, by the ranges that it lets in.
     let public = put(&c, "vpc_config.endpoint_public_access", Some(json!(true)));
     let some = put(
@@ -1342,4 +1345,7 @@ fn a_node_pool_is_in_its_additional_networks() {
         out.attaches("ContainerNodePoolN"),
         "SubnetworkApps SubnetworkJobs"
     );
+    for owner in ["google_container_cluster.c", "google_container_node_pool.n"] {
+        out.noted(owner, "in the cluster and not in the state");
+    }
 }
