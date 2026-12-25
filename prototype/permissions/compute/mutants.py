@@ -256,7 +256,7 @@ FAMILIES = {
     "gke": ("gke.py", "1500", ["terraform_gke", "terraform_compute", "terraform_compute_gcp"]),
     "given": ("given.py", "4500", ["terraform_given", "terraform_compute_gcp", "terraform_gke"]),
     # The number of its states, which canary.py takes as its seed.
-    "canary": ("canary.py", "889", ["terraform_given"]),
+    "canary": ("canary.py", "915", ["terraform_given"]),
     "net": ("net.py", "3000", ["terraform_compute_network", "terraform_compute_drift", "terraform_compute", "terraform_compute_aws", "terraform_compute_gcp", "terraform_pgsecure"]),
 }
 GOOGLE = {
