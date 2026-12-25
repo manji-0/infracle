@@ -10,7 +10,7 @@
 <!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, and P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts. P51d to P51g are not.** "Today" is the release binary of `6bd8de1`.
+Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts, and P51d ([below](#implemented-p51d)): EKS and GKE. P51e to P51g are not.** "Today" is the release binary of `6bd8de1`.
 
 The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
 
@@ -820,6 +820,162 @@ Every attribute that is read here, and every one that the check states set, is i
 | `groups.py` | Random states with two projects, by id, by number and unknown, judged by a second reading of these rules: no false `met` in 48,000 states (seeds 101, 202, 303 and 404). Its first lines list what it does not build. A grant on the organization is not in it either; a test of the CLI has one |
 | `mutants.py --google` | Each row taken out, and each condition broken, is seen by one of them or by the tests of the CLI |
 | The 30 tracked states | Eight differ. Six gain their managed instance group and its notes, and lose its `not modeled` lines. One of them (`pgsecure`) also gains the default account of its project, a note on each of the two names of that account, and two fewer actions in the note on what `ci` holds. Its account of a partner has no `trusts: []` any more. The two of `gcp-iam-escalation` gain the default account, because `user:ops@example.com` may act as every account of the project; the eight verdicts of `p45-checks` stay. The generated files that were up to date before are regenerated. `generated.infra` of `gcp-global-lb-2region` was already out of date and is left as it was. The other tracked models give the same `check`, `verify` and `cost`, but for the `OrphanComponent` warnings that such a component loses |
+
+## Implemented (P51d)
+
+<!-- constrained-by #decision-3-what-each-one-runs-as -->
+<!-- constrained-by #decision-4-the-rows -->
+<!-- constrained-by #decision-5-kubernetes -->
+<!-- constrained-by #decision-8-guardrails-accounts-messages-and-networks -->
+<!-- constrained-by #decision-11-googles-default-accounts -->
+<!-- constrained-by #decision-13-a-clusters-unknown-administrators -->
+<!-- constrained-by ./iam-import.md#names-and-accounts -->
+
+`aws_eks_cluster`, `aws_eks_node_group`, `google_container_cluster` and `google_container_node_pool` are components with `type: "kubernetes"`, `compromisable: true` and no figure. A node group or a node pool runs as its whole cluster does, as Decision 5 says: a pod of the caller's may start on it. So what writes the cluster writes it too. `compute_aws/eks.rs` and `compute_gcp/gke.rs` find them. The rows are in `iam_actions.rs` and `iam_gcp/gke.rs`.
+
+A node pool that is only an inline `node_pool` block of a cluster is no component. Its account is in the `runsAs` of the cluster.
+
+### How a role or an account enters a cluster
+
+Every attribute of the two providers (`aws` 6.75.0, `google` 8.12.0) and of `kubernetes` 3.6.0 through which one does:
+
+| Attribute | Read as |
+|---|---|
+| `aws_eks_node_group.node_role_arn` | runs, and writes the cluster as a node |
+| `aws_eks_cluster.compute_config.node_role_arn` (Auto Mode) | the same, unless `enabled` is false |
+| `aws_eks_access_entry` of a `type` that is not `STANDARD` | the same. The role of a `FARGATE_LINUX` entry writes and does not run |
+| `aws-auth`, a mapping to `system:nodes` | the same |
+| `aws_autoscaling_group` or `aws_instance` with the tag `kubernetes.io/cluster/<name>` | the same, by its instance profile |
+| `aws_eks_fargate_profile.pod_execution_role_arn` | writes, and does not run, with a note. "The containers running in the Fargate Pod can't assume the IAM permissions associated with a Pod execution role." ([Pod execution role](https://docs.aws.amazon.com/eks/latest/userguide/pod-execution-role.html)) |
+| `aws_eks_pod_identity_association.role_arn` and `target_role_arn` | runs |
+| `aws_eks_addon.service_account_role_arn` and its `pod_identity_association.role_arn` | runs |
+| `aws_eks_capability.role_arn` | runs, with a note: AWS acts as the role for whoever writes the objects that the capability watches |
+| `aws_eks_cluster.identity.oidc.issuer` | runs as the provider of that issuer, which assumes each role that trusts it |
+| `aws_eks_cluster.role_arn` | **not read**, with a note. It is the role of the control plane |
+| `aws_eks_access_entry` and `aws_eks_access_policy_association`, `principal_arn` | writes, see [below](#who-the-cluster-itself-lets-in) |
+| `aws_eks_identity_provider_config` | **not read**, with a note |
+| `google_container_node_pool.node_config.service_account` | runs |
+| `google_container_cluster.node_pool.node_config.service_account`, `.node_config.service_account` | runs. `node_config` is left out where `remove_default_node_pool` is true and the state shows another node pool |
+| `google_container_cluster.cluster_autoscaling.auto_provisioning_defaults.service_account` | runs, unless `enabled` is false. Autopilot has it whatever `enabled` says |
+| `google_container_cluster.workload_identity_config.workload_pool` | runs as every identity of that pool |
+| `google_container_cluster.user_managed_keys_config`, `enable_legacy_abac` | **not read**, with a note |
+
+**No account on a GKE node** is the Compute Engine default account of P51c: "If not specified, the "default" service account is used." (the provider's page of `google_container_cluster`). A null, an empty text and `default` are all that.
+
+**A workload identity** is read in both forms, `serviceAccount:P.svc.id.goog[NAMESPACE/NAME]` and `principal://` or `principalSet://` with the pool in its path. The pool is the one that the cluster's own attribute gives, and may be of another project.
+
+### Which cluster
+
+- **On AWS** a satellite names its cluster by a bare name. It is read on the cluster of that name in the account and the Region of its own ARN. Where the state does not give these, it is read on each cluster that it may be of, with a note.
+- **`aws-auth` names no cluster.** With several in the state it is read on each, with a note, but for one whose mode is stated to be `API`. It is read from `kubernetes_config_map`, `kubernetes_config_map_v1`, `kubernetes_config_map_v1_data` and `kubernetes_manifest`. A map that is not in a form that is read lets every role, or every user, of the state in.
+- **Two clusters of one Region differ in the path of their issuer**, after `/id/`. The host `oidc-eks.<region>.api.aws` is the same issuer as `oidc.eks.<region>.amazonaws.com`.
+- **A GKE node pool** names its cluster by its `id`, by its full name, or by its name within the project and location of the pool.
+- **A node group or a node pool whose cluster is not in the state** also runs as each role that a pod may have, or as each account of its project and each workload identity of the state, with a note.
+
+### Who the cluster itself lets in
+
+This is past IAM. The cluster knows its caller by `sts:GetCallerIdentity`, and no policy takes that call away ([GetCallerIdentity](https://docs.aws.amazon.com/STS/latest/APIReference/API_GetCallerIdentity.html)). So no Deny, boundary or SCP is asked. The set gets `write` as an item of its own.
+
+| In the state | Read as |
+|---|---|
+| An access policy but `AmazonEKSViewPolicy` | `write`. One that Decision 5 does not name has a note |
+| An entry with a Kubernetes group, or a mapping to a group | `write`. Any group but `system:masters` has a note |
+| A `STANDARD` entry with neither, a mapping without a group | nothing |
+| A role of nodes, which is in the group `system:nodes` | `write`, with a note |
+| An entry without its `type`, its groups or its principal | `write`, for each set that it may be |
+| **The creator, a set that can only connect, a cluster without its `aws-auth` in the state** | **a note, and no `write`** ([Decision 13](#decision-13-a-clusters-unknown-administrators)) |
+
+The third is not one of the two facts of Decision 13. [Decision 5](#decision-5-kubernetes) reads the map only "when the state holds" it, so its absence admits nobody, and a note says so.
+
+### The rows of a cluster
+
+The rows of [Decision 4](#decision-4-the-rows) are read with their second conditions. On AWS each also writes the node groups. The rows on a machine write the cluster whose nodes are no component of the state, and each node group.
+
+| Permission | Also needed |
+|---|---|
+| `eks:UpdateNodegroupVersion` | `ec2:CreateLaunchTemplateVersion` |
+| `eks:CreateAccessEntry`, `eks:UpdateAccessEntry`, on a cluster of the mode `CONFIG_MAP` | `eks:UpdateClusterConfig` |
+| `container.roleBindings.*`, `container.clusterRoleBindings.*` | `bind` on a role of the kind |
+| `container.roles.update`, `container.clusterRoles.update` | `escalate` on the kind |
+| `container.certificateSigningRequests.approve` | `container.certificateSigningRequests.create` |
+
+The second permission has to be held on the same cluster. It may come from another grant of the same member. Where a set holds one half, a note says so.
+
+Eleven Google ways are not in Decision 4. `sources.py` still counts 89 Google rows, because these are not in its data:
+
+| Permission | Deed | Why |
+|---|---|---|
+| `container.clusters.create` | `assume` of the identities of the pool | A new cluster of the project is in the same pool. It needs `actAs` on some account, for its nodes. *Inference* |
+| `container.clusters.update` | the same, where the project has a cluster | It may turn Workload Identity Federation on. *Inference* |
+| `container.clusters.update` | `delete` of the cluster and of a node pool | `nodePools.delete` and `nodePools.setSize` ask for this permission ([nodePools](https://docs.cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters.nodePools/delete)) |
+| `container.clusters.delete` | `delete` of a node pool | It goes with its cluster |
+| `compute.instanceGroupManagers.update` | `write` and `delete` of the nodes; `pass` of each account of the project with a new template | The nodes are the machines of a group, as in P51c. *Inference* |
+| `compute.instanceGroupManagers.delete` | `delete` of the nodes | |
+| `compute.instances.setMetadata`, `.setServiceAccount`, `compute.projects.setCommonInstanceMetadata` | `write` of the nodes, with `actAs` | As in P51c |
+
+An Autopilot cluster has no such machines: "Autopilot blocks SSH access to nodes" ([Autopilot](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-overview)).
+
+**Decision 16.** Google's list of deniable permissions has six of `container.clusters` and none of what is inside a cluster. So a deny policy closes `write` for a set only when every way that the set has is one of the six. A guardrail over a project does not protect the identities of its pool, which are not in the project.
+
+### What the state does not say
+
+Each line is read toward reachable, with a note.
+
+| Missing | Read as |
+|---|---|
+| The nodes of an EKS cluster | Each role of the account that EC2 may take |
+| The role of a node group, an association or a capability | Each role of the account that trusts the service |
+| The issuer of a cluster | Each provider of EKS in its Region that a role trusts and that is no other cluster's |
+| The node pools of a GKE cluster, or the account of one | Each account of its project, the default one included |
+| The workload pool of a cluster | Each pool that the state names. An empty list is a statement that there is none, but for Autopilot |
+
+A role or an account that is named and not in the state leaves `runsAs` without it. A note gives its ARN or email.
+
+### What P51d still gets wrong
+
+A false `met`, each with a note unless the line says otherwise:
+
+- **The creator of an EKS cluster, and a set that can only connect** (`c-eks-04`, `c-eks-07`, `c-gke-03`): Decision 13.
+- **`aws-auth` that the state does not hold**, or that is in another form (`kubectl_manifest`, a Helm chart). In another form it has no note of its own.
+- **Bindings inside a cluster**: to a name, to a group, to `system:authenticated`, and by legacy authorization.
+- **Callers of another identity provider** of the cluster, and `mapAccounts`.
+- **An account that a ComputeClass puts on new nodes** of a GKE cluster.
+- **Whoever may use the keys** by which a cluster signs its tokens, and the client certificate of `master_auth`. The second has no note.
+- **A cluster that neither it nor a node group shows.** Its access entries and associations alone make no component. No note.
+- **A node group, a node pool, an entry or an association that the state does not hold**, where it holds another of the cluster. A state with one node group is read as showing the nodes. No note.
+- **Hybrid nodes** through Systems Manager, whose ARN is one of a managed instance and not of an instance, and jobs of AWS Batch on EKS. No note.
+- **`actAs` that is granted only on an account outside the state.** The grant is dropped, with a note.
+- **One half of a pair in each of two sets**, as in P51b.
+- **`cluster_autoscaling` that is null** is read as off. No note.
+- **The `read` rows** `container.secrets.*` and `container.validatingWebhookConfigurations.*`, the environment, the network, and images: the later stages. The notes of P51a on them stay.
+
+An `unmet` that is too wide:
+
+- **A namespace.** A right in one is a right in the cluster (Decision 5). A role that one service account may take is taken by whoever writes the cluster.
+- **A node's role writes the cluster.** What a kubelet may do is narrower. Without this, a mapping to `system:nodes` would be the one group read as harmless.
+- **An SCP that denies a way into a cluster** closes nothing for any set of an account that holds a set let in past IAM. That is each account with a node role in the state. A guardrail in the language takes a deed from every set it bounds, and the import writes none that would take the admission too.
+- **A permissions boundary** is not asked about the second permission of a pair.
+- **A GKE grant limited to one cluster** by a condition is read as every cluster, with a note. So is a `principalSet` of one cluster: each cluster of the pool runs as it.
+- **The session policy of a Pod Identity association**, and a setting that keeps containers from the metadata service. Notes.
+- **A node pool whose cluster is a data source** is read as one whose cluster is not in the state.
+
+### Notes and `drift` of a cluster
+
+- The notes of P51a on what a set may do in a cluster are gone where a row reads it. They stay for the `read` rows, for the gaps, and where the state holds no cluster of the project.
+- The notes on a cluster say what is not known: its creator, its bindings, its pods, its map, its network and environment, and its images.
+- `drift` does not compare the `runsAs` of these components, and the `bounds:` line says so.
+- `check` gives such a component no `OrphanComponent`.
+
+### Checked for P51d
+
+Nothing was run against a cloud. Every attribute that is read is in the schemas of the three providers (`terraform providers schema -json`).
+
+| Check | What it shows |
+|---|---|
+| `checks.py` | The flips of `c-eks-*` and `c-gke-*`. `c-eks-04`, `c-eks-07` and `c-gke-03` stay `met` with their note |
+| `eks.py`, `gke.py` | Random states judged by a second reading of these rules, with Decision 13 in it: no false `met` in 48,000 states each (seeds 101, 2026, 61225 and 999331). Their first lines list what they do not build |
+| `mutants.py --eks --gke` | Each row taken out, and each condition broken, is seen by one of them or by the tests of the CLI |
+| The tracked states | Three of the 30 differ: `aws-eks`, `loki-aws` and `cortex-gcp`. Each gains its cluster and its node groups or node pool with their notes, and loses their `not modeled` lines. On AWS the role of the nodes writes the cluster, and the cluster's own role writes and deletes the node groups, because `AmazonEKSClusterPolicy` allows `ec2:ModifyInstanceAttribute` and `autoscaling:UpdateAutoScalingGroup`. `cortex-gcp` had no set before. Its nodes name no account, so it gains the default account of its project and the accounts that an Editor reaches. The generated files of the last two are regenerated. That of `aws-eks` was already out of date and is left as it was. No tracked model gives another `check`, `verify` or `cost`, but for the `OrphanComponent` warnings that a cluster loses |
 
 ## Left out
 

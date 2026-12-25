@@ -76,8 +76,9 @@ Not read, or not readable:
 | `google_cloudfunctions2_function` | `service_config.service_account_email`, with the same default |
 | `aws_ecs_service`, `aws_ecs_express_gateway_service`, `aws_ecs_task_definition`, `aws_autoscaling_group`, `aws_codebuild_project`, `aws_cloudformation_stack`, `aws_glue_job`, `aws_batch_job_definition`, `aws_sfn_state_machine` | Since P51b, the roles their code runs as, with those of the hosts of a container ([compute-roles.md](./compute-roles.md#implemented-p51b)) |
 | `google_compute_instance_group_manager`, `google_compute_region_instance_group_manager`, `google_cloud_run_v2_job`, `google_composer_environment` | Since P51c, the accounts their code runs as; of a group, that of the template of each version ([compute-roles.md](./compute-roles.md#implemented-p51c)) |
+| `aws_eks_cluster`, `aws_eks_node_group`, `google_container_cluster`, `google_container_node_pool` | Since P51d, what their nodes run as, and what a pod may take: the roles of Pod Identity, the provider of the cluster's issuer, the identities of the workload pool ([compute-roles.md](./compute-roles.md#implemented-p51d)) |
 
-Anything else that runs code as a role (EKS pods through IRSA, a SageMaker notebook) has no component today. It leaves a `// note:` on the role. The role is still written, and it can be the subject of a `cannot`.
+Anything else that runs code as a role (a SageMaker notebook) has no component today. It leaves a `// note:` on the role. The role is still written, and it can be the subject of a `cannot`.
 
 **A service account that the state does not hold (P51c).** The Compute Engine default service account of a project is a set with `roles/editor` on the project, unless the state shows an authoritative binding without it. It is written where something runs as it, where a grant names it, and where a grant gives a right on every service account of the project. Such a set, and that of another account that compute may run as, has no `trusts`: whoever has a right on it takes it on, as for an account of the state ([compute-roles.md](./compute-roles.md#which-account-runs-when-none-is-named)).
 
@@ -152,7 +153,9 @@ The table maps provider actions to deeds, by the kind of the target. It lives in
 | Batch job definition (P51b) | none | `batch:SubmitJob` | `batch:DeregisterJobDefinition` | the same |
 | Step Functions machine (P51b) | none | `states:UpdateStateMachine` | `states:DeleteStateMachine` | the same |
 
-The actions on compute that have no row (EKS, GKE and others) give nothing, and since P51a a note says what they may do ([compute-roles.md](./compute-roles.md#a-note-on-the-actions-a-set-holds)).
+| EKS cluster and node group (P51d) | none | `eks:AssociateAccessPolicy`, `CreateAccessEntry`, `UpdateAccessEntry`, `AssociateIdentityProviderConfig`, `UpdateCapability`, `CreateAddon`, `UpdateAddon`, `UpdateNodegroupVersion` (with `ec2:CreateLaunchTemplateVersion`), and the actions that write an instance, on its nodes. An access entry or `aws-auth` gives `write` without any action | cluster: `eks:DeleteCluster`, `eks:DeleteFargateProfile`; node group: `eks:DeleteNodegroup`, `eks:UpdateNodegroupConfig`, and the actions that empty its Auto Scaling group | the same |
+
+The actions on compute that have no row give nothing, and since P51a a note says what they may do ([compute-roles.md](./compute-roles.md#a-note-on-the-actions-a-set-holds)).
 
 Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions, `lambda:InvokeFunction` and (P48) `ssm:StartAutomationExecution` map to nothing. Invoking runs the function's own code, and a tag changes no data. Writing them as `write` on compute would make every `ec2:CreateTags` a takeover.
 
@@ -177,6 +180,7 @@ Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions, `
 | `run.jobs.runWithOverrides`, `.setIamPolicy`, `.update` (only with `actAs`) / `.delete`, `.setIamPolicy` (P51c) | `write` / `delete` | the Cloud Run job |
 | `run.services.setIamPolicy` (P51c) | `write` (only with `actAs`) and `delete` | the Cloud Run service |
 | `composer.environments.executeAirflowCommand`, `.update` / `.delete` (P51c) | `write` / `delete` | the Composer environment |
+| the `container.*` permissions that run a pod or change who may, some only beside `bind`, `escalate` or `create` / those that delete a workload, a node or the cluster (P51d, [the rows](./compute-roles.md#the-rows-of-a-cluster)) | `write` / `delete` | the GKE cluster and its node pools |
 | `cloudsql.instances.export` / `cloudsql.instances.import` / `cloudsql.users.create`, `.update` / `cloudsql.instances.delete` | `read` / `write` / `read` and `write` (a new database password) / `delete` | the Cloud SQL instance |
 | `cloudsql.instances.connect` | nothing: the database login decides, and the network check reads the connection | |
 | `cloudsql.instances.login` (P48) | `read` and `write`, unless the state lists the instance's IAM users and none is the member | the Cloud SQL instance |
@@ -206,7 +210,7 @@ The P45 reading of `iam:PassedToService` (not limiting, no note) is replaced by 
 - A managed policy not in the table ([D-managed](#decision-d-managed-managed-policies-not-in-the-table)), a custom GCP role not in the state.
 - A permissions boundary, a `NotResource` on a deny ([D-not](#decision-d-not-notaction-notresource-boundaries-scps)).
 - A role nothing in the state runs as or assumes (CI, a person): no note. The set is written and is the natural subject of `cannot`. S3b's note "no part of the state takes the role" stays, since it concerns `senders`. Since P51b that note says of a role that an ECS service or other compute runs as: "of what runs as it, `aws_ecs_service.app` is not read as a sender yet". S3c's note says the same of a service account since P51c.
-- A component kind that runs as a role but is not modeled (EKS IRSA; the ECS task role until P51b).
+- A component kind that runs as a role but is not modeled (a SageMaker notebook; the ECS task role until P51b, and the pods of EKS and GKE until P51d).
 - A policy that is not JSON, as S3b reads it today.
 
 Note sentences follow the S3b and S3c style. Their text is fixed by the implementation, as S3b's were by its prototype.
@@ -469,7 +473,7 @@ Measured:
 - `drift` on 41 model and state pairs: the two differences above (`aws-eks`, `gcp-cloudrun-sql`).
 - Mutants, each caught: a deny that writes `"*"` (a test added after the first run), no `assume(T)` from a same-account trust, `pass` on a role no service trusts, `drift` comparing permissions without a `cannot`, `StringNotEquals` read as `from`, a GCP project grant reaching every project.
 
-Left open: EKS pods through IRSA and other compute that runs as a role (a note; ECS tasks and other AWS kinds are read since P51b, and three kinds of Google Cloud since P51c, [compute-roles.md](./compute-roles.md#implemented-p51b)); trust conditions, CEL conditions, permissions boundaries and SCPs (notes, as designed); resource policies other than queues' and topics' (read since P50, [data-policies.md](./data-policies.md#implemented-p50a-and-p50b)); the regeneration of the two stale experiment files; and joining an outside identity with S3b's or S3c's external component, which P44 Decision 5 leaves to a later stage.
+Left open: other compute that runs as a role (a note; ECS tasks and other AWS kinds are read since P51b, three kinds of Google Cloud since P51c, and EKS and GKE since P51d, [compute-roles.md](./compute-roles.md#implemented-p51b)); trust conditions, CEL conditions, permissions boundaries and SCPs (notes, as designed); resource policies other than queues' and topics' (read since P50, [data-policies.md](./data-policies.md#implemented-p50a-and-p50b)); the regeneration of the two stale experiment files; and joining an outside identity with S3b's or S3c's external component, which P44 Decision 5 leaves to a later stage.
 
 ## Follow-ups to P47 (2026-12-21)
 
