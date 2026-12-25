@@ -1088,7 +1088,7 @@ The words of [Decision 6](#decision-6-what-the-compute-is-given) leave open how 
 - **P50 reads an address in a secret as a login. In an environment it is none.** A host stands beside a password that is injected as often as not, and a viewer sees only the host.
 - **No name of a variable decides.** P50 looks at the keys of a secret's JSON, whose form AWS documents. The names of an environment are free, so `DB_PASSWORD` and `X` read the same.
 - **An environment proves the place of no credential.** Whoever put a password there may have put it elsewhere too.
-- The matcher reads more than before, for secrets too: Base64 and JSON objects inside a longer text, `\n` and other escapes, and gzip as unknown. Base64 in lines is read by their width, since the `EOF` of a here document or the boundary of a message looks like one more line of it.
+- The matcher reads more than before, for secrets too: Base64 and JSON objects inside a longer text, `\n` and other escapes, and gzip as unknown. Base64 in lines is read by their width, since the `EOF` of a here document or the boundary of a message looks like one more line of it. A secret whose value looks like JSON and is not is still unknown, and its words are read the same way.
 - In the 30 tracked states no value that cannot be read is left. The null of an optional attribute stands on 42 instances of AWS and on every instance of Google Cloud. One login is assumed: `gcp-cloudrun-sql` gives its service the address of a database whose password the state does not hold.
 
 ### What P51e still gets wrong

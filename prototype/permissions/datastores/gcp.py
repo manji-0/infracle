@@ -656,9 +656,8 @@ def shown(w, s):
 
 
 def visible(v):
-    """The state shows the text, and a Base64 text only as a whole value: a cut JSON text may hold one."""
-    coded = re.fullmatch(r"[A-Za-z0-9+/]+=*", v["text"])
-    return v["shown"] in ("yes", "base64") or (v["shown"] == "broken" and not coded)
+    """The state shows the text. A cut JSON text shows it too, in Base64 or not: the import reads each word (P51e)."""
+    return v["shown"] in ("yes", "base64", "broken")
 
 
 def contents(w, s, wide, decided):

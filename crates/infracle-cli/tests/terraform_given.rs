@@ -2395,13 +2395,18 @@ fn base64_in_lines_is_read_whatever_is_around_it() {
             .collect();
         lines.join(between)
     };
-    // The password is across the end of a line, and the last line is of each length.
-    for fill in 0..4 {
-        let file = |secret: &str| {
-            let end = "#".repeat(fill);
-            format!("{}password={secret}\n{end}", "a".repeat(44))
-        };
+    // The password is across the end of a line, and the last line is of each length, also a whole one.
+    for fill in 0..5 {
         for width in [64, 76] {
+            let file = |secret: &str| {
+                let text = format!("{}password={secret}\n", "a".repeat(44));
+                let line = width / 4 * 3;
+                let fill = match fill {
+                    4 => line - text.len() % line,
+                    n => n,
+                };
+                text + &"#".repeat(fill)
+            };
             for secret in [PASSWORD, "nothing-of-note"] {
                 let plain = lines(&file(secret), width, "\n");
                 let shapes = [
@@ -2534,4 +2539,35 @@ fn a_task_on_hosts_that_the_state_does_not_show_may_be_given_more() {
     assert!(out.out.lines().any(said), "{}", out.out);
     assert!(!of("FARGATE", inside()).may("IamRoleAtk", "read", DB));
     assert!(!of("EC2", viewer()).may("IamRoleAtk", "read", DB));
+}
+
+/// A secret whose value looks like JSON and is not is read word by word, as an environment is. The place of the
+/// login is known by the other secret, so nothing else gives it to who reads this one.
+#[test]
+fn base64_in_a_secret_that_is_cut_is_read() {
+    let version = |name: &str, value: String| {
+        res(
+            &format!("aws_secretsmanager_secret_version.{name}"),
+            json!({"secret_id": secret_arn(name), "secret_string": value, "region": R}),
+        )
+    };
+    let of = |inner: &str| {
+        let reader = json!([allow(
+            json!("secretsmanager:GetSecretValue"),
+            &format!("{}*", secret_arn("cut"))
+        )]);
+        import(vec![
+            vec![
+                secret_in(A, "cut"),
+                version("cut", format!("{{\"x\": \"{}", coded(inner))),
+                secret_in(A, "db"),
+                version("db", PASSWORD.to_string()),
+            ],
+            logins(),
+            atk(reader),
+        ])
+        .may("IamRoleAtk", "read", DB)
+    };
+    assert!(of(&json!({"password": PASSWORD}).to_string()));
+    assert!(!of(&json!({"password": "nothing-of-note"}).to_string()));
 }

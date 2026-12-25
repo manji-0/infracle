@@ -1724,12 +1724,15 @@ fn read_payload(f: &mut Finding, text: &str, known: &Known<'_>) {
     if whole {
         return compare(f, &found.out, known);
     }
-    let whole = Leaf {
-        object: 0,
-        key: None,
-        text: text.to_string(),
+    let mut words = Leaves {
+        plain: true,
+        ..Leaves::default()
     };
-    compare(f, &[whole], known);
+    read_text(text, None, 0, 0, &mut words);
+    if words.packed {
+        f.unknown(PACKED);
+    }
+    compare(f, &words.out, known);
     f.unknown("its value looks like JSON and is not");
 }
 

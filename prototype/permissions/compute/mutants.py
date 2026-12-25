@@ -398,6 +398,7 @@ GIVEN = {
     "match: lines of one width are no file": (S, "        if full.len() > 1 {\n            out.push(full.concat());\n        }\n", ""),
     "match: a shorter last line is of no file": (S, "            out.push(full.concat() + last);", "            let _ = last;"),
     "match: lines with a backslash between them are none": (S, ".take(1 + usize::from(plain != text))", ".take(1)"),
+    "match: a secret that is cut is one word": (S, "    read_text(text, None, 0, 0, &mut words);", "    words.out.push(Leaf {\n        object: 0,\n        key: None,\n        text: text.to_string(),\n    });"),
     "who: a job has nothing of its host": (VA, "        for r in &sources.hosts {", "        for r in sources.hosts.iter().take(0) {"),
     "who: a host that is not shown gives nothing": (VA, "        for lack in &sources.lacks_hosts {", "        for lack in sources.lacks_hosts.iter().take(0) {"),
     "who: what the host of a job is given is shown": (VA, "        reading.inside = true;\n        for lack in &sources.lacks_hosts {", "        for lack in &sources.lacks_hosts {"),
