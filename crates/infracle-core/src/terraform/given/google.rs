@@ -3,6 +3,7 @@
 use super::*;
 use crate::terraform::compute_gcp::gke;
 use crate::terraform::gcp_names::{self, Same, Thing, FUNCTION, INSTANCE, SERVICE};
+use crate::terraform::iam_names::joined;
 
 pub(super) fn all<'a>(ids: &'a Ids<'a>, compute: &compute_gcp::Computes<'a>) -> Vec<Given<'a>> {
     let mut of: ByAddress<'a> = compute.given.iter().map(|(a, s)| (*a, s.clone())).collect();
@@ -134,6 +135,9 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
                 to.map_of(s, "env_variables", &what("environment"), false);
                 let airflow = what("settings of Airflow");
                 to.map_of(s, "airflow_config_overrides", &airflow, false);
+                if let Some(Attr::Block(map)) = s.get("pypi_packages") {
+                    packages(to, map);
+                }
             }
             bucket(to, r);
         }
@@ -228,6 +232,18 @@ fn run(to: &mut Reading<'_>, key: &str, value: Option<&str>, what: &str) {
         Some(t) if t.contains('\n') || RUN.iter().any(|k| key.contains(k)) => to.script(t, what),
         None if RUN.iter().any(|k| key.contains(k)) => to.lack_code(what),
         _ => {}
+    }
+}
+
+/// The packages of Python that an environment installs.
+fn packages(to: &mut Reading<'_>, map: &Attrs) {
+    let names: Vec<String> = map.iter().map(|(name, _)| name.to_string()).collect();
+    if !names.is_empty() {
+        to.code.note(format!(
+            "it installs {} from an index of packages outside the state: whoever may publish one of them runs code in \
+             it, and who may is not read",
+            joined(&names, "and")
+        ));
     }
 }
 

@@ -194,7 +194,10 @@ fn object(text: &str) -> Option<Object<'_>> {
                 return object(rest);
             }
             let name = rest.split(['/', '?']).next().unwrap_or(rest);
-            return Some(s3(name, asked(text, "versionId").is_some()));
+            return Some(s3(
+                name,
+                asked(text, "versionId").is_some_and(|v| !v.is_empty()),
+            ));
         }
     }
     if let Some(rest) = after(text, "gs://") {

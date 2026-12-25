@@ -583,6 +583,12 @@ fn compute_of_google_names_its_files() {
         "{}",
         neither.out
     );
+    let software = json!([{"env_variables": {}, "airflow_config_overrides": {}, "pypi_packages": {"numpy": "", "x": "==1"}}]);
+    let packages =
+        json!([{"dag_gcs_prefix": "gs://code-bucket/dags", "software_config": software}]);
+    let packages = composer(json!({"config": packages}));
+    let note = "it installs numpy and x from an index of packages outside the state";
+    assert!(packages.out.contains(note), "{}", packages.out);
 }
 
 // ---- images -----------------------------------------------------------------------------------------------
@@ -1327,4 +1333,117 @@ fn a_start_is_of_the_service_that_its_arn_names() {
         res("aws_cloudwatch_event_target.t", target),
     ]);
     assert_eq!(out.code(TASK), "", "{}", out.out);
+}
+
+/// Each action does its deed on a repository of images, and no other.
+#[test]
+fn each_action_on_a_repository_gives_its_deed() {
+    let deeds = ["read", "write", "delete"];
+    for (action, deed) in [
+        ("ecr:PutImage", "write"),
+        ("ecr:ReplicateImage", "write"),
+        ("ecr:CreatePullThroughCacheRule", "write"),
+        ("ecr:UpdatePullThroughCacheRule", "write"),
+        ("ecr:GetDownloadUrlForLayer", "read"),
+        ("ecr:PutReplicationConfiguration", "read"),
+        ("ecr:BatchDeleteImage", "delete"),
+        ("ecr:DeleteRepository", "delete"),
+        ("ecr:PutLifecyclePolicy", "delete"),
+        ("ecr:ReplicateImageDelete", "delete"),
+        ("ecr:SetRepositoryPolicy", "grant"),
+        ("ecr:PutRegistryPolicy", "grant"),
+        ("ecr:DescribeImages", "none"),
+    ] {
+        let mut all = vec![ecr("web", json!({}))];
+        all.extend(atk(&[action], "*"));
+        let out = aws(all);
+        for d in deeds {
+            let got = !out.met("IamRoleAtk", d, "EcrRepositoryWeb");
+            // Whoever sets the policy lets anyone in.
+            assert_eq!(
+                got,
+                d == deed || deed == "grant",
+                "{action} {d}\n{}",
+                out.out
+            );
+        }
+    }
+    let ar = "artifactregistry";
+    for (permission, deed) in [
+        ("repositories.uploadArtifacts", "write"),
+        ("tags.update", "write"),
+        ("repositories.downloadArtifacts", "read"),
+        ("repositories.exportArtifacts", "read"),
+        ("files.download", "read"),
+        ("repositories.delete", "delete"),
+        ("repositories.deleteArtifacts", "delete"),
+        ("packages.delete", "delete"),
+        ("versions.delete", "delete"),
+        ("tags.delete", "delete"),
+        ("repositories.update", "delete"),
+        ("repositories.setIamPolicy", "grant"),
+        ("repositories.get", "none"),
+    ] {
+        let mut all = vec![docker("web", json!({}))];
+        all.extend(holds(&[&format!("{ar}.{permission}")]));
+        let out = google(all);
+        for d in deeds {
+            let got = !out.met("ServiceAccountAtk", d, "ArtifactRegistryRepositoryWeb");
+            assert_eq!(
+                got,
+                d == deed || deed == "grant",
+                "{permission} {d}\n{}",
+                out.out
+            );
+        }
+    }
+    for (action, deed) in [
+        ("PutImage", "write"),
+        ("BatchDeleteImage", "delete"),
+        ("DeleteRepository", "delete"),
+        ("SetRepositoryPolicy", "write"),
+    ] {
+        let own = json!({"repository_name": "web", "id": "web", "registry_id": A, "region": "us-east-1",
+            "arn": format!("arn:aws:ecr-public::{A}:repository/web"), "repository_uri": "public.ecr.aws/x1y2/web"});
+        let mut all = vec![res("aws_ecrpublic_repository.web", own)];
+        all.extend(atk(&[&format!("ecr-public:{action}")], "*"));
+        assert!(
+            !aws(all).met("IamRoleAtk", deed, "EcrpublicRepositoryWeb"),
+            "{action}"
+        );
+    }
+}
+
+/// Whoever may take a policy away may take away what it denies.
+#[test]
+fn a_deny_of_a_repository_holds_until_someone_removes_it() {
+    let deny = json!({"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Principal": "*",
+        "Action": ["ecr:PutImage", "ecr:ReplicateImage", "ecr:CreatePullThroughCacheRule", "ecr:UpdatePullThroughCacheRule"]}]});
+    for (more, met) in [
+        ("ecr:DescribeImages", true),
+        ("ecr:DeleteRepositoryPolicy", false),
+        ("ecr:SetRepositoryPolicy", false),
+        // The policy of the registry and that of the repository are read as one.
+        ("ecr:DeleteRegistryPolicy", false),
+    ] {
+        let mut all = vec![
+            ecr("web", json!({})),
+            res(
+                "aws_ecr_repository_policy.p",
+                json!({"repository": "web", "registry_id": A, "region": R,
+                "policy": deny.to_string()}),
+            ),
+        ];
+        all.extend(atk(
+            &["ecr:PutImage", more],
+            &format!("arn:aws:ecr:{R}:{A}:repository/web"),
+        ));
+        let out = aws(all);
+        assert_eq!(
+            out.met("IamRoleAtk", "write", "EcrRepositoryWeb"),
+            met,
+            "{more}\n{}",
+            out.out
+        );
+    }
 }
