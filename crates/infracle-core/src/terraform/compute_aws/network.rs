@@ -511,11 +511,13 @@ impl<'a> Reader<'a> {
             }
             let sure = match public {
                 Some(_) => "its public endpoint is on",
-                None => "the state does not say whether its public endpoint is on",
+                None => {
+                    "the state does not say whether its public endpoint is on, and it is read as on"
+                }
             };
             let whom = match cidrs.rest {
                 Rest::Nothing => "",
-                _ => ", nor whom it lets in: it is read as letting in everybody",
+                _ => "; the state does not say whom that lets in, and it is read as letting in everybody",
             };
             out.say(format!(
                 "{sure}{whom}; whoever connects to it still has to be let in by the cluster"

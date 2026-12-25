@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [--given] [--canary] [NAME...]: does some check see a mistake in the rows and the
-conditions of P51b to P51e?
+"""mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [--given] [--canary] [--net] [NAME...]: does some check see a mistake in the rows and the
+conditions of P51b to P51f?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): each row of
 `iam_actions.rs` on compute that runs as a role is taken out, and each condition of MISTAKES is broken. A
@@ -10,7 +10,8 @@ broken the same way, with `groups.py` over 1,500 states and the tests of GOOGLE_
 with `eks.py` over 1,500 states and the tests `terraform_eks`, and those of GKE with `gke.py` over 1,500 states
 and the tests `terraform_gke`. The rows that read what compute is given and the conditions of GIVEN are broken with
 `given.py` over 4,500 states and the tests `terraform_given`, and what CANARY writes has to be found by
-`canary.py`. Fails when a mistake
+`canary.py`. The conditions of NET, on the networks, the guards and the senders of the compute and on what
+`drift` compares of them, are broken with `net.py` over 3,000 states and the tests of its family. Fails when a mistake
 goes unseen, when the code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root (about an hour and a half with 5 jobs).
@@ -34,7 +35,7 @@ MISTAKES = {
     "hosts: no machine of the caller's joins them": (C, "if t.hosts.open {", "if false {"),
     "hosts: a machine joins Fargate too": (C, "if t.hosts.open {", "if true {"),
     "hosts: bare ones are not written": (C, "if t.hosts.bare {", "if false {"),
-    "express: every service is one": (C, "if t.of.tf_type == EXPRESS {", "if true {"),
+    "express: every service is one": (C, "        if t.of.tf_type == EXPRESS {\n            for action in", "        if true {\n            for action in"),
     "template: $Latest is a fixed version": (C, '"$Latest" => Version::Latest,', '"$Latest" => Version::Fixed,'),
     "template: $Default is a fixed version": (C, '"$Default" => Version::Default,', '"$Default" => Version::Fixed,'),
     "template: $Default moves with a new version": (C, '"$Default" => Version::Default,', '"$Default" => Version::Latest,'),
@@ -54,7 +55,7 @@ MISTAKES = {
     "instance: one whose profile is elsewhere is no host": (C, 'i.attrs.text("iam_instance_profile").is_some()', "!self.names.roles_run_by(i).is_empty()"),
     "check: a component the import writes is an orphan": ("../check.rs", "crate::terraform::is_compute(&t.address)", "false && crate::terraform::is_compute(&t.address)"),
     "check: one with a figure is no orphan": ("../check.rs", "    all.filter(|(_, c)| plain(&c.figures))", "    all.filter(|_| true)"),
-    "note: a role that runs is taken by nobody": ("channels.rs", "let who = if by.is_empty() {", "let who = if true || by.is_empty() {"),
+    "note: a role that runs is taken by nobody": ("channels.rs", ".filter(|r| !taken(r)).collect();", ".filter(|r| !taken(r) || true).collect();"),
     "names: near is any account": (C, "may_share_account(self.account, other.account)\n            && may_share_account(self.region, other.region)", "may_share_account(self.region, other.region)"),
     "names: near is any Region": (C, "may_share_account(self.account, other.account)\n            && may_share_account(self.region, other.region)", "may_share_account(self.account, other.account)"),
     "names: only what is surely there": (C, "        if there.is_empty() {\n            all\n", "        if there.is_empty() {\n            there\n"),
@@ -85,7 +86,7 @@ MISTAKES = {
     "provider: one that a cluster lists is of any account": (C, "if !listed.iter().all(held) {", 'if listed.iter().any(|p| self.named("aws_ecs_capacity_provider", "name", p, &Place::of(c)).is_empty()) {'),
     "provider: a cluster's strategy is of any account": (C, "if !own {\n                        hosts.add(", "if false && !own {\n                        hosts.add("),
     "names: one that may be there is there": (C, "found.iter().any(|r| Place::of(r).same(at))", "found.iter().any(|r| Place::of(r).near(at))"),
-    "profile: one that may be the one is": (C, "if !profiles.iter().any(sure) {", "if false && !profiles.iter().any(sure) {"),
+    "profile: one that may be the one is": (C, "let sure = profiles.iter().any(sure);\n        if !sure {", "let sure = profiles.iter().any(sure);\n        if false {"),
     "provider: managed machines have no role": (C, "extend(&mut hosts.roles, &own.found);", "extend(&mut hosts.roles, &[]);"),
     "untied: no group and no instance is a host": (C, "        Hosts {\n            machines,\n", "        machines.clear();\n        Hosts {\n            machines,\n"),
     "batch: no capability is Fargate": (C, '(on.is_empty() || on.iter().any(|c| *c != "FARGATE"))', '(on.iter().any(|c| *c != "FARGATE"))'),
@@ -105,11 +106,10 @@ MISTAKES = {
     "deny: of some ARNs is of all": (I, "by.covers_every(r.action, &Template(&w.on))", "by.covers_some(r.action, &Template(&w.on))"),
     "pattern: the rows of compute that is not there count": (I, "!matches!(row.reading, RowReading::Way(_))\n            ||", "true ||"),
     "pattern: a template's pass counts": ("iam_aws/resource.rs", "return row.deed != Deed::Pass && self.live(row);", "return self.live(row);"),
-    "note: runsAs is compared by drift": ("build.rs", "if !super::is_compute_type(address.tf_type()) {", "if true {"),
     "note: the trust of a role that runs is not modeled": (I, "&& !self.p.compute.runs(&role.address, s)", ""),
     "note: an action that is read is noted": (N, "mine.retain(|r| !self.compute.reads(r));", ""),
     "note: what is outside the state is not": (N, "a.read = reading_of(a).is_some() || is_read_of_clusters(a);", "a.read = true;"),
-    "note: a target group is not named": (C, "if groups.is_empty() || roles.is_empty() {", "if true {"),
+    "note: a target group is not named": (C, "if known.is_empty() || roles.is_empty() {", "if true {"),
 }
 
 R, T, G, D = "compute_gcp.rs", "gcp_names.rs", "iam_gcp.rs", "iam_gcp/deny.rs"
@@ -140,13 +140,13 @@ EKS = {
     "cluster: no nodes shown is no role": (E, "            if !c.shown {", "            if false {"),
     "cluster: the machines of no component are not its": (E, "        if c.bare {", "        if false {"),
     "cluster: every machine is its": (E, "        if c.bare {", "        if true {"),
-    "node: it does not write the cluster": (E, "            c.admitted.push((Caller::Set(&r.address), by));\n        }\n        c.own.add(roles);", "            let _ = r;\n        }\n        c.own.add(roles);"),
-    "node: it is not in runsAs": (E, "        c.own.add(roles);\n    }\n\n    /// The role of an ARN.", "        let _ = roles.notes;\n    }\n\n    /// The role of an ARN."),
-    "node: a group whose cluster is open shows the nodes": (E, "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.given.add_beside(&n.address);\n                c.shown |= of.sure;", "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.given.add_beside(&n.address);\n                c.shown = true;"),
-    "node: a group shows no nodes": (E, "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);\n                c.given.add_beside(&n.address);\n                c.shown |= of.sure;", "                self.node_role(c, n.attrs.text(\"node_role_arn\"), &n.address, out);"),
+    "node: it does not write the cluster": (E, "            c.admitted.push((Caller::Set(&r.address), by));\n        }\n        c.own.add(roles.proved_if(of_it));", "            let _ = r;\n        }\n        c.own.add(roles.proved_if(of_it));"),
+    "node: it is not in runsAs": (E, "        c.own.add(roles.proved_if(of_it));", "        let _ = (roles.notes, of_it);"),
+    "node: a group whose cluster is open shows the nodes": (E, "                c.given.add_beside(&n.address);\n                c.shown |= of.sure;", "                c.given.add_beside(&n.address);\n                c.shown = true;"),
+    "node: a group shows no nodes": (E, "                c.given.add_beside(&n.address);\n                c.shown |= of.sure;", ""),
     "node: the role of Fargate is not let in": (E, "                self.admit_arn(c, role, &f.address);", "                let _ = role;"),
-    "node: the tag of a group is not read": (E, "                    self.joins(&mut clusters[*i], g.of, &g.own.found, of.sure, out);", "                    self.joins(&mut clusters[*i], g.of, &[], of.sure, out);"),
-    "node: the tag of an instance is not read": (E, "                    self.joins(&mut clusters[*c], i, &roles, of.sure, out);", "                    self.joins(&mut clusters[*c], i, &[], of.sure, out);"),
+    "node: the tag of a group is not read": (E, "self.joins(c, g.of, &g.own.found, of.sure, out);", "self.joins(c, g.of, &[], of.sure, out);"),
+    "node: the tag of an instance is not read": (E, "self.joins(c, i, &roles, of.sure, out);", "self.joins(c, i, &[], of.sure, out);"),
     "node: a machine with the tag does not write": (E, "            c.admitted.push((Caller::Set(&r.address), &machine.address));", "            let _ = r;"),
     "principal: a path in the state is no match": (E, "own.split_once(kind).and_then(|(_, n)| n.rsplit('/').next()) == name", "own.split_once(kind).map(|(_, n)| n) == name"),
     "principal: a name of any account": (E, "&& account_in(Some(own)) == account_in(Some(arn))", ""),
@@ -208,7 +208,7 @@ GKE = {
     "cluster: one without a name is no node pool's": (K, "        return Same::Maybe;", "        return Same::No;"),
     "cluster: its own node pools are not read": (K, "        for (n, _) in &own {", "        for (n, _) in own.iter().take(0) {"),
     "cluster: a node pool that may be its is not read": (K, ".filter(|(_, same)| *same != Same::No)", ".filter(|(_, same)| *same == Same::Yes)"),
-    "cluster: the listed node pools are not read": (K, '                add(&mut c.runs, node(config, r));\n            }\n        }\n        // "For responses', '                let _ = config;\n            }\n        }\n        // "For responses'),
+    "cluster: the listed node pools are not read": (K, "            for config in configs {\n                own_attribute(node(config, r));\n            }", "            let _ = configs;"),
     "cluster: a listed node pool without its nodes runs as nobody": (K, "            if configs.is_empty() {", "            if false {"),
     "cluster: the first node pool is not read": (K, 'for config in r.attrs.blocks("node_config") {', 'for config in r.attrs.blocks("x") {'),
     "cluster: the deleted node pool is read": (K, "if !(deleted && others) {", "if true {"),
@@ -257,6 +257,7 @@ FAMILIES = {
     "given": ("given.py", "4500", ["terraform_given", "terraform_compute_gcp", "terraform_gke"]),
     # The number of its states, which canary.py takes as its seed.
     "canary": ("canary.py", "889", ["terraform_given"]),
+    "net": ("net.py", "3000", ["terraform_compute_network", "terraform_compute_drift", "terraform_compute", "terraform_compute_aws", "terraform_compute_gcp", "terraform_pgsecure"]),
 }
 GOOGLE = {
     "need: a group asks for actAs": (G, "            _ => Need::Nothing,\n", "            (Deed::Write, Kind::Group) => Need::ActAs,\n            _ => Need::Nothing,\n"),
@@ -282,15 +283,14 @@ GOOGLE = {
     "version: only the first is read": (R, "        for v in versions {", "        for v in versions.into_iter().take(1) {"),
     "version: a template that may be the one is not read": (R, "                if same == Same::No {", "                if same != Same::Yes {"),
     "version: a template that may be the one is it": (R, "                if same == Same::Yes {", "                if same != Same::No {"),
-    "version: a missing template is nobody": (R, "            if !sure {\n                lacks", "            if !sure && false {\n                lacks"),
+    "version: a missing template is nobody": (R, '                lacks.push(format!("the template {}", path(link)));', ""),
     "version: a template without the block is nobody": (R, '                    None => lacks.push(format!("the service account of {}", t.address)),', "                    None => {}"),
     "version: some machine of an unknown template has an account": (R, "                of: group,\n                nobody: true,", "                of: group,\n                nobody: false,"),
-    "version: the default account is the template's": (R, "                        add(Runs::Default(group));\n", ""),
-    "version: the default account is the group's": (R, "                            add(Runs::Default(t));\n", ""),
+    "version: the default account is the template's": (R, "                        add(Runs::Default(group), one && same == Same::Yes);\n", ""),
+    "version: the default account is the group's": (R, "                            add(Runs::Default(t), false);\n", ""),
     "note: an older template": (R, 'if policy != Some("PROACTIVE") {', "if policy.is_none() && false {"),
-    "note: the backend service": (R, "        if serves.is_empty() {", "        if true || serves.is_empty() {"),
+    "note: the backend service": (R, "if nobody || serves.is_empty() {", "if true || serves.is_empty() {"),
     "note: a template that is read is not modeled": (R, "        self.folded.contains(address)", "        self.folded.contains(address) && false"),
-    "note: what is no sender yet": ("pubsub.rs", "let who = match by.is_empty() {", "let who = match true || by.is_empty() {"),
     "note: the condition of the agent": (G, "where the project was created before April 2026", "where the project was created"),
     "note: the state shows no Compute Engine": (G, "if x.sure && !self.shows_machines(p) {", "if false && !self.shows_machines(p) {"),
     "component: Composer is not compromisable": (R, 'COMPOSER => ("workflow", true)', 'COMPOSER => ("workflow", false)'),
@@ -417,7 +417,7 @@ GIVEN = {
     # Who gets it.
     "who: what is for who is inside is shown": (S, "for p in g.pieces.iter().filter(|p| p.shown || inside) {", "for p in g.pieces.iter() {"),
     "who: what is shown is not for who is inside": (S, "for p in g.pieces.iter().filter(|p| p.shown || inside) {", "for p in g.pieces.iter().filter(|p| p.shown) {"),
-    "who: the containers of a host have nothing of it": (L, "for a in [&g.of].into_iter().chain(&g.beside) {", "for a in [&g.of].into_iter().chain(g.beside.iter().take(0)) {"),
+    "who: the containers of a host have nothing of it": (L, "own.chain(g.beside.iter().map(|a| (a, false)))", "own.chain(g.beside.iter().map(|a| (a, false)).take(0))"),
     "who: no login is shown": (L, "        if !shown.is_empty() {", "        if false && !shown.is_empty() {"),
     "who: an instance reads nothing of its project": (VG, "            for r in compute_gcp::project_metadata(ids, this) {", "            for r in compute_gcp::project_metadata(ids, this).into_iter().take(0) {"),
     "who: another project's metadata is read": ("compute_gcp.rs", "        let theirs = gcp_names::projects_written(m);\n        gcp_names::same_project(ids, of, &theirs) != Same::No", "        let theirs = gcp_names::projects_written(m);\n        gcp_names::same_project(ids, of, &theirs) != Same::No || true"),
@@ -445,6 +445,184 @@ GIVEN = {
     "drift: a login that is not proved has to be there": ("drift.rs", "let lost = lost.filter(|k| !state.may_run_as.contains(*k)).count();", "let lost = lost.count();"),
     "drift: a login may be left out though it is proved": ("drift.rs", "            if lost > 0 || !found.is_subset(expected) {", "            if !found.is_subset(expected) {"),
 }
+W, H, S, F, M = "compute_aws/network.rs", "position.rs", "security.rs", "gcp_security.rs", "takers.rs"
+DR, B, Q, NG = "drift.rs", "build.rs", "channels.rs", "compute_gcp/network.rs"
+# The networks, the guards and the senders of the compute, and what `drift` lets a model leave out.
+NET = {
+    # ---- what the state proves ----
+    "proved: a role of one name in several accounts": (C, "            Some(_) => BTreeSet::new(),\n", "            Some(_) => found.iter().map(|r| &r.address).collect(),\n"),
+    "proved: the role of a node is that of the cluster": (E, "c.own.add(roles.proved_if(of_it));", "c.own.add(roles.proved_if(of_it || true));"),
+    "proved: nothing is": (C, "        self.proved.extend(other.proved);\n", ""),
+    "proved: the definition of another revision": (C, "self.definition_role(d).proved_if(held && of_it)", "self.definition_role(d)"),
+    "proved: the role of a machine that a name only may mean": (C, "self.template_role(t, asked, &at).proved_if(sure)", "self.template_role(t, asked, &at)"),
+    "proved: the unknown issuer of a cluster": (E, "issuers_proved: c.issuers.is_some(),", "issuers_proved: true,"),
+    "proved: the issuer on a node group": (E, "// Which pods run on its nodes is not in the state.\n                    issuers_proved: false,", "issuers_proved: true,"),
+    "proved: the default account of either project": (R, "add(Runs::Default(t), false);", "add(Runs::Default(t), true);"),
+    "proved: each account of a project": (R, "let proved = !matches!(runs, Runs::Unknown { .. });", "let proved = true;"),
+    "proved: the login of a neighbour": (L, "let sure = *sure && of_it;", "let sure = *sure && (of_it || true);"),
+    # ---- the senders ----
+    "sender: what runs as a role is none": (M, "        if c.roles.iter().any(|r| r.address == role.address) {", "        if false {"),
+    "sender: an assumed role makes none": (M, "        parts.insert(t.part);\n        if t.sure {", "        if t.sure {\n            parts.insert(t.part);"),
+    "sender: an assumed one is proved": (M, "            assumed.entry(t.part).or_default().insert(t.by.clone());", "            let _ = t.by.clone();"),
+    "sender: a proved one is assumed": (M, "            assumed.remove(t.part);", "            let _ = t;"),
+    "sender: the pods of a cluster are none": (M, "for issuer in c.issuers.iter().filter(|i| vouches(role, i)) {", "for issuer in c.issuers.iter().filter(|i| vouches(role, i)).take(0) {"),
+    "sender: a trust that denies vouches": (M, "        .filter(allows)\n", ""),
+    "sender: the host of tasks is none": (M, "if tasks.iter().any(|r| r.address == role.address) {", "if false {"),
+    "sender: what has a key is none": (M, "        Login::User(a) => Some(Identity::Resource(a.clone())),", "        Login::User(a) => Some(Identity::Resource(a.clone())).filter(|_| false),"),
+    "sender: a key in a secret is none": (M, "for held in o.secrets.iter().filter_map(|s| unlocks.secrets.get(s)) {", "for held in o.secrets.iter().filter_map(|s| unlocks.secrets.get(s)).take(0) {"),
+    "sender: a key of a neighbour is none": (M, "let around = unlocks.given.iter().filter(|o| g.beside.contains(&o.of));", "let around = unlocks.given.iter().filter(|o| g.beside.contains(&o.of) && false);"),
+    "sender: a key of a neighbour is its own": (M, "around.map(|o| (o, false))", "around.map(|o| (o, true))"),
+    "sender: the groups of a user are not read": (Q, "if r.tf_type == USER {", "if false {"),
+    "sender: the compute of an account is none": (M, "Runs::As(e) if *e == email => Same::Yes,", "Runs::As(e) if *e == email => Same::No,"),
+    "sender: the default account of any project": (M, "Runs::Default(of) => number.map_or(Same::No, |n| in_project(of, n)),", "Runs::Default(of) => number.map_or(Same::No, |n| in_project(of, n).max(Same::Yes)),"),
+    "sender: an unknown account is none": (M, "                        .min(Same::Maybe)\n", "                        .min(Same::No)\n"),
+    "sender: a pool of another project is its": (M, "if pool.is_none() || gke::pool_of(pod) == *pool {", "if true {"),
+    "sender: the account of a pod is none": ("pubsub.rs", "            if in_pools {", "            if in_pools && false {"),
+    "sender: a grant on a project is none on its accounts": ("pubsub.rs", "Scope::Projects(ps) => home.is_some_and(|h| ps.iter().any(|p| p == h)),\n                _ => false,", "_ => false,"),
+    "note: a reader that fulfils no role": (Q, "        if !by.is_empty() {\n            let by: Vec<&str> = by.into_iter().collect();", "        if false {\n            let by: Vec<&str> = by.into_iter().collect();"),
+    "note: a puller that fulfils no role": ("pubsub.rs", "        if !by.is_empty() {\n            let by: Vec<&str> = by.iter()", "        if false {\n            let by: Vec<&str> = by.iter()"),
+    "note: a sender by an assumed role": (M, "    for (part, (to, by)) in by_part {", "    for (part, (to, by)) in by_part.into_iter().take(0) {"),
+    # ---- the networks of AWS ----
+    "network: a missing subnet is none": (W, "                    missing.push((*id).to_string());\n                }\n            }\n        }\n        for g in", "                }\n            }\n        }\n        for g in"),
+    "network: null is no subnet": (W, '            ([], _) => Some("the state does not give its subnets".to_string()),', "            ([], _) => None,"),
+    "network: an unknown one is not on the Internet": (W, "        out.on_internet(false);\n        out.adrift = true;\n        let held", "        out.adrift = true;\n        let held"),
+    "network: an unknown one is only on the Internet": (W, "            if one {\n                out.on(&s.address, false);", "            if false {\n                out.on(&s.address, false);"),
+    "network: an unknown one is in any VPC": (W, "Some(of) if !vpcs.is_empty() => vpcs.contains(of),\n                _ => Place::of(s).near(at),", "_ => Place::of(s).near(at),"),
+    "network: an unknown one is of any account": (W, "                _ => Place::of(s).near(at),", "                _ => true,"),
+    "network: the group does not say the VPC": (W, '            vpcs.extend(g.attrs.text("vpc_id"));\n        }\n        if !open', '            let _ = g;\n        }\n        if !open'),
+    "network: a subnet that the state shows is assumed": (W, "                    out.on(&s.address, true);", "                    out.on(&s.address, false);"),
+    "network: a missing route table is private": (W, "                    if !self.shows_routes(s) {", "                    if false {"),
+    "network: any route table is shown": (W, """table.is_some_and(|t| t.tf_type == "aws_route_table")""", """table.is_none_or(|t| t.tf_type == "aws_route_table")"""),
+    "network: what may be unseen is not": (W, "        out.unseen = vpcs.is_empty() || !vpcs.iter().all(held);", "        let _ = held;"),
+    "network: a VPC that the state holds may be unseen": (W, "        out.unseen = vpcs.is_empty() || !vpcs.iter().all(held);", "        let _ = held;\n        out.unseen = true;"),
+    "network: an unplaced one has no address": (W, "        out.on_internet(false);\n        out.adrift = true;\n        let held", "        out.on_internet(false);\n        let held"),
+    # ---- the groups ----
+    "group: a missing one admits nobody": (W, "        if !missing.is_empty() {\n            out.open();", "        if !missing.is_empty() {"),
+    "group: a part of a list is all": (H, "let rest = if attrs.is_partial(key) || !attrs.has(key) {", "let rest = if !attrs.has(key) {"),
+    "group: null is the default one": (H, "let rest = if attrs.is_partial(key) || !attrs.has(key) {", "let rest = if attrs.is_partial(key) || !(attrs.has(key) || attrs.is_null(key)) {"),
+    "group: none is no group": (W, "        if groups.rest == Rest::Empty {\n            let all", "        if false {\n            let all"),
+    "group: the default one is not known": (W, "            unsaid = of.is_empty() || defaults.len() < of.len();", "            unsaid = false;"),
+    "group: an unknown one admits as those there": (W, "        out.unsaid = true;\n        out.open();", "        out.unsaid = true;"),
+    "group: an unknown one is none of those there": (W, "            if let (true, Some(id)) = (one, g.id()) {", "            if let (true, Some(id)) = (false && one, g.id()) {"),
+    "group: what may carry one is no source": (S, "        unsaid.extend(at.unsaid.then_some(identity));", "        let _ = identity;"),
+    "group: what carries one that the state lacks is no source": (S, "carry.chain(&unsaid).cloned());\n                        notes", "carry.chain(&unsaid).take(0).cloned());\n                        notes"),
+    "group: null is no template's": (W, "        if !t.attrs.has(key) || t.attrs.is_partial(key) {\n            groups.rest = Rest::Unsaid;", "        if false {\n            groups.rest = Rest::Unsaid;"),
+    "group: those by name are not read": (W, "        if named || !stated(&t.attrs, names)", "        if !stated(&t.attrs, names)"),
+    "group: those by name that are not given": (W, "        if named || !stated(&t.attrs, names) || t.attrs.is_partial(names) {", "        if named {"),
+    "group: an interface that is there has none of its own": (W, "if !stated(card, made) || card.text(made).is_some() {", "if false {"),
+    "group: those of the interfaces are not read": (W, "            groups.ids.extend(own.ids);\n            groups.rest = groups.rest.max(own.rest);", "            groups.rest = groups.rest.max(own.rest);"),
+    "group: null of an interface is none": (W, "            groups.rest = groups.rest.max(own.rest);", ""),
+    "template: one that the state does not hold": (C, "                        given.lacks.push(lack);\n                        nets.push(unsaid());", "                        given.lacks.push(lack);"),
+    "template: a missing one has no groups": (C, "                own.add(self.launched(&lack, &at));\n                nets.push(unsaid());", "                own.add(self.launched(&lack, &at));"),
+    "configuration: a missing one has no groups": (C, "                own.add(self.launched(&what, &at));\n                nets.push(unsaid());", "                own.add(self.launched(&what, &at));"),
+    # ---- each kind of AWS ----
+    "tasks: null is no network of its own": (H, "None if attrs.has(key) && !attrs.is_partial(key) => Block::None,", "None if attrs.has(key) || attrs.is_null(key) => Block::None,"),
+    "tasks: absent is no network of its own": (H, "None if attrs.has(key) && !attrs.is_partial(key) => Block::None,", "None if !attrs.is_null(key) && !attrs.is_partial(key) => Block::None,"),
+    "tasks: awsvpc is on the hosts": (W, """d.attrs.text("network_mode") == Some("awsvpc")""", "d.attrs.text(\"network_mode\") == Some(\"x\")"),
+    "tasks: without hosts they are nowhere": (W, "                    _ => self.unknown_place(None, at, lack),\n                }", "                    _ => At::outside(),\n                }"),
+    "definition: it runs nowhere": (W, "            \"a task definition does not say in which network a task of it runs, and no service of the state runs it\",\n        );\n        out.add(", "            \"a task definition does not say in which network a task of it runs, and no service of the state runs it\",\n        );\n        out = At::outside();\n        out.add("),
+    "express: its balancer is not read": (W, "        out.behind(Guard::Stand(Stand::Open), true);\n        out.say(\n            \"ECS", "        out.say(\n            \"ECS"),
+    "build: one in no VPC is attached to none": (W, "                let mut out = At::outside();\n                out.say(\"it runs outside every VPC", "                let mut out = At::outside();\n                out.internet = None;\n                out.say(\"it runs outside every VPC"),
+    "build: one in a VPC is on the Internet": (W, "                no_address(&mut out);\n                out\n            }\n            Block::None => {\n                let mut out = At::outside();", "                out\n            }\n            Block::None => {\n                let mut out = At::outside();"),
+    "glue: a missing connection is no network": (W, "            if !sure {\n                out.add(self.unknown_place(None, at, LACK));", "            if false {\n                out.add(self.unknown_place(None, at, LACK));"),
+    "glue: absent connections are none": (W, """        if !(r.attrs.has("connections") || r.attrs.is_null("connections"))
+            || r.attrs.is_partial("connections")
+        {""", "        if false {"),
+    "batch: only the environments that the state shows": (W, """        let mut out = self.unknown_place(
+            None,
+            at,
+            "a job definition does""", """        let mut out = At::default();
+        let _ = self.unknown_place(
+            None,
+            at,
+            "a job definition does"""),
+    "batch: an environment beside an unknown one is not read": (W, "            out.add(self.located(&subnets, &groups, None, &place).assumed());", "            let _ = (&subnets, &groups);"),
+    "batch: it is in each environment for sure": (W, "            out.add(self.located(&subnets, &groups, None, &place).assumed());", "            out.add(self.located(&subnets, &groups, None, &place));"),
+    "batch: one on EKS is nowhere": (W, """        if r.attrs.is_set("eks_properties") {""", """        if r.attrs.is_set("eks_properties") {
+            return At::outside();
+        }
+        if r.attrs.is_set("eks_properties") {"""),
+    "EKS: the public endpoint is off": (W, "        if public != Some(false) {", "        if false {"),
+    "EKS: a null endpoint is off": (W, "        if public != Some(false) {", "        if public == Some(true) {"),
+    "EKS: the endpoint lets in everybody": (W, "            if cidrs.rest == Rest::Nothing {\n                let from = cidrs.ids", "            if false {\n                let from = cidrs.ids"),
+    "EKS: null ranges are none": (W, "            } else {\n                out.open();\n            }\n            let sure", "            }\n            let sure"),
+    "EKS: the group of the cluster is not read": (W, "        out.add(self.cluster_group(r, at));\n        no_address", "        no_address"),
+    "EKS: a cluster is not where its nodes are": (E, "                c.place.add(nodes.assumed());", "                let _ = nodes;"),
+    "EKS: a cluster is proved to be where its nodes are": (E, "                c.place.add(nodes.assumed());", "                c.place.add(nodes);"),
+    "EKS: the group of the cluster is on no node": (W, "            Block::None => with_cluster = true,", "            Block::None => {}"),
+    "EKS: SSH is closed": (W, "            Block::Given(access) => {\n                let from", "            Block::Given(access) if false => {\n                let from"),
+    "EKS: SSH with a key and no group is closed": (W, """                    _ => vec![From::Cidr("0.0.0.0/0")],""", "                    _ => Vec::new(),"),
+    "EKS: null SSH is closed": (W, "            Block::Unsaid => {\n                out.open();\n                out.say(format!(\n                    \"the state does not say who may connect", "            Block::Unsaid => {\n                out.say(format!(\n                    \"the state does not say who may connect"),
+    "EKS: the group of an unseen cluster is none there": (W, "if with_cluster && (clusters.is_empty() || clusters.iter().any(Option::is_none)) {", "if false {"),
+    # ---- the rules of AWS ----
+    "rule: a private range lets in no other": (S, "            self.allows.extend(others(net));", "            let _ = others(net);"),
+    "rule: a private range lets in those of any VPC": (S, "        let may = |at: &At<'_>| {\n            let on = |v: &Resource|", "        let may = |at: &At<'_>| {\n            if true {\n                return true;\n            }\n            let on = |v: &Resource|"),
+    "rule: a range that a subnet holds lets in others": (S, """        if subnets.any(|s| theirs(&s) && net.is_in(s.attrs.text("cidr_block"))) {""", """        if false && subnets.any(|s| theirs(&s) && net.is_in(s.attrs.text("cidr_block"))) {"""),
+    "stand: open lets in nobody": (H, """            Stand::Open => ("UnknownRules", vec![Field::AllowsAll]),""", """            Stand::Open => ("UnknownRules", Vec::new()),"""),
+    "stand: within lets in no unseen one": (H, "                networks.extend(unseen.iter().cloned());", "                let _ = unseen;"),
+    "stand: within lets in no network": (H, "let networks = p.decls().iter().filter(outermost);", "let networks = p.decls().iter().filter(outermost).take(0);"),
+    "stand: within lets in the Internet": (H, "                        && d.identity != Identity::Internet\n", ""),
+    "stand: without a guard it is open": (B, "            all.insert(Identity::Stand(Stand::Shut), true);", "            all.insert(Identity::Stand(Stand::Open), true);"),
+    # ---- Google Cloud ----
+    "Google: a missing subnetwork is none": (NG, "            for s in &subnets {\n                out.at.on(&s.address, false);\n            }\n            out.at.adrift = true;", "            out.at.networks.clear();"),
+    "Google: a missing network is none": (NG, "        if elsewhere {\n            out.at.on_internet(false);", "        if false {\n            out.at.on_internet(false);"),
+    "Google: what may be unseen is not": (NG, "            out.networks.push(None);\n            out.at.unseen = true;", "            out.networks.push(None);"),
+    "Google: an unknown address is none": (NG, "        } else if address != Some(false)", "        } else if address == Some(true)"),
+    "Google: a machine without an address has one": (NG, "        } else if address != Some(false)", "        } else if true"),
+    "Google: a network without a route is public": (NG, "            && networks.iter().any(|(n, _)| self.gcp.reaches_internet(n))\n", ""),
+    "Google: a null address is none": (NG, "                (Block::Unsaid, _) => None,", "                (Block::Unsaid, _) => Some(false),"),
+    "Google: a template without interfaces is nowhere": (NG, """        if cards.is_empty() || t.attrs.is_partial("network_interface") {""", """        if t.attrs.is_partial("network_interface") {"""),
+    "Google: a missing template is nowhere": (R, "                place.add(nets.lacks_template(group));\n                lacks.push(format!(\"the template", "                let _ = &place;\n                lacks.push(format!(\"the template"),
+    "Google: absent tags are none": (F, "unsaid: attrs.is_partial(key) || !(attrs.has(key) || attrs.is_null(key)),", "unsaid: attrs.is_partial(key),"),
+    "Google: null tags may be any": (F, "unsaid: attrs.is_partial(key) || !(attrs.has(key) || attrs.is_null(key)),", "unsaid: attrs.is_partial(key) || !attrs.has(key),"),
+    "Google: the account of a template is no target": (NG, "                machine.accounts.insert(email);\n            }\n            Some(Runs::Default", "                let _ = email;\n            }\n            Some(Runs::Default"),
+    "Google: the tags of a group are no source": (F, "                if machines_of(at).any(sends) {", "                if false && machines_of(at).any(sends) {"),
+    "Google: what may have any tag is no source": (F, "m.on(network) && (m.unsaid || !carried(m).is_empty())", "m.on(network) && !carried(m).is_empty()"),
+    "Google: a rule of an unread policy is none": (F, "                if let Some(lack) = lack {\n                    settled = false;", "                if let Some(lack) = lack {"),
+    "Google: every rule of its network is on it": (F, ".filter(|(rule, network)| m.on(*network) && m.targeted_by(&rule.attrs))\n                .map(|(rule, _)| *rule)", ".filter(|(_, network)| m.on(*network))\n                .map(|(rule, _)| *rule)"),
+    "Google: a node has no tag of GKE's": (F, "            || self.node_of.is_some_and(of_node)\n", "            || self.node_of.is_some_and(|n| of_node(n) && false)\n"),
+    "Google: a connector has no tag": (F, "            || self.connector.is_some_and(of_connector)", "            || self.connector.is_some_and(|c| of_connector(c) && false)"),
+    "Google: a private range lets in no other": (F, "        may.map(|(c, _)| Identity::Resource((*c).clone())).collect()\n    };\n    let in_a_group", "        may.take(0).map(|(c, _)| Identity::Resource((*c).clone())).collect()\n    };\n    let in_a_group"),
+    "job: something connects to it": (NG, "        at.guards.clear();\n        at.unsaid", "        at.unsaid"),
+    "job: null is no network": (NG, "Some(Block::None) => {", "Some(Block::None | Block::Unsaid) => {"),
+    "job: a missing connector is no network": (NG, "            if !sure {\n                cards.push(self.card(None, None, Some(false), r));", "            if false {\n                cards.push(self.card(None, None, Some(false), r));"),
+    "job: all its traffic goes through the network": (NG, "            Some(_) => out.on_internet(true),", "            Some(_) => {}"),
+    "job: null egress is all of it": (NG, "            None => out.on_internet(false),\n        }\n        self.no_inbound", "            None => {}\n        }\n        self.no_inbound"),
+    "Composer: the web server is closed": (NG, "        if cidrs.is_empty() {\n            out.behind(Guard::Stand(Stand::Open), true);", "        if cidrs.is_empty() {"),
+    "Composer: any address gets to the web server": (NG, "        if cidrs.is_empty() {\n            out.behind", "        if true || cidrs.is_empty() {\n            out.behind"),
+    "Composer: absent is that it is detached": (NG, ".all(|k| node.is_null(k) || node.has(k));", ".all(|_| true);"),
+    "Composer: the third generation is as the second": (NG, """image.is_some_and(|v| v.starts_with("composer-3"))""", """image.is_some_and(|v| v.starts_with("composer-x"))"""),
+    "GKE: the public endpoint is off": (NG, "        if public != Some(false) {", "        if false {"),
+    "GKE: a cluster without the block is private": (NG, "            _ if off => Some(false),\n            Block::None => Some(true),", "            _ if off => Some(false),\n            Block::None => Some(false),"),
+    "GKE: a null endpoint is private": (NG, """p.flag("enable_private_endpoint").map(|private| !private),
+            Block::Unsaid => None,""", """p.flag("enable_private_endpoint").map(|private| !private),
+            Block::Unsaid => Some(false),"""),
+    "GKE: the ranges do not let in Google Cloud's": (NG, "                (Some(from), Some(false)) => out.behind(door(from), true),", "                (Some(from), _) => out.behind(door(from), true),"),
+    "GKE: null ranges are none": (NG, """            Block::Given(a) if a.has("cidr_blocks") => Some(""", "            Block::Given(a) => Some("),
+    "GKE: the ranges are not read": (NG, "                (Some(from), Some(false)) => out.behind(door(from), true),", "                (Some(from), Some(false)) if from.is_empty() => {}"),
+    "GKE: the endpoint by name is off": (NG, "        if by_name != Some(false) {", "        if false {"),
+    "GKE: a null endpoint by name is off": (NG, "        if by_name != Some(false) {", "        if by_name == Some(true) {"),
+    "GKE: nobody inside gets to the control plane": (NG, "            _ => out.behind(Guard::Stand(Stand::Within), true),\n        }\n        let off", "            _ => {}\n        }\n        let off"),
+    "GKE: the nodes do not get to each other": (NG, "        if let Some(door) = door {\n            out.behind(door, true);", "        if let Some(door) = door {\n            let _ = door;"),
+    "GKE: a pool that says null is as its cluster": (NG, "        .or(base.filter(|public| *public))", "        .or(base)"),
+    "GKE: a pool is as its cluster": (NG, "    private\n        .map(|private| !private)\n", "    private\n        .and(base)\n"),
+    "GKE: a pool of an unknown cluster is nowhere": (NG, "            return self.unknown_place(\n                n,\n", "            if n.id().is_some() {\n                return At::outside();\n            }\n            return self.unknown_place(\n                n,\n"),
+    "GKE: the additional networks are not read": (NG, """net.blocks("additional_node_network_configs").into_iter();""", """net.blocks("additional_node_network_configs").into_iter().take(0);"""),
+    # ---- the balancers ----
+    "note: what a balancer sends to it (AWS)": (C, "            .push((&r.address, through_a_balancer(&joined(&all, \"and\"))));", "            .extend(None::<(&Address, String)>);"),
+    "note: what a balancer sends to it (Google)": (R, "        if !all.is_empty() {\n            self.say(r, through", "        if false {\n            self.say(r, through"),
+    # ---- drift ----
+    "drift: an assumed network has to stay": (DR, "                let kept = |a: &Address| !may_go.contains(a) || found.attaches.contains(a);", "                let kept = |a: &Address| !may_go.contains(a) || found.attaches.contains(a) || true;"),
+    "drift: a proved network may go": (DR, "                let kept = |a: &Address| !may_go.contains(a) || found.attaches.contains(a);", "                let kept = |a: &Address| found.attaches.contains(a);"),
+    "drift: a model may leave every network": (DR, "            if found.placed {", "            if true {"),
+    "drift: an assumed guard has to stay": (DR, "        own.retain(|k| !may_go.contains(k) || theirs.contains(k));", "        own.retain(|k| !may_go.contains(k) || theirs.contains(k) || true);"),
+    "drift: a proved guard may go": (DR, "        own.retain(|k| !may_go.contains(k) || theirs.contains(k));", "        own.retain(|k| may_go.contains(k) && theirs.contains(k) || theirs.contains(k));"),
+    "drift: a model may leave every guard": (DR, "        if theirs.is_empty() {\n            return;\n        }\n        // Rules", "        // Rules"),
+    "drift: a guard by hand is a difference under unknown rules": (DR, "        if may_go.iter().any(|g| matches!(g, Identity::Stand(_))) {", "        if false {"),
+    "drift: a guard by hand is none": (DR, "        if may_go.iter().any(|g| matches!(g, Identity::Stand(_))) {", "        if true {"),
+    "drift: an assumed sender has to stay": (DR, "            if runs_as(part).is_none_or(|sets| !by.any(|k| sets.contains(&k))) {", "            if false && runs_as(part).is_none_or(|sets| !by.any(|k| sets.contains(&k))) {"),
+    "drift: a sender may go beside its role": (DR, "            if runs_as(part).is_none_or(|sets| !by.any(|k| sets.contains(&k))) {", "            if runs_as(part).is_none_or(|sets| !by.any(|k| sets.contains(&k)) || true) {"),
+}
 CANARY = {
     "a note has a value": (VA, '"it is given the {kind} {text}, which is not in the state; what that holds is not read"', '"it is given the {kind} {text}, which is not in the state; what that holds is not read{:?}", parameters.values().collect::<Vec<_>>()'),
     "a note has the length of a text": (V, 'self.lack(format!("{what} is no Base64"));', 'self.lack(format!("{what} is no Base64: {}", text.len()));'),
@@ -471,6 +649,7 @@ def mutants():
         out[f"GKE row: {m[1]} {' '.join(m[2].split())}"] = (X, m[0], m[0].replace(m[1], "x.y.z"), "gke")
     out |= {f"Given: {k}": (*x, "given") for k, x in GIVEN.items()}
     out |= {f"Canary: {k}": (*x, "canary") for k, x in CANARY.items()}
+    out |= {f"Net: {k}": (*x, "net") for k, x in NET.items()}
     for m in re.finditer(r'^    \(\s*"([\w.]+)",\s*Kind::(\w+),\s*(?:Inference|Page),?\s*\),\n', open(os.path.join(ROOT, CODE, RD)).read(), re.M):
         out[f"Read row: {m[1]} {m[2]}"] = (RD, m[0], m[0].replace(m[1], "x.y.z"), "given")
     text = open(os.path.join(ROOT, CODE, A)).read()
@@ -490,7 +669,7 @@ def mutants():
 
 
 # A mistake is built for one short run.
-FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
+FAST = {**os.environ, "FIRST": "1", "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
 
 
 def run(*cmd, **kw):

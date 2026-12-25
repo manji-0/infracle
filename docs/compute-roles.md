@@ -10,7 +10,7 @@
 <!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts, P51d ([below](#implemented-p51d)): EKS and GKE, and P51e ([below](#implemented-p51e)): what the compute is given. P51f and P51g are not.** "Today" is the release binary of `6bd8de1`.
+Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts, P51d ([below](#implemented-p51d)): EKS and GKE, P51e ([below](#implemented-p51e)): what the compute is given, and P51f ([below](#implemented-p51f)): its networks, its messages, and `drift`. P51g is not.** "Today" is the release binary of `6bd8de1`.
 
 The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
 
@@ -658,7 +658,7 @@ A false `met`:
 - **A cluster on whose machines nothing of the state says a word**: no provider, no service and no task definition on EC2. A group whose user data registers it there is not a host.
 - **An `aws_instance` whose instance profile is not in the state** still runs as nobody, with a note, as since P47. A group of the same kind runs as each role that it may.
 - **An older revision** of a Batch job definition that stays active (`deregister_on_new_revision = false`) may have another role. A note says so.
-- **`senders`, the network, the code that is pulled**: the later stages. P51e has read the environment and the secrets. Each component has a note on its network, and a role that may send has one on what runs as it.
+- **The code that is pulled**: P51g. P51e has read the environment and the secrets, and P51f the network and `senders`.
 
 An `unmet` that is too wide:
 
@@ -673,7 +673,7 @@ An `unmet` that is too wide:
 - The notes of P51a on a component's own actions and on the role it runs as are gone. They stay for what is not a component (`aws_ecs_daemon`), for compute that runs outside the state, for the `read` rows and for the gaps.
 - A role that a component names and does not run as gets a note: `iam_role` of a service, `resource_access_role` of a project. So does an execution role, as before.
 - A service or a group behind a target group of the state has a note that asks for its `runsAs` on a member written by hand (Decision 1).
-- `drift` does not compare the `runsAs` of these components, so an `override` that narrows it stays. The `bounds:` line says so when the state holds one of them.
+- Since P51f `drift` compares the `runsAs` of these components. An `override` that leaves out a role that the state does not prove stays ([below](#proved-and-assumed)).
 - A model generated before P51b gets `DriftUnmodeled` for each new component, until it is generated again.
 
 - `check` gives such a component no `OrphanComponent`, with a role or without, as for the stores of P50. One with a figure still gets it, because it is meant for an availability check.
@@ -789,7 +789,7 @@ A false `met`:
 - **A `google_project` with both `folder_id` and `org_id` null.** The provider writes that only for a project without a parent. A grant on a folder or the organization does not reach it.
 - **`storage.hmacKeys.create`** gives a key of an account that is in the state, and not of the default account.
 - **A project-level grant on a Cloud Run service, a function, an instance or a Cloud SQL instance** whose project the state gives only by an unknown number. The kinds of P51c are read as lying in each project they may, and these older kinds are not yet.
-- **`senders`, the network, images and the bucket of the DAGs**: the later stages. P51e has read the environment and the secrets. Each component has a note.
+- **Images and the bucket of the DAGs**: P51g. P51e has read the environment and the secrets, and P51f the network and `senders`.
 
 An `unmet` that is too wide:
 
@@ -807,7 +807,7 @@ An `unmet` that is too wide:
 - The notes of P51a on a component's own actions, and on the account it runs as, are gone. They stay for the gaps, and for a template that no group uses.
 - A group has a note that names the open question of Decision 12, also when it runs as nobody. One behind a backend service of the state has a note that asks for its `runsAs` on a member written by hand.
 - A Composer environment has a note that names its bucket: whoever may write it runs code there. That is P51g.
-- `drift` does not compare the `runsAs` of these components, and the `bounds:` line says so.
+- Since P51f `drift` compares the `runsAs` of these components ([below](#proved-and-assumed)).
 - `check` gives such a component no `OrphanComponent`.
 
 ### Checked
@@ -949,7 +949,7 @@ A false `met`, each with a note unless the line says otherwise:
 - **Hybrid nodes** through Systems Manager, whose ARN is one of a managed instance and not of an instance, and jobs of AWS Batch on EKS. No note.
 - **`actAs` that is granted only on an account outside the state.** The grant is dropped, with a note.
 - **One half of a pair in each of two sets**, as in P51b.
-- **The network and the images**: the later stages. P51e has read the `read` rows and the environment.
+- **The images**: P51g. P51e has read the `read` rows and the environment, and P51f the network.
 
 An `unmet` that is too wide:
 
@@ -964,8 +964,8 @@ An `unmet` that is too wide:
 ### Notes and `drift` of a cluster
 
 - The notes of P51a on what a set may do in a cluster are gone where a row reads it. They stay for the gaps, and where the state holds no cluster of the project.
-- The notes on a cluster say what is not known: its creator, its bindings, its pods, its map, its network, and its images.
-- `drift` does not compare the `runsAs` of these components, and the `bounds:` line says so.
+- The notes on a cluster say what is not known: its creator, its bindings, its pods, its map, and its images.
+- Since P51f `drift` compares the `runsAs` of these components ([below](#proved-and-assumed)).
 - `check` gives such a component no `OrphanComponent`.
 
 ### Checked for P51d
@@ -1122,7 +1122,7 @@ An `unmet` that is too wide:
 
 ### Notes and `drift` of what is given
 
-- The notes of P51b to P51d no longer say that the environment and the secrets are not read. They name the network, and the images where these stay open.
+- The notes of P51b to P51d no longer say that the environment and the secrets are not read. They name the images where these stay open.
 - `drift` compares `unlocks` on every kind of this section, and `runsAs` on instances, functions and Cloud Run services as before. A login that the state does not prove may be left out by hand: `override LambdaFunctionX { runsAs: [IamRoleRun], unlocks: [] }` is no difference.
 
 ### Checked for P51e
@@ -1137,6 +1137,130 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | `given.py` | 64,000 random states (seeds 7, 31337, 555001 and 20261225; 586,152 checks), each form of 83 places in each run, judged by what was planted: no false `met` but for the readings named above, which are counted. Each needs its note, but for the injected secret whose value is the password of two databases (20 of the checks). Its first lines list what it does not build |
 | `canary.py` | A value of its own in each form of each place: no value, no Base64 and no hash of one in some 54,000 outputs of 20 commands and views, and the same model for values of another length |
 | `mutants.py --given --canary` | Each of the 72 rows taken out, 101 conditions broken and 3 values printed, one at a time: each is seen |
+
+## Implemented (P51f)
+
+<!-- constrained-by #decision-1-what-such-compute-is-in-the-model -->
+<!-- constrained-by #decision-3-what-each-one-runs-as -->
+<!-- constrained-by #decision-8-guardrails-accounts-messages-and-networks -->
+<!-- constrained-by ./compromise.md#language-additions -->
+<!-- constrained-by ./terraform.md#drift-check -->
+
+Each component of P51b to P51d now has `attaches` and `guardedBy`, is a sender of the queues and topics it may write, and `drift` compares all of it. A service in a public subnet behind a security group that admits every address is a foothold: `availability.py` writes that scene as a state, and the import gives the answer by itself.
+
+**Without `attaches` a component is out of the search, and that is not safe.** As a target it is `not decided`. As a hop it is silently skipped, so a path through it is a false `met`. Without `guardedBy` everybody whom the routes carry connects to it, but no `allows` of a security group matches it as a source, which is a false `met` one step further. So each component has at least one network and one firewall, whatever the state leaves out. The one exception is a CloudFormation stack or a Step Functions machine, which runs in no network of yours and has a note.
+
+### Proved and assumed
+
+A set, a network or a guard that the state proves is compared whole by `drift`. One that is **assumed** is what the import reads toward reachable, and an `override` may leave it out. This is the rule of P51e's logins, `may_run_as`.
+
+| Source of a role or an account | Read as |
+|---|---|
+| The task role of the task definition that a service or a task set surely runs; the `task_role_arn` of an Express service | proved |
+| `service_role`, `role_arn`, `iam_role_arn` of CodeBuild, Glue, Step Functions and CloudFormation; `jobRoleArn` and `taskRoleArn` of a Batch definition | proved |
+| The profile of a launch configuration, or of the launch template version that the state holds, where the name and the account are sure | proved |
+| The `node_role_arn` of a node group on that group, and that of Auto Mode on the cluster | proved |
+| A Pod Identity association, an add-on or a capability of a cluster that is surely the one; the issuer that the state gives of a cluster | proved |
+| The account of the template of a managed instance group that is surely its; that of a Cloud Run job or of Composer; `node_config`, an inline `node_pool` and auto-provisioning of a GKE cluster; its own workload pool | proved |
+| The default account of a project whose number is known, where nothing names one | proved |
+| The keys and tokens in the environment of the component itself | proved |
+| The role of the host of a task, and the roles of the tasks and jobs beside it | assumed |
+| "Every role that instances of the account may take", where the state does not show the host, the template or the profile | assumed |
+| Each of several roles of one name in several accounts | assumed |
+| On a cluster: the roles of its node groups, access entries, `aws-auth` and self-managed nodes; on a node group: the roles and issuers of the pods of its cluster | assumed |
+| An issuer that the state does not give | assumed |
+| The roles of the tasks on an `aws_instance` that only may be their host | assumed |
+| A template that only may be the one, or one of another project with that project's default account | assumed |
+| Every account of a project, and an unknown workload pool | assumed |
+| On a GKE cluster: the accounts of separate node pools; on a node pool: the accounts and the pool of its cluster | assumed |
+| The logins of what runs beside it | assumed |
+
+The networks and guards follow the same line. What an attribute of the component names is proved. What the import adds because an attribute says nothing is assumed, and so is the place of a host, of a node group on its cluster and of a Batch environment on a job definition.
+
+- A model has to keep one network and one firewall of its own. `attaches: []` and `guardedBy: []` are differences, because an empty list takes the component out of the search.
+- Where unknown rules are among the guards, a firewall that you write by hand may stand in for them. Where the state gives every guard, it is a difference.
+- `Internet` is compared where the state proves it, or proves that it is not there, on Google Cloud as before. An AWS network list does not compare it ([terraform.md](./terraform.md#drift-check)).
+
+### How an unknown network is read
+
+Each attribute below is in the schema of its provider (`hashicorp/aws` 6.75.0, `hashicorp/google`). "Unknown" is null, absent, partial, or a name that the state does not hold, unless the table says otherwise.
+
+- **An unknown subnet** is every subnet of the VPC, the VPC itself and the Internet. The VPC is known by another subnet, by a security group or by `vpc_id`. Without one it is every VPC of the account and Region.
+- **A known subnet without its route table** in the state is on the Internet too, since it has the main table of its VPC.
+- **An unknown security group** is every group of the VPC, and `UnknownRules`, a firewall that admits everybody whom the routes carry.
+- **A component that may be in a network the state does not hold** reaches each other one of that kind, and they reach it.
+- **A rule that admits a private range** admits also the components that may have an address there, in a subnet that the state does not hold. A range of a VPC that the component is surely not in admits nothing more.
+- Each has a note that names the attribute and the override that narrows it.
+
+| Kind | Network | Guard | Null, absent, empty |
+|---|---|---|---|
+| ECS service, task set, `awsvpc` | `network_configuration.subnets` | `.security_groups` | The block null or absent: unknown, and its hosts. `[]` with `awsvpc`: unknown. `security_groups: []`: the default group of the VPC, and unknown where the state does not name that |
+| The same with `bridge`, `host`, or null | Those of its hosts, assumed | Those of its hosts | `network_mode` null is `bridge`. Hosts that the state does not show: unknown |
+| Task definition that no service runs | Unknown, and its hosts | Unknown | Always, by its kind |
+| Express service | `network_configuration` | The same, and `UnknownRules` for the load balancer that ECS makes | Null or `[]`: the default VPC, which no attribute names: unknown |
+| Auto Scaling group | `vpc_zone_identifier` | `vpc_security_group_ids` or `network_interfaces.security_groups` of the template; `security_groups` of the configuration | Without subnets, by `availability_zones` alone: the default VPC, unknown. The subnet of a template is not read: Auto Scaling "ignores the subnets defined in the launch template". A version that the state does not hold, `security_group_names`, or an existing interface: unknown groups |
+| Batch job definition | Each compute environment of the account and Region, and unknown | The same; the template where the environment gives none | Always unknown too: the queue is named by `SubmitJob`, not by the definition. Fargate and EC2 are read alike. On EKS: unknown |
+| CodeBuild project | `vpc_config` | `vpc_config.security_group_ids`, and the groups of `docker_server` | `[]`: outside every VPC, which reaches the Internet and is reached by nobody. Null or absent: unknown |
+| Glue job | `connections`, then `physical_connection_requirements` of each | `security_group_id_list` | `connections` null or `[]`: outside every VPC. Absent, or a connection that the state does not hold: unknown |
+| CloudFormation stack, Step Functions machine | None | None | A note says that `resistsCompromise` has no verdict on it |
+| EKS cluster | `vpc_config.subnet_ids`; the Internet where the public endpoint is on; the places of its nodes, assumed | `security_group_ids`, `cluster_security_group_id`, and a firewall for the endpoint with `public_access_cidrs` | `endpoint_public_access` null: on. Ranges null or `[]`: everybody. Auto Mode: its nodes are anywhere in the VPC |
+| EKS node group | `subnet_ids` | The groups of its template, or the cluster's group, and a firewall for `remote_access` | A key without groups opens SSH to everybody. A cluster that the state does not hold: its group is unknown |
+| Fargate profile, on its cluster | `subnet_ids` | The cluster's group | The same |
+| Managed instance group | `network_interface` of its template | The firewall rules of the network that match `tags` or the account of the template | Tags null: none. Tags absent: every rule, and `UnknownRules`. A template or an interface that the state does not give: every network of the project |
+| Cloud Run job | `vpc_access`, by `network_interfaces` or `connector` | `NoConnection`: a job only sends | `[]`: the Internet alone. Null or absent: unknown. `egress` other than `ALL_TRAFFIC`: the Internet too |
+| Composer environment | `node_config` | The rules by its tags, and a firewall for the web server with `allowed_ip_range` | Third generation, all three attributes null: a network of Google's, and a note. No range: everybody |
+| GKE cluster | `network`, `subnetwork`, the subnetworks of its pools | The rules by its tags; the rules that GKE makes for its nodes; its endpoints with their authorized networks | `private_cluster_config` null: public. Authorized networks null or `[]`: everybody. Ranges count only where `gcp_public_cidrs_access_enabled` is false, as they otherwise admit every address of Google Cloud. The endpoint by DNS name lets in everybody where `allow_external_traffic` is true or not known |
+| GKE node pool | `network_config.subnetwork`, or the cluster's | The same rules | `enable_private_nodes` null: public where the cluster is, and on the Internet by assumption where not: the provider writes what the API gives, so null is not "as the cluster" |
+
+**`assign_public_ip`, `map_public_ip_on_launch` and `associate_public_ip_address` narrow nothing.** A task without a public address in a public subnet is still read as reached from the Internet, as an `aws_instance` is. This is an `unmet` that is too wide. The flag may differ between a subnet, a template and a service, and an Elastic IP may be added outside Terraform.
+
+An unknown reading is not rare in a state made by `plan` or by a mock, and is rare in one that a real `apply` wrote. In the tracked states @@UNKNOWN@@
+
+### Senders
+
+- **What runs as a role that may send is a sender**, on SQS, SNS and Pub/Sub, by the rules of S3b and S3c for grants, resource policies and other accounts. One reader, `takers.rs`, says who runs as what, for both clouds.
+- **An assumed role that may send makes a sender too**, with a note that names the role.
+- **The pods of a cluster send** as the roles whose trust names its issuer, and as the accounts that its workload pool may impersonate.
+- **A login of P51e sends.** The access key of an `aws_iam_user` in plain text, in a secret, or in the environment of a neighbour makes the component a sender by the policies of the user and its groups. The key of a service account does the same on Pub/Sub. A login of a database or a signing key sends nothing.
+- **`drift` and an override of `runsAs`.** A sender by an assumed set may be left out of `senders` only when the model's `runsAs` no longer has any set by which it sends. So the two fields cannot contradict each other, and the override that the notes recommend, applied to both, is no difference. An override of `runsAs` alone gives a difference on `senders`, which says that the queue still names the component.
+- **A component that takes messages out of a queue** is no reader, because it fulfils no role that `deliversTo` could name. What a message does to it is not followed. A note on the queue or the subscription says so.
+
+### Load balancers
+
+A component is never a member of a target group ([Decision 1](#decision-1-what-such-compute-is-in-the-model)), so no figure of availability changes. `resistsCompromise` therefore does not see the way through a balancer. It sees the component as reached where the rules of its own group admit the balancer's range or everybody. Each component behind a target group, a classic load balancer, a VPC Lattice target group, a backend service or a target pool has a note, whether or not it has a role. The path is seen when you write a member of that role by hand, as `BatchA` in [compromise.md](./compromise.md#s2b-example).
+
+### What P51f still gets wrong
+
+A false `met`, each with a note:
+
+- The way through a load balancer.
+- What services, ingresses and pods of a cluster expose, and the security groups of single pods.
+- A message that a component reads itself.
+- The endpoint of the GKE cluster that a Composer environment runs in.
+- A `cannot` over a component of CloudFormation or Step Functions says who writes it. `resistsCompromise` has no verdict on it.
+
+A false `met` without a note:
+
+- **A subnet that another account shares** (AWS RAM). An unknown subnet is looked for in the account and Region of the component. Where the state holds the shared subnet only under its owner, the component is read as in the other ones, and as on the Internet.
+- **A public range used inside a VPC.** The rule on private ranges knows RFC 1918, RFC 6598 and `fc00::/7`.
+
+An `unmet` that is too wide:
+
+- `UnknownRules` admits everybody whom the routes carry, on all ports.
+- A component is one node of the search. A cluster with a private control plane and a public node group is reached as a whole.
+- A public address that is off, as above.
+- A Batch job definition whose only environment the state shows is still anywhere.
+- An EKS or GKE endpoint is read as reached by whom it lets in, although Kubernetes or IAM still has to admit the caller.
+
+### Notes and `drift` of the networks
+
+- The notes "its network is not read" and "is not read as a sender yet" are gone.
+- The `bounds:` line names no kind of this memo any more.
+- **A model that an older import generated fails `drift` until it is generated again**, because `attaches` is always compared and the older model has none.
+
+### Checked for P51f
+
+@@CHECKED@@
 
 ## Left out
 

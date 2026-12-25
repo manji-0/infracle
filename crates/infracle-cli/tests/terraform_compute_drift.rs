@@ -284,6 +284,65 @@ fn of_aws() -> Vec<Kind> {
     out
 }
 
+/// What is named, and only may be the thing of the state that has the name.
+fn of_aws_by_a_name() -> Vec<Kind> {
+    let nobodys = |r: Value| with(r, json!({"arn": null}));
+    let twin = |name: &str| {
+        let r = with(role(name, "glue.amazonaws.com"), json!({"name": "run"}));
+        nobodys(r)
+    };
+    let job =
+        json!({"name": "x", "region": R, "arn": arn("glue", "job/x"), "role_arn": role_arn("run")});
+    let revision = json!({"launch_type": "FARGATE", "task_definition": "app:2"});
+    let mut named = hosts();
+    for r in &mut named {
+        if r["type"] == "aws_launch_template" {
+            *r = with(r.clone(), json!({"arn": null, "region": null}));
+        }
+        if r["type"] == "aws_autoscaling_group" {
+            *r = with(
+                r.clone(),
+                json!({"launch_template": [{"name": "web", "version": "$Latest"}]}),
+            );
+        }
+    }
+    let mut pods = eks();
+    pods[2] = with(pods[2].clone(), json!({"identity": null}));
+    let issuer = format!("oidc.eks.{R}.amazonaws.com/id/AA");
+    let provider = format!("arn:aws:iam::{A}:oidc-provider/{issuer}");
+    let trust = json!({"Statement": [{"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity",
+        "Principal": {"Federated": provider},
+        "Condition": {"StringEquals": {format!("{issuer}:sub"): "system:serviceaccount:n:s"}}}]});
+    let irsa = role("irsa", EC2);
+    pods.push(with(irsa, json!({"assume_role_policy": trust.to_string()})));
+    vec![
+        Kind {
+            name: "GlueJobX",
+            state: vec![twin("one"), twin("two"), res("aws_glue_job.x", job)],
+            proved: vec![],
+            assumed: vec!["IamRoleOne", "IamRoleTwo"],
+        },
+        Kind {
+            name: "EcsServiceApp",
+            state: vec![role("run", TASKS), definition("FARGATE"), service(revision)],
+            proved: vec![],
+            assumed: vec!["IamRoleRun"],
+        },
+        Kind {
+            name: "AutoscalingGroupWeb",
+            state: named,
+            proved: vec![],
+            assumed: vec!["IamRoleHost"],
+        },
+        Kind {
+            name: "EksClusterC",
+            state: pods,
+            proved: vec!["IamRolePod"],
+            assumed: vec!["IamRoleNode", "IdentityOidcOidcEksApNortheast1Amazonaws"],
+        },
+    ]
+}
+
 fn of_google() -> Vec<Kind> {
     let email = |name: &str| format!("{name}@{P}.iam.gserviceaccount.com");
     let account = |name: &str| {
@@ -437,7 +496,8 @@ impl Import {
 
 #[test]
 fn an_override_may_leave_out_what_is_assumed_and_nothing_that_is_proved() {
-    for kind in of_aws().into_iter().chain(of_google()) {
+    let named = of_aws().into_iter().chain(of_aws_by_a_name());
+    for kind in named.chain(of_google()) {
         let name = kind.name;
         let out = import(kind.state);
         let all = out.runs_as(name);

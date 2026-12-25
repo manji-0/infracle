@@ -1135,6 +1135,11 @@ def main():
                 failures += 1
                 if failures <= int(os.environ.get("SHOW", 40)):
                     print(f"  state {i}: {b}")
+            # For mutants.py: one failure is enough.
+            if failures and os.environ.get("FIRST"):
+                pool.shutdown(cancel_futures=True)
+                print(f"net.py: stopped at the first failure of {COUNT} states (state {i})")
+                sys.exit(1)
     want = [f"kind {k}" for k in KINDS] + [f"exception {e}" for e in EXCEPTIONS]
     want += [f"form {ty} {key} {form}" for ty, keys in ATTRIBUTES.items() for key, forms in keys.items() for form in forms]
     never = [b for b in want if not total[b]]

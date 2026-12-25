@@ -132,7 +132,7 @@ For each declaration that has `terraform`, `drift` compares the model's values w
 - `routes` compares only the modeled routes (key `default` and its destination). Keys you added by hand (such as `OnPrem`) are not compared.
 - Fields you added by hand (numbers, `requires`, hand-written roles with `fulfils`, and so on) are not compared.
 - Like `check`, `drift` loads the whole model. If the model has an error, it prints that first and stops.
-- A permission set's `allow`, `deny` and `trusts`, and a component's `runsAs`, `shareable`, `admits`, `encryptedWith`, `unlocks` and `account` (the last for one with a policy of its own), are compared only when the model has a `cannot` ([P45](#permission-sets-p45)). The `runsAs` of the compute of P51b, P51c and P51d is not compared, and the `bounds:` line says so when the state holds some.
+- A permission set's `allow`, `deny` and `trusts`, and a component's `runsAs`, `shareable`, `admits`, `encryptedWith`, `unlocks` and `account` (the last for one with a policy of its own), are compared only when the model has a `cannot` ([P45](#permission-sets-p45)). Of the compute of [compute-roles.md](./compute-roles.md#proved-and-assumed), a set, a sender, a network or a guard that the state does not prove may be left out of the model.
 
 ## Values checked by example
 

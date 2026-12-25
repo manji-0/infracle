@@ -352,7 +352,7 @@ Tag and service account sources work as follows.
 
 - `source_tags`: instances on the same network as the rule that have any of the tags.
 - `source_service_accounts`: instances on the same network as the rule whose `service_account[].email` equals any of them.
-- If an instance template (`google_compute_instance_template`, `google_compute_region_instance_template`) has that tag or service account, leave a `// note:`. The template's instances are not in the state, so they cannot be allowed.
+- If an instance template (`google_compute_instance_template`, `google_compute_region_instance_template`) has that tag or service account, the managed instance group that uses it is allowed (since P51f, [compute-roles.md](./compute-roles.md#implemented-p51f)). A template that no group of the state uses leaves a `// note:`.
 
 **When `guardedBy` is not written:** as in S2a, write no `guardedBy` for an instance whose matching rules are unknown (anyone can connect), and leave a `// note:`.
 
@@ -360,7 +360,7 @@ Tag and service account sources work as follows.
 - The network has no state rule at all (`google_compute_firewall`, whether allow, deny, disabled, or egress).
 - A firewall policy is attached to the network (the `attachment_target` of `google_compute_network_firewall_policy_association` or `google_compute_region_network_firewall_policy_association`). This stage does not read policy rules, so it cannot know what connections they allow.
 
-**Rules that match a template:** leave a `// note:` for a rule whose target (`target_tags` or `target_service_accounts`) matches an instance template. The template's instances are not in the state. The note tells you which rules to put in `guardedBy` when you write them by hand.
+**Rules that match a template:** a rule whose target (`target_tags` or `target_service_accounts`) matches an instance template guards the managed instance group that uses it (since P51f). For a template that no group of the state uses, leave a `// note:`: its instances are not in the state, and the note tells you which rules to put in `guardedBy` when you write them by hand.
 
 **Cloud SQL:** do not write `guardedBy` for `google_sql_database_instance`. A private IP connects to Google's network by peering ([Learn about using private IP](https://docs.cloud.google.com/sql/docs/postgres/private-ip)), and this stage has not confirmed whether the user's VPC rules decide that ingress. It also does not read the authorized networks (`authorized_networks`) of a public IP. Unknown things resolve toward reachable, so anyone a path reaches is read as able to connect.
 
@@ -433,16 +433,17 @@ const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "ex
 
 (`InstanceAppB` has the same shape as `InstanceAppA`. P21 adds the forwarding rules' `requires`, the entry roles (`...Entry`), and the last `// note:` for availability, not for compromise paths ([entry and forwarding targets in terraform.md](./terraform.md#entry-and-forwarding-targets)).)
 
-[gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) writes the managed-group instance `BatchA` by hand and gives it `guardedBy: [FirewallAllowBatch]`, following the `allow_batch` note. The answers of its five checks are below. I derived them by running the model the prototype wrote with this section's rules through the S2a implementation. The S2a implementation has no `passthrough`, so I removed `forwardsTo` from internal LB `batch` for the run. In this example the LB and the backend are on the same subnet, and a connection through the LB has the same source and path as a direct connection from the original source, so the answer does not change.
+[gsecure.intent.infra](../prototype/terraform/gsecure.intent.infra) writes the managed-group instance `BatchA` by hand and gives it `guardedBy: [FirewallAllowBatch]`, as the group itself has. The answers of its five checks are below. I derived them by running the model the prototype wrote with this section's rules through the S2a implementation. The S2a implementation has no `passthrough`, so I removed `forwardsTo` from internal LB `batch` for the run. In this example the LB and the backend are on the same subnet, and a connection through the LB has the same source and path as a direct connection from the original source, so the answer does not change.
 
 ```text
 resistsCompromise(SqlDatabaseInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}
 resistsCompromise(InstanceReports, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion}
-resistsCompromise(BatchA, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion, InstanceReports}
+resistsCompromise(BatchA, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {InstanceBastion, InstanceReports}, {InstanceBastion, RegionInstanceGroupManagerBatch}
 resistsCompromise(InstanceMetrics, 0) from Internet: met  sets: (none)
 resistsCompromise(SqlDatabaseInstanceCache, 0) from Internet: unmet  sets: {}
 ```
 
+- **The managed group is a hop of its own (P51f).** The bastion gets to it through `allow_from_bastion`, and it gets to `BatchA`, one of its own machines, written by hand to stand behind the load balancer.
 - **One machine reaches the orders DB.** The bastion is fully open through `allow_ssh` and has an external IP. The app is reached through the global LB (`allow_gfe` allows the LB) and can be taken over. Cloud SQL has no `guardedBy`, so either of them can connect from inside the network.
 - **The global LB does not reach reports.** The URL map sends `/reports/*` to the reports backend service, but `allow_gfe` targets only the tag `app`. From the partner's range (`allow_partner`), no path exists, because reports has no external IP.
 - **The bastion alone does not reach `BatchA`.** `allow_batch` allows only the app subnet. The bastion can connect to internal LB `batch`, but the LB is `passthrough`, so batch sees the bastion's address, which is not allowed. Written with `keepsSource`, a rule allowing the app subnet the LB attaches to would also allow the bastion through the LB, and the answer would be `{InstanceBastion}`. Taking over reports from the bastion reaches batch from the app subnet.
@@ -869,7 +870,7 @@ As the S3 rules say, permissions alone decide whether something can be put into 
 | Principal | Reading |
 |---|---|
 | `allUsers`, `allAuthenticatedUsers` | `sendersAll: true` |
-| `serviceAccount:<email>`, and some component in the state runs as it | All those components are senders |
+| `serviceAccount:<email>`, and some component in the state runs as it | All those components are senders. Since P51f also one that may run as it, a cluster whose pods may, and one that is given its key ([compute-roles.md](./compute-roles.md#senders)) |
 | `serviceAccount:` managed by Google (everything of the form `@gcp-sa-<service>.iam.gserviceaccount.com`, including service agents `service-<number>@` and the log sink writer `p<number>-<number>@`; also `@cloudservices.gserviceaccount.com` and `@system.gserviceaccount.com`) | Not counted as a sender. It is the platform itself, and deliveries such as dead letter are read on the receiver side |
 | `serviceAccount:` in a project in the state (`@<P>.iam.gserviceaccount.com` where `<P>` is the `project` of some resource in the state; the default `<number>-compute@developer.gserviceaccount.com` also goes here, because the state has no project number), and no component runs as it | Not counted as a sender, and leaves a `// note:` (someone outside the state, such as CI, uses it). Same as S3b's "a role no component assumes" |
 | `serviceAccount:` in another project | An external component `Principal<Name>` that the attacker can take over. Same as S3b's other account |
@@ -1056,7 +1057,7 @@ As in S1, where this document does not decide, I read on the side that counts th
 
 - **Values compared:** elements of `allows`, `guardedBy`, and `forwardsTo` are compared by address for a declaration with `terraform`, by `cidr` for a network without it, and by `label` otherwise (external sources, RDS members, hand-written declarations). Generation writes a `label` of the form `aws_db_instance.orders (primary)` for RDS members, so members written in `allows` are compared by this.
 - **When `allowsAll` differs:** only the `allowsAll` difference is reported, and `allows` is not compared. If both are `allowsAll`, `allows` is not compared.
-- **Components whose `guardedBy` is compared:** only `aws_instance`, `aws_lb`, and `aws_db_instance` (for Multi-AZ, at the role's position, the union of the members). Other components (NAT gateways, GCP and Cloudflare components) are not compared, because the state shows nothing for them. A component from an old fixture with no attribute is compared with empty. `forwardsTo` and `keepsSource` are compared only for `aws_lb`.
+- **Components whose `guardedBy` is compared:** only `aws_instance`, `aws_lb`, and `aws_db_instance` (for Multi-AZ, at the role's position, the union of the members), and since P51f the compute of [compute-roles.md](./compute-roles.md#proved-and-assumed). Other components (NAT gateways, GCP and Cloudflare components) are not compared, because the state shows nothing for them. A component from an old fixture with no attribute is compared with empty. `forwardsTo` and `keepsSource` are compared only for `aws_lb`.
 - **A model with no `resistsCompromise`:** a `Firewall` with `terraform` is checked only for being in the state (`DriftMissing`). It does not give `DriftKind` either.
 - **Messages:** they take the forms `allowsAll: model false, state true`, `allows: model [...], state [...]`, `guardedBy: ...`, `member guardedBy: ...` (at the role's position), `forwardsTo: ...`, and `keepsSource: model true, state false`. The `bounds:` line does not change.
 
