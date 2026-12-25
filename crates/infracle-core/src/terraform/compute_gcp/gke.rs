@@ -16,6 +16,8 @@ const POOL: &str = ".svc.id.goog";
 struct Cluster<'a> {
     of: &'a Resource,
     runs: Vec<Runs<'a>>,
+    /// Those that an attribute of its own gives.
+    proved: Vec<Runs<'a>>,
     /// "Autopilot blocks SSH access to nodes. GKE handles all operational aspects of the nodes": nobody gets
     /// onto one, where the others are machines of the project.
     autopilot: bool,
@@ -99,6 +101,7 @@ impl<'a> Computes<'a> {
             self.list.push(Compute {
                 of: c.of,
                 runs: c.runs,
+                proved: c.proved,
                 machines: !c.autopilot,
             });
         }
@@ -113,6 +116,7 @@ impl<'a> Computes<'a> {
         let mut c = Cluster {
             of: r,
             runs: Vec::new(),
+            proved: Vec::new(),
             autopilot: r.attrs.flag("enable_autopilot") == Some(true),
         };
         let unknown = Runs::Unknown {
@@ -129,13 +133,20 @@ impl<'a> Computes<'a> {
                 add(&mut c.runs, one);
             }
         }
+        // Each account that an attribute of the cluster itself gives is proved.
+        let mut own_attribute = |runs: Runs<'a>| {
+            add(&mut c.runs, runs);
+            if !matches!(runs, Runs::Unknown { .. }) {
+                add(&mut c.proved, runs);
+            }
+        };
         for n in r.attrs.blocks("node_pool") {
             let configs = n.blocks("node_config");
             if configs.is_empty() {
-                add(&mut c.runs, unknown);
+                own_attribute(unknown);
             }
             for config in configs {
-                add(&mut c.runs, node(config, r));
+                own_attribute(node(config, r));
             }
         }
         // "For responses, this field will be populated with the node configuration of the first node pool". The
@@ -144,7 +155,7 @@ impl<'a> Computes<'a> {
         let others = !own.is_empty() || !r.attrs.blocks("node_pool").is_empty();
         if !(deleted && others) {
             for config in r.attrs.blocks("node_config") {
-                add(&mut c.runs, node(config, r));
+                own_attribute(node(config, r));
             }
         }
         for auto in r.attrs.blocks("cluster_autoscaling") {
@@ -153,10 +164,10 @@ impl<'a> Computes<'a> {
             }
             let defaults = auto.blocks("auto_provisioning_defaults");
             if defaults.is_empty() {
-                add(&mut c.runs, Runs::Default(r));
+                own_attribute(Runs::Default(r));
             }
             for config in defaults {
-                add(&mut c.runs, node(config, r));
+                own_attribute(node(config, r));
             }
         }
         if !r.attrs.has("cluster_autoscaling") {
@@ -181,6 +192,9 @@ impl<'a> Computes<'a> {
         }
         for one in self.workload_pools(r, c.autopilot) {
             add(&mut c.runs, one);
+            if matches!(one, Runs::Pool(Some(_))) {
+                add(&mut c.proved, one);
+            }
         }
         self.about_cluster(r);
         c
@@ -248,6 +262,9 @@ impl<'a> Computes<'a> {
     /// A node pool runs as its cluster does (Decision 5).
     fn node_pool(&mut self, ids: &'a Ids<'a>, n: &'a Resource, clusters: &[Cluster<'a>]) {
         let mut runs = pool_nodes(n);
+        // The workload identities of its cluster are those of whichever pods run on it.
+        let mut proved = runs.clone();
+        proved.retain(|r| !matches!(r, Runs::Unknown { .. }));
         let found = clusters.iter().map(|c| (c, is_of(ids, n, c.of)));
         let found: Vec<(&Cluster<'a>, Same)> = found.filter(|(_, s)| *s != Same::No).collect();
         let sure = found.iter().find(|(_, s)| *s == Same::Yes).map(|(c, _)| *c);
@@ -297,6 +314,7 @@ impl<'a> Computes<'a> {
         self.list.push(Compute {
             of: n,
             runs,
+            proved,
             machines: !sure.is_some_and(|c| c.autopilot),
         });
     }

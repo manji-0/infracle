@@ -186,11 +186,14 @@ pub(super) fn write(
             continue;
         }
         let mut sets: Vec<(Identity, bool)> = Vec::new();
-        for a in [&g.of].into_iter().chain(&g.beside) {
+        // That a container gets at what the ones beside it are given is read toward reachable.
+        let own = std::iter::once((&g.of, true));
+        for (a, of_it) in own.chain(g.beside.iter().map(|a| (a, false))) {
             for (set, sure) in inside.get(a).into_iter().flatten() {
+                let sure = *sure && of_it;
                 match sets.iter_mut().find(|(s, _)| s == set) {
-                    Some((_, is)) => *is |= *sure,
-                    None => sets.push((set.clone(), *sure)),
+                    Some((_, is)) => *is |= sure,
+                    None => sets.push((set.clone(), sure)),
                 }
             }
         }

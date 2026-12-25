@@ -71,8 +71,13 @@ pub(super) struct Compute<'a> {
     pub ways: Ways,
     /// What it runs as: its own role, and those of its hosts and of the tasks beside it.
     pub roles: Vec<&'a Resource>,
-    /// The providers of identities whose tokens its pods get, as the trusts of the roles name them.
+    /// Those of them that the state names for the component itself. Each other is read toward reachable, and
+    /// a model may leave it out.
+    pub proved: BTreeSet<&'a Address>,
+    /// The providers of identities whose tokens its pods get, as the trusts of the roles name them, and
+    /// whether the state gives the issuer of the component itself.
     pub issuers: Vec<String>,
+    pub issuers_proved: bool,
     /// The task definitions it names.
     pub definitions: Vec<&'a Resource>,
 }
@@ -201,15 +206,35 @@ pub(super) fn own_arn(r: &Resource) -> Option<&str> {
 #[derive(Default)]
 struct Roles<'a> {
     found: Vec<&'a Resource>,
+    /// Those of them that an attribute of the thing itself settles.
+    proved: BTreeSet<&'a Address>,
     notes: Vec<String>,
 }
 
 impl<'a> Roles<'a> {
     fn add(&mut self, other: Roles<'a>) {
         self.extend(&other.found);
+        self.proved.extend(other.proved);
         self.notes.extend(other.notes);
     }
 
+    /// The same roles where it only may be that they are the ones.
+    fn assumed(self) -> Self {
+        Roles {
+            proved: BTreeSet::new(),
+            ..self
+        }
+    }
+
+    fn proved_if(self, sure: bool) -> Self {
+        if sure {
+            self
+        } else {
+            self.assumed()
+        }
+    }
+
+    /// Adds roles that something beside the thing itself gives it.
     fn extend(&mut self, more: &[&'a Resource]) {
         extend(&mut self.found, more);
     }
@@ -505,10 +530,23 @@ impl<'a> Reader<'a> {
             notes.push(format!(
                 "it runs as {value}, which is not in the state; what that role may do is not read"
             ));
-        } else if let Some(note) = self.which(&found) {
-            notes.push(note);
         }
-        Roles { found, notes }
+        self.settled(found, notes)
+    }
+
+    /// Roles that an attribute names. Those of one name in several accounts are each only one it may be.
+    fn settled(&self, found: Vec<&'a Resource>, mut notes: Vec<String>) -> Roles<'a> {
+        let open = self.which(&found);
+        let proved = match open {
+            None => found.iter().map(|r| &r.address).collect(),
+            Some(_) => BTreeSet::new(),
+        };
+        notes.extend(open);
+        Roles {
+            found,
+            proved,
+            notes,
+        }
     }
 
     /// Says of roles of one name in several accounts that each is read.
@@ -569,6 +607,7 @@ impl<'a> Reader<'a> {
         };
         Roles {
             found,
+            proved: BTreeSet::new(),
             notes: vec![format!("{what}; {read} {service}{narrow}")],
         }
     }
@@ -592,7 +631,8 @@ impl<'a> Reader<'a> {
         }
         let mut out = Roles::default();
         let sure = |p: &&Resource| account.is_some() && account_in(p.arn()) == account;
-        if !profiles.iter().any(sure) {
+        let sure = profiles.iter().any(sure);
+        if !sure {
             let what =
                 format!("the state does not show the account of the instance profile {value}");
             out.add(self.launched(
@@ -615,8 +655,14 @@ impl<'a> Reader<'a> {
                 }
             }
             out.extend(&roles);
+            if sure {
+                out.proved.extend(roles.iter().map(|r| &r.address));
+            }
         }
-        out.notes.extend(self.which(&out.found));
+        if let Some(note) = self.which(&out.found) {
+            out.proved.clear();
+            out.notes.push(note);
+        }
         out
     }
 
@@ -669,6 +715,7 @@ impl<'a> Reader<'a> {
                 "$Default" => Version::Default,
                 _ => Version::Fixed,
             };
+            let sure = id.is_some() || self.is_sure(&of, &at);
             if id.is_none_or(|_| of.is_empty()) && !self.is_sure(&of, &at) {
                 let lack = format!("the state does not show the launch template {called}");
                 own.add(self.launched(&lack, &at));
@@ -683,7 +730,7 @@ impl<'a> Reader<'a> {
             }
             for t in of {
                 out.folded.insert(&t.address);
-                own.add(self.template_role(t, asked, &at));
+                own.add(self.template_role(t, asked, &at).proved_if(sure));
                 match template_held(t, asked) {
                     Ok(()) => given.add_from(t),
                     Err(lack) => given.lacks.push(lack),
@@ -705,11 +752,12 @@ impl<'a> Reader<'a> {
                 own.add(self.launched(&what, &at));
                 given.lacks.push(what);
             }
+            let sure = self.is_sure(&found, &at);
             for c in found {
                 out.folded.insert(&c.address);
                 given.add_from(c);
                 if let Some(p) = c.attrs.text("iam_instance_profile") {
-                    own.add(self.profile(p, at.account));
+                    own.add(self.profile(p, at.account).proved_if(sure));
                 }
             }
         } else if launches.is_empty() {
@@ -739,6 +787,7 @@ impl<'a> Reader<'a> {
         };
         Roles {
             found,
+            proved: BTreeSet::new(),
             notes: vec![note],
         }
     }
@@ -1197,7 +1246,9 @@ impl<'a> Reader<'a> {
                 arn: service_arn(t),
                 ways: self.ecs_ways(t),
                 roles,
+                proved: t.own.proved.clone(),
                 issuers: Vec::new(),
+                issuers_proved: false,
                 definitions: t.definitions.clone(),
             };
             self.serves(t.of, &c.roles, out);
@@ -1214,7 +1265,9 @@ impl<'a> Reader<'a> {
                 arn: group_arn(g),
                 ways: group_ways(g, hosted),
                 roles,
+                proved: g.own.proved.clone(),
                 issuers: Vec::new(),
+                issuers_proved: false,
                 definitions: Vec::new(),
             };
             if !tasks.is_empty() {
@@ -1303,7 +1356,11 @@ impl<'a> Reader<'a> {
         let mut hosts = Hosts::default();
         let mut definitions = Vec::new();
         let mut given = Sources::of(vec![s]);
-        for f in from {
+        for (n, f) in from.into_iter().enumerate() {
+            // The task sets come first.
+            let of_it = sets
+                .get(n)
+                .is_none_or(|t| named(t) || Place::of(t).same(&at));
             hosts.add(self.hosts(f, cluster, &at, groups, out));
             let Some(value) = f.text("task_definition") else {
                 let lack = "the state does not give its task definition";
@@ -1313,7 +1370,7 @@ impl<'a> Reader<'a> {
             };
             let (found, held) = self.definitions(value, &at);
             for d in &found {
-                own.add(self.definition_role(d));
+                own.add(self.definition_role(d).proved_if(held && of_it));
                 given.add_from(d);
                 // One that only may be the one stays a component of its own too.
                 if held {
@@ -1489,7 +1546,9 @@ impl<'a> Reader<'a> {
                 arn,
                 ways,
                 roles: own.found.clone(),
+                proved: own.proved.clone(),
                 issuers: Vec::new(),
+                issuers_proved: false,
                 definitions: Vec::new(),
             };
             out.given.insert(&r.address, Sources::of(vec![r]));
@@ -1567,7 +1626,9 @@ impl<'a> Reader<'a> {
             arn,
             ways,
             roles: own.found.clone(),
+            proved: own.proved.clone(),
             issuers: Vec::new(),
+            issuers_proved: false,
             definitions: Vec::new(),
         };
         out.given.insert(&r.address, self.given_to(r));
@@ -1702,7 +1763,9 @@ impl<'a> Reader<'a> {
                 arn,
                 ways,
                 roles,
+                proved: own[i].proved.clone(),
                 issuers: Vec::new(),
+                issuers_proved: false,
                 definitions: Vec::new(),
             };
             out.given.insert(&r.address, given);

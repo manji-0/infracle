@@ -2717,13 +2717,21 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The `runsAs` of the compute: the service accounts it runs as, or may, each a set of the state or an
-    /// identity.
-    pub(super) fn runs_as(&mut self) -> Vec<(Address, Vec<Identity>)> {
+    /// identity, with whether the state proves it.
+    pub(super) fn runs_as(&mut self) -> Vec<(Address, Vec<(Identity, bool)>)> {
         let mut out = Vec::new();
         for (r, runs) in self.runs.clone() {
-            let mut sets = Vec::new();
-            let all: Vec<Identity> = runs.iter().flat_map(|x| self.accounts_of(x)).collect();
-            for identity in all {
+            let mut sets: Vec<(Identity, bool)> = Vec::new();
+            let compute = self.p.compute_gcp.get(&r.address);
+            let mut all: Vec<(Identity, bool)> = Vec::new();
+            for x in &runs {
+                let accounts = self.accounts_of(x);
+                // One default account of several projects only may be the one.
+                let one = !matches!(x, Runs::Default(_)) || accounts.len() == 1;
+                let sure = compute.is_none_or(|c| one && c.proved.contains(x));
+                all.extend(accounts.into_iter().map(|i| (i, sure)));
+            }
+            for (identity, sure) in all {
                 if let Identity::Credential(label) = &identity {
                     let known = self.runtime.iter().find(|x| x.label == *label);
                     if known.is_some_and(|x| !x.written) {
@@ -2738,8 +2746,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                         continue;
                     }
                 }
-                if !sets.contains(&identity) {
-                    sets.push(identity);
+                match sets.iter_mut().find(|(i, _)| *i == identity) {
+                    Some((_, is)) => *is |= sure,
+                    None => sets.push((identity, sure)),
                 }
             }
             out.push((r.address.clone(), sets));

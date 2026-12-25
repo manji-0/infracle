@@ -202,7 +202,7 @@ pub fn drift(model_path: &Path, state_path: &Path, guardrails: &[PathBuf]) -> Ex
         Err(e) => return fail(e),
     };
     let (model, diags) = load::model(sources);
-    let mut out = render::drift_bounds_line(terraform::runs_unread(&state));
+    let mut out = render::drift_bounds_line();
     let checked = match Checked::new(&model, diags) {
         Ok(checked) => checked,
         Err(diags) => {

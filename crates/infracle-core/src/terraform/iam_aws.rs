@@ -3105,7 +3105,8 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The `runsAs` of the instances and the functions: the role of an instance's profile, the
     /// role whose ARN a function names.
-    pub(super) fn runs_as(&mut self) -> Vec<(Address, Vec<Identity>)> {
+    /// Each with whether the state proves it.
+    pub(super) fn runs_as(&mut self) -> Vec<(Address, Vec<(Identity, bool)>)> {
         let mut out = Vec::new();
         for i in self.ids.of_types(&["aws_instance", "aws_lambda_function"]) {
             if !self.p.is_declared(&i.address) {
@@ -3116,22 +3117,27 @@ impl<'p, 'a> Reading<'p, 'a> {
             // A host of ECS tasks holds their roles too (docs/compute-roles.md, Decision 3).
             let hosted = self.p.compute.instances.get(&i.address);
             let hosted = hosted.into_iter().flat_map(|(tasks, _)| tasks);
-            let mut sets: Vec<Identity> = Vec::new();
-            for r in roles.iter().chain(hosted) {
+            let mut sets: Vec<(Identity, bool)> = Vec::new();
+            let own = roles.iter().map(|r| (r, true));
+            for (r, sure) in own.chain(hosted.map(|r| (r, false))) {
                 let set = Identity::Resource(r.address.clone());
-                if !sets.contains(&set) {
-                    sets.push(set);
+                if !sets.iter().any(|(s, _)| *s == set) {
+                    sets.push((set, sure));
                 }
             }
             out.push((i.address.clone(), sets));
         }
         for c in &self.p.compute.list {
             let roles = c.roles.iter();
-            let roles = roles.map(|r| Identity::Resource(r.address.clone()));
+            let roles = roles.map(|r| {
+                let sure = c.proved.contains(&r.address);
+                (Identity::Resource(r.address.clone()), sure)
+            });
             // The identity of an issuer already assumes each role that trusts it.
             let of_pods = c.issuers.iter().filter_map(|p| {
                 let mut all = self.outside.drafts.iter();
-                Some(all.find(|d| &d.label == p)?.identity.clone())
+                let set = all.find(|d| &d.label == p)?.identity.clone();
+                Some((set, c.issuers_proved))
             });
             out.push((c.of.address.clone(), roles.chain(of_pods).collect()));
         }

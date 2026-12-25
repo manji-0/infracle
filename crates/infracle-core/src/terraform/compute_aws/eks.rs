@@ -218,7 +218,7 @@ impl<'a> Reader<'a> {
             }
             match auto.text("node_role_arn") {
                 Some(role) => {
-                    self.node_role(&mut c, Some(role), &r.address, out);
+                    self.node_role(&mut c, Some(role), &r.address, true, out);
                     c.shown = true;
                 }
                 // A node class in the cluster may name it instead.
@@ -321,12 +321,14 @@ impl<'a> Reader<'a> {
     // ---- nodes -------------------------------------------------------------------------------------------
 
     /// A role that nodes run as. A cluster lets its nodes in as `system:nodes`, a group that the import
-    /// reads as it reads any other (Decision 5): its holder writes the cluster.
+    /// reads as it reads any other (Decision 5): its holder writes the cluster. `of_it`: the cluster names the
+    /// role itself. That a pod gets the role of a node which something else names is read toward reachable.
     fn node_role(
         &self,
         c: &mut Cluster<'a>,
         role: Option<&str>,
         by: &'a Address,
+        of_it: bool,
         out: &mut Computes<'a>,
     ) {
         let roles = match role {
@@ -344,7 +346,7 @@ impl<'a> Reader<'a> {
             out.run_by.insert((&r.address, EC2));
             c.admitted.push((Caller::Set(&r.address), by));
         }
-        c.own.add(roles);
+        c.own.add(roles.proved_if(of_it));
     }
 
     /// Nodes that the state does not show: each role of an instance may be theirs, and writes the cluster then as
@@ -369,8 +371,7 @@ impl<'a> Reader<'a> {
         if found.is_empty() {
             return self.role(arn, None);
         }
-        let notes = self.which(&found).into_iter().collect();
-        Roles { found, notes }
+        self.settled(found, Vec::new())
     }
 
     /// The roles or users of the state an ARN names: the one that has it, else each of that name in the
@@ -406,7 +407,7 @@ impl<'a> Reader<'a> {
             let of = self.clusters_named(clusters, n, out);
             for i in &of.clusters {
                 let c = &mut clusters[*i];
-                self.node_role(c, n.attrs.text("node_role_arn"), &n.address, out);
+                self.node_role(c, n.attrs.text("node_role_arn"), &n.address, false, out);
                 c.given.add_beside(&n.address);
                 c.shown |= of.sure;
             }
@@ -532,7 +533,7 @@ impl<'a> Reader<'a> {
                     };
                     let run = roles.found.iter().map(|x| (&x.address, service));
                     out.run_by.extend(run.filter(|(_, s)| !s.is_empty()));
-                    c.own.add(roles);
+                    c.own.add(roles.proved_if(of.sure));
                 }
                 if r.tf_type == "aws_eks_capability" {
                     out.notes.push((
@@ -657,7 +658,7 @@ impl<'a> Reader<'a> {
                 let c = &mut clusters[*i];
                 if nodes {
                     if let Some(role) = who.filter(|w| !w.contains(":user/")) {
-                        self.node_role(c, Some(role), &e.address, out);
+                        self.node_role(c, Some(role), &e.address, false, out);
                         c.shown |= of.sure && kind.is_some();
                         c.bare = true;
                     }
@@ -847,7 +848,7 @@ impl<'a> Reader<'a> {
         out: &mut Computes<'a>,
     ) {
         if one.groups.iter().any(|g| g == "system:nodes") {
-            self.node_role(c, Some(&one.arn), by, out);
+            self.node_role(c, Some(&one.arn), by, false, out);
             // Of several clusters it may be the map of another one.
             c.shown |= alone;
             c.bare = true;
@@ -953,13 +954,15 @@ impl<'a> Reader<'a> {
                 arn,
                 ways,
                 roles: c.own.found.clone(),
+                proved: c.own.proved.clone(),
                 issuers,
+                issuers_proved: c.issuers.is_some(),
                 definitions: Vec::new(),
             },
             // The roles are run by the services that give them to a node or a pod.
             &Roles {
-                found: Vec::new(),
                 notes: c.own.notes.clone(),
+                ..Roles::default()
             },
             EC2,
         );
@@ -1055,12 +1058,15 @@ impl<'a> Reader<'a> {
                     arn,
                     ways,
                     roles: own.found.clone(),
+                    proved: own.proved,
                     issuers: of_pods,
+                    // Which pods run on its nodes is not in the state.
+                    issuers_proved: false,
                     definitions: Vec::new(),
                 },
                 &Roles {
-                    found: Vec::new(),
                     notes: own.notes,
+                    ..Roles::default()
                 },
                 EC2,
             );

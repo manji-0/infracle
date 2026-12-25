@@ -75,6 +75,9 @@ pub(super) struct Compute<'a> {
     pub of: &'a Resource,
     /// Each version of a group runs as its own account.
     pub runs: Vec<Runs<'a>>,
+    /// Those of them that the state names for the component itself. Each other is read toward reachable, and a
+    /// model may leave it out.
+    pub proved: Vec<Runs<'a>>,
     /// Whoever gets onto a machine of it is in it.
     pub machines: bool,
 }
@@ -157,11 +160,11 @@ impl<'a> Computes<'a> {
         for r in ids.of_types(&types).into_iter().filter(|r| !r.is_data()) {
             out.given.insert(&r.address, Sources::of(vec![r]));
             let mut code = "the images it runs";
-            let runs = if GROUPS.contains(&r.tf_type.as_str()) {
+            let (runs, proved) = if GROUPS.contains(&r.tf_type.as_str()) {
                 code = "its images and startup scripts";
-                let runs = out.versions(ids, r);
+                let (runs, proved) = out.versions(ids, r);
                 out.about_group(ids, r, &runs);
-                runs
+                (runs, proved)
             } else {
                 let runs = of_service(r);
                 if matches!(runs, Runs::Unknown { .. }) {
@@ -171,7 +174,8 @@ impl<'a> Computes<'a> {
                          service account of its project; an override of its runsAs narrows it",
                     );
                 }
-                vec![runs]
+                let proved = !matches!(runs, Runs::Unknown { .. });
+                (vec![runs], proved.then_some(runs).into_iter().collect())
             };
             let mut unread = format!("its network, and who may change {code}, are not read yet");
             if r.tf_type == COMPOSER {
@@ -200,6 +204,7 @@ impl<'a> Computes<'a> {
             out.list.push(Compute {
                 of: r,
                 runs,
+                proved,
                 machines: GROUPS.contains(&r.tf_type.as_str()),
             });
         }
@@ -221,12 +226,21 @@ impl<'a> Computes<'a> {
         self.notes.push((&of.address, text.into()));
     }
 
-    /// What the machines of a group run as: the account of the template of each of its versions.
-    fn versions(&mut self, ids: &'a Ids<'a>, group: &'a Resource) -> Vec<Runs<'a>> {
+    /// What the machines of a group run as, the account of the template of each of its versions, and those that
+    /// a template which is surely one of them gives.
+    fn versions(
+        &mut self,
+        ids: &'a Ids<'a>,
+        group: &'a Resource,
+    ) -> (Vec<Runs<'a>>, Vec<Runs<'a>>) {
         let mut out: Vec<Runs<'a>> = Vec::new();
-        let mut add = |runs: Runs<'a>| {
+        let mut proved: Vec<Runs<'a>> = Vec::new();
+        let mut add = |runs: Runs<'a>, sure: bool| {
             if !out.contains(&runs) {
                 out.push(runs);
+            }
+            if sure && !proved.contains(&runs) {
+                proved.push(runs);
             }
         };
         let mut lacks: Vec<String> = Vec::new();
@@ -254,12 +268,14 @@ impl<'a> Computes<'a> {
                     // The default account is that of the project the machines are in, and the state does
                     // not show which project's a template of another one gives.
                     Some(Runs::Default(_)) => {
-                        add(Runs::Default(group));
-                        if gcp_names::project_of(ids, t) != gcp_names::project_of(ids, group) {
-                            add(Runs::Default(t));
+                        let one =
+                            gcp_names::project_of(ids, t) == gcp_names::project_of(ids, group);
+                        add(Runs::Default(group), one && same == Same::Yes);
+                        if !one {
+                            add(Runs::Default(t), false);
                         }
                     }
-                    Some(runs) => add(runs),
+                    Some(runs) => add(runs, same == Same::Yes),
                     None => lacks.push(format!("the service account of {}", t.address)),
                 }
             }
@@ -287,10 +303,11 @@ impl<'a> Computes<'a> {
                 "the state does not settle {}",
                 joined(&given, "and")
             ));
-            add(Runs::Unknown {
+            let unknown = Runs::Unknown {
                 of: group,
                 nobody: true,
-            });
+            };
+            add(unknown, false);
             lacks.dedup();
             self.say(
                 group,
@@ -301,7 +318,7 @@ impl<'a> Computes<'a> {
                 ),
             );
         }
-        out
+        (out, proved)
     }
 
     fn source(&mut self, of: &'a Resource) -> &mut Sources<'a> {

@@ -249,17 +249,12 @@ fn each_kind_is_a_component_in_its_region_that_runs_as_its_account() {
         "google_composer_environment.air",
         "whoever may write the bucket dags runs code in it",
     );
-    // `check` asks no role of them, and `drift` does not compare what they run as.
+    // `check` asks no role of them.
     let (_dir, path) = fixture(&out.out);
     let run = infracle(&["check", &path]);
     assert!(!run.stdout.contains("OrphanComponent"), "{}", run.stdout);
-    let (_dir, path) = fixture(&out.out.replace(
-        "in: AsiaNortheast1, runsAs: [ServiceAccountRun]",
-        "in: AsiaNortheast1",
-    ));
     let run = infracle(&["drift", &path, &out.state]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(run.stdout.contains("is not compared"), "{}", run.stdout);
 }
 
 /// The permission alone gives the deed and the account, or needs `actAs` beside it, or gives nothing.

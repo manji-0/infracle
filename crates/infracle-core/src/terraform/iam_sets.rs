@@ -297,14 +297,6 @@ pub(super) fn identity_base(words: &str) -> String {
     format!("Identity{}", camel(words))
 }
 
-/// What components run as, each proved.
-fn proven(
-    runs: Vec<(Address, Vec<Identity>)>,
-) -> impl Iterator<Item = (Address, Vec<(Identity, bool)>)> {
-    let sure = |sets: Vec<Identity>| sets.into_iter().map(|s| (s, true)).collect();
-    runs.into_iter().map(move |(a, sets)| (a, sure(sets)))
-}
-
 /// The secrets injected into a component are in it already, so nothing that stands between a caller and a
 /// secret stands between the set of the component and its secrets (docs/compute-roles.md, Decision 6): the
 /// policy of a secret and that of its key admit the set, the set reads the key, and no guardrail on everyone
@@ -379,7 +371,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
     let mut reading = iam_aws::Reading::new(p, &mut notes, &mut outside);
     if aws {
         drafts.extend(reading.sets());
-        runs.extend(proven(reading.runs_as()));
+        runs.extend(reading.runs_as());
     } else {
         reading.place_only();
     }
@@ -390,7 +382,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
     let mut reading = iam_gcp::Reading::new(p, &mut notes, &mut outside);
     if gcp {
         drafts.extend(reading.sets());
-        runs.extend(proven(reading.runs_as()));
+        runs.extend(reading.runs_as());
         reading.join_principals();
     } else {
         reading.place_only();

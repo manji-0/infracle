@@ -1926,27 +1926,3 @@ fn no_value_of_a_container_is_written() {
     let run = infracle(&["drift", &path, &out.state]);
     assert!(!run.stdout.contains("hunter"));
 }
-
-/// Decision 1: a hand-written `runsAs` stays, and `drift` says that it does not look at it.
-#[test]
-fn drift_does_not_compare_what_the_compute_runs_as() {
-    let out = import(vec![vec![
-        role("admin", TASKS),
-        definition("admin"),
-        service(),
-    ]]);
-    let narrowed = out.out.replace("runsAs: [IamRoleAdmin], ", "");
-    assert_ne!(narrowed, out.out);
-    // What a set may do is compared only in a model with a `cannot`.
-    let checked = format!("{narrowed}\ncannot(IamRoleAdmin, \"write\", EcsServiceApp)\n");
-    let (_dir, path) = fixture(&checked);
-    let run = infracle(&["drift", &path, &out.state]);
-    assert_eq!(run.code, 0, "{}", run.stdout);
-    let bounds = run.stdout.lines().next().unwrap();
-    assert!(
-        bounds.starts_with("bounds: ")
-            && bounds
-                .ends_with("the runsAs of a container, a group, a stack or a job is not compared"),
-        "{bounds}"
-    );
-}

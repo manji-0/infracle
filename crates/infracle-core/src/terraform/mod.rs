@@ -57,9 +57,3 @@ fn is_compute_type(tf_type: &str) -> bool {
 pub fn is_compute(address: &str) -> bool {
     is_compute_type(state::Address::new(address).tf_type())
 }
-
-/// Whether the state holds a component whose `runsAs` the import writes and `drift` does not compare.
-pub fn runs_unread(state: &State) -> bool {
-    let mut all = state.resources.iter();
-    all.any(|r| is_compute_type(&r.tf_type))
-}
