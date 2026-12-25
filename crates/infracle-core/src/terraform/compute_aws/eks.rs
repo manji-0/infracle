@@ -973,27 +973,10 @@ impl<'a> Reader<'a> {
             out.lacks.push(lack.to_string());
         }
         for spec in n.attrs.blocks("launch_template") {
-            let (id, name) = (spec.text("id"), spec.text("name"));
-            let found: Vec<&'a Resource> = match (id, name) {
-                (Some(id), _) => {
-                    let all = self.ids.of_type(TEMPLATE).iter().copied();
-                    all.filter(|t| t.id() == Some(id)).collect()
-                }
-                (None, Some(name)) => self.named(TEMPLATE, "name", name, at),
-                (None, None) => Vec::new(),
-            };
-            if found.is_empty() || (id.is_none() && !self.is_sure(&found, at)) {
-                let called = id.or(name).unwrap_or("of its nodes");
-                out.lacks.push(format!(
-                    "the state does not show the launch template {called}"
-                ));
-            }
-            for t in found {
-                match template_held(t, spec.text("version").unwrap_or("$Default")) {
-                    Ok(()) => out.add_from(t),
-                    Err(lack) => out.lacks.push(lack),
-                }
-            }
+            let (found, lacks) =
+                self.templates(spec.text("id"), spec.text("name"), spec.text("version"), at);
+            found.into_iter().for_each(|t| out.add_from(t));
+            out.lacks.extend(lacks);
         }
         out
     }

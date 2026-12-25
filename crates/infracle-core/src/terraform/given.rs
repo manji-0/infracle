@@ -24,6 +24,10 @@ pub(super) struct Sources<'a> {
     pub lacks: Vec<String>,
     /// The components whose machines or containers whoever is in this one gets to.
     pub beside: Vec<&'a Address>,
+    /// What gives values to the machines it runs on, where these are no component, and what of that the
+    /// state does not show. Nobody who may describe it reads those.
+    pub hosts: Vec<&'a Resource>,
+    pub lacks_hosts: Vec<String>,
 }
 
 impl<'a> Sources<'a> {

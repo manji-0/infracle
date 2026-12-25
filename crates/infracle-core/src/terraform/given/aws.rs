@@ -28,6 +28,14 @@ pub(super) fn all<'a>(ids: &'a Ids<'a>, compute: &compute_aws::Computes<'a>) -> 
         for r in &sources.from {
             read(&mut reading, r);
         }
+        reading.inside = true;
+        for lack in &sources.lacks_hosts {
+            reading.lack(lack.clone());
+        }
+        for r in &sources.hosts {
+            read(&mut reading, r);
+        }
+        reading.inside = false;
         let this = ids.resources().iter().find(|r| &r.address == address);
         find(ids, reading, this, &sources)
     };

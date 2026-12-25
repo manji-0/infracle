@@ -2372,3 +2372,166 @@ fn each_permission_on_a_cluster_reads_it_where_there_is_something_to_read() {
         }
     }
 }
+
+/// A file in Base64 is written in lines of one width, and what a shell, a message or a language puts around
+/// them is no part of it.
+#[test]
+fn base64_in_lines_is_read_whatever_is_around_it() {
+    let of = |user_data: String| {
+        let vm = res(
+            "aws_instance.x",
+            json!({"region": R, "availability_zone": "ap-northeast-1a", "arn": arn("ec2", "instance/i-1"),
+                   "user_data": user_data, "user_data_base64": null}),
+        );
+        let reader = atk(json!([allow(json!("ec2:DescribeInstanceAttribute"), "*")]));
+        import(vec![vec![vm], logins(), reader]).may("IamRoleAtk", "read", DB)
+    };
+    let lines = |text: &str, width: usize, between: &str| {
+        let code = coded(text);
+        let lines: Vec<&str> = code
+            .as_bytes()
+            .chunks(width)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect();
+        lines.join(between)
+    };
+    // The password is across the end of a line, and the last line is of each length.
+    for fill in 0..4 {
+        let file = |secret: &str| {
+            let end = "#".repeat(fill);
+            format!("{}password={secret}\n{end}", "a".repeat(44))
+        };
+        for width in [64, 76] {
+            for secret in [PASSWORD, "nothing-of-note"] {
+                let plain = lines(&file(secret), width, "\n");
+                let shapes = [
+                    format!("#!/bin/sh\nbase64 -d >f <<EOF\n{plain}\nEOF\nrun\n"),
+                    format!("Content-Transfer-Encoding: base64\n\n{plain}\n--MIMEBOUNDARY--\n"),
+                    format!("Content-Transfer-Encoding: base64\n\n{plain}\n--//--\n"),
+                    format!("echo '{plain}' | base64 -d >f\n"),
+                    format!("X=\"{plain}\"\nrun\n"),
+                    format!("echo {} | base64 -d\n", lines(&file(secret), width, "\\\n")),
+                    format!("printf \"{}\" >f\n", lines(&file(secret), width, "\\n")),
+                    format!("a: |\n  {}\nb: 1\n", lines(&file(secret), width, "\n  ")),
+                    format!("done\r\n{}\r\nend\r\n", lines(&file(secret), width, "\r\n")),
+                ];
+                for shape in shapes {
+                    let read = of(shape.clone());
+                    assert_eq!(read, secret == PASSWORD, "{width} {fill}\n{shape}");
+                }
+            }
+        }
+    }
+}
+
+fn batch_job(on: &str) -> Value {
+    res(
+        "aws_batch_job_definition.x",
+        json!({"name": "x", "region": R, "revision": 1, "arn": arn("batch", "job-definition/x:1"),
+               "platform_capabilities": [on], "eks_properties": [], "parameters": {},
+               "container_properties": json!({"image": "i", "environment": [], "command": [], "secrets": [],
+                                              "jobRoleArn": role_arn("run")}).to_string()}),
+    )
+}
+
+fn batch_hosts(kind: &str, template: Value) -> Vec<Value> {
+    vec![
+        role("host", "ec2.amazonaws.com"),
+        res(
+            "aws_iam_instance_profile.host",
+            json!({"name": "host", "role": "host",
+                   "arn": format!("arn:aws:iam::{A}:instance-profile/host")}),
+        ),
+        res(
+            "aws_batch_compute_environment.x",
+            json!({"name": "x", "region": R, "type": kind, "arn": arn("batch", "compute-environment/x"),
+                   "compute_resources": [{"type": "EC2", "launch_template": template,
+                                          "instance_role": format!("arn:aws:iam::{A}:instance-profile/host")}]}),
+        ),
+    ]
+}
+
+/// A job on EC2 reads the user data of its host, which the launch template of the compute environment gives.
+#[test]
+fn a_job_on_ec2_has_what_its_host_is_given() {
+    let submit = || atk(json!([allow(json!("batch:SubmitJob"), "*")]));
+    let of = |parts: Vec<Value>, on: &str, caller: Vec<Value>| {
+        import(vec![parts, vec![batch_job(on), run()], logins(), caller])
+    };
+    let template = |text: &str, latest: i64| group("1", latest, json!(coded(text))).remove(0);
+    let by = |version: Value| json!([{"launch_template_id": "lt-1", "launch_template_name": "", "version": version}]);
+    let hosts = |text: &str, latest: i64, version: Value| {
+        let mut out = batch_hosts("MANAGED", by(version));
+        out.push(template(text, latest));
+        out
+    };
+    let clean = "#!/bin/sh\nrun\n";
+    let held = of(hosts(&script(), 1, json!("$Latest")), "EC2", submit());
+    assert!(held.may("IamRoleAtk", "read", DB), "{}", held.out);
+    held.is_followed();
+    // The version is the default one where none is named, and the state holds the latest.
+    for version in [json!(null), json!(""), json!("$Default"), json!("1")] {
+        assert!(of(hosts(&script(), 1, version), "EC2", submit()).may("IamRoleAtk", "read", DB));
+    }
+    let not = of(hosts(clean, 1, json!("$Latest")), "EC2", submit());
+    assert!(!not.may("IamRoleAtk", "read", DB), "{}", not.out);
+    let none = of(batch_hosts("MANAGED", json!([])), "EC2", submit());
+    assert!(!none.may("IamRoleAtk", "read", DB), "{}", none.out);
+    let fargate = of(hosts(&script(), 1, json!("$Latest")), "FARGATE", submit());
+    assert!(!fargate.may("IamRoleAtk", "read", DB), "{}", fargate.out);
+    // An environment on Fargate has no template, and one on EC2 that does not say gives something.
+    for (on, may) in [("FARGATE", false), ("EC2", true)] {
+        let mut parts = batch_hosts("MANAGED", json!([]));
+        let another = json!([{"type": on}]);
+        let more =
+            json!({"compute_resources": another, "arn": arn("batch", "compute-environment/y")});
+        let mut environment = with(parts[2].clone(), more);
+        environment["address"] = json!("aws_batch_compute_environment.y");
+        environment["name"] = json!("y");
+        parts.push(environment);
+        let out = of(parts, "EC2", submit());
+        assert_eq!(out.may("IamRoleAtk", "read", DB), may, "{on}\n{}", out.out);
+    }
+    // Whoever may only describe the job does not read its host.
+    let viewer = atk(json!([allow(json!("batch:DescribeJobDefinitions"), "*")]));
+    let viewer = of(hosts(&script(), 1, json!("$Latest")), "EC2", viewer);
+    assert!(!viewer.may("IamRoleAtk", "read", DB), "{}", viewer.out);
+    // What the state does not show is not nothing.
+    let open = [
+        (
+            hosts(clean, 3, json!("2")),
+            "the state holds the latest one only",
+        ),
+        (
+            batch_hosts("MANAGED", by(json!("1"))),
+            "the state does not show the launch template lt-1",
+        ),
+        (
+            batch_hosts("UNMANAGED", json!([])),
+            "the state does not show every host its jobs run on",
+        ),
+        (vec![], "the state does not show every host its jobs run on"),
+    ];
+    for (parts, lack) in open {
+        let out = of(parts, "EC2", submit());
+        assert!(out.may("IamRoleAtk", "read", DB), "{lack}\n{}", out.out);
+        let said = |l: &str| l.contains(lack) && l.contains("what it is given is not proved");
+        assert!(out.out.lines().any(said), "{lack}\n{}", out.out);
+    }
+}
+
+/// The hosts of tasks that the state ties to none may be others than it shows, with user data of their own.
+#[test]
+fn a_task_on_hosts_that_the_state_does_not_show_may_be_given_more() {
+    let of = |on: &str, caller: Vec<Value>| {
+        let mut t = task(json!({"name": "c", "environment": []}));
+        t["values"]["requires_compatibilities"] = json!([on]);
+        import(vec![vec![t, run()], logins(), caller])
+    };
+    let out = of("EC2", inside());
+    assert!(out.may("IamRoleAtk", "read", DB), "{}", out.out);
+    let said = |l: &str| l.contains("does not show every host") && l.contains("is not proved");
+    assert!(out.out.lines().any(said), "{}", out.out);
+    assert!(!of("FARGATE", inside()).may("IamRoleAtk", "read", DB));
+    assert!(!of("EC2", viewer()).may("IamRoleAtk", "read", DB));
+}

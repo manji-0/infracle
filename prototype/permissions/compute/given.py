@@ -114,6 +114,15 @@ def as_script(p):
     return "#!/bin/bash\nset -e\n" + "".join(f"export {n}='{v}'\n" for n, v in p) + "exec app\n"
 
 
+def in_lines(text):
+    """A script that writes a file in Base64, as `base64` and `openssl` print one."""
+    code, width = b64(text), 76 if len(text) % 2 else 64
+    lines = [code[i:i + width] for i in range(0, len(code), width)]
+    front, between, end = [("base64 -d >f <<EOF\n", "\n", "\nEOF\n"), ("Content-Transfer-Encoding: base64\n\n", "\n", "\n--BOUNDARY--\n"),
+                           ("echo '", "\n", "' | base64 -d >f\n"), ("echo ", "\\\n", " | base64 -d >f\n")][len(text) // 2 % 4]
+    return "#!/bin/sh\n" + front + between.join(lines) + end + "exec app\n"
+
+
 def as_json(shape):
     return lambda p: json.dumps(shape(p))
 
@@ -172,6 +181,8 @@ class Place:
             out += ["hashed"] if self.path[-1] == "user_data" else []
         else:
             out += ["inner null", "beside a null"]
+        if self.text and not self.js:
+            out += ["in lines"]
         return out + ["another version"] * self.versioned + ["withheld"] + ["no block", "null for its block"] * self.is_nested()
 
 
@@ -205,6 +216,9 @@ def places():
                 ["autoscaling:DescribeLaunchConfigurations"] + MACHINE, unset=True, empty="", text=True, coded=True)
     yield Place("node group", "launch template", ["aws_launch_template.t", "user_data"], lambda p: b64(as_script(p)),
                 ["ec2:DescribeLaunchTemplateVersions"] + MACHINE, unset=True, empty="", text=True, coded=True, versioned=True)
+    # Whoever is in the container of a job reads the user data of its host, and no call on the job shows it.
+    yield Place("job on a host", "launch template", ["aws_launch_template.t", "user_data"], lambda p: b64(as_script(p)),
+                unset=True, empty="", text=True, coded=True, versioned=True)
     for kind in ("task", "service"):
         task = dict(text=True, js=True, empty="[]", versioned=kind == "service")
         yield Place(kind, "environment", [T, "container_definitions"], container("environment", as_list), ECS, **task)
@@ -313,7 +327,7 @@ COMPONENT = {
     "glue": "aws_glue_job.x", "machine of states": "aws_sfn_state_machine.x", "eks": "aws_eks_cluster.c",
     "run": "google_cloud_run_v2_service.x", "run job": "google_cloud_run_v2_job.x", "function": "google_cloudfunctions2_function.x",
     "vm": "google_compute_instance.x", "mig": "google_compute_region_instance_group_manager.x", "composer": "google_composer_environment.x",
-    "gke": "google_container_cluster.x", **{f"batch{x}": "aws_batch_job_definition.x" for x in ("", " ecs", " node", " eks")},
+    "gke": "google_container_cluster.x", "job on a host": "aws_batch_job_definition.x", **{f"batch{x}": "aws_batch_job_definition.x" for x in ("", " ecs", " node", " eks")},
 }
 
 
@@ -342,6 +356,8 @@ def compute(kind):
     machine = dict(metadata={}, metadata_startup_script="", service_account=[{"email": RUNNER, "scopes": ["cloud-platform"]}])
     project = [res("google_compute_project_metadata.m", project=PA, metadata={}),
                res("google_compute_project_metadata_item.i", project=PA, key="k", value="")]
+    environment = lambda template: res("aws_batch_compute_environment.x", name="x", region=R, type="MANAGED", arn=arn("batch", "compute-environment/x"),
+                                       compute_resources=[{"type": "EC2", "instance_role": PROFILE, "launch_template": template}])
     return {
         "lambda": lambda: [res("aws_lambda_function.x", function_name="x", region=R, arn=arn("lambda", "function:x"), role=run, environment=[], image_config=[{"command": [], "entry_point": []}])],
         "instance": lambda: [res("aws_instance.x", id="i-1", arn=arn("ec2", "instance/i-1"), region=R, availability_zone=R + "a",
@@ -350,6 +366,10 @@ def compute(kind):
         "old group": lambda: [res("aws_launch_configuration.t", id="t", name="t", arn=arn("autoscaling", "launchConfiguration:1:launchConfigurationName/t"), region=R, user_data=None, user_data_base64=None, iam_instance_profile="run"),
                               res("aws_autoscaling_group.x", launch_configuration="t", launch_template=[], **asg)],
         "node group": lambda: [cluster, nodes, template],
+        "job on a host": lambda: [
+            template, environment([{"launch_template_id": "lt-1", "launch_template_name": "", "version": "1"}]),
+            res("aws_batch_job_definition.x", name="x", region=R, type="container", revision=1, platform_capabilities=["EC2"], parameters={},
+                arn=arn("batch", "job-definition/x:1"), container_properties="{}", ecs_properties=None, node_properties=None, eks_properties=[])],
         "task": lambda: [task],
         "service": lambda: [task, res("aws_ecs_service.x", name="x", cluster=arn("ecs", "cluster/c"), launch_type="FARGATE", region=R,
                                       arn=arn("ecs", "service/c/x"), task_definition=arn("ecs", "task-definition/x:1"), enable_execute_command=True,
@@ -393,7 +413,7 @@ def compute(kind):
         **{k: lambda k=k: [res("aws_batch_job_definition.x", name="x", region=R, type="multinode" if "node" in k else "container", revision=1,
                                platform_capabilities=["EC2" if "eks" in k or "node" in k else "FARGATE"], parameters={}, arn=arn("batch", "job-definition/x:1"),
                                **{v: None for v in batch.values() if v != "eks_properties"}, **{"eks_properties": []},
-                               )] for k in batch},
+                               )] + [environment([])] * ("node" in k) for k in batch},
     }[kind]()
 
 
@@ -452,7 +472,7 @@ def make(rng, forced=None):
         if p.kind in ("instance", "old group") and any(t[0] == p.path[0] for t in taken):
             continue
         taken.add(tuple(p.path[:2]))
-        form = rng.choice([f for f in p.forms() if (f in ("present", "empty", "encoded") if sure else f not in ABOVE or tops[tuple(p.path[:2])] == 1)])
+        form = rng.choice([f for f in p.forms() if (f in ("present", "empty", "encoded", "in lines") if sure else f not in ABOVE or tops[tuple(p.path[:2])] == 1)])
         if forced and p is forced[0]:
             form = forced[1]
         if p.refs:
@@ -594,6 +614,7 @@ def shown_value(p, form, pairs):
         "another version": lambda: p.empty,
         "empty": lambda: p.empty,
         "encoded": lambda: b64(b64(as_script(pairs))) if p.coded else text(b64) if whole else p.build(each(b64)),
+        "in lines": lambda: b64(in_lines(as_script(pairs))) if p.coded else text(in_lines),
         "packed": lambda: text(packed) if whole else p.build(each(packed)),
         "masked": lambda: "****" if whole else (as_map if "workloads" in p.name else p.build)(each(lambda _: "*****")),
         "hashed": lambda: hashlib.sha1(as_script(pairs).encode()).hexdigest(),
@@ -768,7 +789,7 @@ def is_placed(w, cred):
                                      and same(holds(w, s["holds"]), holds(w, cred)) for s in w["secrets"])
 
 
-READABLE = ("present", "encoded", "beside a null")
+READABLE = ("present", "encoded", "in lines", "beside a null")
 
 
 def gets(w, plant):

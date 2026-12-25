@@ -1057,6 +1057,8 @@ The `read` rows of [Decision 4](#decision-4-the-rows) are in the action tables. 
 | GKE nodes: `node_config.metadata` of a cluster, of a pool in it and of a node pool | plain text | yes |
 
 - **Containers and their host share what they are given.** Whoever is on an EC2 host reads what each task on it has, and a container on it reads the user data of the host. The import has the same pairs for their roles (P51b).
+- **The hosts of a Batch job on EC2 are no component**, so the job itself has the user data of the launch templates that the compute environments name. Only who is inside reads it.
+- **A host that the state does not show is a value that cannot be read**, for who is inside: a job without a managed compute environment on EC2 in its account, and tasks that nothing ties to their hosts.
 - **A cluster has what every Kubernetes and Helm resource of the state holds.** None of them names its cluster.
 - **A parameter of Systems Manager** gives its value to who is inside. Parameters are no component, so there is no `read` of one. `/aws/reference/secretsmanager/NAME` is the secret of that name.
 - **A secret is found by each form of its name**, in the account and the Region of the component: an ARN with or without its six characters, with the key of its JSON, a stage and a version; on Google Cloud a short name, or a full name with the id or the number of the project. A name that only may be the same is read as each candidate, with a note. One that the state does not hold has a note with its name.
@@ -1086,7 +1088,7 @@ The words of [Decision 6](#decision-6-what-the-compute-is-given) leave open how 
 - **P50 reads an address in a secret as a login. In an environment it is none.** A host stands beside a password that is injected as often as not, and a viewer sees only the host.
 - **No name of a variable decides.** P50 looks at the keys of a secret's JSON, whose form AWS documents. The names of an environment are free, so `DB_PASSWORD` and `X` read the same.
 - **An environment proves the place of no credential.** Whoever put a password there may have put it elsewhere too.
-- The matcher reads more than before, for secrets too: Base64 and JSON objects inside a longer text, `\n` and other escapes, and gzip as unknown.
+- The matcher reads more than before, for secrets too: Base64 and JSON objects inside a longer text, `\n` and other escapes, and gzip as unknown. Base64 in lines is read by their width, since the `EOF` of a here document or the boundary of a message looks like one more line of it.
 - In the 30 tracked states no value that cannot be read is left. The null of an optional attribute stands on 42 instances of AWS and on every instance of Google Cloud. One login is assumed: `gcp-cloudrun-sql` gives its service the address of a database whose password the state does not hold.
 
 ### What P51e still gets wrong
@@ -1099,6 +1101,7 @@ A false `met`, each with a note unless the line says otherwise:
 - **Containers whose references are not shown** may be given a secret of another account or project. The import reads those of their own.
 - **A secret or a parameter outside the state.** What it holds is not known.
 - **Older versions that can still be described**: a revision of a task definition, a version of a launch template, a published version of a function, a revision of a Cloud Run service. The state holds the latest or the one in use. *No note.*
+- **The user data of hosts of Batch that started from an earlier version** of their launch template. *No note.*
 - **What a run is given by whoever starts it**: overrides of a task, arguments of a Glue run, the input and the history of a state machine, variables of one build. *No note.* `glue:GetJobRun`, `glue:GetJobRuns`, `ecs:DescribeTasks` and `states:GetExecutionHistory` have no row for the same reason.
 - **`glue:GetConnection`, `glue:GetTrigger`, `ec2:GetConsoleOutput`**, and the permissions on the user workloads of Composer. What a connection or a trigger holds is read for who is inside only. *No note.*
 - **An environment file in a bucket** (`environmentFiles`), a build specification in a repository, and `{{resolve:...}}` in a template or a parameter of a stack. Whom the bucket lets in is for P51g.
@@ -1112,6 +1115,7 @@ A false `met`, each with a note unless the line says otherwise:
 
 An `unmet` that is too wide:
 
+- **Whoever gets into a task on EC2 that nothing ties to its hosts** is read as holding every login whose place is not proven. An override of its `runsAs` narrows it.
 - **Whoever reads one part of the settings reads all.** `unlocks` is on the component. `cloudformation:DescribeStacks` reads the template too, and a viewer of the metadata of GKE nodes reads the secrets of the cluster.
 - **A cluster has the objects of every cluster** of the state.
 - **A long text beside the address of a database whose password is not in the state** counts as the password.

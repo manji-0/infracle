@@ -394,7 +394,6 @@ impl<'a> Computes<'a> {
     }
 }
 
-/// The region of a component, by its own attribute, its zone or its full name.
 /// The metadata of the project of `r`, by the resources of the state that may be of it.
 pub(super) fn project_metadata<'a>(ids: &Ids<'a>, r: &'a Resource) -> Vec<&'a Resource> {
     let of = gcp_names::project_of(ids, r);
@@ -406,6 +405,7 @@ pub(super) fn project_metadata<'a>(ids: &Ids<'a>, r: &'a Resource) -> Vec<&'a Re
     found
 }
 
+/// The region of a component, by its own attribute, its zone or its full name.
 fn region_of(r: &Resource) -> Option<&str> {
     let in_name = |key: &str, c: &str| {
         let mut segments = r.attrs.text(key)?.split('/').skip_while(move |s| *s != c);

@@ -1161,6 +1161,10 @@ impl<'a> Reader<'a> {
             given
                 .beside
                 .extend(t.hosts.machines.iter().map(|m| &m.address));
+            if t.hosts.untied {
+                let lack = "the state does not show every host its tasks run on";
+                given.lacks_hosts.push(lack.to_string());
+            }
             for m in &t.hosts.machines {
                 match groups.iter().find(|g| g.of.address == m.address) {
                     Some(g) => extend(&mut roles, &g.own.found),
@@ -1642,8 +1646,10 @@ impl<'a> Reader<'a> {
             let mut roles = own[i].found.clone();
             let mut given = Sources::of(vec![r]);
             if on_hosts(r) {
-                let (hosts, tied) = self.batch_hosts(&at, out);
-                extend(&mut roles, &hosts);
+                let hosts = self.batch_hosts(&at, out);
+                extend(&mut roles, &hosts.roles);
+                given.hosts = hosts.templates;
+                given.lacks_hosts = hosts.lacks;
                 // The host of a job is an ECS container instance, whose containers "can potentially access
                 // credentials for other tasks on the same container instance".
                 for (n, o) in all.iter().enumerate() {
@@ -1658,7 +1664,7 @@ impl<'a> Reader<'a> {
                     .filter(|r| !own[i].found.iter().any(|o| o.address == r.address))
                     .collect();
                 if !more.is_empty() {
-                    let whose = if tied {
+                    let whose = if hosts.tied {
                         "of the compute environments of the state"
                     } else {
                         "that instances of its account may take, as the state shows no compute \
@@ -1735,35 +1741,93 @@ impl<'a> Reader<'a> {
         out
     }
 
-    /// The roles of the machines of the compute environments of the account and Region, and whether the
-    /// state shows one on EC2 there. One that only may be there leaves room for another.
-    fn batch_hosts(&self, at: &Place<'a>, out: &mut Computes<'a>) -> (Vec<&'a Resource>, bool) {
-        let mut roles = Vec::new();
-        let mut tied = false;
+    /// The machines of the compute environments of the account and Region. One that only may be there leaves
+    /// room for another.
+    fn batch_hosts(&self, at: &Place<'a>, out: &mut Computes<'a>) -> BatchHosts<'a> {
+        let mut hosts = BatchHosts::default();
+        let mut unmanaged = false;
         for e in self.ids.of_type("aws_batch_compute_environment") {
-            if !Place::of(e).near(at) {
+            let place = Place::of(e);
+            if !place.near(at) {
                 continue;
             }
             for c in e.attrs.blocks("compute_resources") {
                 // One on Fargate has none.
                 if let Some(p) = c.text("instance_role") {
-                    let of = self.profile(p, Place::of(e).account.or(at.account));
+                    let of = self.profile(p, place.account.or(at.account));
                     out.notes
                         .extend(of.notes.into_iter().map(|n| (&e.address, n)));
-                    extend(&mut roles, &of.found);
-                    tied |= Place::of(e).same(at);
+                    extend(&mut hosts.roles, &of.found);
+                    hosts.tied |= place.same(at);
+                }
+                if matches!(c.text("type"), Some("FARGATE" | "FARGATE_SPOT")) {
+                    continue;
+                }
+                if !c.has("launch_template") && !c.is_null("launch_template") {
+                    let lack = "the state does not say which launch template its hosts start from";
+                    hosts.lacks.push(lack.to_string());
+                }
+                for t in c.blocks("launch_template") {
+                    let said = |k: &str| t.text(k).filter(|v| !v.is_empty());
+                    let (id, name) = (said("launch_template_id"), said("launch_template_name"));
+                    let (found, lacks) = self.templates(id, name, said("version"), &place);
+                    extend(&mut hosts.templates, &found);
+                    hosts.lacks.extend(lacks);
                 }
             }
             // The machines of an unmanaged environment are its owner's.
-            if e.attrs.text("type") == Some("UNMANAGED") {
-                return (self.of_profiles(at.account), false);
-            }
+            unmanaged |= e.attrs.text("type") == Some("UNMANAGED");
         }
-        if !tied {
-            extend(&mut roles, &self.of_profiles(at.account));
+        hosts.tied &= !unmanaged;
+        if !hosts.tied {
+            extend(&mut hosts.roles, &self.of_profiles(at.account));
+            let lack = "the state does not show every host its jobs run on";
+            hosts.lacks.push(lack.to_string());
         }
-        (roles, tied)
+        hosts
     }
+
+    /// The launch templates that something at a place names, those of the version it asks for, and what of
+    /// that the state does not show.
+    fn templates(
+        &self,
+        id: Option<&str>,
+        name: Option<&'a str>,
+        version: Option<&str>,
+        at: &Place<'a>,
+    ) -> (Vec<&'a Resource>, Vec<String>) {
+        let mut found: Vec<&'a Resource> = match (id, name) {
+            (Some(id), _) => {
+                let all = self.ids.of_type(TEMPLATE).iter().copied();
+                all.filter(|t| t.id() == Some(id)).collect()
+            }
+            (None, Some(name)) => self.named(TEMPLATE, "name", name, at),
+            (None, None) => Vec::new(),
+        };
+        let mut lacks = Vec::new();
+        if found.is_empty() || (id.is_none() && !self.is_sure(&found, at)) {
+            let called = id.or(name).unwrap_or("of its machines");
+            lacks.push(format!(
+                "the state does not show the launch template {called}"
+            ));
+        }
+        found.retain(|t| {
+            let held = template_held(t, version.unwrap_or("$Default"));
+            held.map_err(|lack| lacks.push(lack)).is_ok()
+        });
+        (found, lacks)
+    }
+}
+
+/// The machines the jobs of Batch run on.
+#[derive(Default)]
+struct BatchHosts<'a> {
+    roles: Vec<&'a Resource>,
+    /// The state shows the environments of the account.
+    tied: bool,
+    /// The launch templates that give them user data, and what of those the state does not show.
+    templates: Vec<&'a Resource>,
+    lacks: Vec<String>,
 }
 
 /// Whether the state holds the version `asked` of a launch template, or what it lacks. It holds the latest one.

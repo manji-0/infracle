@@ -791,30 +791,53 @@ fn objects_in(text: &str) -> Vec<Value> {
     out
 }
 
-/// The parts of a text that may be Base64: each word of it, and each run of lines that hold nothing else, as
-/// a message of several parts has them.
+/// The parts of a text that may be Base64: each word of it, and the words of lines that follow each other.
 fn coded_parts(text: &str) -> Vec<String> {
     let coded = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '-' | '_');
-    let is_line = |l: &str| {
-        let bare = l.trim().trim_end_matches('=');
-        !bare.is_empty() && bare.chars().all(coded)
-    };
     let mut out: Vec<String> = Vec::new();
-    let mut run: Vec<&str> = Vec::new();
-    for line in text.lines().chain([""]) {
-        if is_line(line) {
-            run.push(line.trim());
-            continue;
+    let plain = unescaped(text);
+    for text in [text, &plain]
+        .into_iter()
+        .take(1 + usize::from(plain != text))
+    {
+        let mut words: Vec<&str> = Vec::new();
+        let mut rest = text;
+        while let Some(at) = rest.find(coded) {
+            let (between, from) = rest.split_at(at);
+            if !(between.contains('\n') && between.trim().is_empty()) {
+                joined_lines(&words, &mut out);
+                words.clear();
+            }
+            let (word, more) = from.split_at(from.find(|c| !coded(c)).unwrap_or(from.len()));
+            if word.len() >= SHORTEST && word.len() < text.trim().len() {
+                out.push(word.to_string());
+            }
+            words.push(word);
+            rest = more;
         }
-        if run.len() > 1 {
-            out.push(run.concat());
-        }
-        run.clear();
+        joined_lines(&words, &mut out);
     }
-    let words = text.split(|c: char| !coded(c));
-    let words = words.filter(|w| w.len() >= SHORTEST && w.len() < text.trim().len());
-    out.extend(words.map(str::to_string));
     out
+}
+
+/// The files that lines of Base64 may be. The lines of one have one width, and the last may be shorter. What a
+/// shell or a message puts around them, as the `EOF` of a here document, may look like one more line.
+fn joined_lines(lines: &[&str], out: &mut Vec<String>) {
+    if lines.len() > 1 {
+        out.push(lines.concat());
+    }
+    let mut rest = lines;
+    while let Some(first) = rest.first() {
+        let is_full = |l: &&&str| l.len() == first.len();
+        let (full, more) = rest.split_at(rest.iter().take_while(is_full).count());
+        if full.len() > 1 {
+            out.push(full.concat());
+        }
+        if let Some(last) = more.first().filter(|l| l.len() < first.len()) {
+            out.push(full.concat() + last);
+        }
+        rest = more;
+    }
 }
 
 /// It encodes what gzip writes: "ID1 = 31 (0x1f), ID2 = 139 (0x8b)" (RFC 1952).
