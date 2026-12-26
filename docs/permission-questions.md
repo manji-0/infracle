@@ -218,8 +218,8 @@ Break-glass access is for an outage. Every permission check ignores failures tod
 
 **Recommended and taken (2026-12-26): (b).** The rest of the meaning:
 
-- **Components count too.** Two sets in one component reach more together than each does alone (`VBox` in `core.infra`). So a component is a subject when it runs as two sets or more, all of them match, and none is excepted. Leaving components out gives a false `met`.
-- Created sets are no subjects: they do not exist yet. Their creators are.
+- **Components count too.** Two sets in one component reach more together than each does alone (`VBox` in `core.infra`). So a component is a subject when it runs as two sets or more, or as a created set, all of them match, and none is excepted. Leaving components out gives a false `met`.
+- A created set is no subject on its own: it does not exist yet. Its creators are. A component that runs as one is a subject, since nobody else stands for it ([corrected in P52a](#two-corrections-of-this-memo)).
 - `.from`, roles and patterns as targets keep their meaning.
 - **"Who can reach X"** is the output of an `unmet` check: it lists every subject that reaches the target, and prints the chain of the first. For a question without an assertion, `compromise MODEL --who Db` reads the set blocks backwards and asks the solver nothing new. It needs components with two sets as blocks of their own.
 
@@ -331,10 +331,10 @@ batsat stays. The formula of a round is an equivalence, so its goal can be asked
 
 - One variable for the place, shared by all requests, one free input per mark, and one variable for the account of each generated component that has none.
 - **`met`:** no place and no settling of the marks makes the goal false. One query, and `met` when it is unsatisfiable.
-- **`unmet`:** the marks set to the widest reading, some place makes the goal false. One query.
+- **`unmet`:** the marks set to the widest reading, some place makes the goal false whatever the accounts are. With no component of unknown account that is one query. Otherwise it asks that no choice of the accounts makes the goal true from every place at once, so the goal is built once per place, or the accounts are gone through one by one. P52c has to measure which.
 - **What it rests on:** marks are dropped one by one while the answer stays `met`. One query per mark at most, for the check that is `not decided`.
 
-The second query needs that the widest reading decides for all of them. That holds because every rule `can` keeps grows with what allows and shrinks with what denies, and because a component without an account is in the widest place there is. It is checked and not only argued: the oracle settles the marks in every possible way and gets the same verdict on 16,000 checks.
+The second query needs that the widest reading decides for all of them. That holds because every rule `can` keeps grows with what allows and shrinks with what denies, for the marks. It does not hold for accounts: no one account is the widest for every rule ([corrected in P52a](#two-corrections-of-this-memo)). It is checked and not only argued: the oracle settles the marks and the accounts in every possible way and gets the same verdict.
 
 This encoding is **not prototyped**. `--smt2` would write one file per check for each new form, with its queries and answers, as for a `cannot`. The language server must print the verdicts of the CLI ([lsp.md](./lsp.md#how-to-check-stage-3)), so it runs every new form under the same deadline.
 
@@ -355,7 +355,7 @@ cannot("W*", "delete", Ledger) except WAdmin: unmet
 - A `met` `can` prints its chain, since the chain is the evidence. An `unmet` one says from which place or on which member it fails.
 - `InvalidClause`: `"any"` in `can`; `both` with one deed; `.except` without a pattern as the subject; `.besides` without a `"hold"` and a pattern; `.withFootholds` twice.
 - `UnmatchedPattern` also for a subject pattern and for a name pattern of `.except`. A subject pattern that matches nothing is `met`, as a target pattern is.
-- `HeldFromStart` and `VacuousSubject` stay as they are.
+- `HeldFromStart` stays as it is. `VacuousSubject` also speaks when `.except` leaves no subject of a pattern.
 
 ## Checks
 
@@ -402,21 +402,22 @@ Branch `p52a-impl`, 2026-12-26: Decisions 6, 7 and 8, the output, and `compromis
 
 **Where it departs from the memo:** `--smt2` writes no single file per check. The formulas are shared, so each subject's formula has a file, and `cannot-<i>.smt2` names them and holds the formula of the chain.
 
-### Two findings for the user
+### Two corrections of this memo
 
 <!-- constrained-by #decision-6-a-pattern-as-the-subject-and-who-can-reach-x -->
 <!-- constrained-by #how-the-solver-answers-can -->
 
-1. **A component that runs as a created set is no subject, and that can give a false `met`.** Decision 6 wants every set of the component to match, and no pattern matches a created set. In this model `cannot("*", "delete", Db)` is `met`, and `cannot(Box, "delete", Db)` is `unmet`:
+1. **A component that runs as a created set is a subject.** The first implementation followed Decision 6 as it was written: every set of the component has to match, and no pattern matches a created set. That gave a false `met` without a warning. In this model `cannot("*", "delete", Db)` was `met`, while `cannot(Box, "delete", Db)` and `cannot(Solo, "delete", Db)` are `unmet`:
 
    ```ts
    const A: PermissionSet = { label: "a", trusts: [] }
    const Made: PermissionSet = { label: "made by A", allow: [delete(Db)], createdBy: [A], trusts: [] }
    const Box: Component = { label: "box", type: "vm", in: R, runsAs: [A, Made] }
+   const Solo: Component = { label: "solo", type: "vm", in: R, runsAs: Made }
    ```
 
-   `--who Db` leaves `Box` out as well, and nothing warns. The oracle cannot see it, because `semantics.py` follows the same rule. From reading the code, the import does not write such a component, since a compute of a state runs as roles that exist. None of the 164 tracked components with a list in `runsAs` names a created set. It is implemented as decided. The proposed change is to count such a component when its other sets match, and none is excepted.
-2. **For P52c: a component without an account is not always in the widest place.** The section on [how the solver answers `can`](#how-the-solver-answers-can) rests on that. A `deny` with a pattern covers a component without an account too, and does not cover one that lies in another account. So the widest reading can say `unmet` while a possible account gives `met`. The check `worlds` of `oracle.py` fails on three such models: model seed 77702670 (`oracle.py B 800 777`), and 424213295 and 424213473 (`oracle.py B 800 4242`). In the last two, a `deny` with a pattern that matches the component without an account decides: without it, the widest reading agrees. `unmet` must then be asked for each possible account, as `met` is.
+   The reason for leaving created sets out is that their creators stand for them. `A` may do nothing any more, so it stands for neither machine. Now the pattern and `.except` are matched against the name of a created set of a component as against any other of its sets, and one such set is enough to make the component a subject. A created set is still no subject on its own. No tracked model changes: none has such a component. `semantics.py` had the same mistake, so the oracle could not see it. It now has the rule, and the old one is a rejected reading (`created-takes-component-out`).
+2. **For P52c: a component without an account is not always in the widest place.** The section on [how the solver answers `can`](#how-the-solver-answers-can) said so. A `deny` with a pattern covers a component without an account too, and does not cover one that lies in another account. So the widest reading can say `unmet` where a possible account gives `met`. `OpBlind` in `core.infra` is such a case, and the wider generator of P52a found three more. `unmet` is now asked for every possible account, and the old rule is a rejected reading (`no-account-is-widest`).
 
 ### Cost of the pattern checks
 
@@ -459,7 +460,6 @@ Seconds, one core, the machine otherwise idle, on the models of `perf/`. Each mo
 ### Limits
 
 - `.except` takes no component. To accept one that runs as `A` and `B`, except `A` or `B`, which also leaves that set out as a subject.
-- A pattern whose every subject is excepted is `met` without a warning.
 - `--who` has no budget. On `audit-sparse` 200 it took 2.8 s.
 - The language server completes nothing inside a check, as before P52a.
 - Two deeds in a `both` are one attacker's. Two people are two subjects ([Decision 7](#decision-7-separation-of-duties)).

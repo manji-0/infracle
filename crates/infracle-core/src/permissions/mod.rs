@@ -2166,6 +2166,19 @@ pub fn subjects(model: &Model) -> Vec<crate::diag::Diagnostic> {
                 ));
             }
         }
+        if let Attackers::Each { pattern, except } = &check.subject {
+            let text = &pattern.text;
+            // A pattern that matches nothing has a warning of its own ([`unmatched`]).
+            if matches_some(model, text) && holders(model, text, except).is_empty() {
+                out.push(crate::diag::Diagnostic::new(
+                    crate::diag::Code::VacuousSubject,
+                    check.span,
+                    format!(
+                        "no subject of \"{text}\" is left; the check is met and asks about nobody"
+                    ),
+                ));
+            }
+        }
         // In a `both`, the other deeds decide.
         let Goal::One(Aim::Hold(t)) = &check.goal else {
             continue;

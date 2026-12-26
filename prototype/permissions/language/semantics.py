@@ -44,6 +44,7 @@ MUTANTS = {
     # Decision 2: a file generated before there were marks (imports.py has the cases)
     "old-imports-trusted": "a generated declaration without `marked: true` is read as proven",
     "no-account-is-proven": "a generated component without `account` is in no account",
+    "no-account-is-widest": "for `unmet`, a generated component without `account` is in no account",
     # Decision 3: for whom, and from where
     "any-position": "one position that works is enough",
     "moves-between-requests": "each request picks its own position",
@@ -61,6 +62,7 @@ MUTANTS = {
     # Decision 6: the pattern and its exceptions
     "except-cuts-paths": "a way through an excepted set is allowed as well",
     "components-left-out": "a component that holds two sets is no subject",
+    "created-takes-component-out": "a component that runs as a created set is no subject",
     "subjects-together": "the subjects are one attacker",
     # Decision 7: separation of duties
     "both-is-either": "`both` is met only when neither is reached",
@@ -312,8 +314,9 @@ class Language:
         worlds = [self.world(r) for r in worlds]
         if all(self.able(v, check, True, failed) for w in worlds for v in self.homes(w)):
             return "not decided" if self.unmarked() and self.x != "old-imports-trusted" else "met"
-        # A component in no account is in reach of every pattern and of no `over`, so it is the widest.
-        wider = [v for w in worlds for v in ([w] + self.homes(w) if brute else [w])]
+        # No account is the widest for all: a pattern of an `allow` covers a component in none, and so does
+        # one of a `deny`, which does not cover a component in another account.
+        wider = [v for w in worlds for v in ([w] if self.x == "no-account-is-widest" else [w] + self.homes(w))]
         if self.x == "undecided-is-unmet" or not any(self.able(w, check, False, failed) for w in wider):
             return "unmet"
         return "not decided"
@@ -356,16 +359,21 @@ class Language:
 
     def subjects(self, check):
         """The holders a pattern asks about, each on its own: the sets it matches, and each component
-        that runs as two of them or more, since two sets reach more together. An excepted set, and a
-        component that runs as one, is left out."""
+        that no such set stands for: it runs as two or more, which reach more together, or as a created
+        set, which is no subject itself. An excepted set, and a component that runs as one, is left out."""
         out = lambda s: any(glob(t, s) if pat else t == s for t, pat in check.get("except") or ())
         if not check.get("subject_is_pattern"):
             return [check["subject"]]
-        sets = {s for s in self.m.sets if glob(check["subject"], s) and not self.m.sets[s]["created_by"]}
-        found = sorted(s for s in sets if not out(s))
+        created = {s for s in self.m.sets if self.m.sets[s]["created_by"]}
+        sets = {s for s in self.m.sets if glob(check["subject"], s) and not out(s)}
+        found = sorted(sets - created)
         if self.x != "components-left-out":
-            found += sorted(c for c, comp in self.m.components.items() if len(set(comp["runs_as"])) > 1 and
-                            set(comp["runs_as"]) <= sets and not any(out(s) for s in comp["runs_as"]))
+            for c, comp in sorted(self.m.components.items()):
+                runs = set(comp["runs_as"])
+                if self.x == "created-takes-component-out" and runs & created:
+                    continue
+                if (len(runs) > 1 or runs & created) and runs <= sets:
+                    found.append(c)
         return found
 
     def deeds(self, check):

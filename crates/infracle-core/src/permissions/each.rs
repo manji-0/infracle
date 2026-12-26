@@ -62,22 +62,27 @@ impl Build<'_> {
     }
 }
 
-/// Whether `s` can be a subject of a pattern: a created set does not exist yet, and the sets that
-/// create it are subjects themselves.
+/// Whether `s` can be a subject of a pattern on its own: a created set does not exist yet, and the
+/// sets that create it are subjects themselves.
 fn exists(m: &Model, s: PermissionSetId) -> bool {
     m.permission_set(s).created_by.is_empty()
 }
 
-/// Whether `pattern` names a set that can be a subject.
+/// Whether `pattern` names a set that a subject holds: one that can be a subject, or a created set
+/// that a component runs as.
 pub(super) fn matches_some(m: &Model, pattern: &str) -> bool {
+    let run = m.components.iter().flat_map(|c| &c.runs_as).copied();
     (0..m.permission_sets.len() as u32)
         .map(PermissionSetId)
-        .any(|s| exists(m, s) && glob(pattern, &m.permission_set(s).name, true))
+        .filter(|&s| exists(m, s))
+        .chain(run)
+        .any(|s| glob(pattern, &m.permission_set(s).name, true))
 }
 
 /// The subjects of a pattern, the sets first, each in name order: every set it matches and none of
-/// `except` names, and every component that runs as two sets or more, all of them such sets. Two
-/// sets in one component reach more together than each does alone.
+/// `except` names, and every component for which no such set stands: one that runs as two sets or
+/// more, which reach more together than each does alone, or as a created set, which is no subject
+/// itself. The pattern matches every set of that component, and `except` names none.
 pub fn holders(m: &Model, pattern: &str, except: &[SetRef]) -> Vec<Holder> {
     let asked = |s: PermissionSetId| {
         let name = &m.permission_set(s).name;
@@ -85,17 +90,18 @@ pub fn holders(m: &Model, pattern: &str, except: &[SetRef]) -> Vec<Holder> {
             SetRef::Set(t) => *t == s,
             SetRef::Pattern(p) => glob(&p.text, name, true),
         });
-        exists(m, s) && glob(pattern, name, true) && !excepted
+        glob(pattern, name, true) && !excepted
     };
     let sets = (0..m.permission_sets.len() as u32)
         .map(PermissionSetId)
-        .filter(|&s| asked(s))
+        .filter(|&s| exists(m, s) && asked(s))
         .map(Holder::Set);
     let components = (0..m.components.len() as u32)
         .map(ComponentId)
         .filter(|&c| {
             let runs_as = &m.component(c).runs_as;
-            runs_as.len() > 1 && runs_as.iter().all(|&s| asked(s))
+            let alone = runs_as.len() < 2 && runs_as.iter().all(|&s| exists(m, s));
+            !alone && runs_as.iter().all(|&s| asked(s))
         })
         .map(Holder::Component);
     let mut sets: Vec<Holder> = sets.collect();

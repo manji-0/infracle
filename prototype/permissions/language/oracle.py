@@ -282,6 +282,8 @@ def tried(count, c, by, subjects, lang, w):
     count["form: a component is a subject"] += any(s in m.components for s in subjects)
     count["form: a component reaches it and no set of its own does"] += any(
         s in m.components and not set(m.components[s]["runs_as"]) & set(by) for s in by)
+    count["form: a component on a created set decides"] += any(
+        s in m.components and any(m.sets[r]["created_by"] for r in m.components[s]["runs_as"]) for s in by)
     left = lang.reached_by(dict(c, **{"except": ()}))
     count["form: an excepted set reaches it"] += any(out(s) for s in left if s in m.sets)
     count["form: a subject reaches it through an excepted set"] += S.Language(m, "except-cuts-paths").reached_by(c) != by
@@ -419,7 +421,7 @@ FORMS = ("forms", "who", "form: both, one subject: unmet", "form: both, one subj
          "form: one deed, pattern: met", "form: both, pattern: unmet", "form: both, pattern: met", "form: .besides decides",
          "form: .besides in both", "form: a role as the target", "form: from one place", "form: no subject",
          "form: a created set matches", "form: an anyone set is a subject", "form: a component is a subject",
-         "form: a component reaches it and no set of its own does", "form: an excepted set reaches it",
+         "form: a component on a created set decides", "form: a component reaches it and no set of its own does", "form: an excepted set reaches it",
          "form: a subject reaches it through an excepted set", "form: some subjects reach it and some do not",
          "form: with a guardrail", "form: with accounts")
 

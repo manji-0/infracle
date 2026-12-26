@@ -146,6 +146,69 @@ const Public: PermissionSet = { label: "p", allow: [read(Log)], anyone: true, tr
     );
 }
 
+/// `cannot(Vm, ...)` is unmet for each of these machines, so a pattern that covers their sets must
+/// not say `met`: no other subject stands for a created set.
+#[test]
+fn a_component_that_runs_as_a_created_set_is_a_subject() {
+    let sets = r#"const Maker: PermissionSet = { label: "m", trusts: [] }
+const Made: PermissionSet = { label: "n", allow: [delete(Db)], createdBy: [Maker], trusts: [] }
+"#;
+    let vm = |runs: &str| {
+        format!("const Vm: Component = {{ label: \"v\", type: \"vm\", scope: \"global\", runsAs: [{runs}] }}\n")
+    };
+    let ask = |runs: &str, check: &str| verdict(&format!("{sets}{}{check}", vm(runs)));
+    for runs in ["Maker, Made", "Made"] {
+        for (subject, except) in [("*", ""), ("M*", ""), ("*", ".except(\"Zz*\")")] {
+            let got = ask(
+                runs,
+                &format!("cannot(\"{subject}\", \"delete\", Db){except}"),
+            );
+            assert!(
+                got.contains(": unmet / reached by Vm / Maker creates Made / Vm runs as Made"),
+                "{runs}: {got}"
+            );
+        }
+        // Its created set is matched and excepted by name, as any other set of a component is.
+        for (subject, except) in [
+            ("*", ".except(Made)"),
+            ("*", ".except(\"Mad*\")"),
+            ("Mak*", ""),
+        ] {
+            let got = ask(
+                runs,
+                &format!("cannot(\"{subject}\", \"delete\", Db){except}"),
+            );
+            assert!(got.ends_with(": met"), "{runs}: {got}");
+        }
+        let (_dir, path) = fixture(&format!("{BASE}{sets}{}", vm(runs)));
+        let who = infracle(&["compromise", &path, "--who", "Db"]).stdout;
+        assert!(who.contains("  delete: Vm\n"), "{runs}: {who}");
+    }
+    // The pattern matches the created set, and the machine stands for it: nothing to warn about.
+    let text = format!("{sets}{}cannot(\"Made\", \"delete\", Db)", vm("Made"));
+    assert_eq!(diagnostics(&text), Vec::<String>::new());
+    assert!(verdict(&text).contains("reached by Vm"));
+}
+
+#[test]
+fn a_pattern_whose_subjects_are_all_left_out_is_a_warning() {
+    let vacuous = |check: &str| {
+        let got = diagnostics(&format!("{TEAM}{check}"));
+        assert!(verdict(&format!("{TEAM}{check}")).ends_with(": met"));
+        got.len() == 1 && got[0].starts_with("VacuousSubject: ")
+    };
+    assert!(vacuous("cannot(\"*\", \"delete\", Db).except(\"*\")"));
+    assert!(vacuous("cannot(\"Admin\", \"delete\", Db).except(Admin)"));
+    // One subject is left, and a pattern that matches nothing has its own warning.
+    for check in [
+        "cannot(\"*\", \"delete\", Db).except(Admin)",
+        "cannot(\"Zz*\", \"delete\", Db)",
+    ] {
+        let got = diagnostics(&format!("{TEAM}{check}"));
+        assert!(!got.iter().any(|d| d.starts_with("Vacuous")), "{got:?}");
+    }
+}
+
 #[test]
 fn a_pattern_keeps_from_roles_and_patterns_as_the_target() {
     let text = r#"const Office: PermissionSet = { label: "o", allow: [write(Log).from(Lan)], trusts: [] }
@@ -406,7 +469,11 @@ const NewRole: PermissionSet = { label: "n", createdBy: [Maker], trusts: [Maker]
     assert_eq!(ask("cannot(\"New*\", \"read\", Db)"), [none("New*")]);
     assert_eq!(
         ask("cannot(\"*\", \"read\", Db).except(\"Qq*\", \"M*\", Maker)"),
-        [none("Qq*")]
+        [
+            "VacuousSubject: no subject of \"*\" is left; the check is met and asks about nobody"
+                .to_string(),
+            none("Qq*")
+        ]
     );
     assert_eq!(
         ask("cannot(Maker, both(read(\"Qq*\"), hold(\"Zz*\")))"),

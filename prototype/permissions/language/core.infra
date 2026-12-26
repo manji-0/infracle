@@ -41,6 +41,10 @@ const OpGuest: PermissionSet = { label: "trusted under a condition", allow: [], 
 const Lent: PermissionSet = { label: "lent role", allow: [delete(Db)], trusts: [uncertain(OpGuest)] }
 can(OpGuest, "hold", Lent) // not decided
 cannot(OpGuest, "hold", Lent) // unmet
+// A deny over a pattern covers it only where the set is, and the owner of the other account may admit the set.
+const Lost: Component = { label: "a generated bucket without an account, read from outside", type: "s3", in: R, terraform: "aws_s3_bucket.lost", shareable: true }
+const OpBlind: PermissionSet = { label: "reads nothing of its own account", allow: [read(Lost)], deny: [read("Lo*")], trusts: [], account: Acct }
+can(OpBlind, "read", Lost) // not decided
 
 // Decision 3: from every place, on every target, and in one place at a time.
 const OpLan: PermissionSet = { label: "from the corporate network", allow: [delete(Db).from(Corp)], trusts: [] }
@@ -129,6 +133,21 @@ cannot("V*", "delete", Safe).except(VHold) // met
 const ULift: PermissionSet = { label: "lifts the wall", allow: [revoke(Wall)], trusts: [] }
 const UHold: PermissionSet = { label: "deletes behind it", allow: [delete(Safe)], trusts: [] }
 cannot("U*", "delete", Safe) // met
+// A created set is no subject, so a machine that runs as one has nobody to stand for it.
+const Chest: Component = { label: "chest", type: "s3", in: R }
+const YMaker: PermissionSet = { label: "made the role once, and may do nothing", trusts: [] }
+const YMade: PermissionSet = { label: "the role it made", allow: [delete(Chest)], createdBy: [YMaker], trusts: [] }
+cannot("Y*", "delete", Chest) // met
+const ZMaker: PermissionSet = { label: "as above, and a machine runs as both", trusts: [] }
+const ZMade: PermissionSet = { label: "the role it made", allow: [read(Chest)], createdBy: [ZMaker], trusts: [] }
+const ZBox: Component = { label: "runs as both", type: "vm", in: R, runsAs: [ZMaker, ZMade] }
+cannot("Z*", "read", Chest) // unmet
+cannot("Z*", "read", Chest).except(ZMade) // met
+const QMaker: PermissionSet = { label: "as above, and a machine runs as the role alone", trusts: [] }
+const QMade: PermissionSet = { label: "the role it made", allow: [write(Chest)], createdBy: [QMaker], trusts: [] }
+const QBox: Component = { label: "runs as the role alone", type: "vm", in: R, runsAs: [QMade] }
+cannot("Q*", "write", Chest) // unmet
+cannot("QMaker*", "write", Chest) // met
 
 // Decision 7: separation of duties.
 const Repo: Component = { label: "source", type: "s3", in: R }

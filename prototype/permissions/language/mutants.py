@@ -20,12 +20,14 @@ CORE = "crates/infracle-core/src/"
 E, M, R, V, C, D = "permissions/each.rs", "permissions/mod.rs", "resolve/permissions.rs", "resolve/variants.rs", "check.rs", "render.rs"
 MISTAKES = {
     # name: (file, code, mistake)
-    "subject: a created set is one": (E, "exists(m, s) && glob(pattern, name, true) && !excepted", "glob(pattern, name, true) && !excepted"),
+    "subject: a created set is one": (E, ".filter(|&s| exists(m, s) && asked(s))", ".filter(|&s| asked(s))"),
+    "subject: a component that runs as a created set is none": (E, "runs_as.iter().all(|&s| asked(s))", "runs_as.iter().all(|&s| exists(m, s) && asked(s))"),
+    "subject: a component that runs as one created set is none": (E, "runs_as.len() < 2 && runs_as.iter().all(|&s| exists(m, s));", "runs_as.len() < 2;"),
     "subject: an anyone set is none": (E, "m.permission_set(s).created_by.is_empty()", "m.permission_set(s).created_by.is_empty() && !m.permission_set(s).anyone"),
     "subject: `.except` takes out nobody": (E, "glob(pattern, name, true) && !excepted", "glob(pattern, name, true) && (!excepted || true)"),
     "subject: a pattern of `.except` takes out nobody": (E, "SetRef::Pattern(p) => glob(&p.text, name, true),", "SetRef::Pattern(p) => p.text.is_empty(),"),
-    "subject: a component is none": (E, "runs_as.len() > 1 && runs_as", "runs_as.len() > 99 && runs_as"),
-    "subject: a component that runs as one set is one": (E, "runs_as.len() > 1 && runs_as", "!runs_as.is_empty() && runs_as"),
+    "subject: a component is none": (E, "!alone && runs_as", "!alone && runs_as.len() > 99 && runs_as"),
+    "subject: a component that runs as one set is one": (E, "!alone && runs_as", "!runs_as.is_empty() && runs_as"),
     "subject: one set of a component is enough": (E, "runs_as.iter().all(|&s| asked(s))", "runs_as.iter().any(|&s| asked(s))"),
     "subject: the components come first": (E, "    sets.append(&mut components);\n    sets\n", "    components.append(&mut sets);\n    components\n"),
     "answers: another place gives the same": (E, "(sets.into_iter().collect(), origin)", "(sets.into_iter().collect(), origin.filter(|_| false))"),
@@ -47,7 +49,9 @@ MISTAKES = {
     "smt2: the formulas of the subjects are not written": (M, "report.smt.extend(known.into_smt());", "let _ = known.into_smt();"),
     "warning: a subject that matches nothing": (M, "for p in std::iter::once(pattern).chain(excepted) {", "for p in std::iter::once(pattern).take(0).chain(excepted) {"),
     "warning: an exception that matches nothing": (M, "for p in std::iter::once(pattern).chain(excepted) {", "for p in std::iter::once(pattern).chain(excepted.take(0)) {"),
-    "warning: a created set is matched": (E, "exists(m, s) && glob(pattern, &m", "glob(pattern, &m"),
+    "warning: a created set is matched": (E, "        .filter(|&s| exists(m, s))\n        .chain(run)", "        .chain(run)"),
+    "warning: a created set that a component runs as is not matched": (E, ".chain(run)", ".chain(run.take(0))"),
+    "warning: nobody is left": (M, "holders(model, text, except).is_empty()", "false"),
     "warning: a store in a second deed is an orphan": (C, ".flat_map(|c| c.goal.aims())", ".flat_map(|c| c.goal.aims().take(1))"),
     "variant: the names in a `both` are not read": (V, "Arg::Call(q) => names_of(q, out),", "Arg::Call(_) => {}"),
 }
