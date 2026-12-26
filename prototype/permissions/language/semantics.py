@@ -18,7 +18,7 @@ is the local route of docs/network.md. The real check would ask the routes.
 import copy
 import importlib.util
 import os
-from itertools import combinations
+from itertools import combinations, product
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -43,6 +43,7 @@ MUTANTS = {
     "undecided-is-unmet": "what rests on a mark is unmet",
     # Decision 2: a file generated before there were marks (imports.py has the cases)
     "old-imports-trusted": "a generated declaration without `marked: true` is read as proven",
+    "no-account-is-proven": "a generated component without `account` is in no account",
     # Decision 3: for whom, and from where
     "any-position": "one position that works is enough",
     "moves-between-requests": "each request picks its own position",
@@ -141,6 +142,21 @@ class Language:
         no `terraform` to be known by, so one of these is enough to doubt the whole model."""
         return sorted(n for t in (self.m.sets, self.m.policies, self.m.guardrails) for n, d in t.items()
                       if d.get("terraform") and not d.get("marked"))
+
+    def homes(self, w):
+        """The worlds that differ in where the generated components without `account` lie. The state does
+        not say, so each may be in any account of the model, or in one that the model does not name."""
+        lost = [c for c, d in w.components.items() if d.get("terraform") and d["account"] is None]
+        if not lost or not w.accounts or self.x == "no-account-is-proven":
+            return [w]
+        out = []
+        for where in product(sorted(w.accounts) + ["an account outside the model"], repeat=len(lost)):
+            v = copy.deepcopy(w)
+            v.accounts.setdefault("an account outside the model", None)
+            for c, a in zip(lost, where):
+                v.components[c]["account"] = a
+            out.append(v)
+        return out
 
     # -- networks -----------------------------------------------------------------------------------------
     def above(self, n):
@@ -294,22 +310,31 @@ class Language:
         if self.x == "marks-ignored":
             worlds = [may]
         worlds = [self.world(r) for r in worlds]
-        if all(self.able(w, check, True, failed) for w in worlds):
+        if all(self.able(v, check, True, failed) for w in worlds for v in self.homes(w)):
             return "not decided" if self.unmarked() and self.x != "old-imports-trusted" else "met"
-        if self.x == "undecided-is-unmet" or not any(self.able(w, check, False, failed) for w in worlds):
+        # A component in no account is in reach of every pattern and of no `over`, so it is the widest.
+        wider = [v for w in worlds for v in ([w] + self.homes(w) if brute else [w])]
+        if self.x == "undecided-is-unmet" or not any(self.able(w, check, False, failed) for w in wider):
             return "unmet"
         return "not decided"
 
     def rests_on(self, check):
         """For `not decided`: marks that, settled in the subject's favour, are enough for `met`, none of
-        which can be left out; None when no mark is enough (a login's route is not proven)."""
+        which can be left out; a text when an unknown account decides; None when no mark is enough (a
+        login's route is not proven)."""
         failed, marks = self.failed(check.get("during")), self.marks()
         may = {i for i, side in marks if side == "may"}
         deny = {i for i, side in marks if side == "deny"}
 
         def met(good):
-            return self.able(self.world((may & good) | (deny - good)), check, True, failed)
+            return all(self.able(v, check, True, failed)
+                       for v in (self.homes if homes else lambda w: [w])(self.world((may & good) | (deny - good))))
+        homes = False
         good = may | deny
+        if met(good):
+            homes = True
+            if not met(good):
+                return "the account of a component, which the state does not give"
         if not met(good):
             return None
         for i, _ in marks:

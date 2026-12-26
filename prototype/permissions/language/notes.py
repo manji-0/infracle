@@ -7,6 +7,9 @@ where the import has to write a mark.
   gives   reads a set as able to do more than the state proves: a mark on the allow, trust, `runsAs`
           or `unlocks`
   denies  a Deny, a ceiling or a boundary is left out or read as less: a marked deny
+  beside  either of the two, on a step that `can` never takes (Decision 4): `pass`, `grant`, `revoke`,
+          a takeover, `codeFrom`, a sender. No mark
+  place   the account of a component is not known: it needs no mark, since the missing `account` shows it
   key     the reader may need a key: `uncertain(caller(K))`
   less    reads a set as able to do less: wrong for `cannot`, harmless for `can`
   other   says nothing of what a set may do (networks, availability, what code runs, where a part is)
@@ -23,13 +26,20 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROWS = [
+    ("beside", r"a Deny denies no (pass|grant|revoke) "),
+    ("beside", r" is read as (pass|grant)$"),
+    ("beside", r"LeaveOrganization is read as possible|every member account may be a delegated administrator"),
+    ("beside", r"whoever writes it is read as holding each"),
+    ("beside", r"is read as taking over its service account without|gives its instances any role that EC2 may take"),
+    ("beside", r"it is read as taking code from each bucket"),
+    ("beside", r"is read as a sender of"),
+    ("place", r"its ARN names no account, so it is read as in every account"),
     # what takes a right away and is not read
     ("denies", r"a Deny .*(is dropped|is not read)"),
     ("denies", r"a Deny denies no .* also give it"),
     ("denies", r"rule \d+ (denies no|excepts|has a denial condition)"),
     ("denies", r"the permissions boundary .* no ceiling is written"),
     ("denies", r"does not list every SCP|it binds none"),
-    ("denies", r"its ARN names no account, so it is read as in every account"),
     ("denies", r"its resource policy is not in the state; who else"),  # it may hold a Deny
     # the key
     ("key", r"its reader needs the key too, object by object"),
@@ -37,14 +47,12 @@ ROWS = [
     ("gives", r"the condition .* is not read"),
     ("gives", r"a condition is not read; read as allowing"),
     ("gives", r"the content of .* read as (any|holding|allowing)"),
-    ("gives", r" is read as (assume|pass|grant)$"),
+    ("gives", r" is read as assume$"),
     ("gives", r"is matched against any (id|volume)|matched against every ARN"),
     ("gives", r"is read as on the whole of"),
     ("gives", r"it is read with roles/|it is read as holding it"),
     ("gives", r"read as on every project of the state whose number"),
     ("gives", r"is read as above it$"),
-    ("gives", r"LeaveOrganization is read as possible"),
-    ("gives", r"every member account may be a delegated administrator"),
     ("gives", r"every bucket is read as granted"),
     ("gives", r"its objects are read as open to anyone|read as off$"),
     ("gives", r"whoever may create a grant on it is read as reading"),
@@ -52,10 +60,7 @@ ROWS = [
     ("gives", r"read as having one for rds-data"),
     ("gives", r"what it (unlocks|is given) is not proved"),
     ("gives", r"it is read as running as|it is read that they hold every role|may be a host of ECS tasks|tasks run, or may run"),
-    ("gives", r"whoever writes it is read as holding each|so whoever holds that is read as writing it"),
-    ("gives", r"is read as taking over its service account without|gives its instances any role that EC2 may take"),
-    ("gives", r"it is read as taking code from each bucket"),
-    ("gives", r"is read as a sender of"),
+    ("gives", r"so whoever holds that is read as writing it"),
     # what leaves a right out
     ("less", r"read as (not )?(giving|passing|writing|holding|unlocking) (nothing|it|none)|read as not"),
     ("less", r"also holds \d+ actions that are not read|not read of its .* actions"),
@@ -110,7 +115,7 @@ def main():
         print(f"  FAIL no row knows: {n.strip()[:300]}")
     for r in idle:
         print(f"  FAIL no note uses the row: {r}")
-    print(f"notes.py: {sum(count.values())} notes, {', '.join(f'{k} {count[k]}' for k in ('gives', 'denies', 'key', 'less', 'other'))}; "
+    print(f"notes.py: {sum(count.values())} notes, {', '.join(f'{k} {count[k]}' for k in ('gives', 'denies', 'key', 'place', 'beside', 'less', 'other'))}; "
           f"rows {len(ROWS)}, failures {len(unknown) + len(idle)}")
     sys.exit(1 if unknown or idle else 0)
 

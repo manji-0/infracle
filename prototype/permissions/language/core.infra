@@ -30,6 +30,12 @@ const UnreadScp: Guardrail = { label: "service control policies, not in the stat
 const OpAcct: PermissionSet = { label: "may delete, in the account", allow: [delete(Db)], trusts: [], account: Acct }
 can(OpAcct, "delete", Db) // not decided
 cannot(OpAcct, "delete", Db) // unmet
+// The state does not say which account a bucket is in, and one of them is behind a perimeter.
+const Loose: Component = { label: "a generated bucket without an account", type: "s3", in: R, terraform: "aws_s3_bucket.loose" }
+const Perimeter: Guardrail = { label: "nobody reads what is in the account", deny: [read("*")], bounds: [OpBucket], over: [Acct] }
+const OpBucket: PermissionSet = { label: "reads the bucket", allow: [read(Loose)], trusts: [] }
+can(OpBucket, "read", Loose) // not decided
+cannot(OpBucket, "read", Loose) // unmet
 // A trust whose condition is not read.
 const OpGuest: PermissionSet = { label: "trusted under a condition", allow: [], trusts: [] }
 const Lent: PermissionSet = { label: "lent role", allow: [delete(Db)], trusts: [uncertain(OpGuest)] }

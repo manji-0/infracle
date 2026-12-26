@@ -81,6 +81,21 @@ def ask(text, question):
     return denial, trusted, rows[0][1], rows[1][1] if len(rows) > 1 else ""
 
 
+_argv, sys.argv = sys.argv, [sys.argv[0], os.environ["INFRACLE"]]  # it reads the binary from there
+GR = N.S.module("guardrail_checks", "..", "guardrails", "checks.py")
+sys.argv = _argv
+A.HERE = G.HERE = HERE
+# As d-gr-02 of ../datastores/checks.py: the bucket is open to everybody, and a resource control policy
+# denies S3 in the account to whoever is outside the organization. No attribute says whose the bucket is.
+PERIMETER = GR.structure() + [
+    GR.policy("perimeter", "p-perim0001", A.deny("s3:*", Principal="*", Condition={
+        "StringNotEqualsIfExists": {"aws:PrincipalOrgID": GR.ORG_ID}}), type_="RESOURCE_CONTROL_POLICY"),
+    GR.attach("p", "p-perim0001", A.ACCT)]
+OPEN = A.doc(A.allow("s3:GetObject", "arn:aws:s3:::data/*", Principal="*"))
+OPEN_BUCKET = [A.res("aws_s3_bucket", "data", id="data", bucket="data", arn="arn:aws:s3:::data", policy=OPEN),
+               A.res("aws_s3_bucket_policy", "data", id="data", bucket="data", policy=OPEN), BUCKET[1]]
+
+
 def main():
     os.makedirs(os.path.join(HERE, "out"), exist_ok=True)
     bad, lines = 0, {}
@@ -99,11 +114,14 @@ def main():
         question = f'can({who}, "{deed}", {target})'
         denial, unmarked, old, why = ask(probe, question)
         _, _, got, rests = ask(text, question)
+        if name == "perimeter":  # no mark is missing here: the rule on an unknown account is
+            unmarked = N.evaluate(os.path.join(HERE, "out", "can.infra"), "no-account-is-proven")[0][1]
         ok = (today and today.group(1) == "unmet" and denial == "met" and unmarked == "met" and got == verdict
               and (old, why) == ("not decided", "an import without marks"))
         bad += not ok
         print(f"  {'ok' if ok else 'FAIL'} {name}: cannot {today and today.group(1)}; can as its denial {denial}; "
-              f"without marks {unmarked}, and {old} where that is noticed; with marks {got}{' (' + rests + ')' if rests else ''}. Truly: {truth}")
+              f"{'without the rule on accounts' if name == 'perimeter' else 'without marks'} {unmarked}, "
+              f"and {old} where the old import is noticed; with marks {got}{' (' + rests + ')' if rests else ''}. Truly: {truth}")
 
     for name, st, extra, deed, target, edits, more, verdict, truth in AWS:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -115,10 +133,14 @@ def main():
     sql = "delete(SqlDatabaseInstanceOrders)"
     judge("expired", "gcp", SA, "delete", "SqlDatabaseInstanceOrders",
           [(rf"(const {SA}: .*?){re.escape(sql)}", rf"\1{sql}.uncertain()")], [], "not decided", "no: the grant ended in 2024")
+    with contextlib.redirect_stdout(io.StringIO()):
+        A.run("perimeter", A.standard(extra=PERIMETER + OPEN_BUCKET), [('cannot(IdentityAnyone, "read", S3BucketData)', "", "")])
+    judge("perimeter", "aws", "IdentityAnyone", "read", "S3BucketData", [], [], "not decided",
+          "no, if the bucket is in the account the perimeter is on")
     same = lines["plain"] == lines["mfa"] == lines["deny-without-mfa"]
     bad += not same
     print(f"  {'ok' if same else 'FAIL'} the import writes one and the same line for plain, mfa and deny-without-mfa")
-    print(f"imports.py: {len(AWS) + 1} cases, failures {bad}")
+    print(f"imports.py: {len(AWS) + 2} cases, failures {bad}")
     sys.exit(1 if bad else 0)
 
 

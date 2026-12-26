@@ -126,6 +126,8 @@ def load(path):
             m.sets[name]["requires"] = L.lst(f["requires"])
     for it in items:
         if it[0] in ("const", "override") and it[1] in m.components:
+            if "terraform" in it[-1]:
+                m.components[it[1]]["terraform"] = True
             comp, f = m.components[it[1]], it[-1]
             for field, key in (("attaches", "attaches"), ("guardedBy", "guarded_by"), ("forwardsTo", "forwards_to"),
                                ("deliversTo", "delivers_to")):
@@ -181,6 +183,7 @@ def evaluate(path, mutant=None, detail=False):
         if v == "not decided" and c["kind"] == "can":
             rests = lang.rests_on(c) if lang.targets(c) else None
             out.append(("  rests on", "an import without marks" if lang.unmarked() else
+                        rests if isinstance(rests, str) else
                         ", ".join(sorted(mark_text(m, x) for x in rests)) if rests
                         else "no target" if not lang.targets(c) else "the route from there, which the model does not prove"))
         if v == "unmet" and c.get("subject_is_pattern"):

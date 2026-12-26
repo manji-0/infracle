@@ -8,7 +8,8 @@ its components, marks on some statements, and some `requires`. What must hold:
 
   today      every `cannot` and `resistsCompromise` of today, with its minimal sets, is the binary's
              answer for the model as `cannot` reads the marks: the new rules change no old sentence
-  worlds     `can` by the two extreme worlds is `can` by every world, and what it rests on is enough
+  worlds     `can` by the two extreme worlds is `can` by every world, a component of unknown account in
+             each account included
   sound      `can` met implies that the binary says `unmet` to the same `cannot`
   pattern    a pattern is `unmet` exactly when the binary says `unmet` to one of its subjects
   both       `both` is `unmet` exactly when the binary says `unmet` to each of its deeds
@@ -66,6 +67,9 @@ def network(rng, m):
             comp["guarded_by"] = rng.sample(["FwA", "FwB"], 1)
         if roles and rng.random() < 0.15:
             comp["forwards_to"] = [rng.choice(roles)]
+    lost = [c for c in comps if m.components[c]["account"] is None]
+    if lost and m.accounts and rng.random() < 0.4:
+        m.components[rng.choice(lost)]["terraform"] = True
     for s in m.sets.values():
         if m.roles and rng.random() < 0.3:
             s["requires"] = [rng.choice(roles)]
@@ -75,9 +79,10 @@ def mark(rng, m):
     spots = [(d[f], i) for d in m.sets.values() for f in ("allow", "deny") for i in range(len(d[f]))]
     spots += [(d[f], i) for t in (m.policies, m.guardrails) for d in t.values() for f in ("allow", "deny", "ceiling")
               if d.get(f) for i in range(len(d[f]))]
-    for xs, i in rng.sample(spots, min(len(spots), rng.randint(0, MARKS - 2))):
+    few = any(d.get("terraform") for d in m.components.values())  # each account is one more world
+    for xs, i in rng.sample(spots, min(len(spots), rng.randint(0, 1 if few else MARKS - 2))):
         xs[i]["uncertain"] = True
-    left = 2
+    left = 1 if few else 2
     for table, f in ((m.sets, "trusts"), (m.components, "unlocks"), (m.components, "runs_as")):
         for d in table.values():
             if left and d.get(f) and rng.random() < 0.15:
@@ -206,7 +211,8 @@ def one(args):
             hold("sound", got[say(c["subject"], c, c["origin"])] == "unmet", c)
         if v == "not decided" and lang.targets(c):
             rests = lang.rests_on(c)
-            count["rests on marks" if rests is not None else "rests on a route"] += 1
+            count["rests on a route" if rests is None else "rests on an account" if isinstance(rests, str)
+                  else "rests on marks"] += 1
     # pattern, both, besides
     hit = [s for s in subjects if got[say(s, pattern, pattern["origin"])] == "unmet"]
     count["pattern subjects that are components"] += sum(s in m.components for s in subjects)
@@ -277,7 +283,7 @@ def main():
     for name, s, why in wrong[:5]:
         print(f"  FAIL {name} (model seed {s}): {why}")
     needed = ("today", "worlds", "sound", "pattern", "both", "besides", "join", "wider", "can met", "can not decided",
-              "both unmet", "besides met", "rests on marks", "rests on a route", "pattern subjects that are components",
+              "both unmet", "besides met", "rests on marks", "rests on a route", "rests on an account", "pattern subjects that are components",
               "cannot met, joined unmet", "resistsCompromise met, joined unmet", "join: a takeover by permission",
               "join: from several")
     idle = [k for k in needed if not count[k]]

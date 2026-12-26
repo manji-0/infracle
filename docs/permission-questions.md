@@ -65,7 +65,7 @@ Each Decision gives its options, what they cost, a recommendation and the strong
 
 | Option | Effect | Cost |
 |---|---|---|
-| (a) `can` is `met` when `cannot` is `unmet` | In the eight imported cases of `imports.py` it is always `met`. Six of them are false, and one is not known | None |
+| (a) `can` is `met` when `cannot` is `unmet` | In the nine imported cases of `imports.py` it is always `met`. In one that is right. In the others it is false, or the state does not say | None |
 | (b) `can` is `met` or `unmet` on hand-written sets, and always `not decided` on imported ones | Never false. Says nothing where most models come from | Small |
 | **(c) Three verdicts over marks.** The import marks what it does not know (Decision 2). `met`: true however each mark is settled. `unmet`: false however each is settled. `not decided`: it depends, and the output names the marks | Sound both ways, and it says what to look up | Marks in the language and in every reader of the import |
 | (d) As (c), but `unmet` in place of `not decided` | Two verdicts. A break-glass role behind an unread condition looks broken | As (c) |
@@ -96,6 +96,8 @@ Two kinds of thing are uncertain: a right that may not be there, and a denial th
 
 So the marks change no answer of today.
 
+**An account that is not known is an assumption too.** The import leaves `account` out of a bucket, because no attribute says whose it is ([data-policies.md, Decision 13](./data-policies.md#decision-13-accounts-guardrails-compromise-and-notes)). The evaluator then reads it as in everybody's scope and behind no guardrail with `over`. No mark is needed, since the missing field shows it: for `can`, a generated component without `account` may be in any account of the model, or in one that the model does not name. `can` is `met` only when all of these agree. Case `perimeter` of `imports.py` is a bucket behind a resource control policy that the state does hold, and would be `met` without this rule. A generated *set* without an account makes the check `not decided`, since it cannot be placed. A hand-written declaration without one is read as written.
+
 | Option | Effect | Cost |
 |---|---|---|
 | (a) One flag per set: "something here is not proven" | One unread condition on one statement makes every `can` of the set `not decided`, and the output cannot say why | Small |
@@ -108,11 +110,15 @@ So the marks change no answer of today.
 
 | Way it errs | Shapes | Example | Mark |
 |---|---|---|---|
-| Gives more | 53 | "the Allow is read without it"; `iam.serviceAccounts.setIamPolicy` "is read as assume"; "what it unlocks is not proved" | On the allow, trust, `runsAs` or `unlocks` |
-| Denies less | 17 | "a Deny whose condition on ... is dropped"; "no ceiling is written for it" | A marked deny |
+| Gives more | 43 | "the Allow is read without it"; `iam.serviceAccounts.setIamPolicy` "is read as assume"; "what it unlocks is not proved" | On the allow, trust, `runsAs` or `unlocks` |
+| Denies less | 14 | "a Deny whose condition on ... is dropped"; "no ceiling is written for it" | A marked deny |
 | May need a key | 1 | "its reader needs the key too, object by object" | `uncertain(caller(K))` |
+| Account not known | 1 | "its ARN names no account" | None: the rule above |
+| Either way, on a step `can` never takes (Decision 4) | 12 | `iam:CreateAccessKey` "is read as pass" | None |
 | Gives less | 89 | "read as giving nothing" | None. A false `met` for `cannot`. For `can` at worst a false `unmet` |
 | Says nothing of rights | 96 | Networks, switchovers | None |
+
+So 58 of 256 shapes need a mark. **For `runsAs` the importer has the bit already:** `Field::RunsAs` carries `sure` for each set, `drift` lets an override drop a set that is not sure ([Proved and assumed](./compute-roles.md#proved-and-assumed)), and the generated text leaves the bit out. The mark there is that bit written down, so the two cannot disagree. Allows, trusts and dropped denies have no such bit.
 
 Three widenings have **no note** today, so the notes are not enough:
 
@@ -170,7 +176,7 @@ It makes every `can` in that account `not decided`, and the output names it. Two
 | `delete(K)` deletes what the key encrypts; `write` of a source writes what runs it (`codeFrom`) | Not the deed asked about |
 | **Of several `caller(K)`, one key is enough** | Every key. The data may be under any of them |
 | A login reaches its database whatever the network says ([data-policies.md, Decision 9](./data-policies.md#decision-9-what-a-secret-unlocks)) | The routes and a firewall that is written must lead from the place to the target. Otherwise `not decided`. A target that attaches to no network has no such condition |
-| A target with no account is in everybody's scope | The import marks a pattern that reaches it only for that reason |
+| A target with no account is in everybody's scope and behind no `over` | A generated one may be in any account (Decision 2) |
 | `anyone` sets are held | Held as well: what everybody may do, the operator may |
 
 A login that opens an API and no database looks the same in the model. This is why a missing route gives `not decided` and not `unmet`.
@@ -218,6 +224,8 @@ Break-glass access is for an outage. Every permission check ignores failures tod
 - **"Who can reach X"** is the output of an `unmet` check: it lists every subject that reaches the target, and prints the chain of the first. For a question without an assertion, `compromise MODEL --who Db` reads the set blocks backwards and asks the solver nothing new. It needs components with two sets as blocks of their own.
 
 **Cost.** One formula per subject instead of one per check. The verdict of each subject can use the rounds and the shared goals of the set blocks ([Decision 2 of sat-performance.md](./sat-performance.md#decision-2-the-encoding-of-the-set-blocks)), so several pattern checks share one formula per subject. Only the chain that is printed needs the literal formula. `verify` with such a check then costs about what the blocks of `compromise` cost. Their budgets are 4 s for `sparse` 400, 8 s for `guarded` 400 and 20 s for `audit-chain` 200, and chains of 400 have none, at about 110 s. One formula with the start as assumptions was measured in P49 and won only on `dense`. Nothing was timed for this memo.
+
+A set block is read from anywhere, so a pattern check with `.from(N)` shares no formula with the blocks, only with other checks from the same `N`.
 
 **Strongest argument against:** `verify` moves from the cost of five formulas to the cost of `compromise` with one innocent line.
 
@@ -289,7 +297,11 @@ It only grows with each component that may be exploited, so the search for minim
 | From where are requests sent? | (a) From anywhere, as in `cannot`. **(b) From the places gained** | **(b).** Under (a) every condition on the network is void, and the join would not need the network |
 | Is a connection enough? | **(a) Yes, as today.** (b) Only with a set that permits the deed | **(a).** (b) is what a database with its own login needs, and the model does not say which deeds need a connection and which an API call. Under (b) an open database without a set is `met` |
 
-**Strongest argument against (a) in the last row:** the audit's words, "a credential *combined with* a network position", can be read as (b): the attacker needs both. That would need a mark on each deed that travels over the network, for each kind of target. It would make verdicts narrower, so it can be added later with a method of its own.
+**Strongest arguments against:**
+
+- **The first row.** A minimal compromise set then no longer lists every component on which the attacker runs code, only those that need a hole. The output should name the others in the chain.
+- **The second row.** `cannot(KWeb, "delete", KDb)` is `unmet` while the joined check on the same web server is `met`, because a stolen key that works from anywhere is no longer assumed to be carried anywhere. An attacker who also has a machine in the corporate network is not in the question.
+- **The last row.** The audit's words, "a credential *combined with* a network position", can be read as (b): the attacker needs both. That would need a mark on each deed that travels over the network, for each kind of target. It would make verdicts narrower, so it can be added later with a method of its own.
 
 ### Decision 11: the order
 
@@ -317,12 +329,14 @@ It only grows with each component that may be exploited, so the search for minim
 
 batsat stays. The formula of a round is an equivalence, so its goal can be asked for false as well as for true.
 
-- One variable for the place, shared by all requests, and one free input per mark.
+- One variable for the place, shared by all requests, one free input per mark, and one variable for the account of each generated component that has none.
 - **`met`:** no place and no settling of the marks makes the goal false. One query, and `met` when it is unsatisfiable.
 - **`unmet`:** the marks set to the widest reading, some place makes the goal false. One query.
 - **What it rests on:** marks are dropped one by one while the answer stays `met`. One query per mark at most, for the check that is `not decided`.
 
-The second query needs that the widest reading decides for all of them. That holds because every rule `can` keeps grows with what allows and shrinks with what denies. It is checked and not only argued: the oracle settles the marks in every possible way, up to 32 worlds a model, and gets the same verdict on 16,000 checks.
+The second query needs that the widest reading decides for all of them. That holds because every rule `can` keeps grows with what allows and shrinks with what denies, and because a component without an account is in the widest place there is. It is checked and not only argued: the oracle settles the marks in every possible way and gets the same verdict on 16,000 checks.
+
+This encoding is **not prototyped**. `--smt2` would write one file per check for each new form, with its queries and answers, as for a `cannot`. The language server must print the verdicts of the CLI ([lsp.md](./lsp.md#how-to-check-stage-3)), so it runs every new form under the same deadline.
 
 ## Output and diagnostics
 
@@ -347,15 +361,15 @@ cannot("W*", "delete", Ledger) except WAdmin: unmet
 
 In [`prototype/permissions/language/`](../prototype/permissions/language/README.md), written without a change to `crates/`:
 
-- **`core.infra`**, by `load.py --core`: 78 verdicts derived by hand. Each of 25 rejected readings changes at least one. The 25 sentences that exist today get the same verdict from the binary. One verdict was first derived wrongly: `cannot(JInside, ...).withFootholds(1)` is `unmet`, because a hole in the web server also leads to the function.
+- **`core.infra`**, by `load.py --core`: 80 verdicts derived by hand. Each of 26 rejected readings changes at least one. The 26 sentences that exist today get the same verdict from the binary. One verdict was first derived wrongly: `cannot(JInside, ...).withFootholds(1)` is `unmet`, because a hole in the web server also leads to the function.
 - **`load.py --today`**: what the binary says to each new form, and to the fifth question.
 - **`oracle.py`**: random models with networks, relays, channels and marks. Two seeds of 2,000 models have no difference. On each model it compares:
   - every sentence of today with the binary, the minimal sets of `resistsCompromise` included;
   - a pattern, `both` and `.besides` with the binary's answers to the single `cannot` they stand for;
-  - `can` by the two extreme worlds with `can` by every world;
+  - `can` by the two extreme worlds with `can` by every world, each account of an unplaced component included;
   - a `met` `can` with the binary's `cannot`, which must be `unmet`;
   - the rights an attacker of the join ends with, with the binary's answer for one component that holds them.
-- **`imports.py`**: eight states. In each the binary says `unmet`, and an import without marks would make `can` `met` if it were trusted. With the marks one is `met` and seven are `not decided`.
+- **`imports.py`**: nine states. In each the binary says `unmet`, and without the rules of Decision 2 `can` would be `met`. With them one is `met` and eight are `not decided`.
 - **`notes.py`**: which way each note errs.
 
 **Not covered.** The network half of the join has no route tables in the oracle, only networks that share a parent. The closure of the join as a whole has no second implementation: each half is compared with the binary, and the whole with 11 hand-derived verdicts. The oracle does not read `corrupts`, or a failed zone, in `.during`. No provider was asked, and the truth column of `imports.py` is this memo's reading.
