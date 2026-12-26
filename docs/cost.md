@@ -54,7 +54,6 @@ A missing price is never read as 0. Write `monthlyCost: 0` for a part that costs
 |---|---|
 | `monthlyCost` on a `Component` or `Link` | Infrastructure is `not decided (CostMissing: A, B)`, with the parts named |
 | `monthlyCost` on a `Network` | Nothing. A network without a price is not counted. Most providers do not bill a VPC or a subnet. A billed gateway is written as a component |
-| `monthlyCost` on a `Component` with `type: "registry"` and no figure of its own | Nothing. The Terraform import writes such a component for each repository of images since P51g ([compute-roles.md](./compute-roles.md#which-component-a-source-is)), and the total of a model stays what it was. Its storage is billed, so write the price where it matters |
 | `downtimeCost` on a `Service` | That service's downtime is `not decided (CostMissing: S)` |
 | Availability or the failover term of `S` | That service's downtime is `not decided` with the same reason as `avail` |
 
@@ -108,7 +107,7 @@ samples/cost/shop-single-az.infra          780.00   3964.64  4744.64
 
 - The first line is the `bounds:` line, printed once.
 - Each model starts with `model <path>`, with the path as given. Its diagnostics follow, in the same form as `check`. A model with an error prints its diagnostics and nothing else, and its row in `compare` reads `error`.
-- The parts are listed by price, highest first, then by name. Networks and repositories of images without a price are left out.
+- The parts are listed by price, highest first, then by name. Networks without a price are left out.
 - The `compare` table appears only with two or more paths. Its rows follow the order of the paths.
 - Exit code: 1 if any model has an error, else 2 if any figure is `not decided`, else 0. `cost` has no verdict.
 

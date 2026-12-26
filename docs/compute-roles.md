@@ -344,7 +344,7 @@ Compute runs what lies somewhere else: an object in a bucket, an image behind a 
 **What is read:**
 
 - **A bucket the state holds:** the source of CodeBuild, the script of a Glue job, the DAGs of Composer, user data that is an object.
-- **An image in a repository the state holds**, when the image is named by a tag. Not when it is named by a digest, and not when the repository's tags are immutable. This needs the repository as a component: `aws_ecr_repository` with `ecr:PutImage`, and `google_artifact_registry_repository`. **P51g found that an immutable tag is only safe from a push alone**: whoever may also delete the image, or turn the setting off, replaces it ([What replaces an image](#what-replaces-an-image)). ECS resolves a tag to a digest at deployment, so the new image runs from the next deployment. That is a delay, and no protection.
+- **An image in a repository the state holds**, when the image is named by a tag. Not when it is named by a digest. This needs the repository as a component: `aws_ecr_repository` with `ecr:PutImage`, and `google_artifact_registry_repository`. **Where the tags are immutable, a push alone does not replace an image. Whoever may also free the tag, or turn the setting off, does** ([What replaces an image](#what-replaces-an-image)). The Decision first said that nobody does. P51g found that the pages say otherwise, and the user changed the wording on 2026-12-26. ECS resolves a tag to a digest at deployment, so the new image runs from the next deployment. That is a delay, and no protection.
 - **A repository host outside the state** gets a note that names it: who may push there runs code as the role.
 - **A function** takes its code when it is updated. `lambda:UpdateFunctionCode` already covers that, so it has no `codeFrom`. For images the page of `UpdateFunctionCode` says it: "if you update the image tag to a new image, Lambda does not automatically update the function".
 
@@ -1311,7 +1311,7 @@ A task that a program starts by `RunTask` is in no resource, so its network is n
 | The same in another format, such as `PYTHON` | None, `not modeled:` | A note where something takes code from outside the state |
 | `google_container_registry` | None, `not modeled:`. "All `gcr.io` URLs are hosted on Artifact Registry", so an image of `gcr.io/PROJECT/...` is looked for in the repository `gcr.io` of the project | |
 
-A repository has no figure of availability, no recovery time and no `OrphanComponent`. **One without a `monthlyCost` is not counted in `cost`**, as a network is not ([cost.md](./cost.md)). A bucket without a price still makes the total `not decided`, which P50 decided.
+A repository has no figure of availability, no recovery time and no `OrphanComponent`. **One without a `monthlyCost` makes the total of `cost` `not decided`**, as a bucket does (P50; the user chose the same for both on 2026-12-26). `override` gives it its price.
 
 A policy on a repository is read as that of a bucket is (P50): `aws_ecr_repository_policy`, `aws_ecr_registry_policy`, `aws_ecrpublic_repository_policy`, and the three IAM resources of Artifact Registry.
 
@@ -1399,7 +1399,7 @@ A prefix is read as its bucket. A grant on another prefix of the bucket gives `w
 
 ### What replaces an image
 
-Decision 7 says that an image is not replaceable when the tags of the repository are immutable. **The pages say otherwise, and the import follows the pages.** On ECR an immutable tag is only safe from a push. "After tag immutability is turned on, the ImageTagAlreadyExistsException error is returned if you push an image with a tag that is already in the repository". But `BatchDeleteImage` takes the tag away: "When you remove the last tag from an image, the image is deleted from your repository". Then a push gives the tag to another image. So whoever may delete and push replaces it.
+On ECR an immutable tag is only safe from a push. "After tag immutability is turned on, the ImageTagAlreadyExistsException error is returned if you push an image with a tag that is already in the repository". But `BatchDeleteImage` takes the tag away: "When you remove the last tag from an image, the image is deleted from your repository". Then a push gives the tag to another image. So whoever may delete and push replaces it.
 
 | The tag is | `write` on ECR | `write` on Artifact Registry |
 |---|---|---|
@@ -1481,7 +1481,7 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | `terraform_code.rs` | The source bucket of a build whose role pushes to a repository gives the role of the service that runs an image of it by its tag, imported, on each cloud |
 | `sources.py` | Each writing action of ECR, ECR Public and Artifact Registry has a row or one reason |
 | `availability.py` | Repositories and `codeFrom` change no figure. The compute itself makes a cost `not decided`, as before |
-| `mutants.py --code --field` | 122 conditions broken, 36 rows on repositories taken out, and 9 conditions of the field, one at a time: each is seen. The whole of `mutants.py`, 980 mistakes, ran before the review. Three conditions of P51f were seen by no check then, on its own version either: `group: what may carry one is no source`, `Google: a private range lets in no other` and `GKE: the nodes do not get to each other`. Each has a test now and is seen |
+| `mutants.py --code --field` | 121 conditions broken, 36 rows on repositories taken out, and 9 conditions of the field, one at a time: each is seen. The whole of `mutants.py`, 980 mistakes, ran before the review. Three conditions of P51f were seen by no check then, on its own version either: `group: what may carry one is no source`, `Google: a private range lets in no other` and `GKE: the nodes do not get to each other`. Each has a test now and is seen |
 | The older checkers of P47 to P51f | The same counts as on the base, on the same seeds |
 | The tracked models | 1,398 models on `check`, `verify`, `cost` and `compromise`: no verdict changes. Of the 30 tracked states 14 differ, and only in notes |
 
@@ -1503,6 +1503,4 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 2. Does `ecs:RunTask` with a task definition that has no role succeed without `iam:PassRole`? The pages imply it.
 3. Do `codebuild:UpdateProject`, `glue:UpdateJob` and `states:UpdateStateMachine` check `iam:PassRole` when the role does not change? All three are read as `write`.
 4. Should a hand-written member of a target group take the `runsAs` of the generated service, by a rule and not by a note?
-5. Decision 7 says that nobody replaces an image in a repository with immutable tags. The pages say that whoever may delete and push does, and P51g reads it so ([What replaces an image](#what-replaces-an-image)). Is that wording to be changed?
-6. A repository of images without a price is left out of `cost`, and nothing in the output says so. A bucket without one makes the total `not decided` (P50). Should the two be alike?
-7. The gaps of [Decision 4](#decision-4-the-rows) on instances and functions are not compute of P51. Should they be a stage of their own?
+5. The gaps of [Decision 4](#decision-4-the-rows) on instances and functions are not compute of P51. Should they be a stage of their own?

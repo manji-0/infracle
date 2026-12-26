@@ -730,7 +730,6 @@ CODE_OF = {
     "a file of the log router that a run fills in is in the image": (GI, "if !v.as_str().is_some_and(|t| t.starts_with('/')) {", "if v.as_str().is_some_and(|t| t.starts_with(\"arn:\")) {"),
     "a volume of Cloud Run is no source": (GI, 'if self.google && same_key(k, "gcs") {', 'if !self.google && same_key(k, "gcs") {'),
     "properties of a connection that are left out are none": (OF, '            to.code_form(a, "connection_properties", &what("properties"));\n', ''),
-    "a repository without a price makes a cost not decided": ("../analysis.rs", "!crate::check::is_repository(c)", "true"),
     "a function takes its code at each start": (OF, '        reading.runs = ![FUNCTION, ', '        reading.runs = !['),
     "a job of Batch without a property has all": (OF, """    if !some {
         to.lack_code(&what);""", """    if !some {

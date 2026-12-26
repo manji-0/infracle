@@ -1447,8 +1447,7 @@ impl<'m> Analysis<'m> {
         let priced = m
             .components
             .iter()
-            // Nor is a repository of images without one, which the import adds to a model whose parts are priced.
-            .map(|c| (&c.name, &c.monthly_cost, !crate::check::is_repository(c)))
+            .map(|c| (&c.name, &c.monthly_cost, true))
             .chain(m.links.iter().map(|l| (&l.name, &l.monthly_cost, true)))
             // A network without a price is not counted.
             .chain(m.networks.iter().map(|n| (&n.name, &n.monthly_cost, false)));
