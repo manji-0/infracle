@@ -394,7 +394,7 @@ who reaches Ledger "ledger"
   delete: Admin, CiDeploy, Console
 ```
 
-- Each name is a subject of `"*"`, on its own and from anywhere: every permission set without `createdBy`, and every component that runs as two sets or more. The list of a deed is the one that `cannot("*", "deed", NAME)` prints. `none` stands for an empty list.
+- Each name is a subject of `"*"`, on its own and from anywhere: every permission set without `createdBy`, and every component that runs as two sets or more, none of them with `createdBy`. The list of a deed is the one that `cannot("*", "deed", NAME)` prints. `none` stands for an empty list.
 - Nothing else is printed but the `bounds:` line and the diagnostics. No check is judged, so the exit code is 0, or 1 for an error in the model or a `NAME` that is no component, role or permission set.
 
 ## diagram

@@ -24,7 +24,7 @@ Written before any implementation, from [permission-questions.md](../../../docs/
 | `oracle.py B 800 4242` | 2 differences, both in `worlds` ([below](#what-they-do-not-show)); no rule untried |
 | `oracle.py B 800 777` | 1 difference, in `worlds`; no rule untried |
 | `oracle.py B 800 20261 --forms`, `oracle.py B 800 777 --forms` | differences 0; no rule untried |
-| `mutants.py` | 30 mistakes, unseen 0. The first run left two: one crashed the oracle, and one had no test, which was added |
+| `mutants.py` | 30 mistakes, all seen: 28 in the first run, and 2 when run again by name, after a crash of the oracle was mended and a test added |
 
 The generator of random models changed with P52a, so a seed draws other models than in the results below.
 

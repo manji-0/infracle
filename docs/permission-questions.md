@@ -415,8 +415,8 @@ Branch `p52a-impl`, 2026-12-26: Decisions 6, 7 and 8, the output, and `compromis
    const Box: Component = { label: "box", type: "vm", in: R, runsAs: [A, Made] }
    ```
 
-   The import never writes it, because a compute of a state runs as roles that exist. It is implemented as decided. The proposed change is to count such a component when its other sets match, and none is excepted.
-2. **For P52c: a component without an account is not always in the widest place.** The section on [how the solver answers `can`](#how-the-solver-answers-can) rests on that. A `deny` with a pattern covers a component without an account too, and does not cover one that lies in another account. So the widest reading can say `unmet` while a possible account gives `met`. The check `worlds` of `oracle.py` fails on three such models: model seed 77702670 (`oracle.py B 800 777`), and 424213295 and 424213473 (`oracle.py B 800 4242`). In the last two, taking away the one `deny` whose pattern matches the component without an account makes the widest reading agree. `unmet` must then be asked for each possible account, as `met` is.
+   `--who Db` leaves `Box` out as well, and nothing warns. The oracle cannot see it, because `semantics.py` follows the same rule. From reading the code, the import does not write such a component, since a compute of a state runs as roles that exist. None of the 164 tracked components with a list in `runsAs` names a created set. It is implemented as decided. The proposed change is to count such a component when its other sets match, and none is excepted.
+2. **For P52c: a component without an account is not always in the widest place.** The section on [how the solver answers `can`](#how-the-solver-answers-can) rests on that. A `deny` with a pattern covers a component without an account too, and does not cover one that lies in another account. So the widest reading can say `unmet` while a possible account gives `met`. The check `worlds` of `oracle.py` fails on three such models: model seed 77702670 (`oracle.py B 800 777`), and 424213295 and 424213473 (`oracle.py B 800 4242`). In the last two, a `deny` with a pattern that matches the component without an account decides: without it, the widest reading agrees. `unmet` must then be asked for each possible account, as `met` is.
 
 ### Cost of the pattern checks
 
@@ -442,24 +442,26 @@ Seconds, one core, the machine otherwise idle, on the models of `perf/`. Each mo
 | `audit-sparse` 200 | `compromise` | 6.52 | 15 |
 | `dense` 200 | `compromise` | 1.53 | 4 |
 | `guarded` 400 | `compromise` | 0.41 | 1 |
-| `audit-sparse` 400 | `verify` | 94 | none |
+| `audit-sparse` 400 | `verify` | 94 (one run, beside another) | none |
 
-- **`audit-sparse` at 400 sets has no budget.** Its set blocks alone take over a minute on the reference binary as well (79 s). In the language server such a check is `not decided` at the default deadline of 30 s.
+- **`audit-sparse` at 400 sets has no budget.** Its set blocks alone take over a minute on the reference binary as well (79 s, measured beside the run of the table). In the language server such a check is `not decided` at the default deadline of 30 s.
 - One formula for all subjects together would answer a `met` check in one solve, because the attacker who holds every subject reaches at least what each one does. It was measured at 0.01 to 0.02 s on every shape and is not built: the budgets are met without it, and an unmet check needs the formula per subject anyway.
 
 ### Checks of P52a
 
 - **`load.py --core B`:** the binary gives the 41 verdicts of `core.infra` that it can read, and the 10 lists of who reaches the target.
 - **`oracle.py`** asks the binary for eight random checks in the new forms per model, and for `--who`. It compares the verdict, the list, and the chain with that of the first subject alone. The models have components that run as several sets, created and `anyone` ones among them, exceptions that reach the target themselves, patterns that match nothing, roles, guardrails, accounts and `.from`. It fails when one of these was never drawn. The binary's answers have no difference on 800 models at each of the seeds 1, 4242, 777 and 20261 (the last two with `--forms`). The full run also checks the memo's own rule for `can`, and that check fails on two models at seed 4242 and on one at seed 777, by the second finding above. So the full run ends in `FAIL` at those two seeds until P52c corrects the rule.
-- **`mutants.py`** plants 30 mistakes in the new code, one at a time. Every one is seen.
+- **`mutants.py`** plants 30 mistakes in the new code, one at a time. Every one is seen: 28 in one run, and 2 in a second, after a crash of the oracle was mended and a test added. One more, a pattern decided before the checks with one subject, was planted by hand and is seen by a test of `lsp_verify.rs`.
 - **z3** gives the CLI's answer to all 19,290 queries of 150 of the oracle's models.
 - **Tests:** `crates/infracle-cli/tests/permission_questions.rs`, `each.rs` for a check that is stopped between two subjects, and `samples/permissions/duties.infra`.
-- **No existing output changes:** `check`, `avail`, `cuts`, `verify`, `compromise`, `diagram` and `compromise --smt2` of all 1,321 other tracked models equal the binary of `04b3f53` byte for byte. So do 18,933 rows of `perf/baseline.py` recorded with it, `--smt2` files included. The one tracked model that changes is `core.infra` of these checks, which has sentences of all stages and is an error in both.
+- **No existing output changes:** `check`, `avail`, `cuts`, `paths`, `impact`, `cost`, `verify`, `compromise`, `diagram` and `compromise --smt2` of all 1,321 other tracked models equal the binary of `04b3f53` byte for byte. So do 18,933 rows of `perf/baseline.py` recorded with it, `--smt2` files included. The one tracked model that changes is `core.infra` of these checks, which has sentences of all stages and is an error in both.
 
 ### Limits
 
 - `.except` takes no component. To accept one that runs as `A` and `B`, except `A` or `B`, which also leaves that set out as a subject.
 - A pattern whose every subject is excepted is `met` without a warning.
+- `--who` has no budget. On `audit-sparse` 200 it took 2.8 s.
+- The language server completes nothing inside a check, as before P52a.
 - Two deeds in a `both` are one attacker's. Two people are two subjects ([Decision 7](#decision-7-separation-of-duties)).
 
 ## Left out
