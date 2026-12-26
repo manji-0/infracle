@@ -358,7 +358,7 @@ class Language:
         """The holders a pattern asks about, each on its own: the sets it matches, and each component
         that runs as two of them or more, since two sets reach more together. An excepted set, and a
         component that runs as one, is left out."""
-        out = lambda s: any(glob(t, s) if pat else t == s for t, pat in check.get("except", ()))
+        out = lambda s: any(glob(t, s) if pat else t == s for t, pat in check.get("except") or ())
         if not check.get("subject_is_pattern"):
             return [check["subject"]]
         sets = {s for s in self.m.sets if glob(check["subject"], s) and not self.m.sets[s]["created_by"]}
@@ -385,7 +385,7 @@ class Language:
         w = self.wide()
         blunt = set()
         if self.x == "except-cuts-paths":
-            blunt = {s for s in w.sets if any(glob(t, s) if pat else t == s for t, pat in check.get("except", ()))}
+            blunt = {s for s in w.sets if any(glob(t, s) if pat else t == s for t, pat in check.get("except") or ())}
         if self.x == "besides-cuts-paths":
             blunt = {t for t, _ in check.get("besides", ())}
         for s in blunt:

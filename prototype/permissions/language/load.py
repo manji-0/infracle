@@ -3,10 +3,11 @@ docs/permission-questions.md, on the P51 loader (../compute/load.py).
 
 Run: python3 prototype/permissions/language/load.py FILE.infra          every verdict of the file
      python3 prototype/permissions/language/load.py --core [BINARY]     core.infra against its first
-         line; each mutant of semantics.py must change a verdict; with BINARY, the sentences that exist
-         today must get the same verdict from it
-     python3 prototype/permissions/language/load.py --today BINARY      each new form alone, which the
-         binary must refuse with the diagnostic below, and the sentences of today that miss a way in
+         line; each mutant of semantics.py must change a verdict; with BINARY, every sentence it reads
+         must get the same verdict from it, and the same list of who reaches the target
+     python3 prototype/permissions/language/load.py --today BINARY      each form that P52a left to a
+         later stage, alone, which the binary must refuse with the diagnostic below, and the sentences
+         that miss a way in
 """
 import os
 import re
@@ -204,34 +205,78 @@ def expectations(path):
     return out
 
 
-def old(text):
-    """A sentence of today's language."""
-    return not re.search(r'^can\(|^cannot\("|both\(|\.(except|besides|withFootholds|withPermissions)\(', text)
+def readable(text):
+    """A sentence that the binary reads: P52a has the forms of `cannot` but for the join."""
+    return not re.search(r"^can\(|\.(withFootholds|withPermissions)\(", text)
 
 
-def binary_verdicts(binary, text):
+VERDICT = re.compile(r"^((?:cannot|resistsCompromise)\(.*): (met|unmet|not decided)(?: \(|$)")
+
+
+def answers(stdout):
+    """What the binary prints: {sentence: (verdict, who reaches it or None, the lines of the chain)}."""
+    out, at = {}, None
+    for line in stdout.splitlines():
+        m = VERDICT.match(line)
+        if m:
+            at = m.group(1)
+            out[at] = (m.group(2), None, [])
+        elif at and line.startswith("  reached by ") and out[at][1] is None and not out[at][2]:
+            out[at] = (out[at][0], line[len("  reached by "):].split(", "), [])
+        elif at and line.startswith("  "):
+            out[at][2].append(line)
+        else:
+            at = None
+    return out
+
+
+def binary_answers(binary, text):
     with tempfile.NamedTemporaryFile("w", suffix=".infra", delete=False) as f:
         f.write(text)
     r = subprocess.run([os.path.abspath(binary), "verify", f.name], capture_output=True, text=True)
     os.unlink(f.name)
-    got = dict(re.findall(r"^((?:cannot|resistsCompromise)\(.*\)(?: from \w+)?): (met|unmet|not decided)", r.stdout, re.M))
-    return got, re.findall(r"error\[(\w+)\]: (.*)", r.stdout + r.stderr), r.returncode
+    return answers(r.stdout), re.findall(r"error\[(\w+)\]: (.*)", r.stdout + r.stderr), r.returncode
 
 
-def printed(text):
-    out = re.sub(r"\.from\((\w+)\)", r" from \1", text)
-    return out + " from Internet" if text.startswith("resists") and ".from(" not in text else out
+def named(t, pattern):
+    return f'"{t}"' if pattern else t
+
+
+def arguments(c):
+    """The arguments of a `cannot` after its subject."""
+    if c.get("both"):
+        return "both(" + ", ".join(f'{d["action"]}({named(d["target"], d["target_is_pattern"])})' for d in c["both"]) + ")"
+    return f'"{c["action"]}", {named(c["target"], c["target_is_pattern"])}'
+
+
+def methods(c):
+    out = [(m, [named(*x) for x in c[m]]) for m in ("except", "besides") if c.get(m)]
+    return out + ([("from", [c["origin"]])] if c["origin"] else [])
+
+
+def sentence(c):
+    """A `cannot` as a model writes it."""
+    return f'cannot({named(c["subject"], c.get("subject_is_pattern"))}, {arguments(c)})' + "".join(
+        f".{m}({', '.join(names)})" for m, names in methods(c))
+
+
+def printed(c):
+    """A check as its verdict line writes it."""
+    if c["kind"] == "resistsCompromise":
+        return f'resistsCompromise({c["target"]}, {c["n"]}) from {c["origin"]}'
+    return f'cannot({named(c["subject"], c.get("subject_is_pattern"))}, {arguments(c)})' + "".join(
+        f" {m} {', '.join(names)}" for m, names in methods(c))
 
 
 def today_text(path):
-    """core.infra as today's binary can read it: the marks read as `cannot` reads them, no new field,
-    and only today's sentences. A marked deny is left out, a marked allow is kept."""
+    """core.infra as the binary can read it: the marks read as `cannot` reads them, no new field,
+    and only the sentences it reads. A marked deny is left out, a marked allow is kept."""
     out = []
     for line in open(path):
         line = line.rstrip("\n")
         if CHECK.match(line):
             text = line.split(" // ")[0].strip()
-            if old(text):
+            if readable(text):
                 out.append(text)
             continue
         line = re.sub(r"uncertain\((?:caller\((\w+)\)|(\w+))\)", lambda x: x.group(1) or x.group(2), line)
@@ -262,28 +307,30 @@ def core(binary=None):
             bad.append(f"no check catches the reading {mutant}")
         elif "-v" in sys.argv:
             print(f"  {mutant}: changes {len(flips)}, first {flips[0]}")
-    asked = 0
+    asked = lists = 0
     if binary:
-        seen, errors, _ = binary_verdicts(binary, today_text(path))
+        seen, errors, _ = binary_answers(binary, today_text(path))
         bad += [f"the binary: {e}" for e in errors]
-        for t, v in want:
-            if old(t):
-                asked += 1
-                if seen.get(printed(t)) != v:
-                    bad.append(f"{t}: want {v}, the binary gives {seen.get(printed(t))}")
+        for (t, v), c in zip(want, m.checks):
+            if not readable(t):
+                continue
+            asked += 1
+            got_v, by, _ = seen.get(printed(c), (None, None, None))
+            if got_v != v:
+                bad.append(f"{t}: want {v}, the binary gives {got_v}")
+            if c.get("subject_is_pattern"):
+                lists += 1
+                if (by or []) != lang.reached_by(c):
+                    bad.append(f"{t}: reached by {lang.reached_by(c)}, the binary gives {by}")
     for b in bad:
         print(f"  FAIL {b}")
-    print(f"load.py --core: {len(want)} checks, {len(S.MUTANTS) - 1} rejected readings, {asked} asked of the binary, failures {len(bad)}")
+    print(f"load.py --core: {len(want)} checks, {len(S.MUTANTS) - 1} rejected readings, {asked} asked of the binary, {lists} of them with who reaches it, failures {len(bad)}")
     return 1 if bad else 0
 
 
 # What the binary says to each form, alone in a model that is otherwise fine.
 REFUSED = [
     ('can(Glass, "delete", Db)', "UnknownPredicate", "unknown check `can`"),
-    ('cannot("*", "delete", Db)', "WrongKind", "expected a name"),
-    ('cannot(Glass, "delete", Db).except(Admin)', "UnknownMethod", "no method `.except`"),
-    ("cannot(Glass, both(delete(Db), read(Db)))", "Syntax", "expected `)` or `,`"),
-    ('cannot(Glass, "hold", "*").besides(Admin)', "UnknownMethod", "no method `.besides`"),
     ('cannot(Glass, "delete", Db).withFootholds(0)', "UnknownMethod", "no method `.withFootholds`"),
     ("resistsCompromise(Db, 1).withPermissions()", "UnknownMethod", "no method `.withPermissions`"),
 ]
@@ -303,13 +350,14 @@ const Glass: PermissionSet = { label: "glass", allow: [delete(Db)], trusts: [] }
 def today(binary):
     bad = 0
     for text, code, words in REFUSED + MARKED:
-        _, errors, status = binary_verdicts(binary, PLAIN + text + "\n")
+        _, errors, status = binary_answers(binary, PLAIN + text + "\n")
         ok = status != 0 and errors and (code is None or any(c == code and words in t for c, t in errors))
         bad += not ok
         print(f"  {'refused' if ok else 'FAIL'} [{status}] {text.splitlines()[0]}: {errors[0] if errors else 'no error'}")
     # Decision 8: the fifth question of the audit has had an answer since P47.
-    got, _, _ = binary_verdicts(binary, PLAIN + 'const Lone: PermissionSet = { label: "l", allow: [], trusts: [] }\n'
+    got, _, _ = binary_answers(binary, PLAIN + 'const Lone: PermissionSet = { label: "l", allow: [], trusts: [] }\n'
                                 'cannot(Lone, "hold", "*")\ncannot(Admin, "hold", "*")\n')
+    got = {t: v for t, (v, *_) in got.items()}
     ok = got == {'cannot(Lone, "hold", "*")': "met", 'cannot(Admin, "hold", "*")': "unmet"}
     print(f"  {'ok' if ok else 'FAIL'} cannot(X, \"hold\", \"*\") leaves out what X holds from the start: {got}")
     bad += not ok

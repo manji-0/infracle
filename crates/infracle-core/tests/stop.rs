@@ -44,21 +44,26 @@ fn a_raised_stop_leaves_the_availability_and_the_properties_not_decided() {
 
 #[test]
 fn a_raised_stop_leaves_every_cannot_not_decided_and_a_free_one_decides_them() {
-    let model = sample("samples/permissions/escalation.infra");
+    for name in ["escalation", "duties"] {
+        stops_every_cannot(&sample(&format!("samples/permissions/{name}.infra")));
+    }
+}
+
+fn stops_every_cannot(model: &Model) {
     assert!(!model.cannot.is_empty());
-    let free = analyse(&model, false, false, &Stop::never());
+    let free = analyse(model, false, false, &Stop::never());
     assert_eq!(free.checks.len(), model.cannot.len());
     assert!(free
         .checks
         .iter()
         .all(|c| c.verdict != CannotVerdict::Stopped));
-    let stopped = analyse(&model, false, false, &raised());
+    let stopped = analyse(model, false, false, &raised());
     assert_eq!(stopped.checks.len(), model.cannot.len());
     for (i, c) in stopped.checks.iter().enumerate() {
         assert_eq!((c.check, &c.verdict), (i, &CannotVerdict::Stopped));
     }
     // The set blocks too: a block that is not decided prints no line of its own.
-    let blocks = analyse(&model, true, false, &raised());
+    let blocks = analyse(model, true, false, &raised());
     assert_eq!(blocks.blocks.len(), model.permission_sets.len());
     assert!(blocks.blocks.iter().all(|b| b.reach.is_err()));
 }

@@ -97,6 +97,9 @@ pub enum CannotVerdict {
     Stopped,
 }
 
+/// How one `cannot` came out with its SMT-LIB text when asked for, or [`Stopped`].
+type Decided = Result<(CannotVerdict, Option<String>), Stopped>;
+
 /// The verdict of one `cannot`.
 #[derive(Clone, Debug)]
 pub struct CannotReport {
@@ -139,7 +142,7 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
     }
     // The checks with one subject first: those with a pattern take a formula per subject, and at a
     // deadline they are not to leave the others undecided.
-    let mut decided: Vec<(usize, Result<(CannotVerdict, Option<String>), Stopped>)> = Vec::new();
+    let mut decided: Vec<(usize, Decided)> = Vec::new();
     let mut each = Vec::new();
     for (i, check) in model.cannot.iter().enumerate() {
         match &check.subject {
@@ -179,7 +182,7 @@ fn one_cannot(
     check: &CannotCheck,
     smt: bool,
     stop: &Stop,
-) -> Result<(CannotVerdict, Option<String>), Stopped> {
+) -> Decided {
     stop.check()?;
     let literal = Fixpoint::Literal { most: MOST_CLAUSES };
     let mut b = Build::new(table, holder, check.origin, smt, stop, literal)?;

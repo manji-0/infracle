@@ -1,7 +1,9 @@
-"""Random models for the questions of docs/permission-questions.md (P52), against today's binary where it
+"""Random models for the questions of docs/permission-questions.md (P52), against the binary where it
 can answer and against every world where it cannot.
 
-Run: python3 prototype/permissions/language/oracle.py BINARY [count] [seed]
+Run: python3 prototype/permissions/language/oracle.py BINARY [count] [seed] [--forms] [--jobs N] [--keep DIR]
+  --forms   only the forms of P52a, asked of the binary: about ten times as many models a minute
+  --keep    writes the models of the forms to DIR, for ../perf/smt2_check.py
 
 Each model is a random P51 model (../compute/oracle.py) with networks, firewalls, relays and channels on
 its components, marks on some statements, and some `requires`. What must hold:
@@ -11,6 +13,10 @@ its components, marks on some statements, and some `requires`. What must hold:
   worlds     `can` by the two extreme worlds is `can` by every world, a component of unknown account in
              each account included
   sound      `can` met implies that the binary says `unmet` to the same `cannot`
+  forms      each form of P52a asked of the binary: a pattern with `.except`, `both`, `.besides`, with
+             `.from`, roles and patterns. The verdict and the list of who reaches the target are those of
+             semantics.py, and the chain is the one that the check of the first of them alone prints
+  who        `compromise --who X` lists who semantics.py says reaches X
   pattern    a pattern is `unmet` exactly when the binary says `unmet` to one of its subjects
   both       `both` is `unmet` exactly when the binary says `unmet` to each of its deeds
   besides    `.besides` is `unmet` exactly when the binary says `unmet` to one of the sets left
@@ -18,6 +24,7 @@ its components, marks on some statements, and some `requires`. What must hold:
              everything the attacker holds and sends from one network that is all of its places
   wider      a joined check is never `met` where the plain one is `unmet`; with nothing to gain, equal
 """
+import argparse
 import copy
 import os
 import random
@@ -29,6 +36,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import load as L  # noqa: E402
 import semantics as S  # noqa: E402
 
 C, P = S.C, S.P
@@ -155,10 +163,147 @@ def deed(rng, m, hold=True):
             "target": rng.choice(["*", "Db*", "*A", "Zz*"]) if pattern else rng.choice(sorted(m.components) + sorted(m.roles))}
 
 
+def together(rng, m):
+    """Components that run as several sets, a created or an `anyone` one among them, and at times a wall
+    that two sets pass only together. Returns what is behind it."""
+    sets, comps = sorted(m.sets), sorted(m.components)
+    for c in rng.sample(comps, min(len(comps), rng.randint(0, 2))):
+        m.components[c]["runs_as"] = rng.sample(sets, min(len(sets), rng.randint(2, 3)))
+    if rng.random() < 0.3:
+        plain = [s for s in sets if not m.sets[s]["created_by"] and not m.sets[s]["anyone"]]
+        if len(plain) < 2:
+            return
+        (lift, hold), safe = rng.sample(plain, 2), rng.choice(comps)
+        m.guardrails["Wall"] = {"deny": [{"action": "delete", "targets": [(safe, False)], "conds": []}], "ceiling": None,
+                                "bounds": [("*", True)], "over": None, "account": None}
+        # Nothing else of theirs is in the way, or the wall would rarely decide.
+        for s in (lift, hold):
+            m.sets[s].update(allow=[], deny=[], policies=[], trusts=[], account=None)
+        m.components[safe]["admits"] = None
+        C.allow(m, lift, "revoke", "Wall")
+        C.allow(m, hold, "delete", safe)
+        m.components[rng.choice(comps)]["runs_as"] = [lift, hold]
+        return safe
+
+
+def aim(rng, m, hold):
+    """A deed, or with `hold` a `"hold"`, of a name or a pattern."""
+    d = deed(rng, m, hold=False)
+    if hold:
+        d["action"] = "hold"
+        d["target_is_pattern"] = rng.random() < 0.6
+        d["target"] = rng.choice(PATTERNS) if d["target_is_pattern"] else rng.choice(sorted(m.sets))
+    elif rng.random() < 0.15:
+        d["action"] = "any"
+    return d
+
+
+PATTERNS = ["*", "*", "*", "Ci*", "A*", "*er", "*e*", "Zz*"]
+
+
+def form(rng, m):
+    """One check in a form of P52a."""
+    sets, comps = sorted(m.sets), sorted(m.components)
+    c = {"kind": "cannot", "origin": rng.choice([None, None, None] + sorted(m.networks)), "subject_is_pattern": rng.random() < 0.8}
+    c["subject"] = rng.choice(PATTERNS) if c["subject_is_pattern"] else rng.choice(sets + comps)
+    if c["subject_is_pattern"] and rng.random() < 0.6:
+        c["except"] = [(rng.choice(PATTERNS[3:]), True) if rng.random() < 0.3 else (rng.choice(sets), False)
+                       for _ in range(rng.randint(1, 3))]
+    if not c["subject_is_pattern"] or rng.random() < 0.4:
+        c["both"] = [aim(rng, m, rng.random() < 0.3) for _ in range(rng.choice([2, 2, 2, 3]))]
+    else:
+        c.update(aim(rng, m, rng.random() < 0.4))
+    deeds = c.get("both") or [c]
+    if any(d["action"] == "hold" and d["target_is_pattern"] for d in deeds) and rng.random() < 0.6:
+        c["besides"] = [(s, False) for s in rng.sample(sets, rng.randint(1, min(3, len(sets))))]
+    return c
+
+
+def run(binary, path, *more):
+    r = subprocess.run([binary, "compromise", path, *more], capture_output=True, text=True)
+    errors = [x for x in (r.stdout + r.stderr).splitlines() if "error" in x]
+    if errors or r.returncode not in (0, 1):
+        raise AssertionError(f"rejected: {errors[:1]}\n{open(path).read()}")
+    return r.stdout
+
+
+def forms(binary, seed, rng, m, lang, w, count, hold, keep, safe=None):
+    checks = [form(rng, m) for _ in range(8)]
+    if safe:
+        behind = {"action": "delete", "target": safe, "target_is_pattern": False}
+        checks[0] = {"kind": "cannot", "subject": "*", "subject_is_pattern": True, "origin": None, **behind}
+    want = [lang.reached_by(c) for c in checks]
+    alone = [dict(c, subject=by[0], subject_is_pattern=False, **{"except": None}) for c, by in zip(checks, want) if by]
+    lines = list(dict.fromkeys(L.sentence(c) for c in checks + alone))
+    x = rng.choice(sorted(m.components) + sorted(m.roles) + sorted(m.sets))
+    who = {"kind": "cannot", "subject": "*", "subject_is_pattern": True, "origin": None, "target": x, "target_is_pattern": False}
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(keep or d, f"m{seed}.infra")
+        with open(path, "w") as f:
+            f.write(text(w, lines))
+        got = L.answers(run(binary, path))
+        listed = dict(re.findall(r"^  (read|write|delete|hold): (.*)$", run(binary, path, "--who", x), re.M))
+    for word in ["hold"] if x in m.sets else S.DATA:
+        by = lang.reached_by(dict(who, action=word))
+        hold("who", listed.get(word) == (", ".join(by) or "none"), x, word, by, listed)
+    for c, by in zip(checks, want):
+        v, reached, chain = got[L.printed(c)]
+        hold("forms", v == ("unmet" if by else "met"), L.sentence(c), v, by)
+        subjects = lang.subjects(c)
+        if c["subject_is_pattern"]:
+            hold("forms", (reached or []) == by, L.sentence(c), reached, by)
+        else:
+            hold("forms", reached is None, L.sentence(c), reached)
+        if by:
+            single = dict(c, subject=by[0], subject_is_pattern=False, **{"except": None})
+            hold("forms", got[L.printed(single)][2] == chain, L.sentence(c), "another chain than", L.sentence(single))
+        tried(count, c, by, subjects, lang, w)
+
+
+def tried(count, c, by, subjects, lang, w):
+    """What the drawn check tries, so that a rule nobody tried fails the run."""
+    m, deeds = lang.m, lang.deeds(c)
+    out = lambda s: any(S.glob(t, s) if pat else t == s for t, pat in c.get("except") or ())
+    parts = ["both" if c.get("both") else "one deed", "pattern" if c["subject_is_pattern"] else "one subject"]
+    count[f"form: {', '.join(parts)}: {'unmet' if by else 'met'}"] += 1
+    count["form: .besides"] += bool(c.get("besides"))
+    count["form: .besides in both"] += bool(c.get("besides") and c.get("both"))
+    if c.get("besides"):
+        count["form: .besides decides"] += by != lang.reached_by(dict(c, besides=()))
+    count["form: a role as the target"] += any(d["target"] in m.roles for d in deeds)
+    count["form: from one place"] += c["origin"] is not None
+    if not c["subject_is_pattern"]:
+        return
+    count["form: no subject"] += not subjects
+    sets = [s for s in m.sets if S.glob(c["subject"], s)]
+    count["form: a created set matches"] += any(m.sets[s]["created_by"] for s in sets)
+    count["form: an anyone set is a subject"] += any(m.sets[s]["anyone"] for s in subjects if s in m.sets)
+    count["form: a component is a subject"] += any(s in m.components for s in subjects)
+    count["form: a component reaches it and no set of its own does"] += any(
+        s in m.components and not set(m.components[s]["runs_as"]) & set(by) for s in by)
+    left = lang.reached_by(dict(c, **{"except": ()}))
+    count["form: an excepted set reaches it"] += any(out(s) for s in left if s in m.sets)
+    count["form: a subject reaches it through an excepted set"] += S.Language(m, "except-cuts-paths").reached_by(c) != by
+    count["form: some subjects reach it and some do not"] += 0 < len(by) < len(subjects)
+    count["form: with a guardrail"] += bool(w.guardrails)
+    count["form: with accounts"] += bool(w.accounts)
+
+
 def one(args):
-    binary, seed = args
+    binary, seed, only_forms, keep = args
     rng = random.Random(seed)
     m = base(rng)
+    safe = together(rng, m)
+    if only_forms:
+        m.firewalls, m.needs, m.scenarios = {}, {}, {}
+        lang, count, wrong = S.Language(m), Counter(), []
+
+        def hold(name, ok, *why):
+            count[name] += 1
+            if not ok:
+                wrong.append((name, seed, why))
+        forms(binary, seed, rng, m, lang, lang.wide(), count, hold, keep, safe)
+        return count, wrong
     network(rng, m)
     mark(rng, m)
     lang, count, wrong = S.Language(m), Counter(), []
@@ -224,6 +369,7 @@ def one(args):
                                besides["origin"])] == "unmet" for s in left) else "met"
     count["besides " + v] += 1
     hold("besides", lang.cannot(besides) == v, besides, v)
+    forms(binary, seed, rng, m, lang, w, count, hold, keep, safe)
     # the join
     a, b = lang.cannot(plain), lang.cannot(joined)
     hold("wider", not (a == "unmet" and b == "met"), plain)
@@ -268,13 +414,30 @@ def one(args):
     return count, wrong
 
 
+FORMS = ("forms", "who", "form: both, one subject: unmet", "form: both, one subject: met", "form: one deed, pattern: unmet",
+         "form: one deed, pattern: met", "form: both, pattern: unmet", "form: both, pattern: met", "form: .besides decides",
+         "form: .besides in both", "form: a role as the target", "form: from one place", "form: no subject",
+         "form: a created set matches", "form: an anyone set is a subject", "form: a component is a subject",
+         "form: a component reaches it and no set of its own does", "form: an excepted set reaches it",
+         "form: a subject reaches it through an excepted set", "form: some subjects reach it and some do not",
+         "form: with a guardrail", "form: with accounts")
+
+
 def main():
-    binary = os.path.abspath(sys.argv[1])
-    n = int(sys.argv[2]) if len(sys.argv) > 2 else 400
-    seed = int(sys.argv[3]) if len(sys.argv) > 3 else 4242
+    ap = argparse.ArgumentParser()
+    ap.add_argument("binary")
+    ap.add_argument("count", type=int, nargs="?", default=400)
+    ap.add_argument("seed", type=int, nargs="?", default=4242)
+    ap.add_argument("--forms", action="store_true")
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--keep")
+    a = ap.parse_args()
+    binary, n, seed = os.path.abspath(a.binary), a.count, a.seed
+    if a.keep:
+        os.makedirs(a.keep, exist_ok=True)
     count, wrong = Counter(), []
-    with ProcessPoolExecutor(4) as pool:
-        for c, w in pool.map(one, [(binary, seed * 100003 + i) for i in range(n)], chunksize=5):
+    with ProcessPoolExecutor(a.jobs) as pool:
+        for c, w in pool.map(one, [(binary, seed * 100003 + i, a.forms, a.keep) for i in range(n)], chunksize=5):
             count += c
             wrong += w
     print(f"oracle.py: {n} models (seed {seed})")
@@ -286,6 +449,7 @@ def main():
               "both unmet", "besides met", "rests on marks", "rests on a route", "rests on an account", "pattern subjects that are components",
               "cannot met, joined unmet", "resistsCompromise met, joined unmet", "join: a takeover by permission",
               "join: from several")
+    needed = FORMS if a.forms else needed + FORMS
     idle = [k for k in needed if not count[k]]
     print(f"oracle.py: differences {len(wrong)}, rules never tried {idle or 'none'}: {'ok' if not wrong and not idle else 'FAIL'}")
     sys.exit(1 if wrong or idle else 0)

@@ -8,7 +8,7 @@
 //! checks that send from anywhere.
 
 use super::table::Table;
-use super::{answer_together, one_cannot, start_sets, Build, CannotVerdict, Reach};
+use super::{answer_together, one_cannot, start_sets, Build, CannotVerdict, Decided, Reach};
 use crate::ids::*;
 use crate::model::*;
 use crate::stop::{Stop, Stopped};
@@ -95,8 +95,7 @@ pub fn holders(m: &Model, pattern: &str, except: &[SetRef]) -> Vec<Holder> {
         .map(ComponentId)
         .filter(|&c| {
             let runs_as = &m.component(c).runs_as;
-            let distinct: HashSet<_> = runs_as.iter().collect();
-            distinct.len() > 1 && runs_as.iter().all(|&s| asked(s))
+            runs_as.len() > 1 && runs_as.iter().all(|&s| asked(s))
         })
         .map(Holder::Component);
     let mut sets: Vec<Holder> = sets.collect();
@@ -281,11 +280,7 @@ impl<'t, 'm> Known<'t, 'm> {
 
     /// The verdict of `check` for each of `subjects` on its own, and its SMT-LIB text when asked
     /// for: which file answers for each subject, and the formula of the chain.
-    pub fn each_cannot(
-        &mut self,
-        subjects: &[Holder],
-        check: &CannotCheck,
-    ) -> Result<(CannotVerdict, Option<String>), Stopped> {
+    pub fn each_cannot(&mut self, subjects: &[Holder], check: &CannotCheck) -> Decided {
         let m = self.table.m;
         let mut by = Vec::new();
         let mut text = String::from(
@@ -382,4 +377,43 @@ pub fn who(m: &Model, target: WhoTarget, smt: bool, stop: &Stop) -> Result<Who, 
         reached,
         smt: known.into_smt(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    /// What is known when the stop comes does not decide a check: neither `met` for the subjects
+    /// that are left, nor an `unmet` whose list or chain is not whole.
+    #[test]
+    fn a_check_that_is_stopped_between_two_subjects_is_not_decided() {
+        let text = r#"
+            const Db: Component = { label: "d", type: "s3", scope: "global" }
+            const A: PermissionSet = { label: "a", trusts: [] }
+            const B: PermissionSet = { label: "b", allow: [read(Db)], trusts: [] }
+            const C: PermissionSet = { label: "c", trusts: [] }
+            cannot("*", "read", Db)
+        "#;
+        let (model, diags) = crate::load(vec![("m.infra".to_string(), text.to_string())]);
+        assert!(!crate::diag::has_errors(&diags), "{diags:?}");
+        let table = Table::new(&model, super::super::formula::TRUTH);
+        let all = holders(&model, "*", &[]);
+        let check = &model.cannot[0];
+        for (subjects, free) in [(1, "met"), (2, "unmet"), (3, "unmet")] {
+            let raised = Arc::new(AtomicBool::new(false));
+            let mut known = Known::new(&table, false, &Stop::new(None, Arc::clone(&raised)));
+            let (verdict, _) = known.each_cannot(&all[..subjects], check).unwrap();
+            let word = match verdict {
+                CannotVerdict::Met => "met",
+                CannotVerdict::Unmet { .. } => "unmet",
+                CannotVerdict::Stopped => "stopped",
+            };
+            assert_eq!(word, free);
+            raised.store(true, Ordering::Relaxed);
+            // `A` and, from the second case on, `B` are known, and `C` or the chain is not.
+            assert!(matches!(known.each_cannot(&all, check), Err(Stopped)));
+        }
+    }
 }

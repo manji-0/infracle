@@ -1,0 +1,39 @@
+// expect: cannot("*", "delete", Ledger) unmet; cannot("*", "delete", Ledger) except Admin unmet; cannot("*", "delete", Ledger) except Admin, "Ci*", Console met; cannot("*", both(write(Repo), write(Prod))) except Admin unmet; cannot(Dev, both(write(Repo), write(Prod))) met; cannot(Operator, "hold", "*") besides Viewer met; cannot(Operator, "read", Ledger) from Internet met
+// Who can delete the ledger, and does nobody but the administrator? Does anybody write both the
+// source and production? Does the operator come to hold anything but what is meant for him?
+// (docs/permission-questions.md, Decisions 6 to 8)
+module demo.permissions.duties
+
+const Tokyo: Region = { label: "東京" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+
+const Internet: Network = { label: "インターネット" }
+const Office: Network = { label: "本社" }
+
+// The administrator trusts the pipeline, and the console role gives itself anything.
+const Admin: PermissionSet = { label: "administrator", allow: [any("*")], trusts: [CiDeploy] }
+const CiDeploy: PermissionSet = { label: "deploy job", allow: [write(Prod)], trusts: [] }
+const CiTest: PermissionSet = { label: "test job", allow: [read(Repo)], trusts: [] }
+const Console: PermissionSet = { label: "console", allow: [grant(Console)], trusts: [] }
+
+const Dev: PermissionSet = { label: "developer", allow: [read(Repo), write(Repo)], trusts: [] }
+const Release: PermissionSet = { label: "release job", allow: [write(Prod)], trusts: [] }
+const Operator: PermissionSet = { label: "operator", allow: [read(Ledger).from(Office)], trusts: [] }
+const Viewer: PermissionSet = { label: "viewer", allow: [read(Ledger).from(Office)], trusts: [Operator] }
+
+const Data: Role = { label: "data", needs: 1 }
+const Runners: Role = { label: "runners", needs: 1 }
+
+const Repo: Component = { label: "source", type: "s3", in: Tokyo, fulfils: [Data] }
+const Prod: Component = { label: "production site", type: "s3", in: Tokyo, fulfils: [Data] }
+const Ledger: Component = { label: "ledger", type: "dynamodb", in: Tokyo, fulfils: [Data] }
+// Neither role alone writes both. The one machine that runs as the two of them does.
+const Runner: Component = { label: "build machine", type: "vm", in: Az1, fulfils: [Runners], runsAs: [Dev, Release] }
+
+cannot("*", "delete", Ledger)
+cannot("*", "delete", Ledger).except(Admin)
+cannot("*", "delete", Ledger).except(Admin, "Ci*", Console)
+cannot("*", both(write(Repo), write(Prod))).except(Admin)
+cannot(Dev, both(write(Repo), write(Prod)))
+cannot(Operator, "hold", "*").besides(Viewer)
+cannot(Operator, "read", Ledger).from(Internet)

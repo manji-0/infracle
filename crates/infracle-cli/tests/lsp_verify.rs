@@ -489,6 +489,7 @@ fn each_cannot_sits_on_its_check_with_the_line_and_chain_verify_prints() {
     for rel in [
         "samples/permissions/escalation.infra",
         "samples/permissions/guardrails.infra",
+        "samples/permissions/duties.infra",
         "prototype/permissions/audit/core/c1.infra",
     ] {
         let tmp = tempfile::tempdir().unwrap();
