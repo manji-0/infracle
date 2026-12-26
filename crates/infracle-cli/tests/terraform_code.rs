@@ -1740,3 +1740,227 @@ fn a_variable_of_a_script_is_what_the_script_gives_it() {
         out.out
     );
 }
+
+// ---- a bucket that is deleted, and whose name somebody takes ---------------------------------------------------
+
+/// A caller with these actions on the bucket of the code, and with those on its objects.
+fn cleaner(on_bucket: &[&str], on_objects: &[&str], name: &str) -> Vec<Value> {
+    let mut st = Vec::new();
+    if !on_bucket.is_empty() {
+        st.push(json!({"Effect": "Allow", "Action": on_bucket, "Resource": format!("arn:aws:s3:::{name}")}));
+    }
+    if !on_objects.is_empty() {
+        st.push(json!({"Effect": "Allow", "Action": on_objects, "Resource": format!("arn:aws:s3:::{name}/*")}));
+    }
+    let doc = json!({"Version": "2012-10-17", "Statement": st}).to_string();
+    vec![
+        role("atk", "events.amazonaws.com"),
+        res(
+            "aws_iam_role_policy.atk",
+            json!({"name": "p", "role": "atk", "policy": doc}),
+        ),
+    ]
+}
+
+fn from_s3(name: &str) -> Value {
+    build(
+        json!({"source": [{"type": "S3", "location": format!("{name}/app.zip"), "buildspec": ""}]}),
+    )
+}
+
+const DROP: &str = "s3:DeleteBucket";
+
+/// "After a bucket is deleted, the name becomes available for reuse", also to another account, so whoever empties and
+/// deletes the bucket of the code puts other code there. Both halves are one caller's.
+#[test]
+fn a_bucket_of_code_is_written_by_who_empties_and_deletes_it() {
+    let versions = |status: Value| {
+        res(
+            "aws_s3_bucket_versioning.v",
+            json!({"bucket": "code-bucket", "region": R, "versioning_configuration": [{"status": status}]}),
+        )
+    };
+    let life = |more: Value| {
+        let mut rule = json!({"id": "r", "status": "Enabled", "filter": [{"prefix": ""}], "expiration": [],
+            "noncurrent_version_expiration": []});
+        for (k, v) in more.as_object().unwrap() {
+            rule[k] = v.clone();
+        }
+        res(
+            "aws_s3_bucket_lifecycle_configuration.l",
+            json!({"bucket": "code-bucket", "region": R, "rule": [rule]}),
+        )
+    };
+    let days =
+        json!({"expiration": [{"days": 30, "date": null, "expired_object_delete_marker": false}]});
+    let marker =
+        json!({"expiration": [{"days": 0, "date": null, "expired_object_delete_marker": true}]});
+    let old = json!({"noncurrent_version_expiration": [{"noncurrent_days": 30}]});
+    let off = |mut v: Value| {
+        v["status"] = json!("Disabled");
+        v
+    };
+    let (one, version) = ("s3:DeleteObject", "s3:DeleteObjectVersion");
+    let on = || versions(json!("Enabled"));
+    for (more, bucket, objects, met) in [
+        (vec![], vec![DROP], vec![one], false),
+        (vec![], vec![DROP], vec![version], false),
+        (
+            vec![],
+            vec![DROP, "s3:PutLifecycleConfiguration"],
+            vec![],
+            false,
+        ),
+        (vec![], vec![DROP], vec![], true),
+        (vec![], vec![], vec![one, version], true),
+        (vec![], vec![DROP], vec!["s3:GetObject"], true),
+        // "a simple DELETE cannot permanently delete an object" of a bucket with versions.
+        (vec![on()], vec![DROP], vec![one], true),
+        (vec![on()], vec![DROP], vec![version], false),
+        (
+            vec![versions(json!("Suspended"))],
+            vec![DROP],
+            vec![one],
+            false,
+        ),
+        (vec![versions(Value::Null)], vec![DROP], vec![one], false),
+        // A rule of the state removes what the caller cannot.
+        (vec![on(), life(old.clone())], vec![DROP], vec![one], false),
+        (
+            vec![on(), life(off(old.clone()))],
+            vec![DROP],
+            vec![one],
+            true,
+        ),
+        (vec![life(days.clone())], vec![DROP], vec![], false),
+        (vec![life(off(days))], vec![DROP], vec![], true),
+        (vec![life(marker)], vec![DROP], vec![], true),
+        (vec![life(old)], vec![DROP], vec![], true),
+        (vec![life(json!({}))], vec![DROP], vec![], true),
+    ] {
+        let mut all = vec![from_s3("code-bucket")];
+        all.extend(more.clone());
+        all.extend(cleaner(&bucket, &objects, "code-bucket"));
+        let out = aws(all);
+        for (deed, what) in [("hold", "IamRoleRun"), ("write", "S3BucketCode")] {
+            assert_eq!(
+                out.met("IamRoleAtk", deed, what),
+                met,
+                "{deed} {more:?} {bucket:?} {objects:?}\n{}",
+                out.out
+            );
+        }
+    }
+    // One half has a note.
+    let mut all = vec![from_s3("code-bucket")];
+    all.extend(cleaner(&[DROP], &[], "code-bucket"));
+    let out = aws(all);
+    assert!(
+        out.out
+            .contains("s3:DeleteBucket on aws_s3_bucket.code needs"),
+        "{}",
+        out.out
+    );
+    // A bucket that holds no code stays as P50 reads it.
+    let mut all = vec![from_s3("code-bucket")];
+    all.extend(cleaner(&[DROP], &[one], "other-bucket"));
+    let out = aws(all);
+    assert!(out.met("IamRoleAtk", "write", "S3BucketOther"));
+    assert!(out.met("IamRoleAtk", "hold", "IamRoleRun"));
+}
+
+/// "New general purpose buckets created in your account regional namespace are unique to your account and can never be
+/// re-created by another account": who may make it again is of the account, and then needs a write of its own.
+#[test]
+fn the_name_of_a_bucket_of_an_account_regional_namespace_is_not_free() {
+    let own = format!("code-{A}-{R}-an");
+    for (name, more, met) in [
+        (own.as_str(), json!({}), true),
+        ("code-an", json!({}), false),
+        (
+            "code-an",
+            json!({"bucket_namespace": "account-regional"}),
+            true,
+        ),
+        ("code-an", json!({"bucket_namespace": "global"}), false),
+        ("code-an", json!({"bucket_namespace": null}), false),
+    ] {
+        let mut all = vec![from_s3(name)];
+        let named = json!({"bucket": name, "id": name, "arn": format!("arn:aws:s3:::{name}")});
+        all.push(with(with(bucket("third"), named), more.clone()));
+        all.extend(cleaner(&[DROP], &["s3:DeleteObject"], name));
+        let out = aws(all);
+        assert_eq!(
+            out.met("IamRoleAtk", "hold", "IamRoleRun"),
+            met,
+            "{name} {more}\n{}",
+            out.out
+        );
+    }
+}
+
+#[test]
+fn a_bucket_of_google_is_written_by_who_empties_and_deletes_it() {
+    let (drop, one, update) = (
+        "storage.buckets.delete",
+        "storage.objects.delete",
+        "storage.buckets.update",
+    );
+    let life = |action: &str| json!({"lifecycle_rule": [{"action": [{"type": action, "storage_class": null}], "condition": [{"age": 30}]}]});
+    let ask = |name: &str, more: Value, permissions: &[&str], on: &str| {
+        let mut code = with(storage("third"), json!({"name": name, "id": name}));
+        code = with(code, more);
+        let mount = json!({"template": [{"service_account": format!("run@{P}.iam.gserviceaccount.com"),
+            "containers": [{"image": "nginx@sha256:00ff", "args": [], "command": [], "env": []}],
+            "volumes": [{"name": "v", "gcs": [{"bucket": name}]}]}]});
+        let mut all = vec![
+            code,
+            with(cloud_run("nginx@sha256:00ff"), mount),
+            storage("spare"),
+        ];
+        let mut grants = holds(permissions);
+        grants.pop();
+        grants.push(res(
+            "google_storage_bucket_iam_member.m",
+            json!({"bucket": on, "role": format!("projects/{P}/roles/r"), "condition": [],
+                "member": format!("serviceAccount:atk@{P}.iam.gserviceaccount.com")}),
+        ));
+        all.extend(grants);
+        google(all)
+    };
+    for (name, more, permissions, met) in [
+        ("app-code", json!({}), vec![drop, one], false),
+        ("app-code", json!({}), vec![drop, update], false),
+        ("app-code", json!({}), vec![drop], true),
+        ("app-code", json!({}), vec![one, update], true),
+        ("app-code", life("Delete"), vec![drop], false),
+        ("app-code", life("SetStorageClass"), vec![drop], true),
+        // Whoever makes a bucket with a dot in its name has to prove that the domain is theirs.
+        ("code.example.com", json!({}), vec![drop, one], true),
+    ] {
+        let out = ask(name, more.clone(), &permissions, name);
+        assert_eq!(
+            out.met("ServiceAccountAtk", "hold", "ServiceAccountRun"),
+            met,
+            "{name} {more} {permissions:?}\n{}",
+            out.out
+        );
+    }
+    let out = ask(
+        "code.example.com",
+        json!({}),
+        &[drop, one],
+        "code.example.com",
+    );
+    assert!(
+        out.notes("google_storage_bucket.third").contains("domain"),
+        "{}",
+        out.out
+    );
+    let out = ask("app-code", json!({}), &[drop, one], "spare-bucket");
+    assert!(
+        out.met("ServiceAccountAtk", "write", "StorageBucketSpare"),
+        "{}",
+        out.out
+    );
+}

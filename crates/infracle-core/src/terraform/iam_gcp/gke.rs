@@ -239,6 +239,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let held = self.permissions(&g.role, &g.owner);
             let all = seconds().map(|p| (p, Kind::Kubernetes));
             let all = all.chain(repositories::seconds().map(|p| (p, Kind::Repository)));
+            let all = all.chain(EMPTY_BUCKET.map(|p| (p, Kind::Bucket)));
             for (p, kind) in all.filter(|(p, _)| held.contains(p)) {
                 let Some(holder) = self.holder(&g.member, &g.owner) else {
                     continue;

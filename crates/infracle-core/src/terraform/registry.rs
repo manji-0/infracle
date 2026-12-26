@@ -277,6 +277,9 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_s3_bucket_acl"),
     // What is written to a bucket reaches another one (code.rs).
     folded("aws_s3_bucket_replication_configuration"),
+    // Who empties a bucket whose name somebody then takes (bucket_names.rs).
+    folded("aws_s3_bucket_versioning"),
+    folded("aws_s3_bucket_lifecycle_configuration"),
     folded("aws_s3control_access_grant"),
     folded("aws_dynamodb_resource_policy"),
     folded("aws_secretsmanager_secret_policy"),

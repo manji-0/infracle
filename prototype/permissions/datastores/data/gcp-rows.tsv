@@ -4,6 +4,7 @@ storage.objects.get	read	gcs	page	https://docs.cloud.google.com/storage/docs/acc
 storage.objects.create	write	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Add new objects to a bucket.
 storage.objects.delete	delete	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	storage.objects.delete Delete objects.
 storage.buckets.update	delete	gcs	inference	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Update bucket metadata
+storage.buckets.delete	write of a bucket that holds code, with what empties it	gcs	inference	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	storage.buckets.delete
 storage.buckets.setIamPolicy	grant	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Update bucket IAM policies.
 storage.managedFolders.setIamPolicy	grant	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Update managed folder IAM policies.
 storage.objects.setIamPolicy	grant, unless uniform access is on	gcs	page	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Update object ACLs.

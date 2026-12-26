@@ -2,6 +2,7 @@
 //! something runs over the resources of its type, and the pass collects what they declare.
 //! `import` and `drift` both call [`build`], so they read the state by the same rules.
 
+use super::bucket_names;
 use super::channels;
 use super::cloudflare::Origins;
 use super::code::{self, Code, Codes};
@@ -291,6 +292,7 @@ struct GivenOf<'a> {
     unlocks: Unlocks,
     codes: Codes,
     ways: BTreeMap<&'a Address, Ways>,
+    bucket_ways: BTreeMap<&'a Address, Ways>,
 }
 
 impl<'a> Pass<'a> {
@@ -607,6 +609,16 @@ impl<'a> Pass<'a> {
         &self.given().ways
     }
 
+    /// The ways of deleting each bucket of S3 whose name somebody then takes.
+    pub(super) fn bucket_ways(&self) -> &'a BTreeMap<&'a Address, Ways> {
+        &self.given().bucket_ways
+    }
+
+    /// Whether something takes code from the bucket by its name.
+    pub(super) fn is_named_for_code(&self, bucket: &Address) -> bool {
+        self.given().codes.named.contains(bucket)
+    }
+
     fn given(&self) -> &'a GivenOf<'a> {
         self.given.get_or_init(|| {
             let mut given = given::all(self.ids, self.compute, self.compute_gcp);
@@ -614,6 +626,7 @@ impl<'a> Pass<'a> {
             GivenOf {
                 unlocks: secrets::unlocks(self.ids, given),
                 ways: images::ways(self.ids, &codes.used),
+                bucket_ways: bucket_names::ways(self.ids, &codes.named),
                 codes,
             }
         })

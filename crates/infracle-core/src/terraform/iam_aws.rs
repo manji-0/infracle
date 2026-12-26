@@ -764,6 +764,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let types: Vec<&str> = kinds.iter().map(|(t, _)| *t).collect();
         let compute = self.p.compute;
         let repositories = self.p.repository_ways();
+        let buckets = self.p.bucket_ways();
         let more = compute.list.iter().map(|c| Declared {
             address: &c.of.address,
             target: c.target,
@@ -800,6 +801,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         Target::Role => compute.passed.get(&r.address),
                         Target::Function => Some(&compute.functions),
                         Target::Repository => repositories.get(&r.address),
+                        Target::Bucket => buckets.get(&r.address),
                         _ => None,
                     },
                 })

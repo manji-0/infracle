@@ -7,6 +7,7 @@
 //! that it may be, with a note, and `drift` lets a model leave that out. A reference that no new object can
 //! change, one to a version, is no source.
 
+use super::bucket_names;
 use super::build::Ids;
 use super::given::Given;
 use super::iam_names::joined;
@@ -102,7 +103,7 @@ pub(super) enum Cloud {
 
 impl Cloud {
     /// The type of its buckets, and the attribute that names one.
-    fn buckets(self) -> (&'static str, &'static str) {
+    pub(super) const fn buckets(self) -> (&'static str, &'static str) {
         match self {
             Cloud::Aws => ("aws_s3_bucket", "bucket"),
             Cloud::Google => ("google_storage_bucket", "name"),
@@ -515,14 +516,14 @@ fn has_word(text: &str, name: &str) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Is {
+pub(super) enum Is {
     No,
     Maybe,
     Yes,
 }
 
 /// Whether the bucket `r` has this name.
-fn is_bucket(r: &Resource, key: &str, name: &str) -> Is {
+pub(super) fn is_bucket(r: &Resource, key: &str, name: &str) -> Is {
     let by_arn = r.arn().and_then(|a| a.rsplit(':').next());
     let known: Vec<&str> = [r.attrs.text(key), r.id(), by_arn]
         .into_iter()
@@ -550,6 +551,8 @@ pub(super) struct Codes {
     pub of: Vec<(Address, Code)>,
     /// The tags by which they name the images of each repository.
     pub used: BTreeMap<Address, Tags>,
+    /// The buckets that something takes code from by their name.
+    pub named: BTreeSet<Address>,
 }
 
 /// Whether the state holds something of the cloud that compute may take its code from.
@@ -587,8 +590,21 @@ pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Codes {
             }
         }
     }
+    let is_bucket = |a: &&Address| BUCKETS.contains(&a.tf_type());
+    let sources = out.iter().flat_map(|(_, c)| c.from.keys());
+    let named: BTreeSet<Address> = sources.filter(is_bucket).cloned().collect();
+    // The rule that replicates a bucket is lost with it.
     out.extend(copies(ids));
-    Codes { of: out, used }
+    for (bucket, note) in bucket_names::notes(ids, &named) {
+        let notes = vec![note];
+        let from = BTreeMap::new();
+        out.push((bucket, Code { from, notes }));
+    }
+    Codes {
+        of: out,
+        used,
+        named,
+    }
 }
 
 /// The buckets into which S3 replicates what is written to another one: "To automatically replicate new and updated
@@ -679,6 +695,7 @@ fn copies(ids: &Ids<'_>) -> Vec<(Address, Code)> {
     out.into_iter().collect()
 }
 
+const BUCKETS: [&str; 2] = [Cloud::Aws.buckets().0, Cloud::Google.buckets().0];
 const CLUSTERS: [&str; 2] = ["aws_eks_cluster", "google_container_cluster"];
 const NODES: [&str; 2] = ["aws_eks_node_group", "google_container_node_pool"];
 

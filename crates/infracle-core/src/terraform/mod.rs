@@ -6,6 +6,7 @@
 //! compares it with a loaded model. Both go through the one table, so they cannot disagree on
 //! what a state says.
 
+mod bucket_names;
 mod build;
 mod channels;
 mod cloudflare;

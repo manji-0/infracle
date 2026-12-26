@@ -5,6 +5,7 @@
 //! declarations under the resource it is on. Projects, folders and organizations are `Account`
 //! declarations, nested by `partOf` (docs/grant-scope.md, Scope).
 
+use super::bucket_names::{self, Empties};
 use super::build::{camel, Ids, Pass};
 use super::compute_actions;
 use super::compute_gcp::gke::{pool_of, project_of_pool, CLUSTER, NODES};
@@ -134,6 +135,12 @@ impl Need {
             (Deed::Assume, Kind::Pools) => Need::ActAsAny,
             (Deed::Write, Kind::Kubernetes) => gke::beside(permission),
             (Deed::Write, Kind::Repository) => repositories::beside(permission, r),
+            (Deed::Write, Kind::Bucket) if permission == DELETE_BUCKET => {
+                match r.map(bucket_names::empties_google) {
+                    Some(Empties::Itself) => Need::Nothing,
+                    _ => Need::Beside(&EMPTY_BUCKET),
+                }
+            }
             (Deed::Write, Kind::Nodes) if permission != "compute.instanceGroupManagers.update" => {
                 Need::ActAs
             }
@@ -151,6 +158,9 @@ const TEMPLATES: [&str; 2] = [
 ];
 const ACT_AS: &str = "iam.serviceAccounts.actAs";
 const EDITOR: &str = "roles/editor";
+const DELETE_BUCKET: &str = "storage.buckets.delete";
+/// What empties a bucket of Google: its objects one by one, or a rule of its lifecycle.
+const EMPTY_BUCKET: [&str; 2] = ["storage.objects.delete", "storage.buckets.update"];
 
 /// `(permission, deed, kind, indirect, source)`: the GCP rows of the action table. An indirect row
 /// is an action the seven do not name, written as the deed with its effect, with a note (Decision
@@ -159,7 +169,7 @@ const EDITOR: &str = "roles/editor";
 /// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
 /// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
 /// rows table); every permission is in the generated role data.
-const ROWS: [(&str, Deed, Kind, bool, Source); 68] = [
+const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
     (
         "iam.serviceAccounts.actAs",
         Deed::Pass,
@@ -416,6 +426,14 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 68] = [
     (
         "storage.buckets.update",
         Deed::Delete,
+        Kind::Bucket,
+        false,
+        Source::Inference,
+    ),
+    // Of a bucket that holds code, with what empties it (bucket_names.rs).
+    (
+        DELETE_BUCKET,
+        Deed::Write,
         Kind::Bucket,
         false,
         Source::Inference,
@@ -2279,12 +2297,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                     );
                 }
                 let on = match &target {
-                    Identity::Resource(a) if kind == Kind::Repository => {
+                    Identity::Resource(a) if matches!(kind, Kind::Repository | Kind::Bucket) => {
                         self.ids.resources().iter().find(|r| &r.address == a)
                     }
                     _ => None,
                 };
-                if on.is_some_and(|r| !repositories::applies(permission, deed, r)) {
+                if kind == Kind::Repository
+                    && on.is_some_and(|r| !repositories::applies(permission, deed, r))
+                {
                     continue;
                 }
                 let need = Need::of(permission, deed, kind, on);
@@ -2469,9 +2489,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map(|(a, _, p)| (*a, *p))
             .filter(|(a, _)| {
                 let mut resources = self.ids.resources().iter();
-                resources
-                    .find(|r| &r.address == *a)
-                    .is_none_or(|r| applies(permission, r) && reads::shows(self.ids, permission, r))
+                resources.find(|r| &r.address == *a).is_none_or(|r| {
+                    applies(permission, r)
+                        && reads::shows(self.ids, permission, r)
+                        && (permission != DELETE_BUCKET
+                            || (self.p.is_named_for_code(&r.address) && bucket_names::is_free(r)))
+                })
             })
             .collect();
         // A permission on another resource than the one granted on gives nothing.
@@ -3421,6 +3444,7 @@ mod tests {
             "iam.roles.undelete",
             "cloudsql.instances.login",
             "storage.buckets.update",
+            "storage.buckets.delete",
             "storage.hmacKeys.create",
             // docs/data-policies.md, Decision 12.
             "secretmanager.versions.destroy",
@@ -3451,7 +3475,7 @@ mod tests {
             };
             assert_eq!(source, want, "{permission}");
         }
-        assert_eq!(super::ROWS.len(), 68);
+        assert_eq!(super::ROWS.len(), 69);
         // docs/compute-roles.md, Decision 4, by the data of its checks.
         let memo = include_str!("../../../../prototype/permissions/compute/data/gcp-rows.tsv");
         let writes = gke::WRITES

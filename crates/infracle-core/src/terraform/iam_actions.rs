@@ -1240,6 +1240,8 @@ pub(super) const ROWS: &[Row] = &[
         reading: Reading::Copies(&["object"]),
     },
     // A rule that expires every object; a key that is deleted later.
+    // Of a bucket that holds code, with what empties it (bucket_names.rs).
+    way("s3:DeleteBucket", Write, Bucket, &["bucket"], Inference),
     row("s3:PutLifecycleConfiguration", Delete, Bucket, Inference),
     Row {
         action: "s3:UpdateObjectEncryption",
@@ -1531,7 +1533,7 @@ pub(super) const NOTHING: &[&str] = &[
     "ssm:StartAutomationExecution",
     // "All objects (including all object versions and delete markers) in the bucket must be deleted
     // before the bucket itself can be deleted" (S3, DeleteBucket); "This change temporarily prevents
-    // use of the KMS key" (KMS, DisableKey).
+    // use of the KMS key" (KMS, DisableKey). Of a bucket that holds code there is a row.
     "s3:DeleteBucket",
     "kms:DisableKey",
     // A login to a registry, what a pull or a push asks beside its row, and layers that no image names yet.
