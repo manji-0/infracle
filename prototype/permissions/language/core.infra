@@ -1,0 +1,188 @@
+// P52 hand-written probes (docs/permission-questions.md). Each check carries the verdict derived from the
+// memo by hand, under the recommended options. `load.py --core` checks them, and that every rejected
+// reading of semantics.py changes one. The sentences of today's language are asked of the binary too.
+const R: Region = { label: "r" }
+const Internet: Network = { label: "internet" }
+const Cafe: Network = { label: "a network that reaches nothing" }
+const Corp: Network = { label: "corporate" }
+const Desk: Network = { label: "one floor of it", partOf: Corp }
+const Lab: Network = { label: "another floor", partOf: Corp }
+const Vpc: Network = { label: "vpc" }
+
+// Decision 1 and 2: what `can` claims. The import writes one line for the first three sets today.
+const Db: Component = { label: "db", type: "rdbms", in: R }
+const OpPlain: PermissionSet = { label: "may delete", allow: [delete(Db)], trusts: [] }
+const OpMfa: PermissionSet = { label: "may delete under a condition that is not read", allow: [delete(Db).uncertain()], trusts: [] }
+const OpDeny: PermissionSet = { label: "may delete, and a Deny is not read", allow: [delete(Db)], deny: [delete(Db).uncertain()], trusts: [] }
+const OpNone: PermissionSet = { label: "nothing", allow: [], trusts: [] }
+const OpShut: PermissionSet = { label: "maybe allowed, surely denied", allow: [delete(Db).uncertain()], deny: [delete(Db)], trusts: [] }
+can(OpPlain, "delete", Db) // met
+can(OpMfa, "delete", Db) // not decided
+can(OpDeny, "delete", Db) // not decided
+can(OpNone, "delete", Db) // unmet
+can(OpShut, "delete", Db) // unmet
+cannot(OpMfa, "delete", Db) // unmet
+cannot(OpDeny, "delete", Db) // unmet
+cannot(OpShut, "delete", Db) // met
+// An organization that the state does not show may deny anything to the account.
+const Acct: Account = { label: "an imported account" }
+const UnreadScp: Guardrail = { label: "service control policies, not in the state", deny: [any("*").uncertain()], bounds: [Acct] }
+const OpAcct: PermissionSet = { label: "may delete, in the account", allow: [delete(Db)], trusts: [], account: Acct }
+can(OpAcct, "delete", Db) // not decided
+cannot(OpAcct, "delete", Db) // unmet
+// A trust whose condition is not read.
+const OpGuest: PermissionSet = { label: "trusted under a condition", allow: [], trusts: [] }
+const Lent: PermissionSet = { label: "lent role", allow: [delete(Db)], trusts: [uncertain(OpGuest)] }
+can(OpGuest, "hold", Lent) // not decided
+cannot(OpGuest, "hold", Lent) // unmet
+
+// Decision 3: from every place, on every target, and in one place at a time.
+const OpLan: PermissionSet = { label: "from the corporate network", allow: [delete(Db).from(Corp)], trusts: [] }
+const OpDesk: PermissionSet = { label: "from one floor", allow: [delete(Db).from(Desk)], trusts: [] }
+can(OpLan, "delete", Db) // unmet
+can(OpLan, "delete", Db).from(Corp) // met
+can(OpDesk, "delete", Db).from(Corp) // unmet
+can(OpDesk, "delete", Db).from(Desk) // met
+cannot(OpDesk, "delete", Db).from(Corp) // unmet
+const OpWalks: PermissionSet = { label: "assumes on one floor, trusted", allow: [], deny: [assume(Near).notFrom(Desk)], trusts: [] }
+const Near: PermissionSet = { label: "deletes on the other floor", allow: [delete(Db).from(Lab)], trusts: [OpWalks] }
+can(OpWalks, "delete", Db).from(Corp) // unmet
+cannot(OpWalks, "delete", Db).from(Corp) // unmet
+const Pair: Role = { label: "two databases", needs: 1 }
+const PairA: Component = { label: "a", type: "rdbms", in: R, fulfils: [Pair] }
+const PairB: Component = { label: "b", type: "rdbms", in: R, fulfils: [Pair] }
+const OpHalf: PermissionSet = { label: "reads one of two", allow: [read(PairA)], trusts: [] }
+can(OpHalf, "read", Pair) // unmet
+can(OpHalf, "read", PairA) // met
+cannot(OpHalf, "read", Pair) // unmet
+can(OpHalf, "read", "Nothing*") // not decided
+
+// Decision 4: assuming a role and using a login are access; taking a right is not.
+const Glass: PermissionSet = { label: "break-glass role", allow: [delete(Db)], trusts: [OpUser] }
+const OpUser: PermissionSet = { label: "an operator", allow: [], trusts: [] }
+const OpGrant: PermissionSet = { label: "may give itself anything", allow: [grant(OpGrant)], trusts: [] }
+can(OpUser, "delete", Db) // met
+can(OpUser, "hold", Glass) // met
+can(OpGrant, "delete", Db) // unmet
+cannot(OpGrant, "delete", Db) // unmet
+const DbFw: Firewall = { label: "admits the corporate network", allows: [Corp] }
+const NetDb: Component = { label: "a database entered by password", type: "rdbms", in: R, attaches: [Corp], guardedBy: [DbFw] }
+const Login: PermissionSet = { label: "login of NetDb", allow: [read(NetDb), write(NetDb)], trusts: [] }
+const DbSecret: Component = { label: "password of NetDb", type: "secret", in: R, unlocks: [Login] }
+const OpLogin: PermissionSet = { label: "reads the password", allow: [read(DbSecret)], trusts: [] }
+can(OpLogin, "read", NetDb).from(Corp) // met
+can(OpLogin, "read", NetDb).from(Cafe) // not decided
+cannot(OpLogin, "read", NetDb).from(Cafe) // unmet
+const KeyA: Component = { label: "key a", type: "key", in: R }
+const KeyB: Component = { label: "key b", type: "key", in: R }
+const Vault: Component = { label: "under both keys", type: "secret", in: R, encryptedWith: [caller(KeyA), caller(KeyB)] }
+const Maybe: Component = { label: "a bucket whose objects may be under a key", type: "s3", in: R, encryptedWith: [uncertain(caller(KeyA))] }
+const OpKey: PermissionSet = { label: "the data and one key", allow: [read(Vault), read(KeyA)], trusts: [] }
+const OpData: PermissionSet = { label: "the data and no key", allow: [read(Maybe)], trusts: [] }
+const OpShred: PermissionSet = { label: "deletes a key", allow: [delete(KeyA)], trusts: [] }
+can(OpKey, "read", Vault) // unmet
+cannot(OpKey, "read", Vault) // unmet
+can(OpData, "read", Maybe) // not decided
+cannot(OpData, "read", Maybe) // unmet
+can(OpShred, "delete", Vault) // unmet
+cannot(OpShred, "delete", Vault) // unmet
+
+// Decision 5: with the identity provider down. The database may be the very thing that is down.
+const Idp: Role = { label: "identity provider", needs: 1 }
+const IdpA: Component = { label: "its only instance", type: "saas", in: R, fulfils: [Idp] }
+const Stop: Component = { label: "a database to repair", type: "rdbms", in: R }
+const OpSso: PermissionSet = { label: "signs in by the provider", allow: [delete(Stop)], trusts: [], requires: [Idp] }
+const OpSafe: PermissionSet = { label: "signs in by a hardware key", allow: [delete(Stop)], trusts: [], requires: [] }
+const LoseIdp: Scenario = { label: "the provider is down", fails: [IdpA] }
+const LoseStop: Scenario = { label: "the database is down", fails: [Stop] }
+can(OpSso, "delete", Stop) // met
+can(OpSso, "delete", Stop).during(LoseIdp) // unmet
+can(OpSafe, "delete", Stop).during(LoseIdp) // met
+can(OpSafe, "delete", Stop).during(LoseStop) // met
+
+// Decision 6: nobody but these.
+const Ledger: Component = { label: "ledger", type: "dynamodb", in: R }
+const WAdmin: PermissionSet = { label: "admin", allow: [delete(Ledger)], trusts: [WCi] }
+const WCi: PermissionSet = { label: "ci", allow: [], trusts: [] }
+const WDev: PermissionSet = { label: "dev", allow: [read(Ledger)], trusts: [] }
+cannot("W*", "delete", Ledger) // unmet
+cannot("W*", "delete", Ledger).except(WAdmin) // unmet
+cannot("W*", "delete", Ledger).except(WAdmin, WCi) // met
+cannot("W*", "delete", Ledger).except("WA*", "WC*") // met
+// Two sets that reach the damage only together, in one machine and in two hands.
+const Safe: Component = { label: "safe", type: "s3", in: R }
+const Wall: Guardrail = { label: "nobody deletes the safe", deny: [delete(Safe)], bounds: ["V*", "U*"] }
+const VLift: PermissionSet = { label: "lifts the wall", allow: [revoke(Wall)], trusts: [] }
+const VHold: PermissionSet = { label: "deletes behind it", allow: [delete(Safe)], trusts: [] }
+const VBox: Component = { label: "runs as both", type: "vm", in: R, runsAs: [VLift, VHold], attaches: [Vpc] }
+cannot(VLift, "delete", Safe) // met
+cannot(VHold, "delete", Safe) // met
+cannot(VBox, "delete", Safe) // unmet
+cannot("V*", "delete", Safe) // unmet
+cannot("V*", "delete", Safe).except(VHold) // met
+const ULift: PermissionSet = { label: "lifts the wall", allow: [revoke(Wall)], trusts: [] }
+const UHold: PermissionSet = { label: "deletes behind it", allow: [delete(Safe)], trusts: [] }
+cannot("U*", "delete", Safe) // met
+
+// Decision 7: separation of duties.
+const Repo: Component = { label: "source", type: "s3", in: R }
+const Prod: Component = { label: "production", type: "s3", in: R }
+const BDev: PermissionSet = { label: "writes code, may become the releaser", allow: [write(Repo)], trusts: [] }
+const BRelease: PermissionSet = { label: "releases", allow: [write(Prod)], trusts: [BDev] }
+const BOnly: PermissionSet = { label: "writes code", allow: [write(Repo)], trusts: [] }
+cannot(BDev, both(write(Repo), write(Prod))) // unmet
+cannot(BOnly, both(write(Repo), write(Prod))) // met
+cannot(BRelease, both(write(Repo), write(Prod))) // met
+cannot("B*", both(write(Repo), write(Prod))) // unmet
+cannot("B*", both(write(Repo), write(Prod))).except(BDev) // met
+cannot("B*", both(hold(BRelease), write(Repo))).except(BDev) // met
+
+// Decision 8: no other set than these.
+const HView: PermissionSet = { label: "viewer", allow: [], trusts: [HUser] }
+const HUser: PermissionSet = { label: "user", allow: [], trusts: [] }
+const HGlass: PermissionSet = { label: "break-glass, which may pass the root role", allow: [pass(HRoot)], trusts: [HOps] }
+const HRoot: PermissionSet = { label: "root role", allow: [], trusts: [] }
+const HOps: PermissionSet = { label: "operator", allow: [], trusts: [] }
+cannot(HRoot, "hold", "*") // met
+cannot(HUser, "hold", "*") // unmet
+cannot(HUser, "hold", "*").besides(HView) // met
+cannot(HOps, "hold", "*").besides(HGlass) // unmet
+
+// Decisions 9 and 10: credentials and places together.
+const Open: Firewall = { label: "admits everybody", allowsAll: true }
+const Shut: Firewall = { label: "admits nobody", allows: [] }
+const JDb: Component = { label: "db of the vpc", type: "rdbms", in: R, attaches: [Vpc], guardedBy: [Shut] }
+const JFn: Component = { label: "function in the vpc", type: "function", in: R, attaches: [Vpc], guardedBy: [Shut], runsAs: [JInside] }
+const JInside: PermissionSet = { label: "deletes from the vpc", allow: [delete(JDb).from(Vpc)], trusts: [] }
+const JDeploy: PermissionSet = { label: "replaces the function", allow: [write(JFn)], trusts: [] }
+const JWeb: Component = { label: "web server", type: "vm", in: R, attaches: [Internet], guardedBy: [Open], runsAs: [JDeploy, JSend] }
+const JSend: PermissionSet = { label: "writes the queue", allow: [write(JJobs)], trusts: [] }
+cannot(JDeploy, "delete", JDb).from(Internet) // met
+cannot(JDeploy, "delete", JDb) // unmet
+cannot(JDeploy, "delete", JDb).from(Internet).withFootholds(0) // unmet
+cannot(JInside, "delete", JDb).from(Internet).withFootholds(0) // met
+cannot(JInside, "delete", JDb).from(Internet).withFootholds(1) // unmet
+cannot(JWeb, "delete", JDb).from(Internet).withFootholds(0) // unmet
+resistsCompromise(JDb, 1) // met
+resistsCompromise(JDb, 1).withPermissions() // unmet
+resistsCompromise(JDb, 0).withPermissions() // met
+// A role that works from the corporate network alone, on a machine that is not there.
+const KDb: Component = { label: "db of the corporate network", type: "rdbms", in: R, attaches: [Corp], guardedBy: [Shut] }
+const KRole: PermissionSet = { label: "deletes from the corporate network", allow: [delete(KDb).from(Corp)], trusts: [] }
+const KWeb: Component = { label: "web server with that role", type: "vm", in: R, attaches: [Internet], guardedBy: [Open], runsAs: [KRole] }
+cannot(KWeb, "delete", KDb) // unmet
+resistsCompromise(KDb, 1).withPermissions() // met
+// To connect is still to reach.
+const Public: Component = { label: "a database open to the internet", type: "rdbms", in: R, attaches: [Internet], guardedBy: [Open] }
+resistsCompromise(Public, 1) // unmet
+resistsCompromise(Public, 1).withPermissions() // unmet
+// A queue that names no sender, and a role that writes it.
+const JWorkers: Role = { label: "workers", needs: 1 }
+const JWorker: Component = { label: "worker", type: "vm", in: R, attaches: [Vpc], guardedBy: [Shut], fulfils: [JWorkers] }
+const JJobs: Component = { label: "queue", type: "queue", in: R, senders: [], deliversTo: [JWorkers] }
+resistsCompromise(JWorkers, 1) // met
+resistsCompromise(JWorkers, 1).withPermissions() // unmet
+// A store has no network, so permissions are the only way in.
+resistsCompromise(Ledger, 1) // not decided
+resistsCompromise(Ledger, 1).withPermissions() // met
+resistsCompromise(Db, 1).withPermissions() // not decided
