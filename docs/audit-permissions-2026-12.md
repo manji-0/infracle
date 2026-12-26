@@ -182,6 +182,7 @@ Run from `prototype/permissions/audit/`. `INFRACLE` overrides the binary, `targe
   - a credential combined with a network position.
 
   `cannot(X, "hold", "*")` is always `unmet`, because the subject matches its own pattern.
+  **P47:** fixed. A pattern leaves out the sets held from the start. The other questions have a design in [permission-questions.md](./permission-questions.md) (P52).
 
 ## Quality
 

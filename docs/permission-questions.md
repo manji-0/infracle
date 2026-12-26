@@ -6,7 +6,7 @@
 <!-- constrained-by ./compromise.md#computation -->
 <!-- constrained-by ./sat-performance.md#decision-1-what-a-chain-may-depend-on -->
 
-Status: **design. No Decision is taken, and nothing under `crates/` is changed.** The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
+Status: **the user took every recommended Decision (2026-12-26). Nothing is implemented yet.** The solver encodings are not prototyped, so each stage starts by building and timing its own. The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
 
 ## Overview
 
@@ -70,7 +70,7 @@ Each Decision gives its options, what they cost, a recommendation and the strong
 | **(c) Three verdicts over marks.** The import marks what it does not know (Decision 2). `met`: true however each mark is settled. `unmet`: false however each is settled. `not decided`: it depends, and the output names the marks | Sound both ways, and it says what to look up | Marks in the language and in every reader of the import |
 | (d) As (c), but `unmet` in place of `not decided` | Two verdicts. A break-glass role behind an unread condition looks broken | As (c) |
 
-**Recommended: (c).** The repository has `not decided` for this already: a `resistsCompromise` on a target with no network. The exit code follows [the same rule](./cli-reference.md#exit-codes).
+**Recommended and taken (2026-12-26): (c).** The repository has `not decided` for this already: a `resistsCompromise` on a target with no network. The exit code follows [the same rule](./cli-reference.md#exit-codes).
 
 `met` claims this and no more: *by what the model writes, the subject may do the deed from every place asked about, using only rights it is given.* It does not claim that the call succeeds. Quotas, deletion protection and a wrong password are not in the model. The `bounds:` line should say so.
 
@@ -104,7 +104,7 @@ So the marks change no answer of today.
 | **(b) Marks on statements and names, and `marked: true` on each generated declaration.** An import from before the marks lacks the flag, and every `can` on that model is `not decided` until the state is imported again | Precise. An old file is not trusted by mistake | Every reader that errs toward reachable must write its mark. Generated files change, and `drift` compares marks |
 | (c) The opposite default: the import marks what it has **proven** (`.proven()`, `closed: true` for "no deny is missing") | A reader that forgets gives `not decided`, not a false `met` | Every generated line changes. A dropped Deny leaves no name to print. A hand-written statement needs either the mark or a rule that tells the two apart |
 
-**Recommended: (b), with the mark forced by the types of the importer.** A note that widens should not compile without saying which mark it writes, and a row of the action table should not compile without its `proves` column (below). Tests alone would not hold this.
+**Recommended and taken (2026-12-26): (b), with the mark forced by the types of the importer.** A note that widens should not compile without saying which mark it writes, and a row of the action table should not compile without its `proves` column (below). Tests alone would not hold this.
 
 **What has to be marked.** `notes.py` sorts the 256 shapes of notes that the binary prints on the states of the check directories and the tracked models:
 
@@ -154,7 +154,7 @@ It makes every `can` in that account `not decided`, and the output names it. Two
 | (a) Some place, as `cannot` | A role that works from one floor passes for the whole office | One meaning of `.from` |
 | **(b) Every place, as in the table** | `allow: [delete(Db).from(CorpLan)]` with no `.from` on the check is `unmet`, and the output says from where | Two meanings of `.from` |
 
-**Recommended: (b).** A requirement that holds in one of the places it names is not met. **Strongest argument against:** the same method means "some" on one check and "every" on the other. The reference has to say it in the first sentence.
+**Recommended and taken (2026-12-26): (b).** A requirement that holds in one of the places it names is not met. **Strongest argument against:** the same method means "some" on one check and "every" on the other. The reference has to say it in the first sentence.
 
 ### Decision 4: which steps count as access
 
@@ -167,7 +167,7 @@ It makes every `can` in that account `not decided`, and the output names it. Two
 | **(b) Own statements, `assume`, and reading a secret that `unlocks` a login** | What an operator does without changing anybody's rights | A second closure with fewer steps |
 | (c) Every escalation | A role that may `grant` itself rights "can" do everything. So can one that may overwrite a function | None |
 
-**Recommended: (b).** The evaluator is also wide by itself, apart from the import. This is each such rule, and what `can` does with it:
+**Recommended and taken (2026-12-26): (b).** The evaluator is also wide by itself, apart from the import. This is each such rule, and what `can` does with it:
 
 | Rule of the evaluator | For `can` |
 |---|---|
@@ -195,7 +195,7 @@ Break-glass access is for an outage. Every permission check ignores failures tod
 | **(b) `.during(Scenario)`, and a field `requires: [Role]` on a permission set: what has to be up to use it** | `can(OpSso, "delete", Db).during(LoseIdp)` is `unmet`, and the same for a set that signs in with a hardware key is `met` | A field, and the up condition of a scenario, which `survives` computes already |
 | (c) `.tolerates(n)`: for every failure of n parts there is a way | Covers failures nobody thought of | "For every failure, some chain" is no single question to a SAT solver. It needs one query per failure set, or the minimal cut sets of the access |
 
-**Recommended: (b), with one named scenario per check.** It is one evaluation, and (c) can be added on top of it.
+**Recommended and taken (2026-12-26): (b), with one named scenario per check.** It is one evaluation, and (c) can be added on top of it.
 
 - The sets on the way must have their `requires` up. A secret or a key that is read on the way must be up.
 - **The target need not be up.** To restore or restart a stopped database is what the access is for.
@@ -216,7 +216,7 @@ Break-glass access is for an outage. Every permission check ignores failures tod
 | **(b) `.except` takes out subjects only.** A set that *becomes* an excepted one stays a subject | "Nobody but Admin" fails when the CI role can assume Admin. That is the finding the user wants | A method |
 | (c) `.except` allows every way through an excepted set too | The CI role passes, and the way through it is not shown | A method |
 
-**Recommended: (b).** The rest of the meaning:
+**Recommended and taken (2026-12-26): (b).** The rest of the meaning:
 
 - **Components count too.** Two sets in one component reach more together than each does alone (`VBox` in `core.infra`). So a component is a subject when it runs as two sets or more, all of them match, and none is excepted. Leaving components out gives a false `met`.
 - Created sets are no subjects: they do not exist yet. Their creators are.
@@ -239,7 +239,7 @@ A set block is read from anywhere, so a pattern check with `.from(N)` shares no 
 | (b) A check of its own, `separated(...)` | Reads well alone. Repeats subject, `.from` and exceptions | A check |
 | (c) Only what a set may do directly | Misses a developer who may assume the releaser, which is the case that matters | |
 
-**Recommended: (a), by escalation.** The two deeds may be done from two places and at two times. Since holding is monotone and each request picks its own place, `both` is `unmet` exactly when both single `cannot` are. The oracle checks that against the binary on every model. So it needs one formula and no new theory. Its `met` is as safe as that of `cannot`.
+**Recommended and taken (2026-12-26): (a), by escalation.** The two deeds may be done from two places and at two times. Since holding is monotone and each request picks its own place, `both` is `unmet` exactly when both single `cannot` are. The oracle checks that against the binary on every model. So it needs one formula and no new theory. Its `met` is as safe as that of `cannot`.
 
 **What it does not say:** one person with two credentials is two subjects. Write a component that runs as both, or a set that both trust. A list of subjects held together is left out, because that component says it today.
 
@@ -257,7 +257,7 @@ A set block is read from anywhere, so a pattern check with `.from(N)` shares no 
 | **(b) `.besides(S, ...)` on a `"hold"` with a pattern takes those sets out of the target.** What they lead to still counts | `cannot(Ops, "hold", "*").besides(Glass)` is `met` only when `Glass` leads nowhere else | A method |
 | (c) `.except` for this too | One word. With a pattern on both sides nobody can tell which it narrows | None beyond Decision 6 |
 
-**Recommended: (b), and the documents corrected.** **Strongest argument against:** (b) is a convenience. Today one can write one `cannot` per set that is not expected, though a set that is added later is then not covered.
+**Recommended and taken (2026-12-26): (b), and the documents corrected.** **Strongest argument against:** (b) is a convenience. Today one can write one `cannot` per set that is not expected, though a set that is added later is then not covered.
 
 ### Decision 9: which check owns the join
 
@@ -273,7 +273,7 @@ The two checks see two halves. `cannot` follows credentials from fixed places. `
 | **(b) One joined closure with two ways in, each asked for by name.** `resistsCompromise(T, n).withPermissions()` starts with no credential. `cannot(X, "deed", T).from(N).withFootholds(n)` starts with `X`, and the attacker may exploit n components | Both questions of the audit, and each keeps its own goal: to reach the target, or to do one deed | None. A check without the method is read as today |
 | (c) A new check `resistsAttack(...)` | A clean name. Three checks of one family, and the difference has to be explained | None |
 
-**Recommended: (b).** Its closure:
+**Recommended and taken (2026-12-26): (b).** Its closure:
 
 - **Holding.** Code taken over holds the sets in its `runsAs`. Holding goes on as in `cannot`.
 - **Places.** The attacker sends from its origin, and from the networks of each component whose code is its own. A component that attaches to no network may be anywhere, so it gives every place.
@@ -291,7 +291,7 @@ It only grows with each component that may be exploited, so the search for minim
 
 ### Decision 10: how the two halves are joined
 
-| Question | Options | Recommended |
+| Question | Options | Recommended and taken (2026-12-26) |
 |---|---|---|
 | Does a takeover by `write` count against n? | (a) Yes, "as one compromise" ([P44, Decision 5](./permissions.md#decision-5-how-results-meet-compromise)). **(b) No** | **(b).** n is the number of holes that have to exist. To replace a function's code with a right one holds needs none. Under (a) `resistsCompromise(JDb, 1)` is `met`, although one hole in the web server is enough |
 | From where are requests sent? | (a) From anywhere, as in `cannot`. **(b) From the places gained** | **(b).** Under (a) every condition on the network is void, and the join would not need the network |
@@ -321,7 +321,7 @@ It only grows with each component that may be exploited, so the search for minim
 | **(a) The marks before `can`** | No version of the tool gives a false `met` on an import |
 | (b) `can` first, on hand-written models, with every imported set `not decided` | Sooner useful. The rule for imported sets is thrown away one stage later |
 
-**Recommended: (a).** **Strongest argument against:** P52b is the largest stage and shows nothing to the user until P52c.
+**Recommended and taken (2026-12-26): (a).** **Strongest argument against:** P52b is the largest stage and shows nothing to the user until P52c.
 
 ## How the solver answers `can`
 
@@ -376,8 +376,8 @@ In [`prototype/permissions/language/`](../prototype/permissions/language/README.
 
 ## Found on the way
 
-- **`language-reference.md` says "With several `caller(K)`, it needs every key". The binary asks for one of them**, and so do the oracle of P50 and the comment in the code. For `cannot` one is the wide reading. The sentence should be corrected, or the evaluator changed: that is the user's choice, and this memo changes neither.
-- [iam-import.md](./iam-import.md#implemented-in-p46) and X3 of the audit are out of date on `cannot(X, "hold", "*")` (Decision 8).
+- **`language-reference.md` said "With several `caller(K)`, it needs every key". The binary asks for one of them**, and so do the oracle of P50 and the comment in the code. For `cannot` one is the wide reading. The user chose to correct the sentence (2026-12-26), and it is corrected.
+- [iam-import.md](./iam-import.md#implemented-in-p46) and X3 of the audit were out of date on `cannot(X, "hold", "*")` (Decision 8). Both have a correction now.
 
 ## Left out
 
