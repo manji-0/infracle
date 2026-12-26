@@ -6,7 +6,7 @@
 <!-- constrained-by ./compromise.md#computation -->
 <!-- constrained-by ./sat-performance.md#decision-1-what-a-chain-may-depend-on -->
 
-Status: **the user took every recommended Decision (2026-12-26). Nothing is implemented yet.** The solver encodings are not prototyped, so each stage starts by building and timing its own. The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
+Status: **the user took every recommended Decision (2026-12-26). P52a is implemented ([Implemented (P52a)](#implemented-p52a)); P52b to P52e are not.** The solver encodings of the later stages are not prototyped, so each of them starts by building and timing its own. The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
 
 ## Overview
 
@@ -378,6 +378,89 @@ In [`prototype/permissions/language/`](../prototype/permissions/language/README.
 
 - **`language-reference.md` said "With several `caller(K)`, it needs every key". The binary asks for one of them**, and so do the oracle of P50 and the comment in the code. For `cannot` one is the wide reading. The user chose to correct the sentence (2026-12-26), and it is corrected.
 - [iam-import.md](./iam-import.md#implemented-in-p46) and X3 of the audit were out of date on `cannot(X, "hold", "*")` (Decision 8). Both have a correction now.
+
+## Implemented (P52a)
+
+<!-- derived-from #decision-6-a-pattern-as-the-subject-and-who-can-reach-x -->
+<!-- derived-from #decision-7-separation-of-duties -->
+<!-- derived-from #decision-8-any-other-set -->
+<!-- constrained-by ./sat-performance.md#decision-2-the-encoding-of-the-set-blocks -->
+
+Branch `p52a-impl`, 2026-12-26: Decisions 6, 7 and 8, the output, and `compromise --who`. The code is `crates/infracle-core/src/permissions/each.rs` (the subjects of a pattern, the answers of each, `who`), `Build::cannot` in `permissions/mod.rs`, `resolve/permissions.rs` (the forms) and `model.rs` (`Attackers`, `Goal`, `Aim`). How to write the forms is in [language-reference.md](./language-reference.md#permission-sets), and what is printed is in [cli-reference.md](./cli-reference.md#a-pattern-as-the-subject).
+
+**How a pattern is answered.** Each subject has one formula, built and asked as a set block is. Whether it reaches the target is an answer of that formula, and `both` is the conjunction of its answers. Checks that send from the same place share the formulas, and subjects that start with the same sets share one. In `compromise` the set blocks have answered already for every set that sends from anywhere. The chain is read from the formula that a `cannot` with one subject has, so the chain of a pattern is the one that the check of its first subject prints.
+
+**What the memo left open, and what was done:**
+
+- **`.besides` in a `both`** narrows every `hold` with a pattern in it, and no named one.
+- **`.besides` takes names and no pattern,** as `semantics.py` reads it. Its purpose is a list of sets that are expected.
+- **`HeldFromStart`** also speaks for a pattern: `cannot("*", "hold", Admin)` is unmet by `Admin` itself, and the warning says so. In a `both` nothing warns, since the other deed decides.
+- **`--who` prints only its answer** and judges no check, so its exit code says nothing about the checks.
+- **`anyone` sets** are subjects, because a pattern of a subject is matched against the names of all sets but created ones. Everybody holds such a set, so excepting it leaves nobody else out.
+- **Identities outside the state** (`Identity...` of an import) are ordinary sets, so `"*"` asks about them too.
+- **Deadline.** The checks with one subject are decided first. A pattern of which one subject was stopped is `not decided`.
+
+**Where it departs from the memo:** `--smt2` writes no single file per check. The formulas are shared, so each subject's formula has a file, and `cannot-<i>.smt2` names them and holds the formula of the chain.
+
+### Two findings for the user
+
+<!-- constrained-by #decision-6-a-pattern-as-the-subject-and-who-can-reach-x -->
+<!-- constrained-by #how-the-solver-answers-can -->
+
+1. **A component that runs as a created set is no subject, and that can give a false `met`.** Decision 6 wants every set of the component to match, and no pattern matches a created set. In this model `cannot("*", "delete", Db)` is `met`, and `cannot(Box, "delete", Db)` is `unmet`:
+
+   ```ts
+   const A: PermissionSet = { label: "a", trusts: [] }
+   const Made: PermissionSet = { label: "made by A", allow: [delete(Db)], createdBy: [A], trusts: [] }
+   const Box: Component = { label: "box", type: "vm", in: R, runsAs: [A, Made] }
+   ```
+
+   The import never writes it, because a compute of a state runs as roles that exist. It is implemented as decided. The proposed change is to count such a component when its other sets match, and none is excepted.
+2. **For P52c: a component without an account is not always in the widest place.** The section on [how the solver answers `can`](#how-the-solver-answers-can) rests on that. A `deny` with a pattern covers a component without an account too, and does not cover one that lies in another account. So the widest reading can say `unmet` while a possible account gives `met`. The check `worlds` of `oracle.py` fails on three such models: model seed 77702670 (`oracle.py B 800 777`), and 424213295 and 424213473 (`oracle.py B 800 4242`). In the last two, taking away the one `deny` whose pattern matches the component without an account makes the widest reading agree. `unmet` must then be asked for each possible account, as `met` is.
+
+### Cost of the pattern checks
+
+<!-- constrained-by ./sat-performance.md#targets -->
+
+The strongest argument against Decision 6 holds: `verify` moves to the cost of `compromise`. That cost is lower than the memo expected, since P51 made the formulas cheaper to build. `compromise` on a chain of 400 sets takes 1.3 s, and not 110 s.
+
+Seconds, one core, the machine otherwise idle, on the models of `perf/`. Each model is grown by one machine per four sets that runs as two or three of them, and by four checks with `"*"`, one of which sends from one network (`targets.py`, column `each`):
+
+| Model | Command | Got | Budget |
+|---|---|---|---|
+| `audit-chain` 200 | `verify` | 0.35 | 1 |
+| `audit-chain` 400 | `verify` | 2.53 | 6 |
+| `chain` 400 | `verify` | 2.56 | 6 |
+| `audit-sparse` 100 | `verify` | 0.61 | 1.5 |
+| `audit-sparse` 200 | `verify` | 5.28 | 12 |
+| `sparse` 400 | `verify` | 0.16 | 0.5 |
+| `dense` 100 | `verify` | 0.23 | 0.6 |
+| `dense` 200 | `verify` | 1.25 | 3 |
+| `dense` 400 | `verify` | 9.01 | 20 |
+| `guarded` 400 | `verify` | 0.21 | 0.5 |
+| `chain` 400 | `compromise` | 3.11 | 8 |
+| `audit-sparse` 200 | `compromise` | 6.52 | 15 |
+| `dense` 200 | `compromise` | 1.53 | 4 |
+| `guarded` 400 | `compromise` | 0.41 | 1 |
+| `audit-sparse` 400 | `verify` | 94 | none |
+
+- **`audit-sparse` at 400 sets has no budget.** Its set blocks alone take over a minute on the reference binary as well (79 s). In the language server such a check is `not decided` at the default deadline of 30 s.
+- One formula for all subjects together would answer a `met` check in one solve, because the attacker who holds every subject reaches at least what each one does. It was measured at 0.01 to 0.02 s on every shape and is not built: the budgets are met without it, and an unmet check needs the formula per subject anyway.
+
+### Checks of P52a
+
+- **`load.py --core B`:** the binary gives the 41 verdicts of `core.infra` that it can read, and the 10 lists of who reaches the target.
+- **`oracle.py`** asks the binary for eight random checks in the new forms per model, and for `--who`. It compares the verdict, the list, and the chain with that of the first subject alone. The models have components that run as several sets, created and `anyone` ones among them, exceptions that reach the target themselves, patterns that match nothing, roles, guardrails, accounts and `.from`. It fails when one of these was never drawn. The binary's answers have no difference on 800 models at each of the seeds 1, 4242, 777 and 20261 (the last two with `--forms`). The full run also checks the memo's own rule for `can`, and that check fails on two models at seed 4242 and on one at seed 777, by the second finding above. So the full run ends in `FAIL` at those two seeds until P52c corrects the rule.
+- **`mutants.py`** plants 30 mistakes in the new code, one at a time. Every one is seen.
+- **z3** gives the CLI's answer to all 19,290 queries of 150 of the oracle's models.
+- **Tests:** `crates/infracle-cli/tests/permission_questions.rs`, `each.rs` for a check that is stopped between two subjects, and `samples/permissions/duties.infra`.
+- **No existing output changes:** `check`, `avail`, `cuts`, `verify`, `compromise`, `diagram` and `compromise --smt2` of all 1,321 other tracked models equal the binary of `04b3f53` byte for byte. So do 18,933 rows of `perf/baseline.py` recorded with it, `--smt2` files included. The one tracked model that changes is `core.infra` of these checks, which has sentences of all stages and is an error in both.
+
+### Limits
+
+- `.except` takes no component. To accept one that runs as `A` and `B`, except `A` or `B`, which also leaves that set out as a subject.
+- A pattern whose every subject is excepted is `met` without a warning.
+- Two deeds in a `both` are one attacker's. Two people are two subjects ([Decision 7](#decision-7-separation-of-duties)).
 
 ## Left out
 

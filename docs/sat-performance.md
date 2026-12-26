@@ -288,6 +288,8 @@ Since P51 the same budgets hold for each of these models with one compute per fo
 
 Not targeted, because no option measured meets a useful budget: `compromise` on chains of 400 sets (about 110 s under every option) and `dense` at 400 (50 s under (S), over 120 s under (F)+(R)). Both come from building one formula per subject over a long chain, and are left open ([Left out](#left-out)).
 
+**Update (P52a, 2026-12-26).** The removal of host work in P51 also took the chains out of this list: `compromise` on `chain` 400 takes 1.3 s on the reference binary of P52a, and `dense` 400 takes 4.3 s. `audit-sparse` 400 still takes over a minute. The checks with a pattern as their subject have rows of their own (`targets.py --only each`, [permission-questions.md](./permission-questions.md#cost-of-the-pattern-checks)).
+
 ## Checks
 
 <!-- derived-from #what-must-stay-identical -->

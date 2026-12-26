@@ -17,6 +17,7 @@ infracle impact <path> [--basis estimate|sla] [--bdd-nodes N]
 infracle verify <path> [--basis estimate|sla] [--max-cut N] [--bdd-nodes N] [--faults N] [--state-cap N]
 infracle paths  <path>
 infracle compromise <path> [--max-set N] [--smt2 DIR]
+infracle compromise <path> --who NAME [--smt2 DIR]
 infracle diagram <path> [--view placement|network|architecture]
 infracle cost <path>... [--basis estimate|sla] [--bdd-nodes N]
 infracle presets [<module>]
@@ -53,7 +54,8 @@ infracle lsp
 | `--faults N` | 1 | The number of faults a property without `.faults(n)` may cause |
 | `--state-cap N` | 1000000 | The limit on the states one property search keeps. A property that exceeds it without finding a counterexample is `not decided` |
 | `--max-set N` | 3 | `compromise` only. The largest minimal compromise set to enumerate. A check whose `n` in `resistsCompromise(T, n)` is larger than this searches up to `n` |
-| `--smt2 DIR` | none | `compromise` only. Also writes the queries of each permission set and each `cannot` as SMT-LIB 2 files in `DIR` (created if missing): `<Set>.smt2` and `cannot-<i>.smt2`, `i` counting the `cannot` checks from 1. Each query is preceded by a comment with the answer the CLI took, so another solver can check it. A set's file also holds the solve that stops its rounds and the disjunctions that answer its goals together, then one query per goal with the answer the block prints ([permissions.md](./permissions.md#implemented)) |
+| `--smt2 DIR` | none | `compromise` only. Also writes the queries of each permission set and each `cannot` as SMT-LIB 2 files in `DIR` (created if missing): `<Set>.smt2` and `cannot-<i>.smt2`, `i` counting the `cannot` checks from 1. Each query is preceded by a comment with the answer the CLI took, so another solver can check it. A set's file also holds the solve that stops its rounds and the disjunctions that answer its goals together, then one query per goal with the answer the block prints ([permissions.md](./permissions.md#implemented)). A check with a pattern as its subject adds files ([below](#a-pattern-as-the-subject)) |
+| `--who NAME` | none | `compromise` only, and not with `--max-set`. Prints only who reaches the component, role or permission set `NAME` ([Who reaches a target](#who-reaches-a-target)) |
 
 Only `verify` reads `--faults` and `--state-cap`. `avail`, `cuts`, and `impact` accept them and ignore them. `--max-cut` does not affect `impact`. `--basis` does not affect properties, `meetsRto`, or `meetsRpo`. These always read the structure on the `estimate` basis. `--basis sla` prints no outage frequency.
 
@@ -354,6 +356,46 @@ cannot(AppA, "read", Audit): unmet
 - The `bounds:` line ends with `; permissions: every escalation, conditions on the source network only` in `compromise` when the model has a permission set or a `cannot`, and in `verify` when it has a `cannot`.
 - An unmet `cannot` makes the exit code 1. A `cannot` is never `not decided`.
 - Two warnings name a `cannot` whose subject decides it before any statement is read (P46): `VacuousSubject`, a component that runs as no set (`met`), and `HeldFromStart`, a `"hold"` whose target names a set held from the start (`unmet`; a pattern leaves those sets out since P47). They do not change the exit code.
+
+#### A pattern as the subject
+
+<!-- constrained-by ./permission-questions.md#output-and-diagnostics -->
+
+An unmet `cannot` with a pattern as its subject first prints every subject that reaches the target, then the chain of the first one. The sets come first and then the components, each in name order. This is from `samples/permissions/duties.infra`:
+
+```text
+cannot("*", "delete", Ledger) except Admin: unmet
+  reached by CiDeploy, Console
+  CiDeploy assumes Admin
+  Admin deletes Ledger
+
+cannot("*", both(write(Repo), write(Prod))) except Admin: unmet
+  reached by CiDeploy, Console, Runner
+  CiDeploy assumes Admin
+  Admin writes Repo
+  CiDeploy writes Prod
+```
+
+- The methods are printed as `except`, `besides`, `from`, whatever order the model writes them in, with the names in the order written.
+- The chain of a `both` has the steps to every deed, then the deeds in the order written. A line that two deeds share is printed once.
+- The chain is the one that the check of that subject alone prints.
+- **`--smt2`:** each subject has a formula of its own, shared by every check that sends from the same place. From anywhere it is `<Set>.smt2`, the file of the set's block, or `<Component>.smt2`. From a network it is `<Subject>-from-<Network>.smt2`. `cannot-<i>.smt2` says in comments which file answers for each subject, then holds the formula that the chain is read from. When the check is met there is no chain, and the comments are all it holds. Subjects that start with the same sets share the file of the first one.
+
+#### Who reaches a target
+
+<!-- constrained-by ./permission-questions.md#decision-6-a-pattern-as-the-subject-and-who-can-reach-x -->
+
+`infracle compromise <path> --who NAME` answers the question without a check. For a component or a role (any member) it prints who reads, writes and deletes it. For a permission set it prints who comes to hold it.
+
+```text
+who reaches Ledger "ledger"
+  read: Admin, CiDeploy, Console, Operator, Viewer
+  write: Admin, CiDeploy, Console
+  delete: Admin, CiDeploy, Console
+```
+
+- Each name is a subject of `"*"`, on its own and from anywhere: every permission set without `createdBy`, and every component that runs as two sets or more. The list of a deed is the one that `cannot("*", "deed", NAME)` prints. `none` stands for an empty list.
+- Nothing else is printed but the `bounds:` line and the diagnostics. No check is judged, so the exit code is 0, or 1 for an error in the model or a `NAME` that is no component, role or permission set.
 
 ## diagram
 

@@ -4,7 +4,8 @@ docs/permission-questions.md, on the P51 loader (../compute/load.py).
 Run: python3 prototype/permissions/language/load.py FILE.infra          every verdict of the file
      python3 prototype/permissions/language/load.py --core [BINARY]     core.infra against its first
          line; each mutant of semantics.py must change a verdict; with BINARY, every sentence it reads
-         must get the same verdict from it, and the same list of who reaches the target
+         must get the same verdict from it, and the same list of who reaches the target. `--asked`
+         leaves the rejected readings out, which take two minutes
      python3 prototype/permissions/language/load.py --today BINARY      each form that P52a left to a
          later stage, alone, which the binary must refuse with the diagnostic below, and the sentences
          that miss a way in
@@ -296,11 +297,12 @@ def core(binary=None):
     bad = [f"{t}: want {v}, semantics.py gives {g}" for (t, v), (_, g) in zip(want, got) if v != g]
     m = load(path)
     lang = S.Language(m)
+    asked_only = "--asked" in sys.argv
     for c in m.checks:
-        if c["kind"] == "can" and lang.can(c, brute=False) != lang.can(c, brute=True):
+        if not asked_only and c["kind"] == "can" and lang.can(c, brute=False) != lang.can(c, brute=True):
             bad.append(f"{c['text']}: the two extreme worlds do not answer for all of them")
     for mutant in S.MUTANTS:
-        if mutant == "old-imports-trusted":
+        if asked_only or mutant == "old-imports-trusted":
             continue  # imports.py: one such declaration makes every `can` of a file not decided
         flips = [t for (t, v), (_, g) in zip(got, evaluate(path, mutant)) if v != g]
         if not flips:
@@ -324,7 +326,7 @@ def core(binary=None):
                     bad.append(f"{t}: reached by {lang.reached_by(c)}, the binary gives {by}")
     for b in bad:
         print(f"  FAIL {b}")
-    print(f"load.py --core: {len(want)} checks, {len(S.MUTANTS) - 1} rejected readings, {asked} asked of the binary, {lists} of them with who reaches it, failures {len(bad)}")
+    print(f"load.py --core: {len(want)} checks, {0 if asked_only else len(S.MUTANTS) - 1} rejected readings, {asked} asked of the binary, {lists} of them with who reaches it, failures {len(bad)}")
     return 1 if bad else 0
 
 

@@ -441,6 +441,29 @@ fn the_names_a_deleted_check_writes_are_renamed_with_the_base() {
     assert!(run.status.success(), "{run:?}");
 }
 
+/// The names in `both(...)`, `.except` and `.besides` too, in the check and where a variant deletes it.
+#[test]
+fn the_names_in_a_both_are_renamed_in_the_check_and_in_its_deletion() {
+    let check = "cannot(\"*\", both(write(Db), hold(\"*\"), hold(Dev))).except(Dev).besides(Dev)\n";
+    let base = format!(
+        "const Db: Component = {{ label: \"d\", type: \"s3\", scope: \"global\" }}\nconst Dev: PermissionSet = {{ label: \"d\", trusts: [] }}\n{check}"
+    );
+    let variant = format!("extends \"./base.infra\"\ndelete {check}");
+    let tree = Tree::new(&[("base.infra", &base), ("variant.infra", &variant)]);
+    let (mut server, _) = Client::start_with(&[], &[&tree.dir], false);
+    let (base_path, variant_path) = (tree.path("base.infra"), tree.path("variant.infra"));
+    server.open(&base_path, &base);
+    server.settle();
+    for (from, to) in [("Dev", "Developer"), ("Db", "Ledger")] {
+        let (line, col) = position(&base, &format!("{from}:"));
+        let answer = rename(&mut server, &base_path, line, col, to);
+        let changes = answer["result"]["changes"].as_object().unwrap();
+        let new = |path: &Path, text: &str| apply(text, changes[&uri(path)].as_array().unwrap());
+        assert_eq!(new(&base_path, &base), base.replace(from, to));
+        assert_eq!(new(&variant_path, &variant), variant.replace(from, to));
+    }
+}
+
 #[test]
 fn a_rename_that_collides_in_a_variant_is_refused() {
     let tree = rename_tree();

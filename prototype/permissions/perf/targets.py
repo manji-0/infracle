@@ -13,13 +13,18 @@ each from the one before, in a chain as long as the number of compute. They reac
 `deploy`, so they get no more time, but for one row of `line` (`LINE`). `written` and `shared` are timed on the rows with a budget of 10 s
 or less and have none.
 
+`each` (P52a, docs/permission-questions.md, Decision 6) grows each model by one machine per four sets that
+runs as two or three of them, and by one check in each form whose subject is `"*"`: `.except`, `both`,
+`.besides`, and a pattern as the target from one network. It has budgets of its own, in EACH.
+
 Run from the repository root:  python3 prototype/permissions/perf/targets.py B [--scale X] [--env NAME=VALUE] [--only COLUMN,COLUMN]
-Columns: base (P49's rows and the real states), idle, deploy, source, line, written, shared.
+Columns: base (P49's rows and the real states), idle, deploy, source, line, each, written, shared.
 """
 
 import argparse
 import importlib.util
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -45,12 +50,47 @@ BUDGET = {
 # 5,050 writes, where `deploy` asks for 100. `verify` took 0.083 s for `deploy` and 0.175 s for `line`. No real
 # chain is near that long, so the row has three times the budget and not a formula of its own.
 LINE = {("guarded", 400, "verify"): 0.3}
+# (shape, sets, command): seconds, for the column `each`: two to three times the time of the first
+# implementation. `audit-sparse` at 400 sets has none: it takes over a minute, and so do its set blocks.
+EACH = {
+    ("audit-chain", 200, "verify"): 1.0,
+    ("audit-chain", 400, "verify"): 6.0,
+    ("chain", 400, "verify"): 6.0,
+    ("audit-sparse", 100, "verify"): 1.5,
+    ("audit-sparse", 200, "verify"): 12.0,
+    ("sparse", 400, "verify"): 0.5,
+    ("dense", 100, "verify"): 0.6,
+    ("dense", 200, "verify"): 3.0,
+    ("dense", 400, "verify"): 20.0,
+    ("guarded", 400, "verify"): 0.5,
+    ("chain", 400, "compromise"): 8.0,
+    ("audit-sparse", 200, "compromise"): 15.0,
+    ("dense", 200, "compromise"): 4.0,
+    ("guarded", 400, "compromise"): 1.0,
+}
 # The largest real states, each command: 50 ms.
 REAL_BUDGET = 0.05
 
 
-COLUMNS = ("base", "idle", "deploy", "source", "line", "written", "shared")
+COLUMNS = ("base", "idle", "deploy", "source", "line", "each", "written", "shared")
 NO_BUDGET = ("written", "shared")
+
+
+def each(text):
+    """The model with machines that run as several sets, and a check in each form with `"*"`."""
+    sets = re.findall(r"^const (\w+): PermissionSet", text, re.M)
+    comps = re.findall(r"^const (\w+): Component", text, re.M)
+    zone = re.search(r"^const (\w+): Zone", text, re.M).group(1)
+    net = re.search(r"^const (\w+): Network", text, re.M).group(1)
+    out = []
+    for i in range(len(sets) // 4):
+        runs = dict.fromkeys(sets[(i * 4 + k * 17) % len(sets)] for k in range(2 + i % 2))
+        out.append(f'const Box{i:03}: Component = {{ label: "box {i}", type: "vm", in: {zone}, runsAs: [{", ".join(runs)}] }}')
+    out += [f'cannot("*", "delete", {comps[0]}).except({sets[-1]}, "{sets[1]}")',
+            f'cannot("*", both(write({comps[1]}), read({comps[-1]})))',
+            f'cannot("*", "hold", "*").besides({sets[1]}, {sets[2]})',
+            f'cannot("*", "any", "{comps[0][:3]}*").from({net})']
+    return text + "\n".join(out) + "\n"
 
 
 def grown(shape, n, column):
@@ -58,10 +98,14 @@ def grown(shape, n, column):
     path = bench.model(shape, n)
     if column == "base":
         return path
+    out = path.replace(".infra", f"-{column}.infra")
+    if column == "each":
+        with open(out, "w") as f:
+            f.write(each(open(path).read()))
+        return out
     spec = importlib.util.spec_from_file_location("compute_perf", os.path.join(COMPUTE, "perf.py"))
     perf = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(perf)
-    out = path.replace(".infra", f"-{column}.infra")
     with open(out, "w") as f:
         f.write(perf.grown(open(path).read(), column))
     return out
@@ -81,7 +125,7 @@ def main():
         ap.error(f"columns are {', '.join(COLUMNS)}")
     failures = rows = 0
     for column in columns:
-        for (shape, n, command), budget in BUDGET.items():
+        for (shape, n, command), budget in (EACH if column == "each" else BUDGET).items():
             free = column in NO_BUDGET
             if free and budget > 10:
                 continue

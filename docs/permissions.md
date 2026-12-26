@@ -42,6 +42,8 @@ cannot(App, "delete", Orders)
 cannot(Ci, "hold", Admin).from(Internet)
 ```
 
+The forms with a pattern as the subject, `.except`, `both(...)` and `.besides` came with P52a and are defined in [permission-questions.md](./permission-questions.md#implemented-p52a).
+
 ### Additions
 
 | Addition | Attaches to | Value | Meaning |
@@ -136,12 +138,12 @@ The power of the attacker is monotone in what it holds: more sets, grants or rev
 |---|---|---|
 | `WrongKind` | Error | `runsAs` or `trusts` names something that is not a permission set; a statement names a target the action does not apply to; `.from`/`.notFrom` names a non-network; `cannot`'s subject is not a set or a component; its target is not of the kind its action takes |
 | `InvalidClause` | Error | A statement that is not `action(target, ...)` with an action of the table; a statement with no target; a condition other than `.from`/`.notFrom`, or one with no network; `cannot` with an action not in its list, or with `.from` twice |
-| `UnmatchedPattern` | Warning | A pattern in a statement, or the target pattern of `cannot`, matches no declaration of the kinds it is matched against. A typo in an `allow` would hide damage, so it does not pass silently. One per pattern |
+| `UnmatchedPattern` | Warning | A pattern in a statement, or a pattern of `cannot` (since P52a the subject and one in `.except` as well as the target), matches no declaration of the kinds it is matched against. A typo in an `allow` would hide damage, so it does not pass silently. One per pattern |
 | `NotShareable` | Warning | A `grant` names a component without `shareable: true`: it has no policy to rewrite, so the statement gives nothing there (P50, [data-policies.md, Decision 5](./data-policies.md#decision-5-rewriting-the-policy-is-grant-on-the-component)). Since P50c also a `grant` in its `admits` |
 | `AdmitsNoAccount` | Warning | An `admits` lets an account in, and a set that relies on the entry has no `account` (P50c, [data-policies.md, Decision 6](./data-policies.md#decision-6-a-kms-keys-own-policy)) |
 | `KeyNotRequired` | Warning | `caller(K)` beside a key without `caller`: no reader is asked for a key (P50c, [data-policies.md, Decision 7](./data-policies.md#decision-7-data-under-a-key)) |
 | `VacuousSubject` | Warning | `cannot`'s subject is a component with no `runsAs` (or `runsAs: []`): the attacker holds no set, so the check is `met` with nothing to escalate from. The verdict does not change (P46, [iam-import.md](./iam-import.md#implemented-in-p46)) |
-| `HeldFromStart` | Warning | A `"hold"` whose target names a set the attacker holds from the start (the subject, a set of a component subject's `runsAs`, or an `anyone` set): the check is `unmet` whatever the sets allow. The verdict does not change (P46). A pattern never warns, since it leaves those sets out (P47) |
+| `HeldFromStart` | Warning | A `"hold"` whose target names a set the attacker holds from the start (the subject, a set of a component subject's `runsAs`, or an `anyone` set): the check is `unmet` whatever the sets allow. The verdict does not change (P46). A pattern never warns, since it leaves those sets out (P47). With a pattern as the subject it warns when one of the subjects is that set or runs as it (P52a) |
 | `PolicyAccount` | Error | A `Policy` and a set it is attached to both carry an account, and the two differ (P47) |
 
 A component with `runsAs` gets no `OrphanComponent`, like the other components the security checks read. Neither does a data store with no figure that these checks read (P50, [data-policies.md, Decision 1](./data-policies.md#decision-1-what-a-store-is-in-the-model)).
@@ -168,7 +170,7 @@ cannot(App, "delete", OrdersA): unmet
 - An unmet `cannot` prints its chain, one step per line, in the order the steps happen. The steps are `C runs as S` (a component subject's start), `S assumes T`, `S passes T`, `S grants T` (a set or an account), `S revokes X` (a set, `Policy` or `Guardrail`), `S creates T` (before the first step on a created set), `S writes C` (followed by the line `C runs as T1, T2` when the write takes compute over), and the last step, `S reads C`, `S writes C`, `S deletes C`, or, for `"hold"`, the step that gains the set. A step ends with ` from N` when a condition of the deciding set covers the request, `N` being the network the attacker sent from (`elsewhere` for a network not in the model). A `"hold"` of the subject itself prints no step. The chain is one the solver found, not necessarily the shortest ([Implemented](#implemented) gives the rule that picks it).
 - `verify` prints the `cannot` lines and their chains after the `resistsCompromise` lines, with no blank line and no set block.
 - **The `bounds:` line:** for a model with a permission set, `compromise` appends `; permissions: every escalation, conditions on the source network only`. `verify` appends the same for a model with a `cannot`. A model with neither prints the line it prints today, byte for byte.
-- `compromise --smt2 DIR` also writes, for each set block and each `cannot`, the formula it solved and the queries it asked as an SMT-LIB 2 file (`DIR/<name>.smt2`, numbered for `cannot`), so any SMT solver can check them ([Decision 1](#decision-1-the-solver-and-how-it-is-linked); the layout since P49 is in [Implemented](#implemented)).
+- `compromise --smt2 DIR` also writes, for each set block and each `cannot`, the formula it solved and the queries it asked as an SMT-LIB 2 file (`DIR/<name>.smt2`, numbered for `cannot`; the files of a check with a pattern as its subject are in [cli-reference.md](./cli-reference.md#a-pattern-as-the-subject)), so any SMT solver can check them ([Decision 1](#decision-1-the-solver-and-how-it-is-linked); the layout since P49 is in [Implemented](#implemented)).
 
 ## Why a solver, and the encoding
 

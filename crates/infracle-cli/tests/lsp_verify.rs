@@ -609,6 +609,28 @@ fn a_cannot_past_its_deadline_is_not_decided_and_the_answer_comes_back() {
     );
 }
 
+/// A check with a pattern as its subject builds a formula per subject. It is written first here,
+/// and uses up the deadline, and the check with one subject has its verdict all the same.
+#[test]
+fn a_pattern_past_the_deadline_leaves_the_checks_with_one_subject_decided() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = fs::canonicalize(tmp.path()).unwrap().join("chain.infra");
+    let chain = long_chain(600);
+    let sets = &chain[..chain.find("cannot(").unwrap()];
+    let text =
+        format!("cannot(\"*\", \"hold\", S0).except(S0)\n{sets}cannot(S599, \"hold\", S0)\n");
+    fs::write(&path, &text).unwrap();
+    let mut server = Client::start_with_options(json!({ "verifyTimeoutSeconds": 2 }));
+    server.open(&path, &text);
+    server.settle();
+    let answer = verify(&mut server, &path, "estimate");
+    assert_eq!(
+        answer["result"],
+        json!({ "met": 1, "unmet": 0, "notDecided": 1 }),
+        "{answer}"
+    );
+}
+
 #[test]
 fn a_verdict_written_in_the_base_is_shown_on_the_extends_line_of_the_variant() {
     let tmp = copy_sample("checkout");

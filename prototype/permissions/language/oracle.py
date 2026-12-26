@@ -247,7 +247,8 @@ def forms(binary, seed, rng, m, lang, w, count, hold, keep, safe=None):
         by = lang.reached_by(dict(who, action=word))
         hold("who", listed.get(word) == (", ".join(by) or "none"), x, word, by, listed)
     for c, by in zip(checks, want):
-        v, reached, chain = got[L.printed(c)]
+        nothing = ("no such line", None, [])
+        v, reached, chain = got.get(L.printed(c), nothing)
         hold("forms", v == ("unmet" if by else "met"), L.sentence(c), v, by)
         subjects = lang.subjects(c)
         if c["subject_is_pattern"]:
@@ -256,7 +257,7 @@ def forms(binary, seed, rng, m, lang, w, count, hold, keep, safe=None):
             hold("forms", reached is None, L.sentence(c), reached)
         if by:
             single = dict(c, subject=by[0], subject_is_pattern=False, **{"except": None})
-            hold("forms", got[L.printed(single)][2] == chain, L.sentence(c), "another chain than", L.sentence(single))
+            hold("forms", got.get(L.printed(single), nothing)[2] == chain, L.sentence(c), "another chain than", L.sentence(single))
         tried(count, c, by, subjects, lang, w)
 
 
