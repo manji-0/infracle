@@ -1680,6 +1680,12 @@ fn a_bucket_takes_its_content_from_the_one_that_is_replicated_into_it() {
     // The state proves it, so a model cannot leave it out.
     let gone = out.drift("codeFrom: [S3BucketThird], ", "");
     assert_eq!(gone.code, 1, "{}", gone.stdout);
+    // What else fills a bucket the state does not say, and a model may: a build that writes it.
+    let more = out.drift(
+        "codeFrom: [S3BucketThird], ",
+        "codeFrom: [S3BucketThird, CodebuildProjectBuild], ",
+    );
+    assert_eq!(more.code, 0, "{}{}", more.stdout, more.stderr);
 }
 
 /// A script that names a thing by a variable names what it gives the variable, or, where it does not say that, anything.
@@ -1709,6 +1715,8 @@ fn a_variable_of_a_script_is_what_the_script_gives_it() {
         ("LOG=other-bucket\naws s3 cp s3://${B}/app .", BOTH.to_string()),
         ("B=other-bucket\nif x; then B=$1; fi\naws s3 cp s3://$B/app .", BOTH.to_string()),
         ("B=$(cat /b)\naws s3 cp s3://$B/app . # other-bucket", BOTH.to_string()),
+        ("B=`cat /b`\naws s3 cp s3://$B/app .", BOTH.to_string()),
+        ("REG=`cat /r`\ndocker run $REG/web:v1", EACH.to_string()),
         (&format!("REG={HOST}\ndocker login $REG\ndocker run -d -p 80:80 $REG/web:v1"), "EcrRepositoryWeb".to_string()),
         (&format!("IMG={HOST}/web:v1\nsudo docker pull $IMG"), "EcrRepositoryWeb".to_string()),
         ("ID=$(aws sts get-caller-identity --query Account --output text)\nREG=$ID.dkr.ecr.ap-northeast-1.amazonaws.com\ndocker run --rm -e A=b $REG/web:v1", "EcrRepositoryWeb".to_string()),

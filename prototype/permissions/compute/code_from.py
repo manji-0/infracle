@@ -953,6 +953,9 @@ def one(i):
                     continue
                 if m == "outside" and "pipeline" in x["place"].name and any(f.startswith("aws_codepipeline.") for f in seen):
                     continue
+                # Where the state holds nothing that code may come from, a null hides no source of it.
+                if m == "null" and not any(s["in"] for s in w["buckets"] + w["repos"]):
+                    continue
                 if m in MISSES and not x["fixed"]:
                     count[f"note {m}"] += 1
                     if not re.search(MISSES[m], notes if m != "unnamed" else "\n".join(re.findall(r"^// note: (?:aws_s3|google_storage)_bucket.*", out, re.M))):

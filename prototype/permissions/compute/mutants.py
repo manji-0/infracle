@@ -700,7 +700,7 @@ CODE_OF = {
     "a variable with two values has the first": (CO, "*old = old.filter(|o| Some(*o) == value)", "*old = old.filter(|_| true)"),
     "what depends on something gives a variable its value": (CO, "        return Some(false);\n    }\n    let word", "        return Some(true);\n    }\n    let word"),
     "an option gives a variable its value": (CO, "    starts.then_some(true)", "    (starts || true).then_some(true)"),
-    "what a command prints is a value": (CO, """!value.contains("$(") && !value.contains(['`', '\\n'])""", "!value.contains(['`', '\\n'])"),
+    "what a command prints is a value": (CO, "!value.contains(['`', '\\n'])", "!value.contains('\\n')"),
     "an image that a script starts by a variable is none": (CO, "        for image in started(text) {", "        for image in started(text).into_iter().take(0) {"),
     "the value of an option is the image": (CO, "            if WITH_A_VALUE.contains(&word) {", "            if false {"),
     # ---- the buckets that are replicated ----

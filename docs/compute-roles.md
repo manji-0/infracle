@@ -1268,7 +1268,7 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | `net.py` | 64,000 random states (seeds 7, 31337, 555001 and 20261226; 659,628 checks), each of 294 forms of the attributes in each run, judged by what was planted: no false `met` but for three readings, which are counted and need their note. They are the way through a load balancer (126 of the checks), and two holes of the instances and load balancers that the import already had: a subnet without its route table (815), and a subnet or a group that the state does not hold (43). In the 21,336 states that say all, every answer is exact |
 | `availability.py` | The exposed service, written by hand and by the import. No figure of availability changes |
 | `checks.py`, `sources.py`, and the older checkers of P47 to P51e | The same counts as on the base, on the same seeds |
-| `mutants.py --net` | 178 conditions broken, one at a time: each is seen. The 20 of the review and the 3 whose code it changed ran on the last version, the others before the review |
+| `mutants.py --net` | 178 conditions broken, one at a time: each is seen, three of them only since P51g gave each a test. The 20 of the review and the 3 whose code it changed ran on the last version, the others before the review |
 | The tracked models | 1,644 models on `check`, `verify`, `cost` and `compromise`: no verdict changes. `samples/terraform-gcp-secure` and `samples/terraform-pubsub-secure` gain one minimal set, `{InstanceBastion, RegionInstanceGroupManagerBatch}`, on `resistsCompromise(BatchA, 1)`, which was `unmet` before |
 
 `net.py` found several false `met`s in the first versions of this stage. Two components in a network that the state does not hold did not reach each other. A node group whose cluster is not in the state did not have the cluster's group. A null `enable_private_nodes` was read as "as the cluster". A Batch job was only in the environments that the state shows.
@@ -1477,15 +1477,17 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 | Check | What it shows |
 |---|---|
 | `checks.py` | `c-pull-01` to `c-pull-03` flip, and the earlier ones still do |
-| `code_from.py` | 60,000 random states (seeds 7, 31337, 555001, 20261226 and 90210; 206,054 checks), 459 forms of 71 places in each run, judged by a search over what was planted: no false `met` but for four readings, which are counted and need their note. In the 16,069 states that say all, every answer is exact but for the wider readings above. Its first lines list what it does not build |
+| `code_from.py` | 64,000 random states (8,000 on each of the seeds 616, 4711, 90001, 271828, 1618, 8086, 1234567 and 424242; 220,058 checks), 459 forms of 71 places in each run, judged by a search over what was planted: no false `met` but for four readings, which are counted and need their note. In the 17,139 states that say all, every answer is exact but for the wider readings above. Its first lines list what it does not build |
 | `terraform_code.rs` | The source bucket of a build whose role pushes to a repository gives the role of the service that runs an image of it by its tag, imported, on each cloud |
 | `sources.py` | Each writing action of ECR, ECR Public and Artifact Registry has a row or one reason |
 | `availability.py` | Repositories and `codeFrom` change no figure. The compute itself makes a cost `not decided`, as before |
-| `mutants.py --code --field` | 101 conditions broken, 36 rows on repositories taken out, and 9 conditions of the field, one at a time: each is seen. The whole of `mutants.py` ran on the last version: 977 of 980 are seen. The other three are conditions of P51f, and its own version does not see them either: `group: what may carry one is no source`, `Google: a private range lets in no other` and `GKE: the nodes do not get to each other` |
+| `mutants.py --code --field` | 122 conditions broken, 36 rows on repositories taken out, and 9 conditions of the field, one at a time: each is seen. The whole of `mutants.py`, 980 mistakes, ran before the review. Three conditions of P51f were seen by no check then, on its own version either: `group: what may carry one is no source`, `Google: a private range lets in no other` and `GKE: the nodes do not get to each other`. Each has a test now and is seen |
 | The older checkers of P47 to P51f | The same counts as on the base, on the same seeds |
 | The tracked models | 1,398 models on `check`, `verify`, `cost` and `compromise`: no verdict changes. Of the 30 tracked states 14 differ, and only in notes |
 
 `code_from.py` found false `met`s in the first version: a log router's file that was null or that a run fills in, a Batch job whose properties the state leaves out, blocks that the state leaves out, a repository without its ARN, a cache or a replication whose settings are not known. Each is now read as reachable.
+
+**A review by hand found four more false `met`s without a note**, of forms that `code_from.py` did not draw: a lifecycle policy that frees an immutable tag, a bucket into which another one is replicated, a bucket that a script names by a variable beside another one by its name, and an image that a script names by a variable. It draws them now, and fails on the version before the review.
 
 ## Left out
 

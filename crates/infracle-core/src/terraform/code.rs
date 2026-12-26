@@ -343,8 +343,9 @@ fn expanded(text: &str) -> String {
                 rest.split(end).next().unwrap_or_default()
             }
         };
-        // What a command prints, or a value made of its own old one, is not known.
-        let whole = !value.contains("$(") && !value.contains(['`', '\n']);
+        // What a command prints, or a value made of its own old one, is not known. `$(` stays as it is and names
+        // anything, as each `$` does.
+        let whole = !value.contains(['`', '\n']);
         let own = [format!("${name}"), format!("${{{name}")];
         let value =
             Some(value).filter(|v| (gives || power) && whole && !own.iter().any(|o| v.contains(o)));
