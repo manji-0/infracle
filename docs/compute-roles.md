@@ -1362,7 +1362,9 @@ One reader, `given.rs`, reads each setting for P51e and for this. `code.rs` find
 | `aws_sfn_state_machine` | has no code of its own; what it starts has | |
 | `aws_codebuild_fleet.image_id`, `aws_codebuild_webhook`, Image Builder, `aws_cloudformation_stack_set`, CodeDeploy, `google_cloudbuild_trigger`, `google_clouddeploy_target`, `google_cloud_run_v2_worker_pool` | not read. Each is listed as `not modeled:`; a fleet is read for its network only | |
 
-- **A script gives each bucket and each image whose name stands in it**, assumed: it may also only write there. That is `s3://`, `gs://`, a URL, an ARN, the bare name of a bucket of the state, and an image with the host of one of the two clouds.
+- **A script gives each bucket and each image whose name stands in it**, assumed: it may also only write there. That is `s3://`, `gs://`, a URL, an ARN, the bare name of a bucket of the state, an image with the host of one of the two clouds, and what `docker`, `podman`, `nerdctl` or `finch` runs, pulls or creates.
+- **A variable of a script is what the script gives it**, where that is one value that stands there: `REG=HOST`, then `docker run $REG/web:v1`. One that has two values, that depends on a condition, that a command prints or that the script does not set may name anything: each bucket or each repository of the state, assumed, with a note. Another bucket that the same script names changes nothing in that.
+- **A bucket into which another one is replicated has that one in its `codeFrom`** (`aws_s3_bucket_replication_configuration`, or the older block of the bucket). "To automatically replicate new and updated objects as they are written to the source bucket, use live replication" ([Replicating objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication.html)). It is proved where the rule is `Enabled` and the state holds both. A rule that is `Disabled` copies nothing. A source outside the state has a note on the bucket.
 - **An environment file is assumed.** "The task execution role is required to use this feature": it reads the file, and the container gets the variables. No page says that a variable is code, but `LD_PRELOAD` and `NODE_OPTIONS` are variables. Whoever writes the file gets `write`. Who reads its content is the readers of the bucket.
 - **What an attribute names on another component counts for this one**: the hosts of a task do not take the code of the task, but a node group has the sources of its cluster, since the pods run on its nodes.
 
@@ -1404,6 +1406,7 @@ Decision 7 says that an image is not replaceable when the tags of the repository
 | mutable, or the state does not say | `ecr:PutImage` alone | `uploadArtifacts` or `tags.update` alone; `tags.create` beside something that frees a tag |
 | immutable | `ecr:PutImage` with one of `ecr:BatchDeleteImage`, `ecr:PutImageTagMutability`, `ecr:PutLifecyclePolicy`, or with both `ecr:DeleteRepository` and `ecr:CreateRepository` | the same beside `repositories.update` or `repositories.delete`. A tag cannot be deleted here: "If a repository has immutable tags enabled, tagged artifacts can't be deleted" |
 
+- **A lifecycle policy of the state may free an immutable tag by itself.** "The supported values are `expire` (to delete images) and `transition` (to move images to archive storage)" ([Lifecycle policy properties](https://docs.aws.amazon.com/AmazonECR/latest/userguide/lifecycle_policy_parameters.html)), and images expire "within 24 hours after they meet the expiration criteria". Whoever may push brings that about, by the number of images or by one more tag. So a rule that deletes images with a tag makes the repository mutable. The pages of the lifecycle policies say nothing of immutable tags, so I read no protection into them. A policy that cannot be read counts as such a rule. One that is not in the state is named in the note of the repository.
 - **The second action is needed on the same repository**, from the same set. Two sets that share the work are not joined ([Still wrong](#what-p51g-still-gets-wrong)).
 - **Exclusion filters.** With `IMMUTABLE_WITH_EXCLUSION` a tag that a filter names is mutable, and with `MUTABLE_WITH_EXCLUSION` immutable. The import looks at each tag that something of the state uses. One that is mutable, or that the state does not give, makes the repository mutable.
 - **A new tag in an immutable repository** can be pushed by `ecr:PutImage` alone. That is no `write`: nothing runs it until the compute names it, which is a `write` on the compute.
@@ -1441,7 +1444,9 @@ A false `met`, each with a note:
 A false `met` without a note:
 
 - **An environment variable, a parameter or a file that only names a bucket or an image**, which the program then runs. The import cannot tell that from data.
-- **A script that names an image without a host** (`docker run app`), or a bucket by a variable whose value stands elsewhere. A script that names a bucket by a variable next to `s3://` has a note.
+- **A script that takes its code in another way**: an image by `docker compose`, `ctr` or `kubectl`, or a bucket by a variable with no `s3://` or `gs://` beside it.
+- **A bucket that is deleted and made again.** Whoever may delete the objects and the bucket frees its name, and anyone may take it. P50 reads `s3:DeleteBucket` as nothing, because it deletes no data. For a bucket that holds code it is a way in. The same goes for Cloud Storage.
+- **What copies from one bucket to another but S3 replication**: DataSync, Storage Transfer Service, S3 Batch Operations. Their resources are listed as `not modeled:`.
 - **What deploys from outside**: CodePipeline into a function, CodeDeploy, Cloud Build triggers, Cloud Deploy. Whoever writes their source writes the compute at the next run.
 - **`{{resolve:ssm:...}}`** in a template: whoever writes the parameter changes the stack at its next update.
 - **What a program starts by an API**, as in P51f.
@@ -1452,7 +1457,9 @@ An `unmet` that is too wide:
 - **One mutable or unknown tag makes the repository mutable** for all that use it. So does one by which a replica of it is used.
 - **A Deny of only some of the actions that write** covers nothing (P44).
 - **A grant on another prefix of a bucket**, as above. Overwriting an object of Cloud Storage without `storage.objects.delete` is read as possible.
-- **A replica or a cache whose own tags are immutable** still follows its source, with a note. For a cache the page says that immutability "will prevent Amazon ECR from updating images using the same tag".
+- **A replica whose own tags are immutable** still follows its source, with a note. A cache does not where the state holds its repository: immutability "will prevent Amazon ECR from updating images using the same tag".
+- **A rule that replicates a bucket** counts for the whole bucket, whatever its filter, and for a chain of buckets, though S3 copies no replica again.
+- **A lifecycle policy** counts whatever tags it selects.
 - **A rule of a cache that is made or changed** writes each repository of its registry.
 - **`repositories.delete` beside a push** on Artifact Registry, without the permission to make the repository again.
 - **A caller of another account** needs no policy of the bucket where the state gives no account of it (P50).

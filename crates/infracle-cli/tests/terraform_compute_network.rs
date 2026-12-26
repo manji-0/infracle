@@ -1684,3 +1684,57 @@ fn a_managed_group_may_have_an_address_of_ipv6() {
         assert_eq!(out.attaches(name), want, "{}", out.out);
     }
 }
+
+/// A rule that names a group outside the state lets in what may carry it: compute whose groups the state does not say.
+#[test]
+fn a_group_outside_the_state_may_be_one_that_compute_does_not_say() {
+    let kind = &of_aws()[0];
+    let with = |groups: Value| {
+        let state = state_of(kind, put(&kind.own, kind.groups, Some(groups)));
+        let db = put(
+            &found(&state, "aws_security_group.db"),
+            "ingress.security_groups",
+            Some(json!(["elsewhere"])),
+        );
+        let out = import(swap(&state, "aws_security_group.db", Some(db)));
+        out.list("SecurityGroupDb", "allows")
+            .contains(&kind.name.to_string())
+    };
+    assert!(with(Value::Null));
+    assert!(with(json!(["elsewhere"])));
+    assert!(!with(json!(["web"])));
+}
+
+/// A rule of Google that lets in a private range in which the state shows no subnetwork.
+#[test]
+fn a_range_of_google_lets_in_what_may_be_in_a_subnetwork_that_the_state_does_not_hold() {
+    let name = "RegionInstanceGroupManagerG";
+    let with = |range: &str, on: &str| {
+        let t = put(
+            &machines(),
+            "network_interface.subnetwork",
+            Some(json!(subnetwork(on))),
+        );
+        let from = rule(
+            "from",
+            json!({"source_ranges": [range], "target_tags": ["x"]}),
+        );
+        google(vec![t, from])
+            .list("FirewallFrom", "allows")
+            .contains(&name.to_string())
+    };
+    assert!(with("172.16.0.0/16", "gone"));
+    // It is in a subnetwork of the state, and the range is that of another one.
+    assert!(!with("172.16.0.0/16", "apps"));
+    assert!(!with("10.0.1.0/24", "gone"));
+}
+
+/// "The node IP address range or a superset of this node IP address range" gets to the nodes of a cluster.
+#[test]
+fn the_nodes_of_a_cluster_get_to_each_other() {
+    let out = import([network(), vec![gke()]].concat());
+    let guards = out.guards("ContainerClusterC");
+    assert!(guards.contains("ContainerClusterCNodeRules"), "{}", out.out);
+    let allows = out.list("ContainerClusterCNodeRules", "allows");
+    assert_eq!(allows, ["SubnetworkApps"], "{}", out.out);
+}
