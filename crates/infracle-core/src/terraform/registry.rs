@@ -275,6 +275,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_s3_account_public_access_block"),
     folded("aws_s3_bucket_ownership_controls"),
     folded("aws_s3_bucket_acl"),
+    // What is written to a bucket reaches another one (code.rs).
+    folded("aws_s3_bucket_replication_configuration"),
     folded("aws_s3control_access_grant"),
     folded("aws_dynamodb_resource_policy"),
     folded("aws_secretsmanager_secret_policy"),
@@ -289,6 +291,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     // Where the images of a repository come from (images.rs).
     folded("aws_ecr_replication_configuration"),
     folded("aws_ecr_pull_through_cache_rule"),
+    // It takes a tag from its image.
+    folded("aws_ecr_lifecycle_policy"),
     // They change neither who may push nor what a tag names.
     ignored("aws_ecr_registry_scanning_configuration"),
     ignored("aws_ecr_pull_time_update_exclusion"),

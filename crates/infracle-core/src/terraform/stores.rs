@@ -563,12 +563,11 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
                     _ => {}
                 }
             }
-            super::images::ECR | super::images::DOCKER if super::images::may_be_fixed(r) => notes.add(
-                &r.address,
-                "it keeps its tags immutable: who may push to it, and may also take a tag from its image or end \
-                 that setting, is read as writing it; that whoever may only push gives an image to a tag that \
-                 has none yet is not read",
-            ),
+            super::images::ECR | super::images::DOCKER => {
+                if let Some(note) = super::images::note_of(ids, r) {
+                    notes.add(&r.address, note);
+                }
+            }
             "aws_s3_bucket" => notes.add(
                 &r.address,
                 "its ARN names no account, so it is read as in every account, and a guardrail over \

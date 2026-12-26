@@ -160,6 +160,8 @@ struct View {
     /// Decision 7). For the state, whether it proves each, and for the model, whether each is a resource. `None`
     /// when not compared.
     code: Option<BTreeMap<String, bool>>,
+    /// It is compute, whose code the state names.
+    runs: bool,
     /// For the state: the sets whose place it knows about, so that one of them the model writes and
     /// the state does not is a difference. Any other is the model's own.
     logins: BTreeSet<String>,
@@ -665,7 +667,10 @@ impl View {
             // One that the state does not prove may be left out. One that is no resource of the state is the
             // model's own: a repository of code that somebody wrote by hand.
             let lost = |(k, proven): (&String, &bool)| *proven && !found.contains_key(k);
-            let more = |(k, resource): (&String, &bool)| *resource && !expected.contains_key(k);
+            // The state proves nothing of what else fills a bucket.
+            let more = |(k, resource): (&String, &bool)| {
+                state.runs && *resource && !expected.contains_key(k)
+            };
             if expected.iter().any(lost) || found.iter().any(more) {
                 let keys = |m: &BTreeMap<String, bool>| list(&m.keys().cloned().collect());
                 out.push(format!(
@@ -1316,7 +1321,9 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .collect()
     });
     let runs = kind.is_some_and(given::is_given);
-    let code = runs.then(|| {
+    // A bucket may be filled from another one.
+    let filled = runs || kind == Some("aws_s3_bucket");
+    let code = filled.then(|| {
         decl.fields
             .iter()
             .filter_map(|f| match f {
@@ -1352,6 +1359,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         admits,
         keys,
         unlocks,
+        runs,
         code,
         logins,
         allows,

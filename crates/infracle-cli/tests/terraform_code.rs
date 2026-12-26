@@ -1547,3 +1547,188 @@ fn a_deny_of_a_repository_holds_until_someone_removes_it() {
         assert_eq!(got, met, "{more}\n{}", out.out);
     }
 }
+
+// ---- what reaches a source by another way ------------------------------------------------------------------
+
+/// "Specify an action type. The supported values are expire (to delete images) and transition": a rule that deletes
+/// images frees an immutable tag by itself, and whoever may only push gives it to another image.
+#[test]
+fn a_lifecycle_policy_that_deletes_tagged_images_frees_an_immutable_tag() {
+    let policy = |status: &str, action: &str| {
+        json!({"rules": [{"rulePriority": 1, "action": {"type": action},
+            "selection": {"tagStatus": status, "countType": "imageCountMoreThan", "countNumber": 3}}]})
+        .to_string()
+    };
+    let on = |name: &str, policy: Value| {
+        res(
+            "aws_ecr_lifecycle_policy.l",
+            json!({"repository": name, "registry_id": A, "region": R, "policy": policy}),
+        )
+    };
+    let ask = |life: Option<Value>| {
+        let mut all = vec![
+            ecr("web", json!({"image_tag_mutability": "IMMUTABLE"})),
+            runs(&format!("{HOST}/web:v1")),
+        ];
+        all.extend(life);
+        all.extend(atk(&["ecr:PutImage"], "*"));
+        aws(all).met("IamRoleAtk", "hold", "IamRoleRun")
+    };
+    assert!(ask(None));
+    for (life, met) in [
+        (on("web", json!(policy("any", "expire"))), false),
+        (on("web", json!(policy("tagged", "expire"))), false),
+        (on("web", json!(policy("untagged", "expire"))), true),
+        (on("web", json!(policy("any", "transition"))), true),
+        (on("api", json!(policy("any", "expire"))), true),
+        // What the state does not give may delete any.
+        (on("web", Value::Null), false),
+        (
+            on("web", json!("{\"rules\": [{\"rulePriority\": 1}]}")),
+            false,
+        ),
+        (on("web", json!("cut {")), false),
+    ] {
+        assert_eq!(ask(Some(life.clone())), met, "{life}");
+    }
+}
+
+/// What is written to a bucket that is replicated is copied into the other one, whose code runs.
+#[test]
+fn a_bucket_takes_its_content_from_the_one_that_is_replicated_into_it() {
+    let source = build(
+        json!({"source": [{"type": "S3", "location": "code-bucket/app.zip", "buildspec": ""}]}),
+    );
+    let rule = |status: Value, to: Value| json!([{"id": "r", "status": status, "destination": [{"bucket": to}]}]);
+    let code = json!("arn:aws:s3:::code-bucket");
+    let apart = |from: Value, rule: Value| {
+        res(
+            "aws_s3_bucket_replication_configuration.r",
+            json!({"bucket": from, "region": R, "rule": rule}),
+        )
+    };
+    let ask = |more: Value| {
+        let mut all = vec![source.clone(), more];
+        all.extend(atk(&["s3:PutObject"], "arn:aws:s3:::other-bucket/*"));
+        let out = aws(all);
+        (
+            out.code("aws_s3_bucket.code").to_string(),
+            out.met("IamRoleAtk", "hold", "IamRoleRun"),
+            out,
+        )
+    };
+    let other = json!("other-bucket");
+    for (more, from, met) in [
+        (
+            apart(other.clone(), rule(json!("Enabled"), code.clone())),
+            "S3BucketOther",
+            false,
+        ),
+        (
+            apart(other.clone(), rule(json!("Disabled"), code.clone())),
+            "",
+            true,
+        ),
+        (
+            apart(
+                other.clone(),
+                rule(json!("Enabled"), json!("arn:aws:s3:::far")),
+            ),
+            "",
+            true,
+        ),
+        // What the state leaves out may be the rule.
+        (
+            apart(other.clone(), rule(Value::Null, code.clone())),
+            "S3BucketOther",
+            false,
+        ),
+        (
+            apart(other.clone(), rule(json!("Enabled"), Value::Null)),
+            "S3BucketOther",
+            false,
+        ),
+        (apart(other.clone(), Value::Null), "S3BucketOther", false),
+        (
+            apart(json!("elsewhere"), rule(json!("Enabled"), code.clone())),
+            "",
+            true,
+        ),
+    ] {
+        let (got, is_met, out) = ask(more.clone());
+        assert_eq!((got.as_str(), is_met), (from, met), "{more}\n{}", out.out);
+    }
+    let (_, _, out) = ask(apart(
+        json!("elsewhere"),
+        rule(json!("Enabled"), code.clone()),
+    ));
+    assert!(
+        out.notes("aws_s3_bucket.code").contains("elsewhere"),
+        "{}",
+        out.out
+    );
+    // The older block of the bucket itself.
+    let own = json!([{"role": "x", "rules": [{"id": "r", "status": "Enabled", "destination": [{"bucket": code}]}]}]);
+    let mut all = vec![
+        source,
+        with(bucket("third"), json!({"replication_configuration": own})),
+    ];
+    all.extend(atk(&["s3:PutObject"], "arn:aws:s3:::third-bucket/*"));
+    let out = aws(all);
+    assert_eq!(out.code("aws_s3_bucket.code"), "S3BucketThird");
+    assert!(!out.met("IamRoleAtk", "hold", "IamRoleRun"));
+    // The state proves it, so a model cannot leave it out.
+    let gone = out.drift("codeFrom: [S3BucketThird], ", "");
+    assert_eq!(gone.code, 1, "{}", gone.stdout);
+}
+
+/// A script that names a thing by a variable names what it gives the variable, or, where it does not say that, anything.
+#[test]
+fn a_variable_of_a_script_is_what_the_script_gives_it() {
+    let machine = |script: &str| {
+        let profile = json!({"name": "run", "role": "run", "arn": format!("arn:aws:iam::{A}:instance-profile/run")});
+        vec![
+            res("aws_iam_instance_profile.run", profile),
+            ecr("web", json!({})),
+            ecr("api", json!({})),
+            res(
+                "aws_instance.vm",
+                json!({"arn": arn("ec2", "instance/i-1"), "id": "i-1", "ami": "ami-1", "instance_type": "t3.micro",
+                "region": R, "availability_zone": format!("{R}a"), "iam_instance_profile": "run",
+                "user_data": format!("#!/bin/bash\n{script}\n"), "launch_template": [],
+                "vpc_security_group_ids": [], "subnet_id": null}),
+            ),
+        ]
+    };
+    const EACH: &str = "EcrRepositoryApi, EcrRepositoryWeb";
+    for (script, from) in [
+        ("B=code-bucket\naws s3 cp s3://$B/app .", CODE.to_string()),
+        ("export B=\"code-bucket\"; aws s3 cp \"s3://${B}/app\" .", CODE.to_string()),
+        ("A=code\nB=$A-bucket\naws s3 cp s3://$B/app .", CODE.to_string()),
+        // Another bucket beside it does not say which one it is.
+        ("LOG=other-bucket\naws s3 cp s3://${B}/app .", BOTH.to_string()),
+        ("B=other-bucket\nif x; then B=$1; fi\naws s3 cp s3://$B/app .", BOTH.to_string()),
+        ("B=$(cat /b)\naws s3 cp s3://$B/app . # other-bucket", BOTH.to_string()),
+        (&format!("REG={HOST}\ndocker login $REG\ndocker run -d -p 80:80 $REG/web:v1"), "EcrRepositoryWeb".to_string()),
+        (&format!("IMG={HOST}/web:v1\nsudo docker pull $IMG"), "EcrRepositoryWeb".to_string()),
+        ("ID=$(aws sts get-caller-identity --query Account --output text)\nREG=$ID.dkr.ecr.ap-northeast-1.amazonaws.com\ndocker run --rm -e A=b $REG/web:v1", "EcrRepositoryWeb".to_string()),
+        ("docker run -v /a:/b --name web \\\n  \"$IMAGE\" serve $PORT", EACH.to_string()),
+        // None of these gives the variable its value, or not always.
+        ("docker run -e B=other-bucket x\naws s3 cp s3://$B/app .", BOTH.to_string()),
+        ("echo \"B=other-bucket\" > /f\naws s3 cp s3://$B/app .", BOTH.to_string()),
+        ("if [ -z \"$B\" ]; then\n  B=other-bucket\nfi\naws s3 cp s3://$B/app .", BOTH.to_string()),
+        ("[ -n \"$B\" ] || B=other-bucket\naws s3 cp s3://$B/app .", BOTH.to_string()),
+        ("$B = \"code-bucket\"\nRead-S3Object s3://$B/app", CODE.to_string()),
+        ("docker network create $NET", String::new()),
+        ("docker run -d nginx $ARG", String::new()),
+    ] {
+        let out = aws(machine(script));
+        assert_eq!(out.code("aws_instance.vm"), from, "{script}\n{}", out.out);
+    }
+    let out = aws(machine("docker run -d nginx"));
+    assert!(
+        out.notes("aws_instance.vm").contains("nginx"),
+        "{}",
+        out.out
+    );
+}

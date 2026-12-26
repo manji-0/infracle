@@ -15,6 +15,7 @@ pub(super) const ECR_PUBLIC: &str = "aws_ecrpublic_repository";
 pub(super) const DOCKER: &str = "google_artifact_registry_repository";
 const REPLICATION: &str = "aws_ecr_replication_configuration";
 const CACHE: &str = "aws_ecr_pull_through_cache_rule";
+const LIFECYCLE: &str = "aws_ecr_lifecycle_policy";
 
 /// The tags by which the compute of the state names images of a repository; `None` for one that the state does not
 /// give.
@@ -321,7 +322,7 @@ impl<'a> Found<'a> {
         let fixed = held
             && all
                 .iter()
-                .all(|(r, _)| !is_mutable(r, image.tag.as_deref()));
+                .all(|(r, _)| !is_mutable(ids, r, image.tag.as_deref()));
         if !fixed {
             self.cached(ids, image, &asked, sure, far);
         }
@@ -558,7 +559,7 @@ pub(super) fn is_policy_of(p: &Resource, r: &Resource) -> bool {
     }
     let named = p.attrs.text("repository").or(p.id());
     let on = Private {
-        name: named.filter(|_| p.tf_type == "aws_ecr_repository_policy"),
+        name: named.filter(|_| p.tf_type != "aws_ecr_registry_policy"),
         ..Private::of(p)
     };
     on.is(&Private::of(r)) != Same::No
@@ -640,7 +641,10 @@ fn upstreams(r: &Resource) -> Vec<Option<At>> {
 /// the ImageTagAlreadyExistsException error is returned if you push an image with a tag that is already in the
 /// repository"; a filter with `*` names the tags that the setting is not for (Preventing image tags from being
 /// overwritten). Whatever the state does not say is read as mutable, which is the default.
-fn is_mutable(r: &Resource, tag: Option<&str>) -> bool {
+fn is_mutable(ids: &Ids<'_>, r: &Resource, tag: Option<&str>) -> bool {
+    if expires(ids, r) {
+        return true;
+    }
     let key = "image_tag_mutability_exclusion_filter";
     let filters = r.attrs.blocks(key);
     let whole = !r.attrs.is_partial(key) && filters.iter().all(|f| f.text("filter").is_some());
@@ -660,6 +664,51 @@ fn is_mutable(r: &Resource, tag: Option<&str>) -> bool {
     }
 }
 
+/// Whether a lifecycle policy of the state deletes images of `r` that have a tag, which frees the tag: "images become
+/// expired within 24 hours after they meet the expiration criteria" (Automate the cleanup of images). Whoever pushes
+/// may bring that about, by the number of the images or by a tag that the rule selects. "expire (to delete images) and
+/// transition (to move images to archive storage)": only the first one deletes. One that cannot be read may do so.
+fn expires(ids: &Ids<'_>, r: &Resource) -> bool {
+    let deletes = |rule: &serde_json::Value| {
+        let text = |a: &str, b: &str| rule.get(a)?.get(b)?.as_str();
+        text("action", "type") != Some("transition")
+            && text("selection", "tagStatus") != Some("untagged")
+    };
+    of(ids, LIFECYCLE)
+        .filter(|p| r.tf_type == ECR && is_policy_of(p, r))
+        .any(|p| {
+            let policy = p.attrs.text("policy");
+            let policy = policy.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok());
+            let rules = policy.as_ref().and_then(|p| p.get("rules")?.as_array());
+            rules.is_none_or(|l| l.iter().any(deletes))
+        })
+}
+
+/// What a note says of a repository whose setting keeps some tag.
+pub(super) fn note_of(ids: &Ids<'_>, r: &Resource) -> Option<&'static str> {
+    if !may_be_fixed(r) {
+        return None;
+    }
+    if expires(ids, r) {
+        return Some(
+            "it keeps its tags immutable, and its lifecycle policy deletes images that have a tag, which frees the \
+             tag: who may push to it is read as writing it",
+        );
+    }
+    Some(match r.tf_type == DOCKER {
+        true => {
+            "it keeps its tags immutable: who may push to it, and may also take a tag from its image or end that \
+             setting, is read as writing it; that whoever may only push gives an image to a tag that has none yet is \
+             not read"
+        }
+        false => {
+            "it keeps its tags immutable: who may push to it, and may also take a tag from its image or end that \
+             setting, is read as writing it; that whoever may only push gives an image to a tag that has none yet is \
+             not read, nor is a lifecycle policy that the state does not hold, which may take a tag from its image"
+        }
+    })
+}
+
 /// Whether a filter names a tag: `*` is for any characters, and nothing else is special.
 fn fits(filter: &str, tag: &str) -> bool {
     match filter.split_once('*') {
@@ -672,25 +721,28 @@ fn fits(filter: &str, tag: &str) -> bool {
 
 /// Whether a push alone replaces an image that something uses: by one of `tags`, or, where nothing of the state names
 /// one, by some tag.
-pub(super) fn opens(r: &Resource, tags: Option<&Tags>) -> bool {
-    if r.tf_type == DOCKER {
-        // "Prevents all tags from being modified, moved or deleted."
-        let docker = r.attrs.blocks("docker_config").into_iter();
-        return !docker
-            .into_iter()
-            .any(|d| d.flag("immutable_tags") == Some(true));
-    }
+fn opens(ids: &Ids<'_>, r: &Resource, tags: Option<&Tags>) -> bool {
     match tags {
-        Some(tags) => tags.iter().any(|t| is_mutable(r, t.as_deref())),
-        None => is_mutable(r, None) || r.attrs.text("image_tag_mutability") != Some("IMMUTABLE"),
+        Some(tags) => tags.iter().any(|t| is_mutable(ids, r, t.as_deref())),
+        None => {
+            is_mutable(ids, r, None) || r.attrs.text("image_tag_mutability") != Some("IMMUTABLE")
+        }
     }
 }
 
+/// The same of a repository of Artifact Registry, whose setting is for all its tags: it "prevents all tags from being
+/// modified, moved or deleted". A cleanup policy does not free one either: "If a repository has immutable tags enabled,
+/// tagged artifacts can't be deleted."
+pub(super) fn opens_docker(r: &Resource) -> bool {
+    let mut docker = r.attrs.blocks("docker_config").into_iter();
+    !docker.any(|d| d.flag("immutable_tags") == Some(true))
+}
+
 /// Whether the setting keeps some tag of it.
-pub(super) fn may_be_fixed(r: &Resource) -> bool {
+fn may_be_fixed(r: &Resource) -> bool {
     let setting = r.attrs.text("image_tag_mutability").unwrap_or_default();
     setting.contains("IMMUTABLE")
-        || (r.tf_type == DOCKER && !opens(r, None))
+        || (r.tf_type == DOCKER && !opens_docker(r))
         || setting == "MUTABLE_WITH_EXCLUSION"
 }
 
@@ -710,14 +762,14 @@ pub(super) fn ways<'a>(
     ids: &Ids<'a>,
     used: &BTreeMap<Address, Tags>,
 ) -> BTreeMap<&'a Address, Ways> {
-    let one = |r: &'a Resource| Some((&r.address, ways_of(r, r.arn()?, used.get(&r.address))));
+    let one = |r: &'a Resource| Some((&r.address, ways_of(ids, r, r.arn()?, used.get(&r.address))));
     of(ids, ECR)
         .chain(of(ids, ECR_PUBLIC))
         .filter_map(one)
         .collect()
 }
 
-fn ways_of(r: &Resource, arn: &str, used: Option<&Tags>) -> Ways {
+fn ways_of(ids: &Ids<'_>, r: &Resource, arn: &str, used: Option<&Tags>) -> Ways {
     let mut ways = Ways::new();
     let on = |a: &str| a.to_string();
     let mut way = |action: &'static str, on: &str, also: Vec<&'static str>| {
@@ -748,7 +800,7 @@ fn ways_of(r: &Resource, arn: &str, used: Option<&Tags>) -> Ways {
     }
     way("ecr:PutReplicationConfiguration", EVERY, Vec::new());
     way("ecr:PutRegistryPolicy", EVERY, Vec::new());
-    if opens(r, used) {
+    if opens(ids, r, used) {
         way("ecr:PutImage", &arn, Vec::new());
         way("ecr:ReplicateImage", &arn, Vec::new());
         way("ecr:CreatePullThroughCacheRule", EVERY, Vec::new());

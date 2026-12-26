@@ -11,7 +11,7 @@ use super::build::Ids;
 use super::given::Given;
 use super::iam_names::joined;
 use super::images::{self, Tags};
-use super::state::{Address, Resource};
+use super::state::{Address, Attrs, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The components that hold the code of one, each with whether the state proves it, and the notes on the rest.
@@ -303,6 +303,204 @@ fn objects_in(text: &str) -> Vec<&str> {
     out
 }
 
+fn is_part_of_a_variable(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// A script with each variable that it gives one value, and always the same, replaced by that: `B=code`, then
+/// `s3://$B/app`. One that comes from elsewhere, from a command or in two ways stays, and stands for anything.
+fn expanded(text: &str) -> String {
+    let mut values: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for (at, _) in text.match_indices('=') {
+        // `NAME=value` of a shell, and `$name = "value"` of PowerShell.
+        let front = &text[..at];
+        let close = front.trim_end_matches(' ');
+        let start = close
+            .char_indices()
+            .rfind(|(_, c)| !is_part_of_a_variable(*c))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let (before, name) = close.split_at(start);
+        let power = before.ends_with('$');
+        let Some(gives) = gives(before) else {
+            continue;
+        };
+        if name.is_empty()
+            || name.starts_with(|c: char| c.is_ascii_digit())
+            || !(power || close.len() == at)
+        {
+            continue;
+        }
+        let rest = &text[at + 1..];
+        let rest = if power {
+            rest.trim_start_matches(' ')
+        } else {
+            rest
+        };
+        let value = match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => rest[1..].split(q).next().unwrap_or_default(),
+            _ => {
+                let end = |c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | ')');
+                rest.split(end).next().unwrap_or_default()
+            }
+        };
+        // What a command prints, or a value made of its own old one, is not known.
+        let whole = !value.contains("$(") && !value.contains(['`', '\n']);
+        let own = [format!("${name}"), format!("${{{name}")];
+        let value =
+            Some(value).filter(|v| (gives || power) && whole && !own.iter().any(|o| v.contains(o)));
+        values
+            .entry(name)
+            .and_modify(|old| *old = old.filter(|o| Some(*o) == value))
+            .or_insert(value);
+    }
+    // A value may hold a variable, and that another one.
+    let mut out = text.to_string();
+    for _ in 0..4 {
+        if !out.contains('$') || out.len() > 1 << 20 {
+            break;
+        }
+        out = replaced(&out, &values);
+    }
+    out
+}
+
+/// Whether a variable that is named behind `before` is given a value there, a command of its own: `Some(false)` where
+/// that depends on something. An option (`-e NAME=value`) and what a command prints give it none.
+fn gives(before: &str) -> Option<bool> {
+    let bare = before.trim_end_matches(['"', '\'', '$']);
+    let line = bare.rsplit('\n').next().unwrap_or(bare).trim();
+    let all = bare.trim_end();
+    let last = all.split_whitespace().next_back().unwrap_or_default();
+    if all.ends_with("&&") || all.ends_with("||") || matches!(last, "then" | "else" | "do") {
+        return Some(false);
+    }
+    let word = line.split_whitespace().next_back().unwrap_or_default();
+    let starts = line.is_empty()
+        || line.ends_with([';', '&', '|', '(', '{'])
+        || matches!(
+            word,
+            "export" | "declare" | "local" | "readonly" | "-x" | "-r" | "-c" | "ENV" | "ARG"
+        )
+        || (word.contains('=') && !line.contains(" -"));
+    starts.then_some(true)
+}
+
+/// `text` with `$NAME` and `${NAME}` as their values.
+fn replaced(text: &str, values: &BTreeMap<&str, Option<&str>>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        let (front, tail) = rest.split_at(at);
+        out.push_str(front);
+        let inner = tail[1..].strip_prefix('{');
+        let body = inner.unwrap_or(&tail[1..]);
+        let end = body.find(|c: char| !is_part_of_a_variable(c));
+        let (name, after) = body.split_at(end.unwrap_or(body.len()));
+        let after = match inner {
+            Some(_) => after.strip_prefix('}'),
+            None => Some(after),
+        };
+        match (values.get(name).copied().flatten(), after) {
+            (Some(value), Some(after)) => {
+                out.push_str(value);
+                rest = after;
+            }
+            _ => {
+                out.push('$');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The options of `docker run` that take their value as the next word.
+const WITH_A_VALUE: [&str; 32] = [
+    "-a",
+    "-c",
+    "-e",
+    "-h",
+    "-l",
+    "-m",
+    "-p",
+    "-u",
+    "-v",
+    "-w",
+    "--add-host",
+    "--cpus",
+    "--device",
+    "--dns",
+    "--entrypoint",
+    "--env",
+    "--env-file",
+    "--gpus",
+    "--hostname",
+    "--label",
+    "--log-driver",
+    "--log-opt",
+    "--memory",
+    "--mount",
+    "--name",
+    "--net",
+    "--network",
+    "--publish",
+    "--restart",
+    "--user",
+    "--volume",
+    "--platform",
+];
+
+/// The images that a script starts or pulls with a command of Docker or one like it: the first word that is no option.
+fn started(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    // A command goes on after a backslash at the end of its line.
+    let mut words: Vec<Vec<&str>> = vec![Vec::new()];
+    let mut goes_on = false;
+    for line in text.lines() {
+        if !goes_on {
+            words.push(Vec::new());
+        }
+        for part in line.split_inclusive([';', '|', '&']) {
+            let ends = part.ends_with([';', '|', '&']);
+            let own = part.trim_end_matches([';', '|', '&']).split_whitespace();
+            let own = own.map(|w| w.trim_matches(['"', '\'', '`', '(', ')', ',', '[', ']']));
+            if let Some(last) = words.last_mut() {
+                last.extend(own.filter(|w| !w.is_empty() && *w != "\\"));
+            }
+            if ends {
+                words.push(Vec::new());
+            }
+        }
+        goes_on = line.trim_end().ends_with('\\');
+    }
+    for command in words {
+        let is_docker = |w: &&str| {
+            let name = w.rsplit('/').next().unwrap_or(w);
+            matches!(name, "docker" | "podman" | "nerdctl" | "finch")
+        };
+        let Some(at) = command.iter().position(is_docker) else {
+            continue;
+        };
+        let mut rest = command[at + 1..]
+            .iter()
+            .copied()
+            .skip_while(|w| w.starts_with('-') || matches!(*w, "container" | "image"));
+        if !matches!(rest.next(), Some("run" | "pull" | "create")) {
+            continue;
+        }
+        while let Some(word) = rest.next() {
+            if WITH_A_VALUE.contains(&word) {
+                rest.next();
+            } else if !word.starts_with('-') {
+                out.push(word);
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// Whether `text` has `name` as a word of its own, with no character of a bucket's name beside it.
 fn has_word(text: &str, name: &str) -> bool {
     let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
@@ -388,7 +586,96 @@ pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Codes {
             }
         }
     }
+    out.extend(copies(ids));
     Codes { of: out, used }
+}
+
+/// The buckets into which S3 replicates what is written to another one: "To automatically replicate new and updated
+/// objects as they are written to the source bucket, use live replication". The prefix of a rule is read as the whole
+/// bucket, as that of a grant is.
+fn copies(ids: &Ids<'_>) -> Vec<(Address, Code)> {
+    let (tf_type, key) = Cloud::Aws.buckets();
+    let of = |t: &str| {
+        let all = ids.of_type(t).iter().copied().filter(|r| !r.is_data());
+        all.collect::<Vec<&Resource>>()
+    };
+    let buckets = of(tf_type);
+    // The source by its name, and the rules; none of either where the state does not give it.
+    type Rules<'r> = Option<Vec<&'r Attrs>>;
+    fn rules<'r>(of: &'r Attrs, key: &str) -> Rules<'r> {
+        let blocks = of.blocks(key);
+        (!blocks.is_empty() && !of.is_partial(key)).then_some(blocks)
+    }
+    let mut all: Vec<(Option<&str>, Rules<'_>)> = Vec::new();
+    for c in of("aws_s3_bucket_replication_configuration") {
+        let from = c.attrs.text("bucket").or(c.id());
+        all.push((from, rules(&c.attrs, "rule")));
+    }
+    for b in &buckets {
+        // The provider writes there what the resource above says, too.
+        for c in b.attrs.blocks("replication_configuration") {
+            all.push((b.attrs.text(key).or(b.id()), rules(c, "rules")));
+        }
+    }
+    let matching = |name: Option<&str>| -> Vec<(&Resource, Is)> {
+        let one = |b: &&'_ Resource| name.map_or(Is::Maybe, |n| is_bucket(b, key, n));
+        let found: Vec<(&Resource, Is)> = buckets.iter().map(|b| (*b, one(b))).collect();
+        let best = found.iter().map(|(_, is)| *is).max().unwrap_or(Is::No);
+        let kept = found.into_iter();
+        kept.filter(|(_, is)| *is != Is::No && *is == best)
+            .collect()
+    };
+    let mut out: BTreeMap<Address, Code> = BTreeMap::new();
+    for (from, rules) in all {
+        let from_name = from.map(|f| f.rsplit(':').next().unwrap_or(f));
+        let sources = matching(from_name);
+        // Where a rule copies to, and whether the state proves that it does.
+        let to: Vec<(Option<&str>, bool)> = match rules {
+            None => vec![(None, false)],
+            Some(rules) => rules
+                .into_iter()
+                .filter(|r| r.text("status") != Some("Disabled"))
+                .map(|r| {
+                    let to = r.blocks("destination");
+                    let to = to.first().and_then(|d| d.text("bucket"));
+                    let to = to.map(|b| b.rsplit(':').next().unwrap_or(b));
+                    (to, r.text("status") == Some("Enabled"))
+                })
+                .collect(),
+        };
+        for (to, enabled) in to {
+            for (target, is) in matching(to) {
+                let code = out.entry(target.address.clone()).or_default();
+                for (source, was) in &sources {
+                    if source.address != target.address {
+                        let sure = enabled && is == Is::Yes && *was == Is::Yes;
+                        *code.from.entry(source.address.clone()).or_default() |= sure;
+                    }
+                }
+                if !sources.iter().any(|(_, was)| *was == Is::Yes) {
+                    code.notes.push(format!(
+                        "what is written to the bucket {}, outside the state, may be replicated into it, and who may \
+                         write there is not read",
+                        from_name.unwrap_or("that the state does not name")
+                    ));
+                }
+            }
+        }
+    }
+    for code in out.values_mut() {
+        let unsure = code.from.iter().filter(|(_, sure)| !**sure);
+        let unsure: Vec<String> = unsure.map(|(a, _)| a.to_string()).collect();
+        if !unsure.is_empty() {
+            code.notes.push(format!(
+                "the state does not settle whether what is written to {} is replicated into it: it is read as being \
+                 so; an override of its codeFrom narrows it",
+                joined(&unsure, "and")
+            ));
+        }
+        code.notes.sort();
+        code.notes.dedup();
+    }
+    out.into_iter().collect()
 }
 
 const CLUSTERS: [&str; 2] = ["aws_eks_cluster", "google_container_cluster"];
@@ -554,7 +841,14 @@ impl<'a> Finder<'a, '_> {
     }
 
     fn script(&mut self, text: &str, r: &Ref) {
-        for image in images::in_text(text) {
+        let text = &expanded(text);
+        let named = images::in_text(text);
+        for image in started(text) {
+            if !named.contains(&image) {
+                self.image(image, false, &r.what);
+            }
+        }
+        for image in named {
             // Its tag may stand beside it.
             let bare = !image
                 .rsplit('/')
@@ -568,13 +862,11 @@ impl<'a> Finder<'a, '_> {
             };
             self.image(&image, false, &r.what);
         }
-        let mut some = false;
         for cloud in [Cloud::Aws, Cloud::Google] {
             let key = cloud.buckets().1;
             for b in self.all(cloud) {
                 let name = b.attrs.text(key).or(b.id());
                 if name.is_some_and(|n| has_word(text, n)) {
-                    some = true;
                     self.add(&b.address, false, &r.what);
                 }
             }
@@ -582,10 +874,8 @@ impl<'a> Finder<'a, '_> {
         for word in objects_in(text) {
             match object(word) {
                 Some(Object::Bucket { name, .. }) if is_made_up(name) => {
-                    if !some {
-                        self.open
-                            .insert(format!("the bucket that {} names", r.what));
-                    }
+                    self.open
+                        .insert(format!("the bucket that {} names", r.what));
                 }
                 Some(Object::Bucket { cloud, name, .. }) => {
                     let named = Ref {

@@ -50,7 +50,7 @@ const DELETE: &str = "artifactregistry.repositories.delete";
 /// change the setting, or delete the repository and make it again, first does that. A tag that is only created is
 /// new, unless its old one can be deleted.
 pub(super) fn beside(permission: &str, r: Option<&Resource>) -> Need {
-    let opens = r.is_none_or(|r| images::opens(r, None));
+    let opens = r.is_none_or(images::opens_docker);
     match permission {
         UPDATE => Need::Nothing,
         "artifactregistry.tags.create" if opens => Need::Beside(&FREES),
@@ -80,7 +80,7 @@ pub(super) fn applies(permission: &str, deed: Deed, r: &Resource) -> bool {
     match (permission, deed) {
         (UPDATE, Deed::Write) => r.attrs.text("mode").is_none() || !images::takes_pushes(r),
         (_, Deed::Write) => images::takes_pushes(r),
-        ("artifactregistry.tags.delete", _) => images::opens(r, None),
+        ("artifactregistry.tags.delete", _) => images::opens_docker(r),
         _ => true,
     }
 }
