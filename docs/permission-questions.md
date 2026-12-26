@@ -1,0 +1,381 @@
+# Questions about permissions that have no form (P52)
+
+<!-- derived-from ./audit-permissions-2026-12.md#cannot-be-expressed -->
+<!-- constrained-by ./permissions.md#the-check-cannot -->
+<!-- constrained-by ./grant-scope.md#semantics -->
+<!-- constrained-by ./compromise.md#computation -->
+<!-- constrained-by ./sat-performance.md#decision-1-what-a-chain-may-depend-on -->
+
+Status: **design. No Decision is taken, and nothing under `crates/` is changed.** The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
+
+## Overview
+
+The audit lists questions that no sentence can ask ([X3](./audit-permissions-2026-12.md#cannot-be-expressed)). This memo gives each a form.
+
+| Question | Today | Proposed |
+|---|---|---|
+| Can the break-glass role do it? | `can` is `UnknownPredicate` | `can(Glass, "delete", Db).from(CorpLan)` with three verdicts |
+| Can it with the identity provider down? | No form | `.during(LoseIdp)`, and `requires` on a permission set |
+| Who can reach X? Does nobody but these? | A pattern as the subject is `WrongKind` | `cannot("*", "delete", Db).except(Admin)` |
+| Does no one hold both A and B? | No form | `cannot("*", both(write(Repo), write(Prod)))` |
+| Does it come to hold any other set? | **Answered since P47** | A list of sets that are expected: `.besides(Viewer)` |
+| What does a credential reach together with a foothold? | Each check sees its own half | `resistsCompromise(Db, 1).withPermissions()`, `cannot(...).withFootholds(n)` |
+
+**The weightiest Decision is the first.** Everything the import does not know is read as reachable. That is safe for `cannot`. For `can` it is the wrong way round, and nothing in the model says where it happened. The import writes this same line for three different policies:
+
+```ts
+const IamRoleAtk: PermissionSet = { label: "aws_iam_role.atk", allow: [delete(DbInstanceOrders)], ... }
+```
+
+- an Allow of `rds:DeleteDBInstance`;
+- the same Allow under `aws:MultiFactorAuthPresent`, which is not read;
+- the same Allow beside a Deny without a second factor, which is dropped.
+
+The difference is in a `// note:`, which is a comment. `imports.py` checks that the three lines are equal.
+
+No existing sentence changes its meaning under any recommendation here. The oracle finds no difference from the binary on 4,000 random models ([Checks](#checks)).
+
+## What is true today
+
+Each row was run. The first five are in `load.py --today`, the next three in `core.infra`, where the binary is asked as well.
+
+| Sentence | Answer | What it shows |
+|---|---|---|
+| `can(Glass, "delete", Db)` | `UnknownPredicate` | No positive requirement |
+| `cannot("*", "delete", Db)` | `WrongKind`, "expected a name" | No subject pattern |
+| `cannot(Glass, both(...))` | `Syntax` | No conjunction |
+| `.except`, `.besides`, `.withFootholds`, `.withPermissions` | `UnknownMethod` | |
+| `cannot(Lone, "hold", "*")` for a set with no way out | **`met`** | The fifth question has an answer |
+| `cannot(JDeploy, "delete", JDb).from(Internet)`, where `JDeploy` may replace a function in the VPC whose role deletes the database from the VPC | **`met`** | A place gained on the way is not counted. Without `.from` it is `unmet` |
+| `resistsCompromise(JDb, 1)` on the same model, with a web server that runs as `JDeploy` | **`met`** | The network check reads no credential |
+| `cannot(VLift, ...)` and `cannot(VHold, ...)`, where one lifts a guardrail and the other deletes behind it | both `met` | One subject at a time. A component that runs as both gives `unmet`, so two stolen credentials can be asked today |
+
+**The fifth question is no longer open.** [iam-import.md](./iam-import.md#implemented-in-p46) says that `cannot(X, "hold", "*")` is always `unmet`, and the audit's X3 says the same. P47's [Decision 14](./grant-scope.md#decision-14-hold-with-a-pattern) changed that: a pattern leaves out the sets held from the start. The binary does so.
+
+**An unread `cannot` is not a `can`.** One can pin `cannot(Glass, "delete", Db)` as `unmet` in a `// expect:` line. It then says that an attacker reaches the deed by *some* route, from *some* place, if everything unread is in his favour. A set that may only `grant` itself rights passes, and so does a role whose Deny was dropped.
+
+## Decisions
+
+Each Decision gives its options, what they cost, a recommendation and the strongest argument against it. Following the user's rule, no option is recommended because it is quick.
+
+### Decision 1: what `can` claims
+
+<!-- constrained-by ./iam-import.md#conditions -->
+<!-- constrained-by ./iam-import.md#reading-a-statement -->
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) `can` is `met` when `cannot` is `unmet` | In the eight imported cases of `imports.py` it is always `met`. Six of them are false, and one is not known | None |
+| (b) `can` is `met` or `unmet` on hand-written sets, and always `not decided` on imported ones | Never false. Says nothing where most models come from | Small |
+| **(c) Three verdicts over marks.** The import marks what it does not know (Decision 2). `met`: true however each mark is settled. `unmet`: false however each is settled. `not decided`: it depends, and the output names the marks | Sound both ways, and it says what to look up | Marks in the language and in every reader of the import |
+| (d) As (c), but `unmet` in place of `not decided` | Two verdicts. A break-glass role behind an unread condition looks broken | As (c) |
+
+**Recommended: (c).** The repository has `not decided` for this already: a `resistsCompromise` on a target with no network. The exit code follows [the same rule](./cli-reference.md#exit-codes).
+
+`met` claims this and no more: *by what the model writes, the subject may do the deed from every place asked about, using only rights it is given.* It does not claim that the call succeeds. Quotas, deletion protection and a wrong password are not in the model. The `bounds:` line should say so.
+
+`unmet` needs no mark: the widest reading fails. It can still be a false alarm on an import, where a right is "read as giving nothing". That errs to the safe side of a requirement, and the note is there. Only `met` needs the marks.
+
+**Strongest argument against:** on a real import most answers will be `not decided` at first, because no state shows every guardrail (Decision 2). A user may read that as a tool that cannot answer.
+
+### Decision 2: how an assumption reaches the verdict
+
+<!-- constrained-by ./guardrail-import.md#decision-14-guardrails-held-in-another-state -->
+<!-- constrained-by ./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny-covers -->
+<!-- constrained-by ./compute-roles.md#proved-and-assumed -->
+
+Two kinds of thing are uncertain: a right that may not be there, and a denial that may be. The second is not in the model at all today.
+
+**The mark** is `.uncertain()` on a statement, and `uncertain(X)` in a list of names, as `soft(X)` and `caller(K)` are written.
+
+| Place | What a mark means | `cannot` and `compromise` read it as | `can` |
+|---|---|---|---|
+| `allow`, a guardrail's ceiling, `admits`, `trusts`, `runsAs`, `unlocks` | It may be missing | There | Needs it: `not decided` |
+| `deny` of a set, a `Policy` or a `Guardrail` | It may hold | Not there | Is stopped by it: `not decided` |
+| `encryptedWith: [uncertain(caller(K))]` | The reader may need the key | `[K]` | Needs the key, or is `not decided` |
+
+So the marks change no answer of today.
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) One flag per set: "something here is not proven" | One unread condition on one statement makes every `can` of the set `not decided`, and the output cannot say why | Small |
+| **(b) Marks on statements and names, and `marked: true` on each generated declaration.** An import from before the marks lacks the flag, and every `can` on that model is `not decided` until the state is imported again | Precise. An old file is not trusted by mistake | Every reader that errs toward reachable must write its mark. Generated files change, and `drift` compares marks |
+| (c) The opposite default: the import marks what it has **proven** (`.proven()`, `closed: true` for "no deny is missing") | A reader that forgets gives `not decided`, not a false `met` | Every generated line changes. A dropped Deny leaves no name to print. A hand-written statement needs either the mark or a rule that tells the two apart |
+
+**Recommended: (b), with the mark forced by the types of the importer.** A note that widens should not compile without saying which mark it writes, and a row of the action table should not compile without its `proves` column (below). Tests alone would not hold this.
+
+**What has to be marked.** `notes.py` sorts the 256 shapes of notes that the binary prints on the states of the check directories and the tracked models:
+
+| Way it errs | Shapes | Example | Mark |
+|---|---|---|---|
+| Gives more | 53 | "the Allow is read without it"; `iam.serviceAccounts.setIamPolicy` "is read as assume"; "what it unlocks is not proved" | On the allow, trust, `runsAs` or `unlocks` |
+| Denies less | 17 | "a Deny whose condition on ... is dropped"; "no ceiling is written for it" | A marked deny |
+| May need a key | 1 | "its reader needs the key too, object by object" | `uncertain(caller(K))` |
+| Gives less | 89 | "read as giving nothing" | None. A false `met` for `cannot`. For `can` at worst a false `unmet` |
+| Says nothing of rights | 96 | Networks, switchovers | None |
+
+Three widenings have **no note** today, so the notes are not enough:
+
+1. **One action stands for a deed.** `read(Db)` is written for `rds:CreateDBSnapshot`, which copies the data to a place the role may not read. For an attacker that counts. For an operator it does not. Each row of the action tables needs a second column: whether that action alone *is* the deed for somebody who does his work. `s3:GetObject` proves `read`. `rds:CreateDBSnapshot` does not.
+2. **A part stands for the whole.** `s3:GetObject` on `data/public/*` becomes `read` of the bucket. An allow is proven only when it covers the whole resource. (There is a note for stores, and none for other kinds.)
+3. **Guardrails outside the state.** Service control policies and deny policies usually lie in the state of the organization, and the import prints no note when they are missing. It would then write one more guardrail, here for AWS:
+
+```ts
+const UnreadGuardrails: Guardrail = { label: "service control policies of 111111111111, not in the state",
+  deny: [any("*").uncertain()], bounds: [AwsAccount111111111111] }
+```
+
+It makes every `can` in that account `not decided`, and the output names it. Two things settle it: `--guardrails ORG_STATE`, which exists, or `override UnreadGuardrails { deny: [] }`, which is then the user's own claim. Leaving it out would give `met` for a role that an SCP stops.
+
+**Strongest argument against:** the `proves` column is a judgement per row, for every row of the AWS and Google tables, each to be checked against a page. A wrong `proves` is a false `met`. Option (b) of Decision 1 has no such risk.
+
+### Decision 3: for whom, on what and from where
+
+`cannot` asks whether *some* choice works. `can` has to ask whether *every* one does.
+
+| Part | `cannot` | `can` |
+|---|---|---|
+| `.from(N)` | Some place in `N` | Every place in `N`: `N` and each network that is part of it |
+| No `.from` | Some network, or `elsewhere` | Every network, and `elsewhere` |
+| A role or a pattern as the target | Some member | Every member |
+| A component as the subject | Any set it runs as | The same: its code picks the set |
+| A target that names nothing | `met`, with `UnmatchedPattern` | `not decided`, with the warning |
+| Requests of one chain | Each from its own place | All from one place: an operator sits somewhere |
+| `"any"` | Any of the three deeds | Refused. Write one check per deed |
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) Some place, as `cannot` | A role that works from one floor passes for the whole office | One meaning of `.from` |
+| **(b) Every place, as in the table** | `allow: [delete(Db).from(CorpLan)]` with no `.from` on the check is `unmet`, and the output says from where | Two meanings of `.from` |
+
+**Recommended: (b).** A requirement that holds in one of the places it names is not met. **Strongest argument against:** the same method means "some" on one check and "every" on the other. The reference has to say it in the first sentence.
+
+### Decision 4: which steps count as access
+
+<!-- constrained-by ./permissions.md#escalation -->
+<!-- constrained-by ./data-policies.md#decision-9-what-a-secret-unlocks -->
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) The subject's own statements only | Misses the usual break-glass: a person assumes a role | Small |
+| **(b) Own statements, `assume`, and reading a secret that `unlocks` a login** | What an operator does without changing anybody's rights | A second closure with fewer steps |
+| (c) Every escalation | A role that may `grant` itself rights "can" do everything. So can one that may overwrite a function | None |
+
+**Recommended: (b).** The evaluator is also wide by itself, apart from the import. This is each such rule, and what `can` does with it:
+
+| Rule of the evaluator | For `can` |
+|---|---|
+| `grant`, `revoke`, `pass`, a takeover by `write`, a created set, the principal that a rewritten policy lets in | Not a step |
+| A `Policy` may be detached for one request and used in the next | Never detached. Its denies hold |
+| `delete(K)` deletes what the key encrypts; `write` of a source writes what runs it (`codeFrom`) | Not the deed asked about |
+| **Of several `caller(K)`, one key is enough** | Every key. The data may be under any of them |
+| A login reaches its database whatever the network says ([data-policies.md, Decision 9](./data-policies.md#decision-9-what-a-secret-unlocks)) | The routes and a firewall that is written must lead from the place to the target. Otherwise `not decided`. A target that attaches to no network has no such condition |
+| A target with no account is in everybody's scope | The import marks a pattern that reaches it only for that reason |
+| `anyone` sets are held | Held as well: what everybody may do, the operator may |
+
+A login that opens an API and no database looks the same in the model. This is why a missing route gives `not decided` and not `unmet`.
+
+**Strongest argument against:** some teams run break-glass by letting an administrator grant himself a role. Under (b) that is `unmet`. The output should then add that an escalation reaches it, and a later stage may add a method that allows `grant`.
+
+### Decision 5: access while something is down
+
+<!-- constrained-by ./language-reference.md#up-conditions -->
+
+Break-glass access is for an outage. Every permission check ignores failures today.
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) Ignore failures, and say so in `bounds:` | `can` is `met` for a role that is entered through the provider that is down | None |
+| **(b) `.during(Scenario)`, and a field `requires: [Role]` on a permission set: what has to be up to use it** | `can(OpSso, "delete", Db).during(LoseIdp)` is `unmet`, and the same for a set that signs in with a hardware key is `met` | A field, and the up condition of a scenario, which `survives` computes already |
+| (c) `.tolerates(n)`: for every failure of n parts there is a way | Covers failures nobody thought of | "For every failure, some chain" is no single question to a SAT solver. It needs one query per failure set, or the minimal cut sets of the access |
+
+**Recommended: (b), with one named scenario per check.** It is one evaluation, and (c) can be added on top of it.
+
+- The sets on the way must have their `requires` up. A secret or a key that is read on the way must be up.
+- **The target need not be up.** To restore or restart a stopped database is what the access is for.
+- A set with no `requires` under `.during` gets a warning. The state does not say what a person signs in with, so the import writes no `requires`. `requires: []` says that nothing is needed.
+- `cannot` and `resistsCompromise` do not read the field. An attacker is not stopped by an outage.
+
+**Strongest argument against:** `requires` on a permission set is a new link between two halves of the tool that share none today, for a field that only hand-written models will have. (a) with a separate `survives` on the identity provider says part of it.
+
+### Decision 6: a pattern as the subject, and who can reach X
+
+<!-- constrained-by ./sat-performance.md#targets -->
+
+`cannot("Ci*", "delete", Db)` asks about each set that matches, each on its own. `.except(Admin, "Break*")` takes subjects out.
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) A pattern and no exceptions | `cannot("*", "delete", Db)` is always `unmet`, because an administrator exists | Small |
+| **(b) `.except` takes out subjects only.** A set that *becomes* an excepted one stays a subject | "Nobody but Admin" fails when the CI role can assume Admin. That is the finding the user wants | A method |
+| (c) `.except` allows every way through an excepted set too | The CI role passes, and the way through it is not shown | A method |
+
+**Recommended: (b).** The rest of the meaning:
+
+- **Components count too.** Two sets in one component reach more together than each does alone (`VBox` in `core.infra`). So a component is a subject when it runs as two sets or more, all of them match, and none is excepted. Leaving components out gives a false `met`.
+- Created sets are no subjects: they do not exist yet. Their creators are.
+- `.from`, roles and patterns as targets keep their meaning.
+- **"Who can reach X"** is the output of an `unmet` check: it lists every subject that reaches the target, and prints the chain of the first. For a question without an assertion, `compromise MODEL --who Db` reads the set blocks backwards and asks the solver nothing new. It needs components with two sets as blocks of their own.
+
+**Cost.** One formula per subject instead of one per check. The verdict of each subject can use the rounds and the shared goals of the set blocks ([Decision 2 of sat-performance.md](./sat-performance.md#decision-2-the-encoding-of-the-set-blocks)), so several pattern checks share one formula per subject. Only the chain that is printed needs the literal formula. `verify` with such a check then costs about what the blocks of `compromise` cost. Their budgets are 4 s for `sparse` 400, 8 s for `guarded` 400 and 20 s for `audit-chain` 200, and chains of 400 have none, at about 110 s. One formula with the start as assumptions was measured in P49 and won only on `dense`. Nothing was timed for this memo.
+
+**Strongest argument against:** `verify` moves from the cost of five formulas to the cost of `compromise` with one innocent line.
+
+### Decision 7: separation of duties
+
+`cannot(X, both(write(Repo), write(Prod)))` is `unmet` when `X` reaches each of the deeds, by any escalation. `both` takes two or more deeds, `hold(S)` among them.
+
+| Option | Effect | Cost |
+|---|---|---|
+| **(a) `both(...)` in place of the deed and the target of `cannot`** | Takes `.from`, a pattern and `.except` as they are | A form of the arguments |
+| (b) A check of its own, `separated(...)` | Reads well alone. Repeats subject, `.from` and exceptions | A check |
+| (c) Only what a set may do directly | Misses a developer who may assume the releaser, which is the case that matters | |
+
+**Recommended: (a), by escalation.** The two deeds may be done from two places and at two times. Since holding is monotone and each request picks its own place, `both` is `unmet` exactly when both single `cannot` are. The oracle checks that against the binary on every model. So it needs one formula and no new theory. Its `met` is as safe as that of `cannot`.
+
+**What it does not say:** one person with two credentials is two subjects. Write a component that runs as both, or a set that both trust. A list of subjects held together is left out, because that component says it today.
+
+**Strongest argument against:** `both` puts a statement-like form in a place where the other checks take a string and a name. (b) keeps `cannot` regular.
+
+### Decision 8: any other set
+
+<!-- constrained-by ./grant-scope.md#decision-14-hold-with-a-pattern -->
+
+`cannot(X, "hold", "*")` means "any set it does not hold from the start", and works. What is missing is a list of the sets that are meant to be held.
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) Nothing new. Correct the two documents | An operator who may assume a break-glass role fails the check, though that is intended | None |
+| **(b) `.besides(S, ...)` on a `"hold"` with a pattern takes those sets out of the target.** What they lead to still counts | `cannot(Ops, "hold", "*").besides(Glass)` is `met` only when `Glass` leads nowhere else | A method |
+| (c) `.except` for this too | One word. With a pattern on both sides nobody can tell which it narrows | None beyond Decision 6 |
+
+**Recommended: (b), and the documents corrected.** **Strongest argument against:** (b) is a convenience. Today one can write one `cannot` per set that is not expected, though a set that is added later is then not covered.
+
+### Decision 9: which check owns the join
+
+<!-- constrained-by ./permissions.md#decision-5-how-results-meet-compromise -->
+<!-- constrained-by ./permissions.md#where-the-attacker-sends-from -->
+<!-- constrained-by ./compromise.md#channel-rules -->
+
+The two checks see two halves. `cannot` follows credentials from fixed places. `resistsCompromise` follows connections and reads no credential.
+
+| Option | Effect | Existing verdicts |
+|---|---|---|
+| (a) `resistsCompromise` always reads permissions | One question, one answer. This is what P44 foresaw | Every model with `runsAs` may change, every imported one among them |
+| **(b) One joined closure with two ways in, each asked for by name.** `resistsCompromise(T, n).withPermissions()` starts with no credential. `cannot(X, "deed", T).from(N).withFootholds(n)` starts with `X`, and the attacker may exploit n components | Both questions of the audit, and each keeps its own goal: to reach the target, or to do one deed | None. A check without the method is read as today |
+| (c) A new check `resistsAttack(...)` | A clean name. Three checks of one family, and the difference has to be explained | None |
+
+**Recommended: (b).** Its closure:
+
+- **Holding.** Code taken over holds the sets in its `runsAs`. Holding goes on as in `cannot`.
+- **Places.** The attacker sends from its origin, and from the networks of each component whose code is its own. A component that attaches to no network may be anywhere, so it gives every place.
+- **Taking over.** A component it connects to, or that a message reaches, can be exploited. A component that a held set may `write` runs its code without an exploit.
+- **Channels.** A set that may `write` a channel is a sender, beside `senders`.
+- **Reaching the target** in `resistsCompromise`: to connect to it, as today, **or** a held set may `read`, `write` or `delete` it.
+
+It only grows with each component that may be exploited, so the search for minimal sets stays as it is.
+
+**A store has no network.** `resistsCompromise(Bucket, 1)` is `not decided` today. With `.withPermissions()` the permissions are the only way in, so it is decided for the store kinds. Another target without `attaches` stays `not decided` unless a permission reaches it.
+
+**Cost.** Per check one formula, with an input per component that may be exploited, a bound on how many are on, and one bit per component in each round. A place can be used from the round in which it is gained. A minimal set is a model that is then shrunk, and is blocked before the next query: about one query per set and per component of it. This fits batsat. It is **not prototyped**, and neither is its size measured.
+
+**Strongest argument against:** `resistsCompromise(Db, 1): met` keeps standing in a report although one stolen role reaches the database. A user who does not know the method is told less than the tool knows. A warning on a plain `resistsCompromise` in a model with `runsAs` would name it, but changes the output of every such model.
+
+### Decision 10: how the two halves are joined
+
+| Question | Options | Recommended |
+|---|---|---|
+| Does a takeover by `write` count against n? | (a) Yes, "as one compromise" ([P44, Decision 5](./permissions.md#decision-5-how-results-meet-compromise)). **(b) No** | **(b).** n is the number of holes that have to exist. To replace a function's code with a right one holds needs none. Under (a) `resistsCompromise(JDb, 1)` is `met`, although one hole in the web server is enough |
+| From where are requests sent? | (a) From anywhere, as in `cannot`. **(b) From the places gained** | **(b).** Under (a) every condition on the network is void, and the join would not need the network |
+| Is a connection enough? | **(a) Yes, as today.** (b) Only with a set that permits the deed | **(a).** (b) is what a database with its own login needs, and the model does not say which deeds need a connection and which an API call. Under (b) an open database without a set is `met` |
+
+**Strongest argument against (a) in the last row:** the audit's words, "a credential *combined with* a network position", can be read as (b): the attacker needs both. That would need a mark on each deed that travels over the network, for each kind of target. It would make verdicts narrower, so it can be added later with a method of its own.
+
+### Decision 11: the order
+
+<!-- constrained-by #decision-1-what-can-claims -->
+<!-- constrained-by #decision-2-how-an-assumption-reaches-the-verdict -->
+
+| Stage | Content |
+|---|---|
+| P52a | Pattern subjects, `.except`, `.besides`, `both`, the list of who reaches it, `--who`. No effect on the import |
+| P52b | `uncertain` and `marked`, and every mark of the import: the notes, the `proves` column, the unread guardrails. `drift` compares them, and compares permissions for a model with a `can` too. `cannot` does not change |
+| P52c | `can` |
+| P52d | `.during` and `requires` |
+| P52e | The join |
+
+| Option | Effect |
+|---|---|
+| **(a) The marks before `can`** | No version of the tool gives a false `met` on an import |
+| (b) `can` first, on hand-written models, with every imported set `not decided` | Sooner useful. The rule for imported sets is thrown away one stage later |
+
+**Recommended: (a).** **Strongest argument against:** P52b is the largest stage and shows nothing to the user until P52c.
+
+## How the solver answers `can`
+
+<!-- constrained-by ./permissions.md#why-a-solver-and-the-encoding -->
+
+batsat stays. The formula of a round is an equivalence, so its goal can be asked for false as well as for true.
+
+- One variable for the place, shared by all requests, and one free input per mark.
+- **`met`:** no place and no settling of the marks makes the goal false. One query, and `met` when it is unsatisfiable.
+- **`unmet`:** the marks set to the widest reading, some place makes the goal false. One query.
+- **What it rests on:** marks are dropped one by one while the answer stays `met`. One query per mark at most, for the check that is `not decided`.
+
+The second query needs that the widest reading decides for all of them. That holds because every rule `can` keeps grows with what allows and shrinks with what denies. It is checked and not only argued: the oracle settles the marks in every possible way, up to 32 worlds a model, and gets the same verdict on 16,000 checks.
+
+## Output and diagnostics
+
+```text
+can(IamRoleAtk, "delete", DbInstanceOrders): not decided
+  rests on IamRoleAtk.allow: delete(DbInstanceOrders)
+can(OpUser, "delete", Db): met
+  OpUser assumes Glass
+  Glass deletes Db
+cannot("W*", "delete", Ledger) except WAdmin: unmet
+  reached by WCi
+  WCi assumes WAdmin
+  WAdmin deletes Ledger
+```
+
+- A `met` `can` prints its chain, since the chain is the evidence. An `unmet` one says from which place or on which member it fails.
+- `InvalidClause`: `"any"` in `can`; `both` with one deed; `.except` without a pattern as the subject; `.besides` without a `"hold"` and a pattern; `.withFootholds` twice.
+- `UnmatchedPattern` also for a subject pattern and for a name pattern of `.except`. A subject pattern that matches nothing is `met`, as a target pattern is.
+- `HeldFromStart` and `VacuousSubject` stay as they are.
+
+## Checks
+
+In [`prototype/permissions/language/`](../prototype/permissions/language/README.md), written without a change to `crates/`:
+
+- **`core.infra`**, by `load.py --core`: 78 verdicts derived by hand. Each of 25 rejected readings changes at least one. The 25 sentences that exist today get the same verdict from the binary. One verdict was first derived wrongly: `cannot(JInside, ...).withFootholds(1)` is `unmet`, because a hole in the web server also leads to the function.
+- **`load.py --today`**: what the binary says to each new form, and to the fifth question.
+- **`oracle.py`**: random models with networks, relays, channels and marks. Two seeds of 2,000 models have no difference. On each model it compares:
+  - every sentence of today with the binary, the minimal sets of `resistsCompromise` included;
+  - a pattern, `both` and `.besides` with the binary's answers to the single `cannot` they stand for;
+  - `can` by the two extreme worlds with `can` by every world;
+  - a `met` `can` with the binary's `cannot`, which must be `unmet`;
+  - the rights an attacker of the join ends with, with the binary's answer for one component that holds them.
+- **`imports.py`**: eight states. In each the binary says `unmet`, and an import without marks would make `can` `met` if it were trusted. With the marks one is `met` and seven are `not decided`.
+- **`notes.py`**: which way each note errs.
+
+**Not covered.** The network half of the join has no route tables in the oracle, only networks that share a parent. The closure of the join as a whole has no second implementation: each half is compared with the binary, and the whole with 11 hand-derived verdicts. The oracle does not read `corrupts`, or a failed zone, in `.during`. No provider was asked, and the truth column of `imports.py` is this memo's reading.
+
+## Found on the way
+
+- **`language-reference.md` says "With several `caller(K)`, it needs every key". The binary asks for one of them**, and so do the oracle of P50 and the comment in the code. For `cannot` one is the wide reading. The sentence should be corrected, or the evaluator changed: that is the user's choice, and this memo changes neither.
+- [iam-import.md](./iam-import.md#implemented-in-p46) and X3 of the audit are out of date on `cannot(X, "hold", "*")` (Decision 8).
+
+## Left out
+
+- **`can` through `grant`** for teams that break the glass by granting (Decision 4).
+- **`can` for every failure of n parts** (Decision 5, option (c)).
+- **Several attackers.** Collusion of two people is two subjects.
+- **Conditions as more than marks.** A second factor could become a condition as the source network is, and `can(...).withMfa()` could then be decided. That needs a design of its own.
+- **Ports, egress rules and sessions**, as in the checks this builds on.
+
+## Open questions
+
+1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)?
+2. How many rows of the action tables are `proves`? They were not gone through for this memo.
+3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2?
+4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. No check covers this.

@@ -1,0 +1,256 @@
+// note: Account444455556666: another account may send to aws_sqs_queue.jobs; read as a part an attacker may take over
+// note: PrincipalEveExample: user:eve@example.com may publish to google_pubsub_topic.jobs; read as a part an attacker may take over
+// note: aws_autoscaling_group.app: ECS tasks run, or may run, on its instances, which hold their roles: aws_iam_role.worker
+// note: aws_autoscaling_group.app: it launches the default version of aws_launch_template.app, so whoever may write a version of it and make that the default gives its instances any role that EC2 may take, without iam:PassRole
+// note: aws_autoscaling_group.app: it launches the latest version of aws_launch_template.app, so whoever may write a version of it gives its instances any role that EC2 may take, without iam:PassRole
+// note: aws_autoscaling_group.app: the state does not hold the subnet subnet-a nor subnet-c; it is read as in each subnet there that the state holds, and on the Internet; an override of its attaches narrows it
+// note: aws_autoscaling_group.app: the state does not settle its security groups; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
+// note: aws_autoscaling_group.app: the state gives null for the user data of aws_launch_template.app, as the provider also writes what is not set; it is read as giving nothing
+// note: aws_batch_job_definition.job: a job definition does not say in which compute environment a job of it runs, and the state may not hold each; it is read as in each subnet there that the state holds and on the Internet, and as open to anyone the routes carry; an override of its attaches and its guardedBy narrows it
+// note: aws_batch_job_definition.job: it runs images from outside the state, of 111111111111.dkr.ecr.ap-northeast-1.amazonaws.com/shop: whoever may push there runs code in it, and who may is not read
+// note: aws_batch_job_definition.job: its containers are started with aws_iam_role.app (container_properties), which they do not get themselves
+// note: aws_batch_job_definition.job: what it is given is not all read: the state does not give its parameters
+// note: aws_cloudformation_stack.infra: it runs in no network of yours, and nothing connects to it: resistsCompromise has no verdict on it, and who may write it is what a cannot asks
+// note: aws_cloudformation_stack.infra: the state does not give its template: who may change its code there is not read
+// note: aws_cloudformation_stack.infra: what it is given is not all read: the state does not give its outputs
+// note: aws_codebuild_project.build: its build specification is a file of its source, which is not in the state: what variables and secrets that gives it are not read
+// note: aws_codebuild_project.build: its source is the repository https://example.com/shop.git (GITHUB), outside the state: whoever may push there runs code in it, and who may is not read
+// note: aws_codebuild_project.build: the state does not give its cache and its secondary source: it is read as taking code from each bucket of the state; an override of its codeFrom narrows it
+// note: aws_codebuild_project.build: the state does not give its cache and its secondary source: who may change its code there is not read
+// note: aws_codebuild_project.build: the state does not say in which VPC it runs, if in any; it is read as in each subnet there that the state holds and on the Internet, and as open to anyone the routes carry; an override of its attaches and its guardedBy narrows it
+// note: aws_codebuild_project.build: the state does not say whether it runs on a fleet, which has a network of its own; it is read as in each subnet there that the state holds and on the Internet, and as open to anyone the routes carry; an override of its attaches and its guardedBy narrows it
+// note: aws_codebuild_project.build: the state does not show every secret it is given, and holds none that it may be; none is read
+// note: aws_codebuild_project.build: what it is given is not all read: the state does not give its build specification
+// note: aws_customer_gateway.onprem: no VPN connection ends on a VPC through it; no network is written
+// note: aws_db_instance.main: switchover 120s is AWS's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
+// note: aws_db_instance.orders: a user made in it with SQL is in no state, so a secret that holds only such a user's password is read as unlocking nothing here
+// note: aws_db_instance.orders: the standby zone is not in the state; the subnet group spans ap-northeast-1a, ap-northeast-1c, ap-northeast-1d
+// note: aws_db_instance.orders: who may restore a copy of it is known, and whether a copy exists is not: a set that may reset the password of one or connect to one is read as reading the database
+// note: aws_db_subnet_group.dr: subnet_ids subnet-dr-1 is not in the state
+// note: aws_dx_connection.os1: no private virtual interface reaches a VPC; no link is written
+// note: aws_dx_connection.ty2: BGP; which destinations it carries is not in the state, so no route names it
+// note: aws_dynamodb_table.orders: its resource policy is not in the state; who else it lets in is not read
+// note: aws_ec2_transit_gateway.hub: the state has its own route tables or routes; which attachment reaches which is not proven, so no route names it
+// note: aws_ecs_service.app: it runs as arn:aws:iam::111111111111:role/elsewhere, which is not in the state; what that role may do is not read
+// note: aws_ecs_service.app: it serves aws_lb_target_group.app; whoever gets to it through a load balancer is not read as connecting to it, and resistsCompromise sees that path only through a member of that role written by hand
+// note: aws_ecs_service.app: its containers are started with aws_iam_role.admin by way of aws_ecs_task_definition.app (task_definition), which they do not get themselves
+// note: aws_ecs_service.app: its tasks may run on hosts where a container may take the credentials of the host and of the tasks beside it: it is read as running as aws_iam_role.app, aws_iam_role.admin and aws_iam_role.atk too; a setting that keeps containers from the metadata service is not read
+// note: aws_ecs_service.app: the state does not give every host its tasks run on: who may change its code there is not read
+// note: aws_ecs_service.app: the state does not prove that it acts as aws_iam_role.admin; it is read as a sender of aws_sqs_queue.jobs by that, and an override of the senders there narrows it, beside one of its runsAs
+// note: aws_ecs_service.app: the state does not tie its tasks to their hosts; it is read that they hold every role that instances of the account may take, and that they may be on aws_autoscaling_group.app and aws_instance.app; an override of its runsAs narrows it
+// note: aws_ecs_service.app: what it is given is not all read: the state does not show every host its tasks run on
+// note: aws_ecs_task_definition.job: a task definition does not say in which network a task of it runs, and no service of the state runs it; it is read as in each subnet there that the state holds and on the Internet, and as open to anyone the routes carry; an override of its attaches and its guardedBy narrows it
+// note: aws_eks_cluster.main: a node acts on it, in the group system:nodes, as aws_iam_role.admin, so whoever holds that is read as writing it
+// note: aws_eks_cluster.main: a pod of the caller's may be any service account of it, and a container may take the credentials of its node: whoever writes it is read as holding each; a setting that keeps containers from the metadata service, and a policy that limits an association, are not read
+// note: aws_eks_cluster.main: it names aws_iam_role.app (role_arn) too, which its code is not read as running as; who may use a role through it is not read
+// note: aws_eks_cluster.main: its pods may run images of repositories that the state does not hold: whoever may push there runs code in it, and who may is not read
+// note: aws_eks_cluster.main: what its services and ingresses expose, and the groups that a pod may have of its own, are in the cluster and not in the state
+// note: aws_eks_cluster.main: what the bindings in it give whom, by name or by group, and what runs in it, are not in the state; a set that can only connect to it gets nothing; nodes that the state does not hold beside those it shows are not read
+// note: aws_eks_cluster.main: whoever created it administers it, and the state does not say who that is: give the set that created it `write` of this component
+// note: aws_eks_cluster.this: its map aws-auth may let sets in, and the state holds none; whom it lets in is not read
+// note: aws_eks_cluster.this: the state does not give its issuer; no role of the state trusts one that may be its
+// note: aws_eks_node_group.main: the state does not say who may connect to its nodes by SSH; everybody is read as able to; an override of its guardedBy narrows it
+// note: aws_eks_node_group.main: what the services and ingresses of its cluster expose on it is in the cluster and not in the state
+// note: aws_elasticache_replication_group.main: automatic failover is off, so its 1 replica(s) take no writes and are not members
+// note: aws_elasticache_replication_group.main: no switchover is written: AWS documents a failover of "typically just a few seconds", which is no figure; check stops with SwitchoverMissing until intent.infra writes a bound you trust, such as `override ElasticacheReplicationGroupMain { switchover: 30s }`
+// note: aws_elasticache_replication_group.main: preferred_cache_cluster_azs names no zone for node 1; it has no `in`
+// note: aws_elasticache_replication_group.main: preferred_cache_cluster_azs names no zone for node 2; it has no `in`
+// note: aws_elasticache_replication_group.main: preferred_cache_cluster_azs names no zone for node 3; it has no `in`
+// note: aws_elasticache_replication_group.main: replication is async and the state bounds no lag, so no maxLag is written; meetsRpo is not decided where a failover to a replica sets the loss
+// note: aws_glue_job.etl: its script is in the bucket scripts, which is not in the state: whoever may write that runs code in it, and who may is not read
+// note: aws_glue_job.etl: the state does not give its arguments that no run changes and which connections it uses: who may change its code there is not read
+// note: aws_glue_job.etl: the state does not settle the network of its connections; it is read as in each subnet there that the state holds and on the Internet, and as open to anyone the routes carry; an override of its attaches and its guardedBy narrows it
+// note: aws_glue_job.etl: what it is given is not all read: the state does not give its arguments that no run changes; the state does not say which connections it uses
+// note: aws_iam_policy.ec2-only: the volumes of aws_instance.app are not in the state; ec2:CreateSnapshot is matched against any volume
+// note: aws_iam_role.admin: AdministratorAccess also holds 36 actions that are not read, on an EC2 instance (aws_instance.app) and a Lambda function (aws_lambda_function.worker)
+// note: aws_iam_role.admin: AdministratorAccess also holds 59 actions that are not read, on an EC2 instance (aws_instance.app), an Auto Scaling group (none in the state, which names aws_iam_role.admin nowhere, and its trust names ec2.amazonaws.com) and a Lambda function (aws_lambda_function.worker)
+// note: aws_iam_role.admin: a Deny of the trust policy is not read
+// note: aws_iam_role.admin: arn:aws:iam::aws:policy/AdministratorAccess is read as v1 (edited February 06, 2015, 18:39 UTC) of the table of managed policies fetched 2026-12-21
+// note: aws_iam_role.admin: cloudformation.amazonaws.com may run code as the role; that is not modeled
+// note: aws_iam_role.admin: it may read a secret that is not in the state, which may hold a login of aws_rds_cluster.ledger; read as having one for rds-data:ExecuteStatement
+// note: aws_iam_role.admin: may send to aws_sqs_queue.jobs; no part of the state takes the role
+// note: aws_iam_role.admin: the condition on aws:multifactorauthpresent of the trust policy is not read
+// note: aws_iam_role.admin: the trust names arn:aws:iam::111111111111:role/ghost, which is not in the state
+// note: aws_iam_role.atk (atk): NotResource is read over the generated declarations; a hand-written one is not covered
+// note: aws_iam_role.atk (atk): a Deny denies no read on aws_lambda_function.worker: lambda:GetFunctionConfiguration, lambda:ListFunctions, lambda:ListVersionsByFunction also give it, and no Deny of the document covers them there
+// note: aws_iam_role.atk (atk): a Deny denies no write on aws_ecs_service.app: ssm:StartSession also give it, and no Deny of the document covers them there
+// note: aws_iam_role.atk (atk): a Deny of read on part of aws_s3_bucket.data is dropped; the rest of it stays reachable
+// note: aws_iam_role.atk (atk): a Deny whose condition on aws:multifactorauthpresent is not read is dropped
+// note: aws_iam_role.atk (atk): a Deny with NotResource is dropped
+// note: aws_iam_role.atk (atk): a condition is not read; read as allowing sqs:SendMessage to arn:aws:sqs:ap-northeast-1:111111111111:jobs
+// note: aws_iam_role.atk (atk): ecs:ExecuteCommand on aws_ecs_service.app needs ecs:UpdateService too, which no policy of the set allows; read as giving nothing
+// note: aws_iam_role.atk (atk): iam:CreateAccessKey on aws_iam_user.root-admin is read as pass
+// note: aws_iam_role.atk (atk): iam:PassRole on aws_iam_role.admin, whose trust names no service; read as passing nothing
+// note: aws_iam_role.atk (atk): iam:PassRole on aws_iam_role.admin: iam:PassedToService allows only lambda.amazonaws.com, and the trust names ec2.amazonaws.com; read as passing nothing
+// note: aws_iam_role.atk (atk): organizations:LeaveOrganization is read as possible; its preconditions (a payment method, the account's age) are not in the state
+// note: aws_iam_role.atk (atk): rds-data:ExecuteStatement on aws_rds_cluster.ledger needs secretsmanager:GetSecretValue on a secret that may hold one of its logins, which no policy of the set allows; read as giving nothing
+// note: aws_iam_role.atk (atk): the condition on ssm:resourcetag/env is not read; the Allow is read without it
+// note: aws_iam_role.atk (atk): the resource id of aws_db_instance.orders is not in the state; rds-db:connect is matched against any id
+// note: aws_iam_role.atk: autoscaling:StartInstanceRefresh map to no deed of the action table; read as giving nothing
+// note: aws_iam_role.atk: codebuild:StartBuild on arn:aws:codebuild:ap-northeast-1:111111111111:project/other names nothing the import declares
+// note: aws_iam_role.atk: dynamodb:Query on arn:aws:dynamodb:ap-northeast-1:111111111111:table/orders/index/by-day is read as on the whole of aws_dynamodb_table.orders
+// note: aws_iam_role.atk: not read of its ec2 actions: on an Auto Scaling group (none in the state, which names aws_iam_role.atk nowhere, and its trust names ec2.amazonaws.com), ec2:CreateReplaceRootVolumeTask may run code in it as its role
+// note: aws_iam_role.atk: not read of its ec2 actions: on an EC2 instance (aws_instance.app), ec2:StartInstances and ec2:StopInstances may put another root volume under it, several of them together; on an Auto Scaling group (none in the state, which names aws_iam_role.atk nowhere, and its trust names ec2.amazonaws.com), ec2:ModifyInstanceAttribute may run code in it as its role
+// note: aws_iam_role.atk: not read of its ec2-instance-connect actions: on an Auto Scaling group (none in the state, which names aws_iam_role.atk nowhere, and its trust names ec2.amazonaws.com), ec2-instance-connect:SendSerialConsoleSSHPublicKey may run code in it as its role
+// note: aws_iam_role.atk: not read of its eks actions: on an EKS cluster (aws_eks_cluster.main), eks:MutateViaKubernetesApi may change what runs in it, where its own RBAC lets the caller
+// note: aws_iam_role.atk: not read of its ssm actions: on an Auto Scaling group (none in the state, which names aws_iam_role.atk nowhere, and its trust names ec2.amazonaws.com), ssm:CreateAssociation may run code in it as its role
+// note: aws_iam_role.atk: not read of its ssm actions: on an EC2 instance (aws_instance.app), ssm:CreatePatchBaseline, ssm:DeletePatchBaseline, ssm:DeregisterPatchBaselineForPatchGroup and 3 more by ssm:* may change where it takes packages from; ssm:SendAutomationSignal may approve a request for access to it; ssm:StartAccessRequest may ask for access to it; ssm:UpdateDocument and ssm:UpdateDocumentDefaultVersion may change the document an association runs on it; on an Auto Scaling group (none in the state, which names aws_iam_role.atk nowhere, and its trust names ec2.amazonaws.com), ssm:SendCommand, ssm:StartSession, ssm:CreateAssociation and 5 more by ssm:* may run code in it as its role
+// note: aws_iam_role.atk: the action * also holds 59 actions that are not read, on an EC2 instance (aws_instance.app), an Auto Scaling group (none in the state, which names aws_iam_role.atk nowhere, and its trust names ec2.amazonaws.com) and a Lambda function (aws_lambda_function.worker)
+// note: aws_iam_role.atk: the actions of cloudformation have no row in the action table; read as giving nothing
+// note: aws_iam_role.atk: the actions of cloudformation, codebuild, ecs, eks, glue, states have no row in the action table; read as giving nothing
+// note: aws_iam_role.atk: the actions of glue have no row in the action table; read as giving nothing
+// note: aws_iam_role.atk: the actions of sagemaker have no row in the action table; read as giving nothing
+// note: aws_iam_role.atk: the content of arn:aws:iam::111111111111:policy/elsewhere is not in the state or in the table of managed policies; read as any("*")
+// note: aws_iam_role.atk: the content of arn:aws:iam::111111111111:policy/elsewhere is not in the state; read as allowing every send
+// note: aws_iam_role.atk: the permissions boundary arn:aws:iam::111111111111:policy/elsewhere is not in the state or in the table of managed policies; no ceiling is written for it
+// note: aws_iam_role.cluster: arn:aws:iam::aws:policy/AmazonEKSClusterPolicy is read as v10 (edited February 12, 2026, 17:58 UTC) of the table of managed policies fetched 2026-12-21
+// note: aws_iam_role.cluster: the actions of elasticloadbalancing have no row in the action table; read as giving nothing
+// note: aws_iam_role.fn["api"]: arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole is read as v1 (edited April 09, 2015, 15:03 UTC) of the table of managed policies fetched 2026-12-21
+// note: aws_iam_role.fn["worker"]: arn:aws:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole is read as v1 (edited June 14, 2018, 21:50 UTC) of the table of managed policies fetched 2026-12-21
+// note: aws_iam_role.node: arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly gives no deed of the action table; read as giving nothing
+// note: aws_iam_role.node: arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly is read as v3 (edited December 10, 2019, 20:56 UTC) of the table of managed policies fetched 2026-12-21
+// note: aws_iam_role.node: arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy is read as v3 (edited November 27, 2023, 00:06 UTC) of the table of managed policies fetched 2026-12-21
+// note: aws_iam_role.node: arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy is read as v6 (edited March 04, 2026, 19:12 UTC) of the table of managed policies fetched 2026-12-21
+// note: aws_iam_role.node: the actions of ecr, eks-auth have no row in the action table; read as giving nothing
+// note: aws_iam_role.reporter: arn:aws:iam::aws:policy/CloudWatchLambdaInsightsExecutionRolePolicy is read as v1 (edited October 07, 2020, 19:27 UTC) of the table of managed policies fetched 2026-12-21
+// note: aws_iam_user.atk (atk): iam:AddUserToGroup on aws_iam_user.atk is read as grant
+// note: aws_iam_user.atk: iam:PutUserPolicy on arn:aws:iam::111111111111:user/${aws:username} names nothing the import declares
+// note: aws_instance.app: it may be a host of ECS tasks, as the state does not tie them to one, and a host holds their roles: aws_iam_role.worker
+// note: aws_instance.app: the state gives null for its user data, as the provider also writes what is not set; it is read as giving nothing
+// note: aws_instance.metrics: security group sg-default-shop is no security group of the state, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
+// note: aws_kms_key.k: no action writes a key, so a `cannot` that asks for "write" on it is met but for who may change its policy
+// note: aws_kms_key.k: the grants AWS services create on it, and an account it is shared with by AWS RAM, are not in a state; who reaches it only through them is not read
+// note: aws_kms_key.k: whoever may create a grant on it is read as reading the secret RDS manages for aws_db_instance.orders: a grant to a principal that reads the secret RDS manages for aws_db_instance.orders opens it
+// note: aws_lb_listener.http: a forward action names no target group the state has
+// note: aws_organizations_organization.org: the delegation policy (aws_organizations_resource_policy) is not in the state, so every member account may be a delegated administrator of policies
+// note: aws_organizations_policy.guard: a Deny denies no pass on aws_iam_role.admin: ec2:CreateLaunchTemplateVersion also give it, and no Deny of the document covers them there
+// note: aws_organizations_policy.guard: a Deny denies no revoke of aws_organizations_policy.guard on 111111111111: organizations:DetachPolicy, organizations:DisablePolicyType, organizations:UpdatePolicy also give it, and no Deny of the document covers them there
+// note: aws_organizations_policy_attachment.e: the state does not list every SCP attached at 111111111111 (data.aws_organizations_policies_for_target); no ceiling is written for it
+// note: aws_organizations_policy_attachment.g: the organization's management account is not in the state, so which accounts the attachment binds is not known; it binds none
+// note: aws_rds_cluster.main: switchover 60s is AWS's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
+// note: aws_s3_bucket.data: it is encrypted with aws_kms_key.k: its reader needs the key too, object by object, but objects from before the setting, or uploaded with another key, do not follow it, so a set that reads it is read as needing no key; if it does, write `caller(...)` in an `override` of `encryptedWith`
+// note: aws_s3_bucket.data: its ARN names no account, so it is read as in every account, and a guardrail over an account does not protect it; give it one with `override`
+// note: aws_s3_bucket.data: nothing in the state says that its access control lists are off or that public ones are ignored, so its objects are read as open to anyone; an aws_s3_bucket_ownership_controls with BucketOwnerEnforced settles it
+// note: aws_s3_bucket.data: the state holds no aws_s3_bucket_public_access_block for it; read as off
+// note: aws_s3_bucket_policy.data: a Deny denies no delete on aws_s3_bucket.data: s3:DeleteObject, s3:DeleteObjectVersion, s3:UpdateObjectEncryption also give it, and no Deny of the document covers them there
+// note: aws_s3_bucket_policy.site: it lets cloudfront.amazonaws.com act on aws_s3_bucket.site; that is not modeled
+// note: aws_sagemaker_notebook_instance.nb: it names aws_iam_role.admin (role_arn); whoever may change it may act as that role, and who may is not read
+// note: aws_secretsmanager_secret.db: a version added to it outside Terraform is in no state, so what only such a version holds is not read
+// note: aws_secretsmanager_secret.db: what it unlocks is not proved (the state has no version of it), so whoever reads it is read as holding the login of aws_db_instance.orders; if it holds none of them, write `override SecretsmanagerSecretDb { unlocks: [] }`
+// note: aws_security_group.cf_only: 103.21.244.0/22, 173.245.48.0/20, 2606:4700::/32 are within the IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet
+// note: aws_security_group.cf_only: 104.16.0.0/12 holds IP ranges of Cloudflare, which every Cloudflare customer shares; read as allowing Internet as well as what it holds besides
+// note: aws_sns_topic_subscription.orders_partner: delivers to https https://hooks.partner.example/orders, outside the state
+// note: aws_sqs_queue.dlq: no event source mapping reads the queue; a reader that polls it is not in the state
+// note: aws_sqs_queue.jobs: aws_autoscaling_group.app may take messages out of it, and fulfils no role that it delivers to: what a message does to such a reader is not read, so resistsCompromise says nothing of that way
+// note: aws_subnet.a: no route table association; the VPC main route table is not in the state, so the subnet has no routes
+// note: aws_subnet.app["a"]: route 10.1.5.0/24 -> aws_vpc_peering_connection.data: 10.1.5.0/24 is not the CIDR of one network of VpcData in the state
+// note: aws_subnet.app["c"]: routes propagated from aws_vpn_gateway.vgw are not in the state; write their keys by hand
+// note: aws_subnet.private["a"]: route 0.0.0.0/0 -> aws_nat_gateway.nat["a"]: the subnet already has a default route
+// note: aws_subnet.private["a"]: route 0.0.0.0/0: no target in the state
+// note: aws_subnet.private["a"]: route 192.168.0.0/16 -> aws_vpn_gateway.vgw: aws_vpn_connection.onprem is the gateway's only connection; that it carries the route is assumed
+// note: aws_subnet.spoke["app1-a"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: 0.0.0.0/0 is not the CIDR of one network of another attached VPC in the state
+// note: aws_vpn_connection.onprem: ends on a Transit Gateway, not on a VPC; not modeled yet
+// note: aws_vpn_gateway.vgw2: shares a customer gateway with aws_vpn_gateway.vgw; both reach the network VpnGatewayVgw
+// note: cloudflare_dns_record.apex: origin www.shop.example is no resource of the state; CfOriginWwwShopExample stands for it
+// note: cloudflare_dns_record.api: origin origin.shop.example is no resource of the state; CfOriginOriginShopExample stands for it
+// note: cloudflare_load_balancer.status: the load balancer is not proxied; clients connect to its origins directly, not through cloudflare_zone.shop
+// note: cloudflare_load_balancer.www: default_pools 00000000000000000000000000000106 is not in the state
+// note: cloudflare_load_balancer_pool.aws: origin shop-alb-123.ap-northeast-1.elb.amazonaws.com is no resource of the state; CfOriginShopAlb123ApNortheast1ElbAmazonawsCom stands for it
+// note: cloudflare_zone.shop: the state has no plan.legacy_id; the zone is a Component, with no SLA
+// note: google_cloud_run_v2_job.job: the state does not give args in its template, command in its template and volumes in its template: who may change its code there is not read
+// note: google_cloud_run_v2_job.job: the state does not say which network its tasks get to; it is read as in each network and subnetwork of its project that the state holds and on the Internet, and as open to anyone the routes carry; an override of its attaches and its guardedBy narrows it
+// note: google_cloud_run_v2_job.job: what it is given is not proved (the state does not give args in its template; the state does not give command in its template; the state does not give volumes in its template), so whoever gets into it is read as holding the login of google_sql_database_instance.orders, and so is whoever may read its settings where it may be there; an `override CloudRunV2JobJob` of its runsAs and its unlocks narrows it
+// note: google_cloud_run_v2_service.api: the state gives null for args in its template and command in its template, as the provider also writes what is not set; it is read as giving nothing
+// note: google_cloud_run_v2_service.api: what it is given is not proved (it names the address of google_sql_database_instance.main, whose password is not in the state), so whoever gets into it is read as holding the login of google_sql_database_instance.main, and so is whoever may read its settings where it may be there; an `override CloudRunV2ServiceApi` of its runsAs and its unlocks narrows it
+// note: google_cloud_run_v2_service.intake: ingress INGRESS_TRAFFIC_ALL lets the Internet call the service; that path is not modeled
+// note: google_cloud_run_v2_service.intake: the state does not give the value of the login of google_sql_database_instance.cache, the login of google_sql_database_instance.orders, so what it is given cannot be compared with it, and is read as holding none
+// note: google_cloud_run_v2_service.worker: serviceAccount:atk@patterns-synthetic.iam.gserviceaccount.com holds run.services.setIamPolicy, run.services.update but not iam.serviceAccounts.actAs on google_service_account.worker; read as not taking it over
+// note: google_cloud_run_v2_service.worker: the state does not give the value of the login of google_sql_database_instance.orders, so what it is given cannot be compared with it, and is read as holding none
+// note: google_composer_environment.airflow: its network is not in the state, so its rules are unknown; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
+// note: google_composer_environment.airflow: its web server lets in every address, by what the state gives; whoever connects still has to log in
+// note: google_composer_environment.airflow: no firewall rule of the state is on google_compute_network.app, so its rules are unknown; anyone the routes carry is read as able to connect; an override of its guardedBy narrows it
+// note: google_composer_environment.airflow: the endpoint of the cluster that it runs in is not read
+// note: google_composer_environment.airflow: the state does not give each of its tags and its accounts, so it is read as behind every rule of its network and as open to anyone the routes carry; an override of its guardedBy narrows it
+// note: google_composer_environment.airflow: the state does not give its network; it is read as in each network and subnetwork of the state that it may be in; an override of its attaches and its guardedBy narrows it
+// note: google_composer_environment.airflow: the state does not say whether it has an external address; it is read as having one; an override of its attaches and its guardedBy narrows it
+// note: google_composer_environment.airflow: what it is given is not proved (the state does not give its settings), so whoever gets into it is read as holding the login of google_sql_database_instance.orders, and so is whoever may read its settings where it may be there; an `override ComposerEnvironmentAirflow` of its runsAs and its unlocks narrows it
+// note: google_compute_backend_service.api: backend projects/patterns-synthetic/regions/asia-northeast1/networkEndpointGroups/api-neg is not an instance group in the state
+// note: google_compute_backend_service.web: the instances of google_compute_region_instance_group_manager.web["osaka"] are not in the state; the role has no member
+// note: google_compute_firewall.allow_batch: it applies to the instances of google_compute_instance_template.batch, which are not in the state
+// note: google_compute_firewall.allow_iap: 35.235.240.0/20 is the range of Identity-Aware Proxy TCP forwarding; the path through IAP is not modeled and nothing is allowed
+// note: google_compute_firewall.allow_lb: 130.211.0.0/22 is a range of Google's front ends and health checks, and no global external load balancer is in the state; nothing is allowed, and a load balancer outside the state is not seen
+// note: google_compute_firewall.allow_metrics: the rule is disabled and not enforced; it is not read
+// note: google_compute_firewall.deny_blocklist: a deny rule is not read; every allow rule is counted as if no deny rule took precedence
+// note: google_compute_global_forwarding_rule.app: it forwards to BackendServiceApp, BackendServiceReports, and which of them a request needs is not in the state; it requires all of them, so override it to require only those a service needs
+// note: google_compute_global_forwarding_rule.app: its target is not a proxy in the state; no backend is read
+// note: google_compute_instance.app: its network is not in the state, so the firewall rules that apply are unknown; no guardedBy is written and anyone the routes carry can connect
+// note: google_compute_instance.app: the state gives null for its metadata and its startup script, as the provider also writes what is not set; it is read as giving nothing
+// note: google_compute_instance.app["a"]: no firewall rule of the state is on google_compute_network.shop, google_compute_network.shop, so its rules are unknown; no guardedBy is written and anyone the routes carry can connect
+// note: google_compute_instance_group_manager.web: a machine made before the last change of its template keeps the service account of the older one, which is not in the state
+// note: google_compute_instance_group_manager.web: the state does not give its metadata and the startup script of google_compute_instance_template.web: who may change its code there is not read
+// note: google_compute_instance_group_manager.web: the state does not give the network interfaces of its template; it is read as in each network and subnetwork of its project that the state holds and on the Internet, and as open to anyone the routes carry; an override of its attaches and its guardedBy narrows it
+// note: google_compute_instance_group_manager.web: the state gives null for the metadata of google_compute_instance_template.web, as the provider also writes what is not set; it is read as giving nothing
+// note: google_compute_instance_group_manager.web: what it is given is not proved (the state does not give its metadata; the state does not give the startup script of google_compute_instance_template.web), so whoever gets into it is read as holding the login of google_sql_database_instance.orders, and so is whoever may read its settings where it may be there; an `override InstanceGroupManagerWeb` of its runsAs and its unlocks narrows it
+// note: google_compute_instance_group_manager.web: whoever holds compute.instanceGroupManagers.update on it is read as taking over its service account without iam.serviceAccounts.actAs, and with compute.instanceTemplates.create or .useReadOnly as acting as every service account of its project; no page says whether Compute Engine asks for actAs there, and it was not tested
+// note: google_compute_network.ops: no rule of the state admits google_compute_instance.metrics, which is counted as refusing every connection; a rule made outside the state is not seen
+// note: google_compute_region_instance_group_manager.batch: its machines start from the image debian-cloud/debian-12: whoever may put another in its place runs code in it, and who may is not read
+// note: google_compute_region_instance_group_manager.batch: the state gives null for the metadata of google_compute_instance_template.batch and the startup script of google_compute_instance_template.batch, as the provider also writes what is not set; it is read as giving nothing
+// note: google_compute_route.proxy: route 0.0.0.0/0 applies only to instances tagged proxy; not modeled
+// note: google_container_cluster.cortex: its public endpoint lets in every address, or every one of Google Cloud, or the state does not say that it does not; whoever connects to it still has to be let in by the cluster
+// note: google_container_cluster.cortex: some of its nodes name no service account, so they run as the Compute Engine default service account of its project
+// note: google_container_cluster.cortex: what its RBAC gives whom, by name, by group or to everybody, and what runs in it, are not in the state; a set that can only connect to it (container.clusters.connect) gets nothing; a node pool that the state does not hold beside those it shows is not read
+// note: google_container_cluster.cortex: what its services and ingresses expose, with the rules that GKE makes for them, is in the cluster and not in the state
+// note: google_container_cluster.main: serviceAccount:atk@patterns-synthetic.iam.gserviceaccount.com holds container.clusterRoleBindings.create but not container.clusterRoles.bind; read as not writing it
+// note: google_container_cluster.main: the state does not list its node pools; it is read as running as each service account of its project too; an override of its runsAs narrows it
+// note: google_container_cluster.main: the state does not say whether its endpoint by a DNS name lets in traffic from outside; it is read as open to everybody; an override of its attaches and its guardedBy narrows it
+// note: google_container_cluster.main: the state does not say whether, or as which account, it makes node pools by itself; it is read as running as each service account of its project too; an override of its runsAs narrows it
+// note: google_container_cluster.main: what it is given is not proved (the state does not give its nodes), so whoever gets into it is read as holding the login of google_sql_database_instance.orders, and so is whoever may read its settings where it may be there; an `override ContainerClusterMain` of its runsAs and its unlocks narrows it
+// note: google_folder_iam_member.f: iam.serviceAccounts.setIamPolicy on google_service_account.admin is read as assume
+// note: google_folder_iam_member.f: iam.serviceAccounts.setIamPolicy on the Compute Engine default service account of patterns-synthetic is read as assume
+// note: google_folder_iam_member.f: no google_project of the state gives where the project patterns-synthetic lies; folders/123 is read as above it
+// note: google_iam_deny_policy.guard: rule 1 denies no write on google_sql_database_instance.orders: cloudsql.instances.login, cloudsql.users.create, cloudsql.users.update also give it, and the rule does not deny them
+// note: google_iam_deny_policy.guard: rule 1 excepts principalSet://goog/group/dba@example.com, whose members the state does not give; the rule is not read
+// note: google_iam_deny_policy.guard: rule 1 has a denial condition, which the import cannot evaluate; the rule is not read
+// note: google_iam_deny_policy.guard: the organization above the parent is not in the state, so nothing the state grants may change the deny policy
+// note: google_kms_crypto_key.k: Google does not document what cloudkms.cryptoKeyVersions.trustedImportExport exports, so who holds it is not read
+// note: google_project_iam_member.g137: iam.serviceAccounts.setIamPolicy on serviceAccount:123456789012-compute@developer.gserviceaccount.com is read as assume
+// note: google_project_iam_member.g149: the content of organizations/999/roles/c is not in the state; read as allowing pubsub.topics.publish
+// note: google_project_iam_member.g149: the content of organizations/999/roles/c is not in the state; read as holding every permission of the action table
+// note: google_project_iam_member.n: the project 123456789012 is named by its number, and no google_project of the state has that number; read as on every project of the state whose number it does not give: 123456789012
+// note: google_pubsub_subscription.audit_pull: a pull subscription; a reader that pulls it is not in the state
+// note: google_pubsub_subscription.orders_bq: delivers to the BigQuery table shop-synthetic.analytics.orders, outside the state
+// note: google_pubsub_topic.audit: no subscription in the state delivers the topic
+// note: google_pubsub_topic_iam_member.audit_reports: the condition until-2027 is not read; read as granting roles/pubsub.publisher to serviceAccount:shop-reports@shop-synthetic.iam.gserviceaccount.com
+// note: google_redis_instance.cache: switchover 30s is Google's average unavailability during an automated repair, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
+// note: google_secret_manager_secret.db: Google replicates it, or the state does not name its regions, so it is in no region and no region loss reaches it
+// note: google_service_account.admin: may publish to google_pubsub_topic.jobs; no part of the state runs as serviceAccount:sql-admin@patterns-synthetic.iam.gserviceaccount.com
+// note: google_service_account.admin: roles/owner also holds 13 actions that are not read, on a Compute Engine instance (google_compute_instance.app) and a Cloud Run service (google_cloud_run_v2_service.worker)
+// note: google_service_account.admin: roles/owner also holds 15 actions that are not read, on a Compute Engine instance (google_compute_instance.app), a Cloud Run service (google_cloud_run_v2_service.worker) and a Cloud Run job (google_cloud_run_v2_job.job)
+// note: google_service_account.admin: roles/owner also holds 17 actions that are not read, on a Compute Engine instance (google_compute_instance.app), a managed instance group (google_compute_instance_group_manager.web) and a Cloud Run service (google_cloud_run_v2_service.worker)
+// note: google_service_account.admin: roles/owner also holds 19 actions that are not read, on a Compute Engine instance (google_compute_instance.app), a GKE cluster (google_container_cluster.main and google_container_node_pool.main) and a Cloud Run service (google_cloud_run_v2_service.worker)
+// note: google_service_account.admin: roles/owner is a legacy basic role: its members also get what BigQuery special group membership gives, which the import does not model
+// note: google_service_account.app: roles/monitoring.metricWriter holds no permission of the action table; read as giving nothing
+// note: google_service_account.atk: not read of its composer actions: on a Composer environment (google_composer_environment.airflow), composer.environments.createTagBinding and composer.environments.deleteTagBinding may turn a condition on its tags on or off; composer.userworkloadsconfigmaps.update and composer.userworkloadssecrets.update may change the settings of the pods its DAGs start
+// note: google_service_account.atk: not read of its compute actions: on a Compute Engine instance (google_compute_instance.app), compute.instances.attachDisk, compute.instances.detachDisk, compute.instances.reset and 5 more by roles/compute.instanceAdmin.v1 may put another boot disk under it, several of them together; compute.instances.createTagBinding and compute.instances.deleteTagBinding may turn a condition on its tags on or off; compute.instances.setIamPolicy may give itself more rights on it
+// note: google_service_account.atk: not read of its container actions: on a GKE cluster (google_container_cluster.main and google_container_node_pool.main), container.clusters.connect may connect to it, where its own RBAC may give the caller more
+// note: google_service_account.atk: not read of its run actions: on a Cloud Run service (google_cloud_run_v2_service.worker), run.services.createTagBinding and run.services.deleteTagBinding may turn a condition on its tags on or off
+// note: google_service_account.atk: roles/editor also holds 8 actions that are not read, on a Compute Engine instance (google_compute_instance.app)
+// note: google_service_account.ci: roles/editor also holds 8 actions that are not read, on a Compute Engine instance (google_compute_instance.app["a"], google_compute_instance.app["b"], google_compute_instance.bastion and 2 more)
+// note: google_sql_database_instance.main: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
+// note: google_sql_database_instance.orders: a user made in it outside Terraform is in no state, so a secret that holds only such a user's password is read as unlocking nothing here
+// note: google_sql_database_instance.orders: the state has no secondary_zone; the standby has no `in`
+// note: google_sql_database_instance.orders: the state has no zone; the primary has no `in`
+// note: google_storage_bucket.data: whether the organization prevents public access is not in the state; read as off
+// note: s3:GetDataAccess in 111111111111: no aws_s3control_access_grant is in the state; every bucket is read as granted to whoever may call it
+// note: serviceAccount:123456789012-compute@developer.gserviceaccount.com: an authoritative binding of roles/editor on shop-synthetic leaves it out, so it is not read as holding what Google may grant it by default
+// note: serviceAccount:123456789012-compute@developer.gserviceaccount.com: it is read with roles/editor on 123456789012, which may be its project: Google grants it by default, unless an organization policy (iam.automaticIamGrantsForDefaultServiceAccounts) keeps it from that, and the state does not say; a google_project_iam_binding of roles/editor without it, or an override of its allow, takes it away
+// note: serviceAccount:123456789012-compute@developer.gserviceaccount.com: it is read with roles/editor on patterns-synthetic, which may be its project: Google grants it by default, unless an organization policy (iam.automaticIamGrantsForDefaultServiceAccounts) keeps it from that, and the state does not say; a google_project_iam_binding of roles/editor without it, or an override of its allow, takes it away
+// note: serviceAccount:123456789012-compute@developer.gserviceaccount.com: it is read with roles/editor on patterns-synthetic: Google grants it by default, unless an organization policy (iam.automaticIamGrantsForDefaultServiceAccounts) keeps it from that, and the state does not say; a google_project_iam_binding of roles/editor without it, or an override of its allow, takes it away
+// note: the Compute Engine default service account of patterns-synthetic: roles/editor also holds 10 actions that are not read, on a Compute Engine instance (google_compute_instance.app) and a Composer environment (google_composer_environment.airflow)
+// note: the Compute Engine default service account of patterns-synthetic: roles/editor also holds 12 actions that are not read, on a Compute Engine instance (google_compute_instance.app) and a GKE cluster (google_container_cluster.main and google_container_node_pool.main)
+// note: the Compute Engine default service account of patterns-synthetic: roles/editor also holds 4 actions that are not read, on a GKE cluster (google_container_cluster.cortex and google_container_node_pool.cortex)
+// note: the Google APIs Service Agent of 123456789012: Google grants it roles/editor where the project was created before April 2026 or has the Cloud Deployment Manager API enabled, which the state does not say; it is read as holding it
+// note: the Google APIs Service Agent of 123456789012: its email needs the number of 123456789012, which no google_project of the state gives, so no grant of the state is read as naming it; it is read with roles/editor
+// note: the Google APIs Service Agent of patterns-synthetic: its email needs the number of patterns-synthetic, which no google_project of the state gives, so no grant of the state is read as naming it; it is read with roles/editor
+// note: the secret RDS manages for aws_db_instance.orders: the state does not give its ARN; a policy is matched against every ARN it may have
+// note: user:eve@example.com: not read of its compute actions: on a Compute Engine instance (google_compute_instance.app), compute.instances.setIamPolicy may give itself more rights on it

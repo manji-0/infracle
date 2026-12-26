@@ -41,6 +41,8 @@ MUTANTS = {
     "can-is-cannot-unmet": "`can` is met when `cannot` is unmet",
     "marks-ignored": "the wide reading alone decides `can`",
     "undecided-is-unmet": "what rests on a mark is unmet",
+    # Decision 2: a file generated before there were marks (imports.py has the cases)
+    "old-imports-trusted": "a generated declaration without `marked: true` is read as proven",
     # Decision 3: for whom, and from where
     "any-position": "one position that works is enough",
     "moves-between-requests": "each request picks its own position",
@@ -133,6 +135,12 @@ class Language:
 
     def wide(self):
         return self.world({i for i, side in self.marks() if side == "may"})
+
+    def unmarked(self):
+        """The generated declarations that an import without marks wrote. An identity of such a file has
+        no `terraform` to be known by, so one of these is enough to doubt the whole model."""
+        return sorted(n for t in (self.m.sets, self.m.policies, self.m.guardrails) for n, d in t.items()
+                      if d.get("terraform") and not d.get("marked"))
 
     # -- networks -----------------------------------------------------------------------------------------
     def above(self, n):
@@ -287,7 +295,7 @@ class Language:
             worlds = [may]
         worlds = [self.world(r) for r in worlds]
         if all(self.able(w, check, True, failed) for w in worlds):
-            return "met"
+            return "not decided" if self.unmarked() and self.x != "old-imports-trusted" else "met"
         if self.x == "undecided-is-unmet" or not any(self.able(w, check, False, failed) for w in worlds):
             return "unmet"
         return "not decided"
