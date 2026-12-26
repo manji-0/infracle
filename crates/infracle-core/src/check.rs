@@ -5,8 +5,8 @@ use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
 use crate::model::{
-    Asset, Endpoint, Figures, Grantee, Hold, Hop, Model, Node, Replicas, Replication, Role, Sender,
-    Senders, SlaShortfall, Source,
+    Aim, Asset, Data, Endpoint, Figures, Grantee, Hold, Hop, Model, Node, Replicas, Replication,
+    Role, Sender, Senders, SlaShortfall, Source,
 };
 use std::collections::HashSet;
 
@@ -336,11 +336,20 @@ fn stores(model: &Model) -> Vec<ComponentId> {
     let named: HashSet<ComponentId> = model
         .statements()
         .flat_map(|st| &st.targets)
-        .chain(model.cannot.iter().map(|c| &c.target))
         .filter_map(|t| match t {
             Grantee::Component(c) => Some(*c),
             _ => None,
         })
+        .chain(
+            model
+                .cannot
+                .iter()
+                .flat_map(|c| c.goal.aims())
+                .filter_map(|aim| match aim {
+                    Aim::Do(_, Data::Component(c)) => Some(*c),
+                    Aim::Do(..) | Aim::Hold(_) | Aim::HoldAny { .. } => None,
+                }),
+        )
         .chain(model.components.iter().flat_map(|c| {
             c.encrypted_with
                 .iter()

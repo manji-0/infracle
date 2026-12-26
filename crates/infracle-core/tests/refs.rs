@@ -5,7 +5,9 @@
 use infracle_core::model::RefTarget;
 use infracle_core::presets::MODULES;
 use infracle_core::{load_reading, Diagnostic, Model};
-use infracle_syntax::{Arg, Expr, ExprKind, Field, Item, Span, TypeExpr, Value, ValueKind};
+use infracle_syntax::{
+    Arg, Expr, ExprKind, Field, Item, Predicate, Span, TypeExpr, Value, ValueKind,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -66,11 +68,7 @@ impl Idents {
         match &v.kind {
             ValueKind::Name(n) => self.0.push((v.span, n.clone())),
             ValueKind::List(vs) => vs.iter().for_each(|v| self.value(v)),
-            ValueKind::Call(p) => {
-                for c in std::iter::once(&p.call).chain(&p.chain) {
-                    c.args.iter().for_each(|a| self.arg(a));
-                }
-            }
+            ValueKind::Call(p) => self.predicate(p),
             ValueKind::Object(fields) => {
                 for (key, v) in fields {
                     // `default` is the route table's fallback, not a network.
@@ -84,10 +82,17 @@ impl Idents {
         }
     }
 
+    fn predicate(&mut self, p: &Predicate) {
+        for c in std::iter::once(&p.call).chain(&p.chain) {
+            c.args.iter().for_each(|a| self.arg(a));
+        }
+    }
+
     fn arg(&mut self, a: &Arg) {
         match a {
             Arg::Ident(i) => self.0.push((i.span, i.name.clone())),
             Arg::Expr(e) => self.expr(e),
+            Arg::Call(p) => self.predicate(p),
             _ => {}
         }
     }
@@ -130,11 +135,7 @@ fn reference_positions(file: &infracle_syntax::File) -> Vec<(Span, String)> {
                     ids.value(v);
                 }
             }
-            Item::Predicate(p) => {
-                for c in std::iter::once(&p.call).chain(&p.chain) {
-                    c.args.iter().for_each(|a| ids.arg(a));
-                }
-            }
+            Item::Predicate(p) => ids.predicate(p),
             // The name after `delete` stands for the base's declaration. The call after one is
             // only matched by its text, and refers to nothing.
             Item::Delete(d) => {

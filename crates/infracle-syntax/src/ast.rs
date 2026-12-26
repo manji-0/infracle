@@ -156,6 +156,8 @@ pub enum Arg {
         span: Span,
     },
     Expr(Expr),
+    /// `both(write(Repo), hold(Admin))` of a `cannot`, and each deed in it.
+    Call(Predicate),
 }
 
 impl Arg {
@@ -164,6 +166,7 @@ impl Arg {
             Arg::Ident(i) => i.span,
             Arg::Num { span, .. } | Arg::Dur { span, .. } | Arg::Str { span, .. } => *span,
             Arg::Expr(e) => e.span,
+            Arg::Call(p) => p.span,
         }
     }
 }

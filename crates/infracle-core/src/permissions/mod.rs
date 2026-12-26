@@ -18,6 +18,7 @@
 //! up; each round turns on a bit or the closure is fixed, so the number of bits bounds them.
 
 mod bits;
+mod each;
 pub mod formula;
 mod table;
 
@@ -26,6 +27,8 @@ use crate::model::*;
 use crate::stop::{Stop, Stopped};
 use crate::terraform::iam::glob;
 use bits::{ones, BitRows};
+use each::{components_of, matches_some, sets_of, Atom, Known};
+pub use each::{holders, who, Who, WhoTarget};
 use formula::{Batsat, Formula, FxMap, Lit};
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
@@ -67,12 +70,27 @@ pub struct Reach {
     pub delete: Vec<ComponentId>,
 }
 
+impl Reach {
+    /// The components it does the data action `a` to.
+    fn of(&mut self, a: Action) -> &mut Vec<ComponentId> {
+        match a {
+            Action::Read => &mut self.read,
+            Action::Write => &mut self.write,
+            Action::Delete => &mut self.delete,
+            _ => unreachable!("a block asks for the data actions"),
+        }
+    }
+}
+
 /// How one `cannot` came out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CannotVerdict {
     Met,
     /// With the chain the solver's model gives ([`Build::cannot`]).
     Unmet {
+        /// The subjects that reach the goal, all of them; the one asked about when it is one.
+        by: Vec<Holder>,
+        /// That of the first of them.
         chain: Vec<String>,
     },
     /// The check was given up at the deadline or on a cancel: not decided.
@@ -86,13 +104,14 @@ pub struct CannotReport {
     pub verdict: CannotVerdict,
 }
 
-/// Everything the permission checks print, and the SMT-LIB text of each subject when asked.
+/// Everything the permission checks print, and the SMT-LIB text of each formula when asked.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub blocks: Vec<SetBlock>,
     pub checks: Vec<CannotReport>,
-    /// `(file name, text)`: `<Set>.smt2` for a block, `cannot-<i>.smt2` for a check; none for a
-    /// subject that was stopped.
+    /// `(file name, text)`: `<Set>.smt2` for a block, `cannot-<i>.smt2` for a check, and one per
+    /// further formula a check with a pattern as its subject reads ([`each`]); none for a subject
+    /// that was stopped.
     pub smt: Vec<(String, String)>,
 }
 
@@ -102,6 +121,7 @@ pub struct Report {
 pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
     let mut report = Report::default();
     let table = Table::new(model, formula::TRUTH);
+    let mut known = Known::new(&table, smt, stop);
     if blocks {
         for i in 0..model.permission_sets.len() {
             let s = PermissionSetId(i as u32);
@@ -111,38 +131,60 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
                     let name = format!("{}.smt2", model.permission_set(s).name);
                     report.smt.push((name, text));
                 }
+                known.learn(s, &reach);
                 reach
             });
             report.blocks.push(SetBlock { set: s, reach });
         }
     }
+    // The checks with one subject first: those with a pattern take a formula per subject, and at a
+    // deadline they are not to leave the others undecided.
+    let mut decided: Vec<(usize, Result<(CannotVerdict, Option<String>), Stopped>)> = Vec::new();
+    let mut each = Vec::new();
     for (i, check) in model.cannot.iter().enumerate() {
-        let decided = stop.check().and_then(|()| {
-            // Its formula, numbering and query stay as before P49: the chain is read from the
-            // model batsat finds for them (docs/sat-performance.md, Decision 1).
-            let mut b = Build::new(
-                &table,
-                check.subject,
-                check.origin,
-                smt,
-                stop,
-                Fixpoint::Literal { most: MOST_CLAUSES },
-            )?;
-            let verdict = b.cannot(check)?;
-            Ok((verdict, b.f.smt().map(str::to_string)))
-        });
+        match &check.subject {
+            Attackers::One(holder) => {
+                decided.push((i, one_cannot(&table, *holder, check, smt, stop)))
+            }
+            Attackers::Each { pattern, except } => {
+                each.push((i, check, holders(model, &pattern.text, except)))
+            }
+        }
+    }
+    for (i, check, subjects) in each {
+        decided.push((i, known.each_cannot(&subjects, check)));
+    }
+    decided.sort_by_key(|&(i, _)| i);
+    for (i, decided) in decided {
         let verdict = match decided {
             Ok((verdict, text)) => {
-                if let Some(text) = text {
-                    report.smt.push((format!("cannot-{}.smt2", i + 1), text));
-                }
+                let text = text.map(|text| (format!("cannot-{}.smt2", i + 1), text));
+                report.smt.extend(text);
                 verdict
             }
             Err(Stopped) => CannotVerdict::Stopped,
         };
         report.checks.push(CannotReport { check: i, verdict });
     }
+    report.smt.extend(known.into_smt());
     report
+}
+
+/// The verdict of `check` for `holder` alone, and its SMT-LIB text when `smt`. Its formula,
+/// numbering and query stay as before P49: the chain is read from the model batsat finds for them
+/// (docs/sat-performance.md, Decision 1).
+fn one_cannot(
+    table: &Table,
+    holder: Holder,
+    check: &CannotCheck,
+    smt: bool,
+    stop: &Stop,
+) -> Result<(CannotVerdict, Option<String>), Stopped> {
+    stop.check()?;
+    let literal = Fixpoint::Literal { most: MOST_CLAUSES };
+    let mut b = Build::new(table, holder, check.origin, smt, stop, literal)?;
+    let verdict = b.cannot(holder, check)?;
+    Ok((verdict, b.f.smt().map(str::to_string)))
 }
 
 /// The block of set `s`, and its SMT-LIB text when `smt`. Its rounds stop at the first round
@@ -155,53 +197,24 @@ fn set_block(
     smt: bool,
     stop: &Stop,
 ) -> Result<(Reach, Option<String>), Stopped> {
-    let model = table.m;
-    let mut b = Build::new(table, Holder::Set(s), None, smt, stop, Fixpoint::Function)?;
-    let (sets, comps) = (&table.sets, &table.comps);
-    let top = b.top();
     // The goals in the order the block prints them: the sets held, then each deed on each
     // component.
-    let mut goals: Vec<(Lit, String)> = sets
-        .iter()
-        .map(|&t| {
-            let note = format!("hold {}", model.permission_sets[t].name);
-            (b.h[top][t], note)
-        })
-        .collect();
-    for a in Action::DATA {
-        for &c in comps {
-            let c = ComponentId(c as u32);
-            let goal = b.goal(a, c);
-            goals.push((goal, format!("{} {}", a.word(), model.component(c).name)));
+    let atoms: Vec<Atom> = each::every_atom(table);
+    let mut b = Build::new(table, Holder::Set(s), None, smt, stop, Fixpoint::Function)?;
+    let answers = b.answers(&atoms)?;
+    let mut reach = Reach {
+        holds: Vec::new(),
+        read: Vec::new(),
+        write: Vec::new(),
+        delete: Vec::new(),
+    };
+    for (&atom, &reached) in atoms.iter().zip(&answers) {
+        match atom {
+            _ if !reached => {}
+            Atom::Hold(t) => reach.holds.push(t),
+            Atom::Do(a, c) => reach.of(a).push(c),
         }
     }
-    let lits: Vec<Lit> = goals.iter().map(|&(l, _)| l).collect();
-    let answers = answer_together(&mut b.f, &lits)?;
-    b.f.comment(
-        "the answers of the block, each true in the model of a query above or false by an \
-         unsatisfiable one",
-    );
-    for ((goal, note), &answer) in goals.iter().zip(&answers) {
-        b.f.record(*goal, note, answer);
-    }
-    let pick = |range: std::ops::Range<usize>, ids: &[usize]| -> Vec<usize> {
-        range
-            .zip(ids)
-            .filter(|&(j, _)| answers[j])
-            .map(|(_, &x)| x)
-            .collect()
-    };
-    let (ns, nc) = (sets.len(), comps.len());
-    let components = |v: Vec<usize>| v.into_iter().map(|x| ComponentId(x as u32)).collect();
-    let reach = Reach {
-        holds: pick(0..ns, sets)
-            .into_iter()
-            .map(|x| PermissionSetId(x as u32))
-            .collect(),
-        read: components(pick(ns..ns + nc, comps)),
-        write: components(pick(ns + nc..ns + 2 * nc, comps)),
-        delete: components(pick(ns + 2 * nc..ns + 3 * nc, comps)),
-    };
     Ok((reach, b.f.smt().map(str::to_string)))
 }
 
@@ -1149,74 +1162,56 @@ impl<'m> Build<'m> {
         out
     }
 
-    /// The verdict of `check`, with the chain read from the model of its one query.
-    fn cannot(&mut self, check: &CannotCheck) -> Result<CannotVerdict, Stopped> {
+    /// The verdict of `check` for `holder`, with the chain read from the model of its one query.
+    ///
+    /// The aims of a `both` are asked together. An attacker who reaches each of them reaches them
+    /// in one model: a request keeps the position it has at its first use, and nothing it gains
+    /// afterwards takes that away (docs/permission-questions.md, Decision 7).
+    fn cannot(&mut self, holder: Holder, check: &CannotCheck) -> Result<CannotVerdict, Stopped> {
         let k = self.top();
         let m = self.m;
-        let goal = if check.deed == Deed::Hold {
-            let targets = self.target_sets(check);
-            let lits = targets.iter().map(|&t| self.h[k][t.index()]).collect();
-            self.f.or(lits)
-        } else {
-            let targets = self.target_components(&check.target);
-            let mut lits = Vec::new();
-            for &a in check.deed.actions() {
-                for &c in &targets {
-                    lits.push(self.goal(a, c));
+        let mut each = Vec::new();
+        for aim in check.goal.aims() {
+            let lits = match aim {
+                Aim::Hold(_) | Aim::HoldAny { .. } => {
+                    let targets = self.target_sets(aim);
+                    targets.iter().map(|&t| self.h[k][t.index()]).collect()
                 }
+                Aim::Do(deed, data) => {
+                    let targets = components_of(m, data);
+                    let mut lits = Vec::new();
+                    for &a in deed.actions() {
+                        for &c in &targets {
+                            lits.push(self.goal(a, c));
+                        }
+                    }
+                    lits
+                }
+            };
+            each.push(self.f.or(lits));
+        }
+        let (goal, note) = match &check.goal {
+            Goal::One(aim) => {
+                let (word, target) = aim.text(m);
+                (each[0], format!("cannot {word} {target}"))
             }
-            self.f.or(lits)
+            Goal::Both { .. } => (self.f.and(each), format!("cannot {}", check.goal.text(m))),
         };
-        let note = format!("cannot {} {}", check.deed.word(), check.target_text);
         if !self.f.query(goal, &note)? {
             return Ok(CannotVerdict::Met);
         }
         let mut chain = Chain::default();
-        let mut last = Vec::new();
-        if check.deed == Deed::Hold {
-            // The target held in the earliest round (none for the subject itself), then by name.
-            let targets = self.target_sets(check);
-            let found = targets
-                .iter()
-                .filter_map(|&t| self.first(&self.h, t.index()).map(|k| (k, t.index())))
-                .min_by_key(|&(k, _)| k);
-            if let Some((_, t)) = found {
-                self.explain_held(t, &mut chain);
-            }
-        } else {
-            // The request done in the earliest round, then by deed, target and set name.
-            let targets = self.target_components(&check.target);
-            let mut found: Option<(usize, usize, Action, ComponentId, ComponentId)> = None;
-            for &a in check.deed.actions() {
-                for &c in &targets {
-                    for on in self.reached_by(a, c) {
-                        for s in self.t.sets.iter().copied().chain([self.t.outsider()]) {
-                            let obj = Object::Component(on);
-                            let done = |j: usize| {
-                                self.held(j, s)
-                                    && self.can(j, s, a, obj)
-                                    && (!needs_key(m, a, c) || self.key_used(j, s, c).is_some())
-                            };
-                            // What is done in a round is done in every later one.
-                            let j = first_of(k, done);
-                            if j <= k && found.is_none_or(|(best, ..)| j < best) {
-                                found = Some((j, s, a, c, on));
-                            }
-                        }
-                    }
+        let mut last: Vec<String> = Vec::new();
+        for aim in check.goal.aims() {
+            // Two aims may end in the same line, as `write(X)` and `any(X)` do.
+            for line in self.explain_aim(aim, &mut chain) {
+                if !last.contains(&line) {
+                    last.push(line);
                 }
-            }
-            if let Some((j, s, a, c, on)) = found {
-                let key = self.key_used(j, s, c).filter(|_| needs_key(m, a, c));
-                last.extend(self.explain_deed(j, s, a, on, key, &mut chain));
-                last.extend(match a {
-                    Action::Write => runs_code_of(m, on, c),
-                    _ => lost_through(m, c, on),
-                });
             }
         }
         let mut lines = Vec::new();
-        if let Holder::Component(c) = check.subject {
+        if let Holder::Component(c) = holder {
             let runs: BTreeSet<usize> = m
                 .component(c)
                 .runs_as
@@ -1242,7 +1237,65 @@ impl<'m> Build<'m> {
         }
         lines.extend(last);
         self.print_creates(&mut lines, &chain.held);
-        Ok(CannotVerdict::Unmet { chain: lines })
+        Ok(CannotVerdict::Unmet {
+            by: vec![holder],
+            chain: lines,
+        })
+    }
+
+    /// Puts why the attacker reaches `aim` into the chain, and returns the lines of the deed itself:
+    /// none for a `"hold"`, whose last step is the one that gains the set.
+    fn explain_aim(&mut self, aim: &Aim, chain: &mut Chain) -> Vec<String> {
+        let k = self.top();
+        let m = self.m;
+        let mut last = Vec::new();
+        match aim {
+            Aim::Hold(_) | Aim::HoldAny { .. } => {
+                // The target held in the earliest round (none for the subject itself), then by
+                // name.
+                let targets = self.target_sets(aim);
+                let found = targets
+                    .iter()
+                    .filter_map(|&t| self.first(&self.h, t.index()).map(|k| (k, t.index())))
+                    .min_by_key(|&(k, _)| k);
+                if let Some((_, t)) = found {
+                    self.explain_held(t, chain);
+                }
+            }
+            Aim::Do(deed, data) => {
+                // The request done in the earliest round, then by deed, target and set name.
+                let targets = components_of(m, data);
+                let mut found: Option<(usize, usize, Action, ComponentId, ComponentId)> = None;
+                for &a in deed.actions() {
+                    for &c in &targets {
+                        for on in self.reached_by(a, c) {
+                            for s in self.t.sets.iter().copied().chain([self.t.outsider()]) {
+                                let obj = Object::Component(on);
+                                let done = |j: usize| {
+                                    self.held(j, s)
+                                        && self.can(j, s, a, obj)
+                                        && (!needs_key(m, a, c) || self.key_used(j, s, c).is_some())
+                                };
+                                // What is done in a round is done in every later one.
+                                let j = first_of(k, done);
+                                if j <= k && found.is_none_or(|(best, ..)| j < best) {
+                                    found = Some((j, s, a, c, on));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some((j, s, a, c, on)) = found {
+                    let key = self.key_used(j, s, c).filter(|_| needs_key(m, a, c));
+                    last.extend(self.explain_deed(j, s, a, on, key, chain));
+                    last.extend(match a {
+                        Action::Write => runs_code_of(m, on, c),
+                        _ => lost_through(m, c, on),
+                    });
+                }
+            }
+        }
+        last
     }
 
     /// The lines of `s` doing `a` to `on` in round `k`, using `key` where it needs one: who admits
@@ -1315,35 +1368,9 @@ impl<'m> Build<'m> {
         }
     }
 
-    /// The sets a `"hold"` asks about: a name, or the sets a pattern matches that the attacker
-    /// does not hold from the start (Decision 14).
-    fn target_sets(&self, check: &CannotCheck) -> Vec<PermissionSetId> {
-        match &check.target {
-            Grantee::Set(s) => vec![*s],
-            Grantee::Pattern(p, _) => self
-                .t
-                .sets
-                .iter()
-                .filter(|&&s| !self.start[s])
-                .map(|&s| PermissionSetId(s as u32))
-                .filter(|&s| glob(p, &self.m.permission_set(s).name, true))
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn target_components(&self, target: &Grantee) -> Vec<ComponentId> {
-        let mut out: Vec<ComponentId> = match target {
-            Grantee::Component(c) => vec![*c],
-            Grantee::Role(r) => self.m.flat_members(*r),
-            Grantee::Pattern(p, _) => (0..self.m.components.len() as u32)
-                .map(ComponentId)
-                .filter(|&c| glob(p, &self.m.component(c).name, true))
-                .collect(),
-            _ => Vec::new(),
-        };
-        out.sort_by(|a, b| self.m.component(*a).name.cmp(&self.m.component(*b).name));
-        out
+    /// The sets a `"hold"` asks about, for the subject of this formula.
+    fn target_sets(&self, aim: &Aim) -> Vec<PermissionSetId> {
+        sets_of(self.t, aim, |s| self.start[s.index()])
     }
 
     /// ` from N` when a condition covers the request, `N` the position the model chose.
@@ -1891,8 +1918,8 @@ struct Chain {
 }
 
 /// `UnmatchedPattern`: a pattern of a statement (of a set, a `Policy` or a `Guardrail`), of a
-/// guardrail's `bounds`, or the target of a `cannot`, that matches no declaration of the kinds it
-/// is matched against. A set marked `anyone` or `createdBy` and a guardrail with no account and no
+/// guardrail's `bounds`, or the subject, an exception or the target of a `cannot`, that matches no
+/// declaration of the kinds it is matched against. A set marked `anyone` or `createdBy` and a guardrail with no account and no
 /// `managedFrom` are matched by no pattern (docs/grant-scope.md, Scope).
 pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
     let any_component = |p: &str| model.components.iter().any(|c| glob(p, &c.name, true));
@@ -1971,19 +1998,33 @@ pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
         }
     }
     for check in &model.cannot {
-        let Grantee::Pattern(p, span) = &check.target else {
+        for aim in check.goal.aims() {
+            let (p, hit, kinds) = match aim {
+                Aim::Hold(_) | Aim::Do(_, Data::Component(_) | Data::Role(_)) => continue,
+                Aim::HoldAny { pattern, .. } => {
+                    let mut sets = model.permission_sets.iter();
+                    let hit = sets.any(|s| glob(&pattern.text, &s.name, true));
+                    (pattern, hit, "permission set")
+                }
+                Aim::Do(_, Data::Pattern(pattern)) => {
+                    (pattern, any_component(&pattern.text), "component")
+                }
+            };
+            if !hit {
+                warn(&p.text, p.span, kinds);
+            }
+        }
+        let Attackers::Each { pattern, except } = &check.subject else {
             continue;
         };
-        let (hit, kinds) = if check.deed == Deed::Hold {
-            (
-                model.permission_sets.iter().any(|s| glob(p, &s.name, true)),
-                "permission set",
-            )
-        } else {
-            (any_component(p), "component")
-        };
-        if !hit {
-            warn(p, *span, kinds);
+        let excepted = except.iter().filter_map(|x| match x {
+            SetRef::Pattern(p) => Some(p),
+            SetRef::Set(_) => None,
+        });
+        for p in std::iter::once(pattern).chain(excepted) {
+            if !matches_some(model, &p.text) {
+                warn(&p.text, p.span, "permission set");
+            }
         }
     }
     out
@@ -2109,7 +2150,7 @@ pub fn own_policies(model: &Model) -> Vec<crate::diag::Diagnostic> {
 pub fn subjects(model: &Model) -> Vec<crate::diag::Diagnostic> {
     let mut out = Vec::new();
     for check in &model.cannot {
-        if let Holder::Component(c) = check.subject {
+        if let Attackers::One(Holder::Component(c)) = check.subject {
             if model.component(c).runs_as.is_empty() {
                 out.push(crate::diag::Diagnostic::new(
                     crate::diag::Code::VacuousSubject,
@@ -2122,22 +2163,34 @@ pub fn subjects(model: &Model) -> Vec<crate::diag::Diagnostic> {
                 ));
             }
         }
-        if check.deed != Deed::Hold {
-            continue;
-        }
-        let Grantee::Set(t) = &check.target else {
+        // In a `both`, the other deeds decide.
+        let Goal::One(Aim::Hold(t)) = &check.goal else {
             continue;
         };
-        if start_sets(model, check.subject).contains(t) {
-            out.push(crate::diag::Diagnostic::new(
-                crate::diag::Code::HeldFromStart,
-                check.span,
+        let name = &model.permission_set(*t).name;
+        let message = match &check.subject {
+            Attackers::One(holder) if start_sets(model, *holder).contains(t) => {
+                format!("set `{name}` is held from the start; the check is unmet whatever the sets allow")
+            }
+            Attackers::Each { pattern, except } => {
+                let subjects = holders(model, &pattern.text, except);
+                let Some(first) = subjects.iter().find(|&&h| start_sets(model, h).contains(t))
+                else {
+                    continue;
+                };
                 format!(
-                    "set `{}` is held from the start; the check is unmet whatever the sets allow",
-                    model.permission_set(*t).name
-                ),
-            ));
-        }
+                    "set `{name}` is held from the start by `{}`, a subject of \"{}\"; the check is unmet whatever the sets allow",
+                    first.name(model),
+                    pattern.text
+                )
+            }
+            Attackers::One(_) => continue,
+        };
+        out.push(crate::diag::Diagnostic::new(
+            crate::diag::Code::HeldFromStart,
+            check.span,
+            message,
+        ));
     }
     out
 }
@@ -2232,11 +2285,16 @@ mod tests {
         let run = |model: &Model, most: usize| {
             let table = Table::new(model, formula::TRUTH);
             let one = |check: &CannotCheck| {
+                let Attackers::One(holder) = check.subject else {
+                    panic!("one subject")
+                };
                 let literal = Fixpoint::Literal { most };
                 let never = Stop::never();
-                let mut b =
-                    Build::new(&table, check.subject, None, false, &never, literal).unwrap();
-                let unmet = matches!(b.cannot(check).unwrap(), CannotVerdict::Unmet { .. });
+                let mut b = Build::new(&table, holder, None, false, &never, literal).unwrap();
+                let unmet = matches!(
+                    b.cannot(holder, check).unwrap(),
+                    CannotVerdict::Unmet { .. }
+                );
                 (b.top(), unmet)
             };
             model.cannot.iter().map(one).collect::<Vec<_>>()
@@ -2272,8 +2330,14 @@ mod tests {
         let run = |most: usize, check: &CannotCheck| {
             let literal = Fixpoint::Literal { most };
             let never = Stop::never();
-            let mut b = Build::new(&table, check.subject, None, true, &never, literal).unwrap();
-            let unmet = matches!(b.cannot(check).unwrap(), CannotVerdict::Unmet { .. });
+            let Attackers::One(holder) = check.subject else {
+                panic!("one subject")
+            };
+            let mut b = Build::new(&table, holder, None, true, &never, literal).unwrap();
+            let unmet = matches!(
+                b.cannot(holder, check).unwrap(),
+                CannotVerdict::Unmet { .. }
+            );
             let says = b.f.smt().unwrap().contains("the rounds end here: round 4");
             (b.top(), unmet, says)
         };

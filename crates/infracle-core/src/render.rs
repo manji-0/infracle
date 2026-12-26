@@ -5,7 +5,9 @@ use crate::analysis::unavailability;
 use crate::compromise::{Attack, CompromiseReport, CompromiseVerdict};
 use crate::ids::{Basic, FlowId, ServiceId};
 use crate::loss::{data_members, Loss, Rule};
-use crate::model::{Assertion, Asset, Form, Hop, Node, Property, Replication, Step};
+use crate::model::{
+    Assertion, Asset, Attackers, Form, Holder, Hop, Node, Property, Replication, Step,
+};
 use crate::num::{duration, exact, fixed, percent, Ratio};
 use crate::recovery::{End, Time};
 use crate::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
@@ -1152,6 +1154,11 @@ pub fn compromise(model: &Model, reports: &[CompromiseReport], gap: bool, out: &
 pub const PERMISSIONS_BOUNDS: &str =
     "; permissions: every escalation, conditions on the source network only";
 
+/// The `bounds:` line of `compromise --who`, which reads the permissions alone.
+pub fn who_bounds_line() -> String {
+    format!("bounds: {}\n", PERMISSIONS_BOUNDS.trim_start_matches("; "))
+}
+
 /// The set blocks of `compromise` (when `gap`, each after a blank line) and every `cannot`
 /// verdict with its chain. The exit code: 1 when a `cannot` is unmet, else 2 when a block or a
 /// check is not decided (only a stopped run leaves one so).
@@ -1222,31 +1229,53 @@ pub fn permissions(
     code
 }
 
-/// The line of one `cannot`, and the chain of an unmet one. The exit code: 1 when unmet, 2 when
-/// not decided.
+fn holder_names(model: &Model, holders: &[Holder]) -> String {
+    let names: Vec<&str> = holders.iter().map(|h| h.name(model)).collect();
+    names.join(", ")
+}
+
+/// What `compromise --who` prints: who does each deed to the target, `none` when nobody.
+pub fn who(model: &Model, who: &crate::permissions::Who, out: &mut String) {
+    use crate::permissions::WhoTarget;
+    let (does, name, label) = match who.target {
+        WhoTarget::Data(Asset::Component(c)) => {
+            let c = model.component(c);
+            ("reaches", &c.name, &c.label)
+        }
+        WhoTarget::Data(Asset::Role(r)) => {
+            let r = model.role(r);
+            ("reaches a member of", &r.name, &r.label)
+        }
+        WhoTarget::Set(s) => {
+            let s = model.permission_set(s);
+            ("comes to hold", &s.name, &s.label)
+        }
+    };
+    writeln!(out, "\nwho {does} {name} \"{label}\"").unwrap();
+    for (word, by) in &who.reached {
+        let names = match by.is_empty() {
+            true => "none".to_string(),
+            false => holder_names(model, by),
+        };
+        writeln!(out, "  {word}: {names}").unwrap();
+    }
+}
+
+/// The line of one `cannot`, and under an unmet one who reaches the goal, when its subject is a
+/// pattern, and the chain. The exit code: 1 when unmet, 2 when not decided.
 pub fn cannot_lines(model: &Model, r: &crate::permissions::CannotReport, out: &mut String) -> u8 {
     use crate::permissions::CannotVerdict;
     let check = &model.cannot[r.check];
-    let subject = match check.subject {
-        crate::model::Holder::Set(s) => &model.permission_set(s).name,
-        crate::model::Holder::Component(c) => &model.component(c).name,
-    };
-    let from = check.origin.map_or(String::new(), |n| {
-        format!(" from {}", model.network(n).name)
-    });
     let (word, code) = match &r.verdict {
         CannotVerdict::Met => ("met".to_string(), 0),
         CannotVerdict::Unmet { .. } => ("unmet".to_string(), 1),
         CannotVerdict::Stopped => (format!("not decided ({})", crate::compromise::STOPPED), 2),
     };
-    writeln!(
-        out,
-        "cannot({subject}, \"{}\", {}){from}: {word}",
-        check.deed.word(),
-        check.target_text
-    )
-    .unwrap();
-    if let CannotVerdict::Unmet { chain } = &r.verdict {
+    writeln!(out, "{}: {word}", check.text(model)).unwrap();
+    if let CannotVerdict::Unmet { by, chain } = &r.verdict {
+        if let Attackers::Each { .. } = check.subject {
+            writeln!(out, "  reached by {}", holder_names(model, by)).unwrap();
+        }
         for line in chain {
             writeln!(out, "  {line}").unwrap();
         }

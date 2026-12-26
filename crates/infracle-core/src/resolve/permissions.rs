@@ -6,7 +6,7 @@ use crate::diag::Code;
 use crate::ids::*;
 use crate::model::*;
 use crate::types::Root;
-use infracle_syntax::{Arg, Call, Ident, Predicate, Value, ValueKind};
+use infracle_syntax::{Arg, Call, Ident, Predicate, Span, Value, ValueKind};
 
 /// What a statement is, for the messages that say how to write one.
 const STATEMENT: &str = "a statement is `read(X)`, `write(X)`, `delete(X)`, `assume(S)`, `pass(S)`, `grant(S)`, `revoke(S)` or `any(X)`, optionally followed by `.from(N)` or `.notFrom(N)`";
@@ -342,17 +342,25 @@ impl Resolver {
         })
     }
 
-    /// `cannot(X, "action", target).from(N)` (docs/permissions.md).
+    /// `cannot(X, "action", target).from(N)` (docs/permissions.md), and the forms of
+    /// docs/permission-questions.md: a pattern as `X` with `.except(S, ...)`, `both(...)` in place
+    /// of the action and the target, and `.besides(S, ...)`.
     pub(super) fn cannot(&mut self, p: &Predicate) {
         let call = &p.call;
-        let subject = match self.node(&call.args[0], &[Root::PermissionSet, Root::Component]) {
-            Some(Node::PermissionSet(s)) => Some(Holder::Set(s)),
-            Some(Node::Component(c)) => Some(Holder::Component(c)),
-            _ => None,
+        let subject = match &call.args[0] {
+            Arg::Str { text, span } => Some(Attackers::Each {
+                pattern: pattern(text, *span),
+                except: Vec::new(),
+            }),
+            arg => match self.node(arg, &[Root::PermissionSet, Root::Component]) {
+                Some(Node::PermissionSet(s)) => Some(Attackers::One(Holder::Set(s))),
+                Some(Node::Component(c)) => Some(Attackers::One(Holder::Component(c))),
+                _ => None,
+            },
         };
-        let deed = match &call.args[1] {
+        let asked = match &call.args[1] {
             Arg::Str { text, span } => {
-                let deed = Deed::parse(text);
+                let deed = Word::parse(text);
                 if deed.is_none() {
                     self.err(
                         Code::InvalidClause,
@@ -360,8 +368,9 @@ impl Resolver {
                         format!("`cannot` asks about \"read\", \"write\", \"delete\", \"any\" or \"hold\", not \"{text}\""),
                     );
                 }
-                deed
+                deed.map(Asked::One)
             }
+            Arg::Call(q) => Some(Asked::Both(q)),
             other => {
                 self.err(
                     Code::InvalidClause,
@@ -371,16 +380,19 @@ impl Resolver {
                 None
             }
         };
-        let froms: Vec<&Call> = p.chain.iter().filter(|c| c.name.name == "from").collect();
-        if let Some(second) = froms.get(1) {
-            self.err(
-                Code::InvalidClause,
-                second.name.span,
-                "`.from` is given twice",
-            );
-            return;
+        for name in ["from", "except", "besides"] {
+            let mut given = p.chain.iter().filter(|c| c.name.name == name);
+            if let Some(second) = given.nth(1) {
+                self.err(
+                    Code::InvalidClause,
+                    second.name.span,
+                    format!("`.{name}` is given twice"),
+                );
+                return;
+            }
         }
-        let origin = match froms.first() {
+        let method = |name: &str| p.chain.iter().find(|c| c.name.name == name);
+        let origin = match method("from") {
             Some(from) if from.args.len() == 1 => {
                 match self.node(&from.args[0], &[Root::Network]) {
                     Some(Node::Network(net)) => Some(Some(net)),
@@ -390,38 +402,231 @@ impl Resolver {
             Some(_) => None,
             None => Some(None),
         };
-        let Some(deed) = deed else { return };
-        let kinds: &[Root] = match deed {
-            Deed::Hold => &[Root::PermissionSet],
-            _ => &[Root::Component, Root::Role],
+        let goal = match asked {
+            None => return,
+            Some(Asked::One(word)) => self.aim(word, &call.args[2]).map(Goal::One),
+            Some(Asked::Both(q)) => self.both(q),
         };
-        let target_arg = &call.args[2];
-        let target = match target_arg {
-            Arg::Str { text, span } => {
-                Some((Grantee::Pattern(text.clone(), *span), format!("\"{text}\"")))
-            }
-            _ => match self.node(target_arg, kinds) {
-                Some(Node::Component(c)) => {
-                    Some((Grantee::Component(c), self.model.component(c).name.clone()))
-                }
-                Some(Node::Role(r)) => Some((Grantee::Role(r), self.model.role(r).name.clone())),
-                Some(Node::PermissionSet(s)) => {
-                    Some((Grantee::Set(s), self.model.permission_set(s).name.clone()))
-                }
-                _ => None,
-            },
+        let subject = match method("except") {
+            Some(m) => self.except(subject, m),
+            None => subject,
         };
-        if let (Some(subject), Some((target, target_text)), Some(origin)) =
-            (subject, target, origin)
-        {
+        let goal = match method("besides") {
+            Some(m) => self.besides(goal, m),
+            None => goal,
+        };
+        if let (Some(subject), Some(goal), Some(origin)) = (subject, goal, origin) {
             self.model.cannot.push(CannotCheck {
                 subject,
-                deed,
-                target,
-                target_text,
+                goal,
                 origin,
                 span: p.span,
             });
         }
+    }
+
+    /// What `word` is done to in a `cannot`: `arg`, a name or a pattern of the kinds it takes.
+    fn aim(&mut self, word: Word, arg: &Arg) -> Option<Aim> {
+        match (word, arg) {
+            (Word::Hold, Arg::Str { text, span }) => Some(Aim::HoldAny {
+                pattern: pattern(text, *span),
+                besides: Vec::new(),
+            }),
+            (Word::Hold, _) => match self.node(arg, &[Root::PermissionSet]) {
+                Some(Node::PermissionSet(s)) => Some(Aim::Hold(s)),
+                _ => None,
+            },
+            (Word::Deed(deed), Arg::Str { text, span }) => {
+                Some(Aim::Do(deed, Data::Pattern(pattern(text, *span))))
+            }
+            (Word::Deed(deed), _) => match self.node(arg, &[Root::Component, Root::Role]) {
+                Some(Node::Component(c)) => Some(Aim::Do(deed, Data::Component(c))),
+                Some(Node::Role(r)) => Some(Aim::Do(deed, Data::Role(r))),
+                _ => None,
+            },
+        }
+    }
+
+    /// `both(write(Repo), hold(Admin), ...)`, two deeds or more.
+    fn both(&mut self, p: &Predicate) -> Option<Goal> {
+        let call = &p.call;
+        if call.name.name != "both" {
+            let one = Word::parse(&call.name.name).is_some();
+            let message = if one {
+                format!(
+                    "one deed is written `cannot(App, \"{}\", Orders)`; {BOTH}",
+                    call.name.name
+                )
+            } else {
+                format!("`{}` is no form of a `cannot`; {BOTH}", call.name.name)
+            };
+            self.err(Code::InvalidClause, call.name.span, message);
+            return None;
+        }
+        let mut ok = self.no_method(p, "`both`");
+        let mut aims = Vec::new();
+        for arg in &call.args {
+            let aim = match arg {
+                Arg::Call(q) => self.deed_of_both(q),
+                other => {
+                    self.err(Code::InvalidClause, other.span(), BOTH);
+                    None
+                }
+            };
+            ok &= aim.is_some();
+            aims.extend(aim);
+        }
+        if call.args.len() < 2 {
+            self.err(
+                Code::InvalidClause,
+                p.span,
+                format!("{BOTH}; ask about one with `cannot(App, \"delete\", Orders)`"),
+            );
+            return None;
+        }
+        let mut aims = aims.into_iter();
+        match (ok, aims.next(), aims.next()) {
+            (true, Some(first), Some(second)) => Some(Goal::Both {
+                first,
+                second,
+                more: aims.collect(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// `write(Repo)` in `both(...)`.
+    fn deed_of_both(&mut self, p: &Predicate) -> Option<Aim> {
+        let call = &p.call;
+        let Some(word) = Word::parse(&call.name.name) else {
+            self.err(
+                Code::InvalidClause,
+                call.name.span,
+                format!("`{}` is no deed; {BOTH}", call.name.name),
+            );
+            return None;
+        };
+        let bare = self.no_method(p, "a deed of `both`");
+        if !self.arity(call, 1) {
+            return None;
+        }
+        self.aim(word, &call.args[0]).filter(|_| bare)
+    }
+
+    /// Whether `p`, a part of a `cannot`, has no method of its own.
+    fn no_method(&mut self, p: &Predicate, what: &str) -> bool {
+        for m in &p.chain {
+            self.err(
+                Code::InvalidClause,
+                m.name.span,
+                format!(
+                    "{what} takes no method; write `.{}` after the whole check",
+                    m.name.name
+                ),
+            );
+        }
+        p.chain.is_empty()
+    }
+
+    /// `.except(S, "Break*")`: the subjects of a pattern that are left out.
+    fn except(&mut self, subject: Option<Attackers>, m: &Call) -> Option<Attackers> {
+        let mut ok = self.names_some(m, "permission set or pattern");
+        let mut except = Vec::new();
+        for arg in &m.args {
+            except.extend(match arg {
+                Arg::Str { text, span } => Some(SetRef::Pattern(pattern(text, *span))),
+                _ => match self.node(arg, &[Root::PermissionSet]) {
+                    Some(Node::PermissionSet(s)) => Some(SetRef::Set(s)),
+                    _ => {
+                        ok = false;
+                        None
+                    }
+                },
+            });
+        }
+        match subject? {
+            Attackers::Each { pattern, .. } => ok.then_some(Attackers::Each { pattern, except }),
+            Attackers::One(_) => {
+                self.err(
+                    Code::InvalidClause,
+                    m.name.span,
+                    "`.except` takes subjects out of a pattern, as in `cannot(\"*\", \"delete\", Orders).except(Admin)`; this check has one subject",
+                );
+                None
+            }
+        }
+    }
+
+    /// `.besides(S, ...)`: the sets a `"hold"` with a pattern does not ask about.
+    fn besides(&mut self, goal: Option<Goal>, m: &Call) -> Option<Goal> {
+        let mut ok = self.names_some(m, "permission set");
+        let mut sets = Vec::new();
+        for arg in &m.args {
+            match self.node(arg, &[Root::PermissionSet]) {
+                Some(Node::PermissionSet(s)) => sets.push(s),
+                _ => ok = false,
+            }
+        }
+        let mut goal = goal?;
+        let mut narrowed = false;
+        for aim in goal.aims_mut() {
+            if let Aim::HoldAny { besides, .. } = aim {
+                *besides = sets.clone();
+                narrowed = true;
+            }
+        }
+        if !narrowed {
+            self.err(
+                Code::InvalidClause,
+                m.name.span,
+                "`.besides` takes sets out of a \"hold\" with a pattern, as in `cannot(Ops, \"hold\", \"*\").besides(Viewer)`; this check has none",
+            );
+            return None;
+        }
+        ok.then_some(goal)
+    }
+
+    /// Whether the method names something.
+    fn names_some(&mut self, m: &Call, what: &str) -> bool {
+        if m.args.is_empty() {
+            self.err(
+                Code::InvalidClause,
+                m.span,
+                format!("`.{}` names at least one {what}", m.name.name),
+            );
+        }
+        !m.args.is_empty()
+    }
+}
+
+/// How `both` is written, for the messages.
+const BOTH: &str = "`both` takes two deeds or more, each `read(X)`, `write(X)`, `delete(X)`, `any(X)` or `hold(S)`, as in `cannot(Ci, both(write(Repo), write(Prod)))`";
+
+/// The second argument of a `cannot`.
+enum Asked<'a> {
+    One(Word),
+    Both(&'a Predicate),
+}
+
+/// The word of a deed in a `cannot`.
+#[derive(Clone, Copy)]
+enum Word {
+    Deed(Deed),
+    Hold,
+}
+
+impl Word {
+    fn parse(text: &str) -> Option<Word> {
+        if text == HOLD {
+            return Some(Word::Hold);
+        }
+        Deed::parse(text).map(Word::Deed)
+    }
+}
+
+fn pattern(text: &str, span: Span) -> NamePattern {
+    NamePattern {
+        text: text.to_string(),
+        span,
     }
 }

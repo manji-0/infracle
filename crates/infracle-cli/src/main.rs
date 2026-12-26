@@ -3,6 +3,7 @@ mod diagram;
 mod load;
 mod terraform;
 mod tfstate;
+mod who;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use infracle_core::render::{self, Mode};
@@ -50,6 +51,11 @@ enum Command {
         /// in this directory.
         #[arg(long)]
         smt2: Option<PathBuf>,
+        /// Print only who can read, write and delete this component or role, or who comes to hold
+        /// this permission set: each permission set, and each component that runs as several, on
+        /// its own and from anywhere. No check is judged.
+        #[arg(long, value_name = "NAME", conflicts_with = "max_set")]
+        who: Option<String>,
     },
     /// A Mermaid flowchart of the model, with its single points of failure marked.
     Diagram {
@@ -232,6 +238,12 @@ fn run() -> ExitCode {
                 },
             )
         }
+        Command::Compromise {
+            model,
+            smt2,
+            who: Some(name),
+            ..
+        } => return who::run(&model, &name, smt2.as_deref()),
         other => other,
     };
     let mut max_set = infracle_core::compromise::DEFAULT_MAX_SET;
@@ -245,6 +257,7 @@ fn run() -> ExitCode {
             model,
             max_set: m,
             smt2: dir,
+            who: _,
         } => {
             max_set = m;
             smt2 = dir;

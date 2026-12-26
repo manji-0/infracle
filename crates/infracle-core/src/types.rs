@@ -680,6 +680,7 @@ pub fn show(v: &Value) -> String {
                 .args
                 .iter()
                 .map(|a| match a {
+                    infracle_syntax::Arg::Call(_) => "...".into(),
                     infracle_syntax::Arg::Ident(i) => i.name.clone(),
                     infracle_syntax::Arg::Num { text, .. }
                     | infracle_syntax::Arg::Dur { text, .. } => text.clone(),

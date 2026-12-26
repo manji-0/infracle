@@ -488,7 +488,43 @@ pub enum Holder {
     Component(ComponentId),
 }
 
-/// What a `cannot` asks about.
+impl Holder {
+    pub fn name(self, m: &Model) -> &str {
+        match self {
+            Holder::Set(s) => &m.permission_set(s).name,
+            Holder::Component(c) => &m.component(c).name,
+        }
+    }
+}
+
+/// `*` and `?` over the names of one kind of declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamePattern {
+    pub text: String,
+    pub span: Span,
+}
+
+/// Permission sets, by name or by pattern.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetRef {
+    Set(PermissionSetId),
+    Pattern(NamePattern),
+}
+
+/// Whom a `cannot` asks about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Attackers {
+    One(Holder),
+    /// Each holder the pattern gives, on its own (docs/permission-questions.md, Decision 6;
+    /// [`crate::permissions::holders`]).
+    Each {
+        pattern: NamePattern,
+        /// `.except(S, ...)`: takes out subjects, and no way through them.
+        except: Vec<SetRef>,
+    },
+}
+
+/// What is done to data in a `cannot`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deed {
     Read,
@@ -496,8 +532,6 @@ pub enum Deed {
     Delete,
     /// Any of the three.
     Any,
-    /// Coming to hold a set.
-    Hold,
 }
 
 impl Deed {
@@ -507,37 +541,169 @@ impl Deed {
             Deed::Write => "write",
             Deed::Delete => "delete",
             Deed::Any => "any",
-            Deed::Hold => "hold",
         }
     }
 
     pub fn parse(word: &str) -> Option<Deed> {
-        [Deed::Read, Deed::Write, Deed::Delete, Deed::Any, Deed::Hold]
+        [Deed::Read, Deed::Write, Deed::Delete, Deed::Any]
             .into_iter()
             .find(|d| d.word() == word)
     }
 
-    /// The data actions that meet it; none for `hold`.
+    /// The data actions that meet it.
     pub fn actions(self) -> &'static [Action] {
         match self {
             Deed::Read => &[Action::Read],
             Deed::Write => &[Action::Write],
             Deed::Delete => &[Action::Delete],
             Deed::Any => &Action::DATA,
-            Deed::Hold => &[],
         }
     }
 }
 
-/// `cannot(X, "action", target).from(N)` (docs/permissions.md).
+/// What a deed of a `cannot` is done to: any one of these.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Data {
+    Component(ComponentId),
+    /// Its members, at any depth.
+    Role(RoleId),
+    Pattern(NamePattern),
+}
+
+/// The word of a `"hold"`.
+pub const HOLD: &str = "hold";
+
+/// One thing the attacker of a `cannot` is not to reach.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Aim {
+    Do(Deed, Data),
+    /// To come to hold this set.
+    Hold(PermissionSetId),
+    /// To come to hold a set the pattern matches that the subject does not hold from the start.
+    HoldAny {
+        pattern: NamePattern,
+        /// `.besides(S, ...)`: not asked about. What they lead to is.
+        besides: Vec<PermissionSetId>,
+    },
+}
+
+impl Aim {
+    /// The word of the deed, and its target as written: a name, or a pattern in quotes.
+    pub fn text(&self, m: &Model) -> (&'static str, String) {
+        let quoted = |p: &NamePattern| format!("\"{}\"", p.text);
+        match self {
+            Aim::Do(deed, data) => {
+                let target = match data {
+                    Data::Component(c) => m.component(*c).name.clone(),
+                    Data::Role(r) => m.role(*r).name.clone(),
+                    Data::Pattern(p) => quoted(p),
+                };
+                (deed.word(), target)
+            }
+            Aim::Hold(s) => (HOLD, m.permission_set(*s).name.clone()),
+            Aim::HoldAny { pattern, .. } => (HOLD, quoted(pattern)),
+        }
+    }
+}
+
+/// What a `cannot` asks about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Goal {
+    One(Aim),
+    /// `both(...)`: each of them, by one attacker.
+    Both {
+        first: Aim,
+        second: Aim,
+        more: Vec<Aim>,
+    },
+}
+
+impl Goal {
+    /// The aims the attacker has to reach, all of them.
+    pub fn aims(&self) -> impl Iterator<Item = &Aim> {
+        let (first, second, more): (_, _, &[Aim]) = match self {
+            Goal::One(aim) => (aim, None, &[]),
+            Goal::Both {
+                first,
+                second,
+                more,
+            } => (first, Some(second), more),
+        };
+        std::iter::once(first).chain(second).chain(more)
+    }
+
+    /// As the arguments of `cannot`: `"delete", Orders` or `both(write(Repo), hold(Admin))`.
+    pub fn text(&self, m: &Model) -> String {
+        if let Goal::One(aim) = self {
+            let (word, target) = aim.text(m);
+            return format!("\"{word}\", {target}");
+        }
+        let deeds: Vec<String> = self
+            .aims()
+            .map(|aim| {
+                let (word, target) = aim.text(m);
+                format!("{word}({target})")
+            })
+            .collect();
+        format!("both({})", deeds.join(", "))
+    }
+
+    pub fn aims_mut(&mut self) -> impl Iterator<Item = &mut Aim> {
+        let (first, second, more): (_, _, &mut [Aim]) = match self {
+            Goal::One(aim) => (aim, None, &mut []),
+            Goal::Both {
+                first,
+                second,
+                more,
+            } => (first, Some(second), more),
+        };
+        std::iter::once(first).chain(second).chain(more)
+    }
+
+    /// The sets of `.besides`, which every `"hold"` with a pattern in the check has.
+    pub fn besides(&self) -> &[PermissionSetId] {
+        self.aims()
+            .find_map(|aim| match aim {
+                Aim::HoldAny { besides, .. } => Some(besides.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+}
+
+impl CannotCheck {
+    /// The check as its verdict line writes it: the methods in one order, however they are written.
+    pub fn text(&self, m: &Model) -> String {
+        let set = |s: &PermissionSetId| m.permission_set(*s).name.clone();
+        let (subject, except): (String, &[SetRef]) = match &self.subject {
+            Attackers::One(holder) => (holder.name(m).to_string(), &[]),
+            Attackers::Each { pattern, except } => (format!("\"{}\"", pattern.text), except),
+        };
+        let except = except.iter().map(|x| match x {
+            SetRef::Set(s) => set(s),
+            SetRef::Pattern(p) => format!("\"{}\"", p.text),
+        });
+        let from = self.origin.map(|n| m.network(n).name.clone());
+        let mut out = format!("cannot({subject}, {})", self.goal.text(m));
+        for (word, names) in [
+            ("except", except.collect::<Vec<_>>()),
+            ("besides", self.goal.besides().iter().map(set).collect()),
+            ("from", from.into_iter().collect()),
+        ] {
+            if !names.is_empty() {
+                out += &format!(" {word} {}", names.join(", "));
+            }
+        }
+        out
+    }
+}
+
+/// `cannot(X, "action", target).from(N)` (docs/permissions.md), and its forms with a pattern as
+/// `X`, `.except`, `.besides` and `both(...)` (docs/permission-questions.md).
 #[derive(Clone, Debug)]
 pub struct CannotCheck {
-    pub subject: Holder,
-    pub deed: Deed,
-    /// A component, a role, a set, or a pattern; of the kind `deed` takes.
-    pub target: Grantee,
-    /// The target as written: a name, or a pattern in quotes.
-    pub target_text: String,
+    pub subject: Attackers,
+    pub goal: Goal,
     pub origin: Option<NetworkId>,
     pub span: Span,
 }

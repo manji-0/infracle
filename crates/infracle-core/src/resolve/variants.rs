@@ -10,7 +10,8 @@ use super::{is_library, Reader, Resolver};
 use crate::diag::Code;
 use crate::model::{FieldOverride, Model, RefTarget};
 use infracle_syntax::{
-    self as syntax, Arg, Const, Delete, DeleteTarget, Extends, FileId, Item, Patch, Span, Tok,
+    self as syntax, Arg, Const, Delete, DeleteTarget, Extends, FileId, Ident, Item, Patch,
+    Predicate, Span, Tok,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -367,17 +368,12 @@ impl Resolver {
             DeleteTarget::Check(p) => {
                 let want = tokens(&self.model, p.span);
                 // The names it writes are the base's, so a cursor on one finds the declaration.
-                for arg in p
-                    .call
-                    .args
-                    .iter()
-                    .chain(p.chain.iter().flat_map(|c| &c.args))
-                {
-                    if let Arg::Ident(id) = arg {
-                        if let Some(&decl) = touched.originals.get(&id.name) {
-                            self.refer(id.span, RefTarget::Decl(decl));
-                            self.note_replaced(decl);
-                        }
+                let mut names = Vec::new();
+                names_of(&p, &mut names);
+                for id in names {
+                    if let Some(&decl) = touched.originals.get(&id.name) {
+                        self.refer(id.span, RefTarget::Decl(decl));
+                        self.note_replaced(decl);
                     }
                 }
                 if touched.checks.contains(&want) {
@@ -465,4 +461,16 @@ fn without_deletes(mut file: syntax::File) -> syntax::File {
     file.items
         .retain(|item| !matches!(item, Item::Delete(_) | Item::Patch(_)));
     file
+}
+
+/// The names a check writes, those of its nested calls among them.
+fn names_of<'a>(p: &'a Predicate, out: &mut Vec<&'a Ident>) {
+    let args = p.call.args.iter();
+    for arg in args.chain(p.chain.iter().flat_map(|c| &c.args)) {
+        match arg {
+            Arg::Ident(id) => out.push(id),
+            Arg::Call(q) => names_of(q, out),
+            _ => {}
+        }
+    }
 }

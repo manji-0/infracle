@@ -25,12 +25,17 @@ impl Resolver {
             );
             return;
         }
-        let (arity, methods): (usize, &[(&str, usize)]) = match name {
+        // `both(...)` stands for the action and the target of a `cannot`.
+        let calls = matches!(call.args.get(1), Some(Arg::Call(_)));
+        let (arity, methods): (usize, &[(&str, Option<usize>)]) = match name {
             "meetsRto" | "meetsRpo" => (2, &[]),
-            "survives" => (2, &[(FULLY_UP, 0)]),
-            "tolerates" => (2, &[("over", 1), (FULLY_UP, 0)]),
-            "resistsCompromise" => (2, &[("from", 1)]),
-            "cannot" => (3, &[("from", 1)]),
+            "survives" => (2, &[(FULLY_UP, Some(0))]),
+            "tolerates" => (2, &[("over", Some(1)), (FULLY_UP, Some(0))]),
+            "resistsCompromise" => (2, &[("from", Some(1))]),
+            "cannot" => (
+                if calls { 2 } else { 3 },
+                &[("from", Some(1)), ("except", None), ("besides", None)],
+            ),
             _ if FORMS.contains(&name) => {
                 self.err(
                     Code::UnknownPredicate,
@@ -62,7 +67,9 @@ impl Resolver {
                     m.name.span,
                     format!("`{name}` has no method `.{}`", m.name.name),
                 ),
-                Some(&(_, n)) => {
+                // A list, which the check reads itself.
+                Some(&(_, None)) => {}
+                Some(&(_, Some(n))) => {
                     self.arity(m, n);
                 }
             }
