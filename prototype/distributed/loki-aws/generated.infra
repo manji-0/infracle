@@ -68,4 +68,3 @@ const IdentityAnyone: PermissionSet = { label: "*", allow: [read(S3BucketLoki)],
 // note: aws_s3_bucket.loki: the state holds no aws_s3_bucket_public_access_block for it; read as off
 // note: aws_s3_bucket.loki: nothing in the state says that its access control lists are off or that public ones are ignored, so its objects are read as open to anyone; an aws_s3_bucket_ownership_controls with BucketOwnerEnforced settles it
 // note: aws_s3_bucket.loki: its ARN names no account, so it is read as in every account, and a guardrail over an account does not protect it; give it one with `override`
-// not modeled: aws_s3_bucket_lifecycle_configuration.loki (aws_s3_bucket_lifecycle_configuration)

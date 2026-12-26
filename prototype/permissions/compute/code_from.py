@@ -4,13 +4,14 @@ an oracle of its own.
 
 It does not build: machine images (`image_id`, `source_image`), file systems, Git hosts (only that a bucket is not
 named there), Bitbucket and GitHub as providers of a pipeline, CodeDeploy, Cloud Build, Cloud Functions, encryption
-keys of a bucket, public access blocks, S3 Object Lambda, multi-Region access points, delete replication, a chain of
-two replications of images or of buckets, conditions, permission boundaries and guardrails (logins.py and guardrails do), workloads of a
+keys of a bucket, public access blocks, S3 Object Lambda, multi-Region access points, delete replication, a copy from one
+cloud to the other, a chain of two replications of images or of buckets, conditions, permission boundaries and guardrails (logins.py and guardrails do), workloads of a
 cluster beyond one Deployment, an immutable tag that one holder frees and another pushes (each half has a note), signed
 URLs, projects with a domain in their name, copies of an image under a second tag.
 
 It plants a world first: two accounts, two Regions, two projects; buckets; repositories with colliding names, mutable,
-immutable or with exclusions, some with a lifecycle policy; replication of images and of a bucket, a pull-through cache, virtual and remote repositories; compute that runs an
+immutable or with exclusions, some with a lifecycle policy; replication of images and of a bucket, a task of DataSync or a job of Storage
+Transfer Service that copies one, versions and lifecycle rules of buckets, a pull-through cache, virtual and remote repositories; compute that runs an
 object or an image named in some form, each under a role of its own, some of which may push; and an attacker who may do
 some of what writes. Who gets into what is a search over those facts alone. Then it writes a state, in which an
 attribute may be null, absent, empty, withheld, cut or filled in by a run, and a bucket or a repository may be missing.
@@ -62,7 +63,10 @@ WIDER = [
     "no attribute gives the account of a bucket: a caller of another account needs no policy of the bucket",
     "one tag that is mutable, or one that the state does not give, makes the repository mutable",
     "a replica with immutable tags",
-    "the prefix of a rule that replicates a bucket is the bucket",
+    "the prefix of a rule that replicates a bucket, or the folder of what copies it, is the bucket",
+    "whoever may delete some objects of a bucket empties it",
+    "a bucket that holds code for one and is replicated into that of another is taken for both",
+    "a bucket behind an access point, which goes before the bucket does, is taken by its name",
     "a cache with immutable tags",
     "a rule of a cache that is made or changed",
     "an object that exists is replaced without the permission to delete it",
@@ -241,6 +245,12 @@ FILTERS = ["v*", "dev-*"]
 # What a lifecycle policy deletes, or moves to the archive.
 LIVES = ["any", "tagged", "untagged", "archive"]
 STYLES = ["a variable", "variables"]
+# What a bucket keeps, and what the rules of its lifecycle remove.
+KEEPS = [None, "Suspended", "Enabled"]
+RULES = {False: [None, "expires", "old", "marks", "off"], True: [None, "expires", "archive"]}
+# What copies one bucket into another, and how it names them.
+COPIERS = {False: ["rule", "rule", "task", "task by a point", "task by a host"], True: ["job", "job that goes on"]}
+REGIONAL = f"code-{HOME}-{R}-an"
 
 
 # ---- the world -----------------------------------------------------------------------------------------------
@@ -251,8 +261,9 @@ def make(rng, forced):
     w = {"google": google, "sure": sure, "wider": set()}
     homes = [(PA, G), (PA, G2), (PB, G)] if google else [(HOME, R), (HOME, R2), (FAR, R)]
     shown = lambda p=0.8: sure or may(p)
-    w["buckets"] = [{"name": n, "at": homes[0] if sure and not google else pick(homes[::2]), "in": shown(), "hidden": not sure and may(0.1), "grants": []}
-                    for n in rng.sample(["code-a", "code-a-old", "kept-artifacts-2", "assets.example.com"], pick([1, 2, 2]))]
+    w["buckets"] = [{"name": n, "at": homes[0] if sure and not google else pick(homes[::2]), "in": shown(), "hidden": not sure and may(0.1), "grants": [],
+                     "keeps": None if google else pick(KEEPS), "rules": pick(RULES[google] + [None] * 3)}
+                    for n in rng.sample(["code-a", "code-a-old", "kept-artifacts-2", "assets.example.com"] + ([] if google else [REGIONAL]), pick([1, 2, 2]))]
     w["repos"] = []
     for spot in rng.sample(homes, pick([1, 2, 2, 3])):
         for name in rng.sample(["web", "team/web", "api"] if not google else ["web", "api", "gcr.io"], pick([1, 1, 2])):
@@ -284,9 +295,11 @@ def make(rng, forced):
         if not google and not repo["public"] and may(0.35):
             repo["life"] = pick(LIVES)
     w["copy"] = None
-    if not google and len(w["buckets"]) == 2 and may(0.5):
+    if len(w["buckets"]) == 2 and may(0.6):
         a, b = rng.sample(w["buckets"], 2)
-        w["copy"] = {"from": a, "to": b, "on": may(0.8), "prefix": pick([None, None, "lib/"]), "inline": may(0.3)}
+        by = pick(COPIERS[google])
+        # A task has no setting that stops it.
+        w["copy"] = {"from": a, "to": b, "on": may(0.8) or by.startswith("task"), "prefix": pick([None, None, "lib/"]), "inline": may(0.3), "by": by}
     computes, families = [], set()
     kinds = [k for k in KINDS if (k in GOOGLE) == google]
     if forced:
@@ -367,9 +380,11 @@ def address(r):
 
 
 PUSH = "ecr:PutImage"
+DROP = "s3:DeleteBucket"
 REGISTRY = ["ecr:PutRegistryPolicy", "ecr:CreatePullThroughCacheRule"]
 AWS_ACTS = {
-    "bucket": ["s3:PutObject", "s3:PutObject", "s3:GetObject", "s3:PutBucketPolicy", "s3:ListBucket"],
+    "bucket": ["s3:PutObject", "s3:PutObject", "s3:GetObject", "s3:PutBucketPolicy", "s3:ListBucket", DROP, DROP, DROP, "s3:DeleteObject", "s3:DeleteObject",
+               "s3:DeleteObjectVersion", "s3:PutLifecycleConfiguration"],
     "repo": [PUSH, PUSH, PUSH, "ecr:BatchDeleteImage", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:DeleteRepository", "ecr:CreateRepository",
              "ecr:SetRepositoryPolicy", "ecr:BatchGetImage", "ecr:UploadLayerPart", "ecr:PutRegistryPolicy", "ecr:CreatePullThroughCacheRule"],
     "public": ["ecr-public:PutImage", "ecr-public:PutImage", "ecr-public:SetRepositoryPolicy", "ecr-public:BatchDeleteImage", PUSH],
@@ -377,7 +392,8 @@ AWS_ACTS = {
 AR = "artifactregistry."
 UPLOAD = AR + "repositories.uploadArtifacts"
 GOOGLE_ACTS = {
-    "bucket": ["storage.objects.create", "storage.objects.create", "storage.objects.delete", "storage.objects.get", "storage.buckets.setIamPolicy"],
+    "bucket": ["storage.objects.create", "storage.objects.create", "storage.objects.delete", "storage.objects.get", "storage.buckets.setIamPolicy", "storage.buckets.delete", "storage.buckets.delete",
+               "storage.buckets.update"],
     "repo": [UPLOAD, UPLOAD, AR + "tags.create", AR + "tags.update", AR + "tags.delete", AR + "repositories.update", AR + "repositories.delete",
              AR + "repositories.setIamPolicy", AR + "repositories.downloadArtifacts", AR + "versions.delete"],
 }
@@ -450,6 +466,15 @@ class Aws:
         put = any(self.may(who, "s3:PutObject", f"{arn_of}/{k}", b["at"][0], b["grants"]) for k in ((key, "lib/app") if self.rule else (key,)))
         return put or self.may(who, "s3:PutBucketPolicy", arn_of, b["at"][0], b["grants"])
 
+    def takes(self, who, b, how):
+        """Whether `who` empties and deletes the bucket, whose name then anyone may take."""
+        arn_of, may = f"arn:aws:s3:::{b['name']}", lambda a, on: self.may(who, a, on, b["at"][0], b["grants"])
+        if b["name"] == REGIONAL or (how == "alias" and not self.rule) or not may(DROP, arn_of):
+            return False
+        stays = b["keeps"] == "Enabled" and b["rules"] != "old"
+        each = lambda a: (any if self.rule else all)(may(a, f"{arn_of}/{k}") for k in ("app", "lib/app"))
+        return ((b["rules"] == "expires" or each("s3:DeleteObject")) and not stays) or each("s3:DeleteObjectVersion") or may("s3:PutLifecycleConfiguration", arn_of)
+
     def moves(self, who, r, tag):
         """Whether `who` puts another image behind the tag."""
         name = resource("public" if r["public"] else "repo", r)[0]
@@ -498,6 +523,11 @@ class Google:
     def writes(self, who, b, key):
         may = lambda p: self.may(who, "storage." + p, b)
         return may("buckets.setIamPolicy") or (may("objects.create") and (self.rule or may("objects.delete")))
+
+    def takes(self, who, b, how):
+        may = lambda p: self.may(who, "storage." + p, b)
+        # Nobody here has proved that a domain is theirs.
+        return "." not in b["name"] and may("buckets.delete") and (b["rules"] == "expires" or may("objects.delete") or may("buckets.update"))
 
     def moves(self, who, r, tag):
         may = lambda p: self.may(who, AR + p, r)
@@ -563,7 +593,7 @@ def reached(w, rule=False, missed=False):
         return any(see.moves(h, r, tag) for h in holders) or any(tagged(s, t, (*seen, id(r))) for s, t in see.feeds(r, tag))
 
     def copied(b, key):
-        """The bucket whose objects are replicated into `b`."""
+        """The bucket whose objects are copied into `b`."""
         c = w["copy"]
         if c and c["on"] and c["to"] is b and (rule or key.startswith(c["prefix"] or "")) and (missed or c["from"]["in"] and c["from"]["hidden"] is not True):
             yield c["from"]
@@ -572,7 +602,11 @@ def reached(w, rule=False, missed=False):
         if x["of"] is None or x["fixed"] or (not missed and miss(w, x)):
             return False
         if x["place"].named != "image":
-            return any(see.writes(h, b, x["key"]) for h in holders for b in [x["of"], *copied(x["of"], x["key"])])
+            sources = list(copied(x["of"], x["key"]))
+            # The rule of a bucket goes with it, and a task or a job copies the next one of that name.
+            by_rule = lambda b: w["copy"]["by"] == "rule" and not (rule and any(y["of"] is b for _, y in plants_of(w)))
+            named = [(x["of"], x["how"])] + [(b, "copy") for b in sources if not by_rule(b)]
+            return any(see.writes(h, b, x["key"]) for h in holders for b in [x["of"], *sources]) or any(see.takes(h, b, how) for h in holders for b, how in named)
         if x.get("cached"):
             local = next((r for r in w["repos"] if r["at"] == (HOME, R) and r["name"] == "mirror/" + x["of"]["name"]), None)
             return tagged(x["of"], x["tag"]) or bool(local and tagged(local, x["tag"]))
@@ -720,7 +754,10 @@ def state_of(w):
     for r in w["repos"]:
         seen[f"lifecycle {r.get('life')}"] += r["in"]
     if w["copy"]:
-        seen[f"bucket that is replicated, {'on' if w['copy']['on'] else 'off'}, {'inline' if w['copy']['inline'] else 'apart'}"] += 1
+        by, on = w["copy"]["by"], "on" if w["copy"]["on"] else "off"
+        seen[f"bucket that is replicated, {on}, {'inline' if w['copy']['inline'] else 'apart'}" if by == "rule" else f"bucket that a {by} copies, {on}"] += 1
+    for b in w["buckets"]:
+        seen[f"bucket that keeps {b['keeps']}, with the rule {b['rules']}"] += b["in"]
     out = list(out.values())
     out += (google_side if w["google"] else aws_side)(w)
     seen += veil(w, out)
@@ -737,6 +774,12 @@ VEILS = [("aws_ecr_replication_configuration", ["replication_configuration"]), (
          ("aws_ecr_pull_through_cache_rule", ["upstream_repository_prefix"]), ("aws_ecr_repository", ["image_tag_mutability_exclusion_filter"]),
          ("aws_ecr_lifecycle_policy", ["policy"]), ("aws_ecr_lifecycle_policy", ["repository"]),
          *[("aws_s3_bucket_replication_configuration", p) for p in (["rule"], ["rule", 0, "status"], ["rule", 0, "destination"], ["rule", 0, "destination", 0, "bucket"])],
+         ("aws_datasync_task", ["source_location_arn"]), ("aws_datasync_task", ["destination_location_arn"]), ("aws_datasync_location_s3", ["s3_bucket_arn"]),
+         ("aws_datasync_location_s3", ["arn"]), ("aws_datasync_location_object_storage", ["bucket_name"]), ("aws_datasync_location_object_storage", ["server_hostname"]),
+         ("google_storage_transfer_job", ["status"]), ("google_storage_transfer_job", ["transfer_spec"]), ("google_storage_transfer_job", ["replication_spec"]),
+         *[("google_storage_transfer_job", ["transfer_spec", 0, *p]) for p in (["gcs_data_source"], ["gcs_data_sink"], ["gcs_data_source", 0, "bucket_name"], ["gcs_data_sink", 0, "bucket_name"])],
+         ("aws_s3_bucket_versioning", ["versioning_configuration"]), ("aws_s3_bucket_versioning", ["versioning_configuration", 0, "status"]),
+         ("aws_s3_bucket_lifecycle_configuration", ["rule"]), ("aws_s3_bucket_lifecycle_configuration", ["rule", 0, "status"]),
          ("aws_ecr_repository_policy", ["repository"]), ("aws_ecr_repository_policy", ["policy"]), ("aws_ecr_registry_policy", ["policy"]),
          ("aws_codepipeline", ["artifact_store"]), ("aws_codepipeline", ["artifact_store", 0, "location"]), ("aws_codepipeline", ["stage", 0, "action", 0, "configuration"]),
          ("google_artifact_registry_repository", ["mode"]), ("google_artifact_registry_repository", ["format"]),
@@ -785,7 +828,32 @@ def aws_side(w):
             say = [{"Effect": "Allow", "Principal": who(n), "Action": a, "Resource": resource("bucket", b)} for n, a in b["grants"]]
             say.append({"Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{b['at'][0]}:root"}, "Action": "s3:GetBucketLocation", "Resource": f"arn:aws:s3:::{b['name']}"})
             out.append(res(f"aws_s3_bucket_policy.b{i}", bucket=b["name"], policy=document(say), region=b["at"][1]))
-    if w["copy"]:
+        if b["name"] == REGIONAL and w["veils"].random() < 0.5:
+            out[-2]["values"].update(bucket_namespace="account-regional")
+        if b["keeps"]:
+            out.append(res(f"aws_s3_bucket_versioning.b{i}", bucket=b["name"], id=b["name"], region=b["at"][1], versioning_configuration=[{"status": b["keeps"], "mfa_delete": ""}]))
+        if b["rules"]:
+            rule = {"id": "r", "status": "Disabled" if b["rules"] == "off" else "Enabled", "filter": [{"prefix": ""}], "expiration": [], "noncurrent_version_expiration": []}
+            if b["rules"] in ("expires", "off", "marks"):
+                rule["expiration"] = [{"days": 0 if b["rules"] == "marks" else 30, "date": None, "expired_object_delete_marker": b["rules"] == "marks"}]
+            if b["rules"] == "old":
+                rule["noncurrent_version_expiration"] = [{"noncurrent_days": 7, "newer_noncurrent_versions": None}]
+            out.append(res(f"aws_s3_bucket_lifecycle_configuration.b{i}", bucket=b["name"], id=b["name"], region=b["at"][1], rule=[rule]))
+    if w["copy"] and w["copy"]["by"].startswith("task"):
+        c, places_of = w["copy"], []
+        for side in ("from", "to"):
+            name, at, folder = c[side]["name"], arn("datasync", f"location/loc-{side}"), "/" + (c["prefix"] or "")
+            if c["by"] == "task by a host":
+                out.append(res(f"aws_datasync_location_object_storage.{side}", arn=at, server_hostname=f"s3.{R}.amazonaws.com", bucket_name=name, subdirectory=folder, region=R))
+            else:
+                point = arn("s3", f"accesspoint/copy-{side}")
+                if c["by"] == "task by a point":
+                    out.append(res(f"aws_s3_access_point.{side}", name=f"copy-{side}", alias=f"copy-{side}-xyz-s3alias", bucket=name, account_id=HOME, arn=point))
+                out.append(res(f"aws_datasync_location_s3.{side}", arn=at, s3_bucket_arn=point if c["by"] == "task by a point" else f"arn:aws:s3:::{name}", subdirectory=folder, region=R))
+            places_of.append(at)
+        out.append(res("aws_datasync_task.t", arn=arn("datasync", "task/task-1"), source_location_arn=places_of[0], destination_location_arn=places_of[1], region=R, schedule=[],
+                       options=[{"overwrite_mode": "ALWAYS"}]))
+    elif w["copy"]:
         c = w["copy"]
         rule = {"id": "r", "status": "Enabled" if c["on"] else "Disabled", "destination": [{"bucket": f"arn:aws:s3:::{c['to']['name']}"}]}
         rule |= {"filter": [{"prefix": c["prefix"]}]} if c["prefix"] else {"filter": []}
@@ -855,7 +923,14 @@ def google_side(w):
     out = [res(f"google_project.p{n}", project_id=p, number=n) for p, n in given.NUMBER.items()]
     for i, b in enumerate(w["buckets"]):
         if b["in"]:
-            out.append(res(f"google_storage_bucket.b{i}", name=None if b["hidden"] else b["name"], project=b["at"][0], location="ASIA-NORTHEAST1", id=None if b["hidden"] else b["name"]))
+            out.append(res(f"google_storage_bucket.b{i}", name=None if b["hidden"] else b["name"], project=b["at"][0], location="ASIA-NORTHEAST1", id=None if b["hidden"] else b["name"],
+                           lifecycle_rule=[{"action": [{"type": "Delete" if b["rules"] == "expires" else "SetStorageClass", "storage_class": ""}], "condition": [{"age": 30}]}] if b["rules"] else []))
+    if w["copy"]:
+        c = w["copy"]
+        spec = [{f"gcs_data_{end}": [{"bucket_name": c[side]["name"], "path": c["prefix"] or ""}] for end, side in (("source", "from"), ("sink", "to"))}]
+        goes_on = c["by"] == "job that goes on"
+        out.append(res("google_storage_transfer_job.j", project=PA, name="transferJobs/1", status="ENABLED" if c["on"] else "DISABLED", schedule=[],
+                       transfer_spec=[] if goes_on else spec, replication_spec=spec if goes_on else []))
     for i, r in enumerate(w["repos"]):
         if not r["in"]:
             continue
@@ -928,8 +1003,8 @@ def one(i):
                     bad.append(f"policy, and no note says so: aws_ecr_repository.e{i}")
         c = w["copy"]
         if c and c["on"] and not c["from"]["in"] and c["to"]["in"] and not re.search(
-                rf"^// note: aws_s3_bucket\.b{w['buckets'].index(c['to'])}: what is written to the bucket {re.escape(c['from']['name'])}, outside the state", out, re.M):
-            bad.append("a bucket is replicated from outside, and no note says so")
+                rf"^// note: \w+_bucket\.b{w['buckets'].index(c['to'])}: what is written to the bucket ({re.escape(c['from']['name'])}|that the state does not name), outside the state", out, re.M):
+            bad.append("a bucket is copied from outside, and no note says so")
         for c in w["compute"]:
             of = names.get(OF[c["kind"]])
             if of is None:
@@ -1012,6 +1087,8 @@ def main():
     if COUNT >= 6 * len(FORMS):
         more = [f"script with {x}" for x in STYLES] + [f"lifecycle {x}" for x in LIVES]
         more += [f"bucket that is replicated, {a}, {b}" for a in ("on", "off") for b in ("inline", "apart")]
+        more += [f"bucket that a {by} copies, on" for by in COPIERS[False][2:] + COPIERS[True]] + [f"bucket that a {by} copies, off" for by in COPIERS[True]]
+        more += [f"bucket that keeps {k}, with the rule {r}" for k in KEEPS for r in RULES[False]] + [f"bucket that keeps None, with the rule {r}" for r in RULES[True]]
         for f in every + ["way " + x for x in ways] + more:
             if not seen[f]:
                 failures += 1

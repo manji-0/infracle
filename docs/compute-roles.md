@@ -10,7 +10,7 @@
 <!-- constrained-by ./data-policies.md#decision-1-what-a-store-is-in-the-model -->
 <!-- constrained-by ./sat-performance.md#targets -->
 
-Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts, P51d ([below](#implemented-p51d)): EKS and GKE, P51e ([below](#implemented-p51e)): what the compute is given, P51f ([below](#implemented-p51f)): its networks, its messages, and `drift`, and P51g ([below](#implemented-p51g)): the code and the images that it runs. P51 is complete.** "Today" is the release binary of `6bd8de1`.
+Status: **the user took every recommended Decision (2026-12-24). P51a is implemented ([below](#implemented-p51a)): the rows of [Decision 4](#decision-4-the-rows) on EC2 instances, and notes. So are P51b ([below](#implemented-p51b)), the AWS kinds but EKS, P51c ([below](#implemented-p51c)): managed instance groups, Cloud Run jobs, Composer and Google's default accounts, P51d ([below](#implemented-p51d)): EKS and GKE, P51e ([below](#implemented-p51e)): what the compute is given, P51f ([below](#implemented-p51f)): its networks, its messages, and `drift`, and P51g ([below](#implemented-p51g)): the code and the images that it runs. P51 is complete.** P51h ([below](#implemented-p51h)) closes two false `met`s that it left: a bucket of code whose name somebody takes, and what DataSync and Storage Transfer Service copy. "Today" is the release binary of `6bd8de1`.
 
 The permission import knows three kinds of compute: instances, functions, and Cloud Run services. Everything else that runs as a role is missing. A role that may only call `ssm:SendCommand` takes over an Auto Scaling group whose instances are administrators, and today's answer to `cannot(IamRoleAtk, "hold", IamRoleAdmin)` is `met`. The two lines that say why are `not modeled:` lines that do not name the role. For a managed instance group the import prints no line at all. This memo decides what such compute is in the model, what it runs as, who can put code into it, and what remains a note.
 
@@ -1445,8 +1445,7 @@ A false `met` without a note:
 
 - **An environment variable, a parameter or a file that only names a bucket or an image**, which the program then runs. The import cannot tell that from data.
 - **A script that takes its code in another way**: an image by `docker compose`, `ctr` or `kubectl`, or a bucket by a variable with no `s3://` or `gs://` beside it.
-- **A bucket that is deleted and made again.** Whoever may delete the objects and the bucket frees its name, and anyone may take it. P50 reads `s3:DeleteBucket` as nothing, because it deletes no data. For a bucket that holds code it is a way in. The same goes for Cloud Storage.
-- **What copies from one bucket to another but S3 replication**: DataSync, Storage Transfer Service, S3 Batch Operations. Their resources are listed as `not modeled:`.
+- A bucket that is deleted and made again, and what DataSync and Storage Transfer Service copy, are read since [P51h](#implemented-p51h).
 - **What deploys from outside**: CodePipeline into a function, CodeDeploy, Cloud Build triggers, Cloud Deploy. Whoever writes their source writes the compute at the next run.
 - **`{{resolve:ssm:...}}`** in a template: whoever writes the parameter changes the stack at its next update.
 - **What a program starts by an API**, as in P51f.
@@ -1488,6 +1487,68 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 `code_from.py` found false `met`s in the first version: a log router's file that was null or that a run fills in, a Batch job whose properties the state leaves out, blocks that the state leaves out, a repository without its ARN, a cache or a replication whose settings are not known. Each is now read as reachable.
 
 **A review by hand found four more false `met`s without a note**, of forms that `code_from.py` did not draw: a lifecycle policy that frees an immutable tag, a bucket into which another one is replicated, a bucket that a script names by a variable beside another one by its name, and an image that a script names by a variable. It draws them now, and fails on the version before the review.
+
+## Implemented (P51h)
+
+<!-- constrained-by ./data-policies.md#decision-3-the-aws-rows -->
+
+Two false `met`s without a note were left after P51g, and the user chose on 2026-12-26 to close them before P52. Both put code into a bucket from which compute takes it ([`codeFrom`](#where-the-code-of-a-component-is-named)).
+
+### A bucket whose name somebody takes
+
+`s3:DeleteBucket` and `storage.buckets.delete` are a `write` of a bucket that holds code. "After a bucket is deleted, the name becomes available for reuse", and "another AWS account in the same partition can use the same bucket name for a new bucket" ([General purpose bucket naming rules](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html)). Cloud Storage says the same of its names ([Delete buckets](https://docs.cloud.google.com/storage/docs/deleting-buckets)). The next owner puts code behind the name, so nobody of the state needs the permission to create it. The rows are in `iam_actions.rs` and `iam_gcp.rs`, and `bucket_names.rs` says on which buckets they act.
+
+- **Only a bucket that holds code**: one that a component names, or that DataSync or Storage Transfer Service copies into such a one. P50's reading of every other bucket stays: `s3:DeleteBucket` gives nothing, since `delete` already says that its data is lost. A bucket that only its own replication rule copies is none, since the rule goes with it.
+- **The same caller has to empty it.** "All objects (including all object versions and delete markers) in the bucket must be deleted before the bucket itself can be deleted" ([DeleteBucket](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteBucket.html)). On S3 that takes one of `s3:DeleteObject`, `s3:DeleteObjectVersion` and `s3:PutLifecycleConfiguration`, on Google `storage.objects.delete` or `storage.buckets.update`. A caller that lacks it has a note.
+- **Versions.** Where the state proves that versioning is on, `s3:DeleteObject` is not enough: "a simple `DELETE` cannot permanently delete an object" ([Deleting object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html)). It is again where a lifecycle rule removes the noncurrent versions.
+- **A lifecycle rule of the state that deletes objects empties the bucket by itself**, whatever its filter. Then the deletion of the bucket is enough, and the bucket has a note.
+- **A name of an account regional namespace** (`PREFIX-ACCOUNT-REGION-an`, or `bucket_namespace`) is not free: such buckets "can never be re-created by another account" ([Namespaces for general purpose buckets](https://docs.aws.amazon.com/AmazonS3/latest/userguide/gpbucketnamespaces.html)).
+- **A bucket of Cloud Storage with a dot in its name** is a domain name, and only who has proved to Google that the domain is theirs makes one. The state does not say who that is, so it is read as not free, with a note.
+
+The pages of Google could not be opened in the session that wrote this. What they say was read through a search and is not quoted, and the row is an inference.
+
+### What a service copies into a bucket
+
+A bucket has in its `codeFrom` each bucket that is copied into it (`copies.rs`). Beside the replication of S3 these are:
+
+| Resource | Source and destination | When it copies |
+|---|---|---|
+| `aws_datasync_task` | Its two locations: `aws_datasync_location_s3`, by a bucket or an access point, and `aws_datasync_location_object_storage`, whose host may be S3 or Cloud Storage | Always. Somebody may start it whatever its schedule |
+| `google_storage_transfer_job` | `transfer_spec` or `replication_spec`: from Cloud Storage, S3, a store with the interface of S3, or a list of URLs, into Cloud Storage | Unless its `status` is `DISABLED` or `DELETED` |
+
+- **A location, a bucket or a status that the state does not give** is read as each bucket that it may be, with a note, and an override of `codeFrom` narrows it. So is one that never overwrites (`NEVER`), since no page says that it leaves out a new object.
+- **A source that is no bucket of the state** (NFS, Azure, another account) has a note.
+- **Whoever may change the task or the job, or make another one with the same access, writes the destination too.** That is not read, and each destination has a note that says so.
+- `drift` compares `codeFrom` on a bucket of Cloud Storage too. A model that an older import generated fails it where a job copies into one.
+
+### What P51h still gets wrong
+
+A false `met` without a note:
+
+- **A task or a job that somebody makes where the state holds none**: `storagetransfer.jobs.create` acts through the service agent of the project, and `datasync:CreateTask` through the role of a location.
+- **S3 Batch Operations**, which has no resource in the provider, and what else writes a bucket from a place that is no bucket: Transfer Family, a file gateway, FSx, AppFlow, Firehose.
+
+A false `met` with a note: **two sets that share the halves**, one that empties the bucket and one that deletes it.
+
+An `unmet` that is too wide:
+
+- **A Deny of `s3:PutObject` alone no longer closes `write` on a bucket of code**, also to a caller that cannot delete it (P44: a Deny has to cover each action that gives the deed). The note names `s3:DeleteBucket`. Adding that to the Deny closes it, and it closes a real way, too: whoever may give itself the deletion later gets round a Deny without it.
+- **The deletion of some objects** counts as emptying the bucket, and so does a lifecycle rule with a filter, a retention lock notwithstanding.
+- **A bucket behind an access point** counts, though the access point has to go first.
+- **A bucket that holds code itself and is replicated into another one** counts for both, though its rule goes with it: the model has one `write` for the bucket.
+
+### Checked for P51h
+
+Nothing was run against a cloud. Every attribute is in the schemas of the providers.
+
+| Check | What it shows |
+|---|---|
+| `code_from.py` | 54,000 random states (6,000 on each of the seeds 616, 4711, 90001, 1618, 8086, 271828, 1234567, 424242 and 5; 185,332 checks) with versions, lifecycle rules, names of an account and copies by tasks and jobs: no false `met` but for the readings of P51g that need their note. The seed 271828 showed the last of the wider readings above. On the binary of P51g, 2,000 states give 242 failures, false `met`s among them |
+| `terraform_code.rs` | Each condition above, and copies from one cloud to the other |
+| 25 states by hand | Wildcards, `NotAction`, halves by a bucket policy, another account, the older blocks of a bucket, chains of copies: each as expected |
+| `mutants.py` | 55 conditions of this stage broken, one at a time: each is seen, three of them only since each has a test |
+| The older checkers of P47 to P51g | No failure that was not there on the base |
+| The tracked models | 1,357 models on `check`, `verify` and `cost`: no output changes. Of the 30 tracked states two differ, by one `not modeled:` line each that is gone |
 
 ## Left out
 

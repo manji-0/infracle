@@ -1322,7 +1322,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
     });
     let runs = kind.is_some_and(given::is_given);
     // A bucket may be filled from another one.
-    let filled = runs || kind == Some("aws_s3_bucket");
+    let filled = runs || matches!(kind, Some("aws_s3_bucket" | "google_storage_bucket"));
     let code = filled.then(|| {
         decl.fields
             .iter()

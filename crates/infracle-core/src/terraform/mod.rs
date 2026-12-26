@@ -15,6 +15,7 @@ mod compute;
 mod compute_actions;
 mod compute_aws;
 mod compute_gcp;
+mod copies;
 mod datastores;
 mod drift;
 mod gcp;

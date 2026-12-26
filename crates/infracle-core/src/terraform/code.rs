@@ -9,10 +9,11 @@
 
 use super::bucket_names;
 use super::build::Ids;
+use super::copies;
 use super::given::Given;
 use super::iam_names::joined;
 use super::images::{self, Tags};
-use super::state::{Address, Attrs, Resource};
+use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The components that hold the code of one, each with whether the state proves it, and the notes on the rest.
@@ -113,7 +114,7 @@ impl Cloud {
 
 /// How a text names an object.
 #[derive(Debug, PartialEq, Eq)]
-enum Object<'t> {
+pub(super) enum Object<'t> {
     Bucket {
         cloud: Cloud,
         name: &'t str,
@@ -176,7 +177,7 @@ fn after<'t>(text: &'t str, front: &str) -> Option<&'t str> {
 }
 
 /// The object that `text` names: an ARN, `s3://`, `gs://`, or a URL in the forms of the two services.
-fn object(text: &str) -> Option<Object<'_>> {
+pub(super) fn object(text: &str) -> Option<Object<'_>> {
     if text.starts_with("arn:") {
         let mut parts = text.splitn(6, ':').skip(2);
         let (service, _, _, rest) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
@@ -544,6 +545,22 @@ pub(super) fn is_bucket(r: &Resource, key: &str, name: &str) -> Is {
     }
 }
 
+/// The bucket behind an access point of the state, by any of the names of [`Object::AccessPoint`].
+pub(super) fn behind_access_point<'a>(ids: &Ids<'a>, name: &str) -> Option<&'a str> {
+    let points = ids.of_type("aws_s3_access_point").iter().copied();
+    let is = |p: &&Resource| {
+        let host = p.attrs.text("account_id").zip(p.attrs.text("name"));
+        let host = host.map(|(account, own)| format!("{own}-{account}"));
+        let arn = p.arn().is_some_and(|a| {
+            let rest = name.strip_prefix(a);
+            rest.is_some_and(|x| x.is_empty() || x.starts_with('/'))
+        });
+        arn || p.attrs.text("alias") == Some(name) || host.as_deref() == Some(name)
+    };
+    let on = points.filter(is).find_map(|p| p.attrs.text("bucket"));
+    on.map(|b| b.rsplit(':').next().unwrap_or(b))
+}
+
 /// What the components of the state take their code from.
 #[derive(Default)]
 pub(super) struct Codes {
@@ -592,9 +609,10 @@ pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Codes {
     }
     let is_bucket = |a: &&Address| BUCKETS.contains(&a.tf_type());
     let sources = out.iter().flat_map(|(_, c)| c.from.keys());
-    let named: BTreeSet<Address> = sources.filter(is_bucket).cloned().collect();
-    // The rule that replicates a bucket is lost with it.
-    out.extend(copies(ids));
+    let mut named: BTreeSet<Address> = sources.filter(is_bucket).cloned().collect();
+    let copies = copies::read(ids);
+    copies.name(&mut named);
+    out.extend(copies.code);
     for (bucket, note) in bucket_names::notes(ids, &named) {
         let notes = vec![note];
         let from = BTreeMap::new();
@@ -605,94 +623,6 @@ pub(super) fn of_all(ids: &Ids<'_>, given: &mut [Given<'_>]) -> Codes {
         used,
         named,
     }
-}
-
-/// The buckets into which S3 replicates what is written to another one: "To automatically replicate new and updated
-/// objects as they are written to the source bucket, use live replication". The prefix of a rule is read as the whole
-/// bucket, as that of a grant is.
-fn copies(ids: &Ids<'_>) -> Vec<(Address, Code)> {
-    let (tf_type, key) = Cloud::Aws.buckets();
-    let of = |t: &str| {
-        let all = ids.of_type(t).iter().copied().filter(|r| !r.is_data());
-        all.collect::<Vec<&Resource>>()
-    };
-    let buckets = of(tf_type);
-    // The source by its name, and the rules; none of either where the state does not give it.
-    type Rules<'r> = Option<Vec<&'r Attrs>>;
-    fn rules<'r>(of: &'r Attrs, key: &str) -> Rules<'r> {
-        let blocks = of.blocks(key);
-        (!blocks.is_empty() && !of.is_partial(key)).then_some(blocks)
-    }
-    let mut all: Vec<(Option<&str>, Rules<'_>)> = Vec::new();
-    for c in of("aws_s3_bucket_replication_configuration") {
-        let from = c.attrs.text("bucket").or(c.id());
-        all.push((from, rules(&c.attrs, "rule")));
-    }
-    for b in &buckets {
-        // The provider writes there what the resource above says, too.
-        for c in b.attrs.blocks("replication_configuration") {
-            all.push((b.attrs.text(key).or(b.id()), rules(c, "rules")));
-        }
-    }
-    let matching = |name: Option<&str>| -> Vec<(&Resource, Is)> {
-        let one = |b: &&'_ Resource| name.map_or(Is::Maybe, |n| is_bucket(b, key, n));
-        let found: Vec<(&Resource, Is)> = buckets.iter().map(|b| (*b, one(b))).collect();
-        let best = found.iter().map(|(_, is)| *is).max().unwrap_or(Is::No);
-        let kept = found.into_iter();
-        kept.filter(|(_, is)| *is != Is::No && *is == best)
-            .collect()
-    };
-    let mut out: BTreeMap<Address, Code> = BTreeMap::new();
-    for (from, rules) in all {
-        let from_name = from.map(|f| f.rsplit(':').next().unwrap_or(f));
-        let sources = matching(from_name);
-        // Where a rule copies to, and whether the state proves that it does.
-        let to: Vec<(Option<&str>, bool)> = match rules {
-            None => vec![(None, false)],
-            Some(rules) => rules
-                .into_iter()
-                .filter(|r| r.text("status") != Some("Disabled"))
-                .map(|r| {
-                    let to = r.blocks("destination");
-                    let to = to.first().and_then(|d| d.text("bucket"));
-                    let to = to.map(|b| b.rsplit(':').next().unwrap_or(b));
-                    (to, r.text("status") == Some("Enabled"))
-                })
-                .collect(),
-        };
-        for (to, enabled) in to {
-            for (target, is) in matching(to) {
-                let code = out.entry(target.address.clone()).or_default();
-                for (source, was) in &sources {
-                    if source.address != target.address {
-                        let sure = enabled && is == Is::Yes && *was == Is::Yes;
-                        *code.from.entry(source.address.clone()).or_default() |= sure;
-                    }
-                }
-                if !sources.iter().any(|(_, was)| *was == Is::Yes) {
-                    code.notes.push(format!(
-                        "what is written to the bucket {}, outside the state, may be replicated into it, and who may \
-                         write there is not read",
-                        from_name.unwrap_or("that the state does not name")
-                    ));
-                }
-            }
-        }
-    }
-    for code in out.values_mut() {
-        let unsure = code.from.iter().filter(|(_, sure)| !**sure);
-        let unsure: Vec<String> = unsure.map(|(a, _)| a.to_string()).collect();
-        if !unsure.is_empty() {
-            code.notes.push(format!(
-                "the state does not settle whether what is written to {} is replicated into it: it is read as being \
-                 so; an override of its codeFrom narrows it",
-                joined(&unsure, "and")
-            ));
-        }
-        code.notes.sort();
-        code.notes.dedup();
-    }
-    out.into_iter().collect()
 }
 
 const BUCKETS: [&str; 2] = [Cloud::Aws.buckets().0, Cloud::Google.buckets().0];
@@ -824,18 +754,7 @@ impl<'a> Finder<'a, '_> {
     }
 
     fn access_point(&mut self, name: &str, r: &Ref) {
-        let points = self.ids.of_type("aws_s3_access_point").iter().copied();
-        let is = |p: &&Resource| {
-            let host = p.attrs.text("account_id").zip(p.attrs.text("name"));
-            let host = host.map(|(account, own)| format!("{own}-{account}"));
-            let arn = p.arn().is_some_and(|a| {
-                let rest = name.strip_prefix(a);
-                rest.is_some_and(|x| x.is_empty() || x.starts_with('/'))
-            });
-            arn || p.attrs.text("alias") == Some(name) || host.as_deref() == Some(name)
-        };
-        let on = points.filter(is).find_map(|p| p.attrs.text("bucket"));
-        match on.map(|b| b.rsplit(':').next().unwrap_or(b)) {
+        match behind_access_point(self.ids, name) {
             Some(bucket) => self.bucket(Cloud::Aws, bucket, r),
             None => {
                 self.open.insert(format!(

@@ -1800,6 +1800,10 @@ fn a_bucket_of_code_is_written_by_who_empties_and_deletes_it() {
         v["status"] = json!("Disabled");
         v
     };
+    let with_old = |mut v: Value| {
+        v["noncurrent_version_expiration"] = old["noncurrent_version_expiration"].clone();
+        v
+    };
     let (one, version) = ("s3:DeleteObject", "s3:DeleteObjectVersion");
     let on = || versions(json!("Enabled"));
     for (more, bucket, objects, met) in [
@@ -1833,10 +1837,24 @@ fn a_bucket_of_code_is_written_by_who_empties_and_deletes_it() {
             true,
         ),
         (vec![life(days.clone())], vec![DROP], vec![], false),
+        (vec![on(), life(days.clone())], vec![DROP], vec![one], true),
+        (
+            vec![on(), life(with_old(days.clone()))],
+            vec![DROP],
+            vec![],
+            false,
+        ),
         (vec![life(off(days))], vec![DROP], vec![], true),
         (vec![life(marker)], vec![DROP], vec![], true),
         (vec![life(old)], vec![DROP], vec![], true),
         (vec![life(json!({}))], vec![DROP], vec![], true),
+        // Rules that the state does not give may delete the objects.
+        (
+            vec![with(life(json!({})), json!({"rule": null}))],
+            vec![DROP],
+            vec![],
+            false,
+        ),
     ] {
         let mut all = vec![from_s3("code-bucket")];
         all.extend(more.clone());
@@ -1869,6 +1887,50 @@ fn a_bucket_of_code_is_written_by_who_empties_and_deletes_it() {
     assert!(out.met("IamRoleAtk", "hold", "IamRoleRun"));
 }
 
+/// A Deny of the upload alone leaves the way by the deletion, also to who may give itself that later: the note names what
+/// the Deny lacks.
+#[test]
+fn a_deny_of_writes_to_a_bucket_of_code_has_to_cover_its_deletion() {
+    let policy = |actions: Value| {
+        let on = ["arn:aws:s3:::code-bucket", "arn:aws:s3:::code-bucket/*"];
+        let deny = json!({"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Principal": "*",
+            "Action": actions, "Resource": on}]});
+        res(
+            "aws_s3_bucket_policy.p",
+            json!({"bucket": "code-bucket", "policy": deny.to_string()}),
+        )
+    };
+    for (actions, met) in [
+        (json!(["s3:PutObject", "s3:DeleteBucket"]), true),
+        (
+            json!([
+                "s3:PutObject",
+                "s3:DeleteObject*",
+                "s3:PutLifecycleConfiguration"
+            ]),
+            true,
+        ),
+        (json!(["s3:PutObject", "s3:DeleteObject*"]), false),
+        (json!(["s3:PutObject"]), false),
+    ] {
+        let mut all = vec![from_s3("code-bucket"), policy(actions.clone())];
+        all.extend(cleaner(&[], &["s3:PutObject"], "code-bucket"));
+        let out = aws(all);
+        assert_eq!(
+            out.met("IamRoleAtk", "hold", "IamRoleRun"),
+            met,
+            "{actions}\n{}",
+            out.out
+        );
+        let note = out.notes("aws_s3_bucket_policy.p");
+        assert_eq!(
+            note.contains("s3:DeleteBucket also give it"),
+            !met,
+            "{actions}\n{note}"
+        );
+    }
+}
+
 /// "New general purpose buckets created in your account regional namespace are unique to your account and can never be
 /// re-created by another account": who may make it again is of the account, and then needs a write of its own.
 #[test]
@@ -1877,6 +1939,8 @@ fn the_name_of_a_bucket_of_an_account_regional_namespace_is_not_free() {
     for (name, more, met) in [
         (own.as_str(), json!({}), true),
         ("code-an", json!({}), false),
+        // The number is no account.
+        ("code-42-ap-northeast-1-an", json!({}), false),
         (
             "code-an",
             json!({"bucket_namespace": "account-regional"}),
@@ -1963,4 +2027,431 @@ fn a_bucket_of_google_is_written_by_who_empties_and_deletes_it() {
         "{}",
         out.out
     );
+}
+
+// ---- a service that copies into a bucket -----------------------------------------------------------------------
+
+fn location(name: &str) -> String {
+    arn("datasync", &format!("location/loc-{name}"))
+}
+
+/// A location of DataSync in S3.
+fn place(name: &str, bucket_arn: Value) -> Value {
+    res(
+        &format!("aws_datasync_location_s3.{name}"),
+        json!({"arn": location(name), "s3_bucket_arn": bucket_arn, "subdirectory": "/", "region": R}),
+    )
+}
+
+fn sync(from: Value, to: Value, more: Value) -> Value {
+    let own = json!({"arn": arn("datasync", "task/task-1"), "source_location_arn": from,
+        "destination_location_arn": to, "region": R, "schedule": [], "options": [{"overwrite_mode": "ALWAYS"}]});
+    with(res("aws_datasync_task.t", own), more)
+}
+
+fn writer(name: &str) -> Vec<Value> {
+    atk(&["s3:PutObject"], &format!("arn:aws:s3:::{name}/*"))
+}
+
+#[test]
+fn a_task_of_datasync_fills_its_destination_from_its_source() {
+    let (from, to) = (json!(location("from")), json!(location("to")));
+    let there = || place("to", json!("arn:aws:s3:::code-bucket"));
+    let here = || place("from", json!("arn:aws:s3:::other-bucket"));
+    let store = |host: Value, name: &str| {
+        res(
+            "aws_datasync_location_object_storage.from",
+            json!({"arn": location("from"), "server_hostname": host, "bucket_name": name, "region": R}),
+        )
+    };
+    let point = |name: &str| {
+        let point = json!({"name": "pt", "account_id": A, "bucket": name, "alias": "pt-x-s3alias",
+            "arn": arn("s3", "accesspoint/pt")});
+        res("aws_s3_access_point.p", point)
+    };
+    let task = |more: Value| sync(from.clone(), to.clone(), more);
+    for (more, code, met, note) in [
+        (
+            vec![here(), there(), task(json!({}))],
+            "S3BucketOther",
+            false,
+            "",
+        ),
+        // Whoever starts the task runs it, whatever its schedule, and what is new at the source is copied.
+        (
+            vec![
+                here(),
+                there(),
+                task(
+                    json!({"schedule": [{"schedule_expression": "rate(1 day)", "status": "DISABLED"}],
+                    "options": [{"overwrite_mode": "NEVER"}]}),
+                ),
+            ],
+            "S3BucketOther",
+            false,
+            "",
+        ),
+        // The other way round it reads the code.
+        (
+            vec![here(), there(), sync(to.clone(), from.clone(), json!({}))],
+            "",
+            true,
+            "",
+        ),
+        (
+            vec![
+                place("from", json!(arn("s3", "accesspoint/pt"))),
+                point("other-bucket"),
+                there(),
+                task(json!({})),
+            ],
+            "S3BucketOther",
+            false,
+            "",
+        ),
+        (
+            vec![
+                here(),
+                place("to", json!(arn("s3", "accesspoint/pt"))),
+                point("code-bucket"),
+                task(json!({})),
+            ],
+            "S3BucketOther",
+            false,
+            "",
+        ),
+        // An access point that the state does not hold may be of any bucket.
+        (
+            vec![
+                place("from", json!(arn("s3", "accesspoint/pt"))),
+                there(),
+                task(json!({})),
+            ],
+            "S3BucketOther",
+            false,
+            "does not settle",
+        ),
+        (
+            vec![
+                store(json!("s3.ap-northeast-1.amazonaws.com"), "other-bucket"),
+                there(),
+                task(json!({})),
+            ],
+            "S3BucketOther",
+            false,
+            "",
+        ),
+        (
+            vec![
+                store(json!("minio.example.com"), "other-bucket"),
+                there(),
+                task(json!({})),
+            ],
+            "",
+            true,
+            "minio.example.com",
+        ),
+        // Another kind of place, and a bucket outside the state.
+        (
+            vec![
+                res(
+                    "aws_datasync_location_nfs.from",
+                    json!({"arn": location("from"), "server_hostname": "nas.example.com"}),
+                ),
+                there(),
+                task(json!({})),
+            ],
+            "",
+            true,
+            "aws_datasync_location_nfs.from",
+        ),
+        (
+            vec![
+                place("from", json!("arn:aws:s3:::far")),
+                there(),
+                task(json!({})),
+            ],
+            "",
+            true,
+            "far",
+        ),
+        // What the state does not hold or give may be any bucket.
+        (
+            vec![there(), task(json!({}))],
+            "S3BucketOther",
+            false,
+            "does not settle",
+        ),
+        (
+            vec![here(), task(json!({}))],
+            "S3BucketOther",
+            false,
+            "does not settle",
+        ),
+        (
+            vec![here(), there(), sync(Value::Null, to.clone(), json!({}))],
+            "S3BucketOther",
+            false,
+            "does not settle",
+        ),
+        (
+            vec![here(), there(), sync(from.clone(), Value::Null, json!({}))],
+            "S3BucketOther",
+            false,
+            "does not settle",
+        ),
+        (
+            vec![place("from", Value::Null), there(), task(json!({}))],
+            "S3BucketOther",
+            false,
+            "does not settle",
+        ),
+        (vec![here(), there()], "", true, ""),
+    ] {
+        let mut all = vec![from_s3("code-bucket")];
+        all.extend(more.clone());
+        all.extend(writer("other-bucket"));
+        let out = aws(all);
+        assert_eq!(
+            out.code("aws_s3_bucket.code"),
+            code,
+            "{more:?}\n{}",
+            out.out
+        );
+        assert_eq!(
+            out.met("IamRoleAtk", "hold", "IamRoleRun"),
+            met,
+            "{more:?}\n{}",
+            out.out
+        );
+        let notes = out.notes("aws_s3_bucket.code");
+        assert!(notes.contains(note), "{note}: {more:?}\n{notes}");
+        assert!(
+            !out.out.contains("not modeled: aws_datasync"),
+            "{}",
+            out.out
+        );
+    }
+    // Who may change the task is not read, and the destination says so.
+    let mut all = vec![from_s3("code-bucket"), here(), there(), task(json!({}))];
+    all.extend(writer("other-bucket"));
+    let out = aws(all);
+    let who = "aws_datasync_task.t copies into it: who may change that";
+    assert!(out.notes("aws_s3_bucket.code").contains(who), "{}", out.out);
+    assert!(
+        !out.notes("aws_s3_bucket.other").contains(who),
+        "{}",
+        out.out
+    );
+    // Whoever takes the name of the bucket that it copies from fills the code, too.
+    let mut all = vec![from_s3("code-bucket"), here(), there(), task(json!({}))];
+    all.extend(cleaner(&[DROP], &["s3:DeleteObject"], "other-bucket"));
+    let out = aws(all);
+    assert!(!out.met("IamRoleAtk", "hold", "IamRoleRun"), "{}", out.out);
+    // A rule that replicates a bucket is lost with it.
+    let rule = json!([{"id": "r", "status": "Enabled", "destination": [{"bucket": "arn:aws:s3:::code-bucket"}]}]);
+    let apart = json!({"bucket": "other-bucket", "region": R, "rule": rule});
+    let mut all = vec![
+        from_s3("code-bucket"),
+        res("aws_s3_bucket_replication_configuration.r", apart),
+    ];
+    all.extend(cleaner(&[DROP], &["s3:DeleteObject"], "other-bucket"));
+    let out = aws(all);
+    assert!(out.met("IamRoleAtk", "hold", "IamRoleRun"), "{}", out.out);
+}
+
+#[test]
+fn a_job_of_storage_transfer_fills_its_sink_from_its_source() {
+    let job = |spec: Value, more: Value| {
+        let own = json!({"name": "transferJobs/1", "project": P, "status": "ENABLED", "transfer_spec": [spec],
+            "replication_spec": [], "schedule": []});
+        with(res("google_storage_transfer_job.j", own), more)
+    };
+    let gcs = |name: Value| json!([{"bucket_name": name, "path": ""}]);
+    let to_code = |more: Value| {
+        let mut spec = json!({"gcs_data_sink": gcs(json!("code-bucket"))});
+        for (k, v) in more.as_object().unwrap() {
+            spec[k] = v.clone();
+        }
+        spec
+    };
+    let other = || to_code(json!({"gcs_data_source": gcs(json!("other-bucket"))}));
+    let s3 = |name: &str| json!([{"bucket_name": name, "path": ""}]);
+    let one = "StorageBucketOther";
+    for (more, code, note) in [
+        (job(other(), json!({})), one, ""),
+        (
+            job(other(), json!({"status": Value::Null})),
+            one,
+            "does not settle",
+        ),
+        (job(other(), json!({"status": "DISABLED"})), "", ""),
+        (job(other(), json!({"status": "DELETED"})), "", ""),
+        (
+            job(
+                json!({}),
+                json!({"transfer_spec": [], "replication_spec": [other()]}),
+            ),
+            one,
+            "",
+        ),
+        (
+            job(
+                json!({"gcs_data_source": gcs(json!("code-bucket")), "gcs_data_sink": gcs(json!("other-bucket"))}),
+                json!({}),
+            ),
+            "",
+            "",
+        ),
+        (
+            job(
+                to_code(json!({"gcs_data_source": gcs(Value::Null)})),
+                json!({}),
+            ),
+            one,
+            "does not settle",
+        ),
+        (
+            job(
+                json!({"gcs_data_source": gcs(json!("other-bucket")), "gcs_data_sink": gcs(Value::Null)}),
+                json!({}),
+            ),
+            one,
+            "does not settle",
+        ),
+        (
+            job(json!({}), json!({"transfer_spec": Value::Null})),
+            one,
+            "does not settle",
+        ),
+        // A sink of another kind is no bucket.
+        (
+            job(
+                json!({"gcs_data_source": gcs(json!("other-bucket")), "posix_data_sink": [{"root_directory": "/x"}]}),
+                json!({}),
+            ),
+            "",
+            "",
+        ),
+        // The sources that are not in Cloud Storage.
+        (
+            job(
+                to_code(json!({"aws_s3_data_source": s3("team-artifacts")})),
+                json!({}),
+            ),
+            "S3BucketTeam",
+            "",
+        ),
+        (
+            job(to_code(json!({"aws_s3_data_source": s3("far")})), json!({})),
+            "",
+            "far",
+        ),
+        (
+            job(
+                to_code(
+                    json!({"aws_s3_compatible_data_source": [{"bucket_name": "x", "endpoint": "minio.example.com"}]}),
+                ),
+                json!({}),
+            ),
+            "",
+            "minio.example.com",
+        ),
+        (
+            job(
+                to_code(
+                    json!({"http_data_source": [{"list_url": "https://storage.googleapis.com/other-bucket/list.tsv"}]}),
+                ),
+                json!({}),
+            ),
+            one,
+            "list",
+        ),
+        (
+            job(
+                to_code(
+                    json!({"http_data_source": [{"list_url": "https://u:hunter2@files.example.com/list.tsv?sig=hunter2"}]}),
+                ),
+                json!({}),
+            ),
+            "",
+            "files.example.com",
+        ),
+        (
+            job(
+                to_code(
+                    json!({"azure_blob_storage_data_source": [{"storage_account": "acc", "container": "c"}]}),
+                ),
+                json!({}),
+            ),
+            "",
+            "azure",
+        ),
+        (
+            job(
+                to_code(json!({"posix_data_source": [{"root_directory": "/x"}]})),
+                json!({}),
+            ),
+            "",
+            "posix",
+        ),
+        (
+            job(
+                to_code(json!({"hdfs_data_source": [{"path": "/x"}]})),
+                json!({}),
+            ),
+            "",
+            "hdfs",
+        ),
+        (job(to_code(json!({})), json!({})), one, "does not settle"),
+    ] {
+        let team = with(
+            bucket("team"),
+            json!({"bucket": "team-artifacts", "id": "team-artifacts", "arn": "arn:aws:s3:::team-artifacts"}),
+        );
+        let out = google(vec![team, more.clone()]);
+        assert_eq!(
+            out.code("google_storage_bucket.code"),
+            code,
+            "{more}\n{}",
+            out.out
+        );
+        // Notes on a bucket come with a grant.
+        let mut all = holds(&["storage.objects.create", "storage.objects.delete"]);
+        all.pop();
+        all.push(res(
+            "google_storage_bucket_iam_member.m",
+            json!({"bucket": "other-bucket", "role": format!("projects/{P}/roles/r"), "condition": [],
+                "member": format!("serviceAccount:atk@{P}.iam.gserviceaccount.com")}),
+        ));
+        all.push(more.clone());
+        let out = google(all);
+        let notes = out.notes("google_storage_bucket.code");
+        assert!(notes.contains(note), "{note}: {more}\n{notes}");
+        assert!(!out.out.contains("hunter2"), "{}", out.out);
+        assert!(
+            !out.out.contains("not modeled: google_storage_transfer"),
+            "{}",
+            out.out
+        );
+        assert_eq!(
+            out.met("ServiceAccountAtk", "write", "StorageBucketCode"),
+            code != one,
+            "{more}\n{}",
+            out.out
+        );
+        if code == one && note.is_empty() {
+            // A model may say what else fills the bucket, and does not leave out what the state proves.
+            let front = format!("codeFrom: [{one}], ");
+            let check = |to: &str| {
+                let model = out.dir.path().join("model.infra");
+                let ask = "\ncannot(ServiceAccountAtk, \"read\", StorageBucketCode)\n";
+                std::fs::write(&model, out.out.replace(&front, to) + ask).unwrap();
+                let state = out.dir.path().join("state.json");
+                infracle(&["drift", model.to_str().unwrap(), state.to_str().unwrap()]).code
+            };
+            assert_eq!(check(&front), 0);
+            assert_eq!(check(""), 1);
+        }
+    }
 }

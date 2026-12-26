@@ -110,7 +110,7 @@ P48's Decision 10 applies: a row is "page" only when a quoted sentence states th
 | Key | `Decrypt`, *`ReEncryptFrom`*, `CreateGrant` through a grantee | none | `ScheduleKeyDeletion`, *`DeleteImportedKeyMaterial`* | `PutKeyPolicy` | none |
 | Function | | | | `AddPermission` | |
 
-Known to give nothing, from their pages: `s3:DeleteBucket` ("must be deleted before the bucket itself can be deleted") and `kms:DisableKey` ("This change temporarily prevents use of the KMS key"). No action gives `write` on a key, so `cannot(X, "write", Key)` is met whatever the state holds; the import says so in a note.
+Known to give nothing, from their pages: `s3:DeleteBucket` ("must be deleted before the bucket itself can be deleted"; corrected on 2026-12-26: of a bucket that holds code it is a `write`, with what empties the bucket, since anyone may take the name ([P51h](./compute-roles.md#a-bucket-whose-name-somebody-takes))) and `kms:DisableKey` ("This change temporarily prevents use of the KMS key"). No action gives `write` on a key, so `cannot(X, "write", Key)` is met whatever the state holds; the import says so in a note.
 
 Readings that need a word:
 
@@ -274,7 +274,7 @@ A reader of the login is said to reach the database whether or not the network l
 | `storage.objects.setIamPolicy` | `grant`, unless uniform access is on | page: "Update object ACLs." |
 | `storage.hmacKeys.create` | `assume` of a set that holds only the account's storage deeds | inference: "Create new HMAC keys for service accounts in a project." |
 
-`storage.buckets.delete` gives nothing on objects. All of these permissions are in P53's deny-policy list, and `sources.py` checks each against P48's role data.
+`storage.buckets.delete` gives nothing on objects, but it is a `write` of a bucket that holds code ([P51h](./compute-roles.md#a-bucket-whose-name-somebody-takes)). All of these permissions are in P53's deny-policy list, and `sources.py` checks each against P48's role data.
 
 - **Grants** on the project, folder and organization inherit; `google_storage_bucket_iam_{member,binding,policy}` and the managed-folder types add theirs.
 - **Convenience values. This narrows P48's Decision 9 note to BigQuery.** `roles/viewer`, `editor` and `owner` get the legacy roles that the page names, by the bucket's uniform-access setting. Without uniform access, viewers get the bucket role only, but the default object list "often grants additional access to convenience values", so they are read as reading. An authoritative policy or binding in the state that leaves the values out removes them (`g-gcs-03`).

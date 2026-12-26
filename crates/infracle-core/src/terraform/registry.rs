@@ -277,6 +277,20 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_s3_bucket_acl"),
     // What is written to a bucket reaches another one (code.rs).
     folded("aws_s3_bucket_replication_configuration"),
+    // So does what a service copies (copies.rs).
+    folded("aws_datasync_task"),
+    folded("aws_datasync_location_s3"),
+    folded("aws_datasync_location_object_storage"),
+    folded("aws_datasync_location_azure_blob"),
+    folded("aws_datasync_location_efs"),
+    folded("aws_datasync_location_fsx_lustre_file_system"),
+    folded("aws_datasync_location_fsx_ontap_file_system"),
+    folded("aws_datasync_location_fsx_openzfs_file_system"),
+    folded("aws_datasync_location_fsx_windows_file_system"),
+    folded("aws_datasync_location_hdfs"),
+    folded("aws_datasync_location_nfs"),
+    folded("aws_datasync_location_smb"),
+    folded("google_storage_transfer_job"),
     // Who empties a bucket whose name somebody then takes (bucket_names.rs).
     folded("aws_s3_bucket_versioning"),
     folded("aws_s3_bucket_lifecycle_configuration"),

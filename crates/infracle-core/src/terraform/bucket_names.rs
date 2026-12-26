@@ -91,9 +91,6 @@ fn empties(ids: &Ids<'_>, b: &Resource) -> Empties {
     rules.retain(|r| r.text("status") != Some("Disabled") && r.flag("enabled") != Some(false));
     // A configuration without a rule is none, so its rules are not given.
     let unread = |l: &&Resource| l.attrs.blocks("rule").is_empty() || l.attrs.is_partial("rule");
-    if lives.iter().any(unread) || rules.iter().any(|r| expires(r)) {
-        return Empties::Itself;
-    }
     let old = "noncurrent_version_expiration";
     let removes_old = rules.iter().any(|r| r.is_set(old) || r.is_partial(old));
     let on = |v: &Attrs| v.text("status") == Some("Enabled") || v.flag("enabled") == Some(true);
@@ -104,9 +101,12 @@ fn empties(ids: &Ids<'_>, b: &Resource) -> Empties {
             .any(on)
     });
     let keeps = apart || b.attrs.blocks("versioning").into_iter().any(on);
-    Empties::Caller {
-        versions: keeps && !removes_old,
+    let versions = keeps && !removes_old;
+    // Of a bucket with versions "Amazon S3 retains the current version as a noncurrent version".
+    if lives.iter().any(unread) || (!versions && rules.iter().any(|r| expires(r))) {
+        return Empties::Itself;
     }
+    Empties::Caller { versions }
 }
 
 /// Whether a rule deletes objects, and not only the marks of those that are deleted. What it does not say, it may.

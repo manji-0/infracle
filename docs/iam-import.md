@@ -154,6 +154,7 @@ The table maps provider actions to deeds, by the kind of the target. It lives in
 | Glue job (P51b) | none | `glue:StartJobRun`, `UpdateJob`, `UpdateJobFromSourceControl`, `CreateTrigger`, `UpdateTrigger` | `glue:DeleteJob` | the same |
 | Batch job definition (P51b) | none | `batch:SubmitJob` | `batch:DeregisterJobDefinition` | the same |
 | Step Functions machine (P51b) | none | `states:UpdateStateMachine` | `states:DeleteStateMachine` | the same |
+| bucket of S3 that holds code (P51h, [the rows](./compute-roles.md#a-bucket-whose-name-somebody-takes)) | | `s3:DeleteBucket`, only beside `s3:DeleteObject`, `s3:DeleteObjectVersion` or `s3:PutLifecycleConfiguration` | | *inference* |
 | repository of ECR (P51g, [the rows](./compute-roles.md#the-rows-of-the-repositories)) | `ecr:GetDownloadUrlForLayer`, `PutReplicationConfiguration` | `ecr:PutImage`, `ReplicateImage`, `CreatePullThroughCacheRule`, `UpdatePullThroughCacheRule`; where the tags are immutable, `PutImage` only beside what frees a tag or turns the setting off | `ecr:BatchDeleteImage`, `DeleteRepository`, `PutLifecyclePolicy`, `ReplicateImageDelete` | page, five by *inference*. `SetRepositoryPolicy` and `PutRegistryPolicy` are `grant` |
 | repository of ECR Public (P51g) | everyone | `ecr-public:PutImage` | `ecr-public:BatchDeleteImage`, `DeleteRepository` | page |
 
@@ -186,6 +187,7 @@ Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions, `
 | `composer.environments.executeAirflowCommand`, `.update` / `.delete` (P51c) | `write` / `delete` | the Composer environment |
 | the `container.*` permissions that run a pod or change who may, some only beside `bind`, `escalate` or `create` / those that delete a workload, a node or the cluster (P51d, [the rows](./compute-roles.md#the-rows-of-a-cluster)) | `write` / `delete` | the GKE cluster and its node pools |
 | the permissions that get or list compute, its templates, its revisions, the secrets, config maps and pods of a cluster, and the metadata of a project (P51e, [the rows](./compute-roles.md#who-may-read-the-settings-of-a-component)) | `read` | the compute |
+| `storage.buckets.delete` (P51h, [the rows](./compute-roles.md#a-bucket-whose-name-somebody-takes)) | `write`, only beside `storage.objects.delete` or `storage.buckets.update` | the bucket of Cloud Storage, where it holds code |
 | `artifactregistry.repositories.uploadArtifacts`, `artifactregistry.tags.update`, `.create` / `.downloadArtifacts`, `.exportArtifacts`, `artifactregistry.files.download` / those that delete, and `.update` / `.setIamPolicy` (P51g, [the rows](./compute-roles.md#the-rows-of-the-repositories)) | `write` / `read` / `delete` / `grant` | the repository of images |
 | `cloudsql.instances.export` / `cloudsql.instances.import` / `cloudsql.users.create`, `.update` / `cloudsql.instances.delete` | `read` / `write` / `read` and `write` (a new database password) / `delete` | the Cloud SQL instance |
 | `cloudsql.instances.connect` | nothing: the database login decides, and the network check reads the connection | |

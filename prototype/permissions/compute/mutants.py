@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mutants.py [--jobs N] [--aws] [--eks] [--google] [--gke] [--given] [--canary] [--net] [--field] [--code] [NAME...]: does some check see a mistake in the rows and the
-conditions of P51b to P51g?
+conditions of P51b to P51h?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked): each row of
 `iam_actions.rs` on compute that runs as a role is taken out, and each condition of MISTAKES is broken. A
@@ -670,6 +670,7 @@ FIELD = {
     "a store that only codeFrom names is an orphan": ("../check.rs", '                .chain(c.code_from.clone())\n', ''),
 }
 CO, IM, GI, GB, GG, RP, SE, BL, DR2, IR, OF = "code.rs", "images.rs", "given.rs", "given/builds.rs", "given/google.rs", "iam_gcp/repositories.rs", "secrets.rs", "build.rs", "drift.rs", "iam_aws/resource.rs", "given/aws.rs"
+CP, BN = "copies.rs", "bucket_names.rs"
 CODE_OF = {
     # ---- the names of objects and buckets ----
     "a version of an object is replaced": (CO, "            Some(Object::Bucket { pinned: true, .. }) => {}\n            Some(Object::Bucket { cloud, name, .. }) => self.bucket(cloud, name, r),", "            Some(Object::Bucket { cloud, name, .. }) => self.bucket(cloud, name, r),"),
@@ -703,14 +704,65 @@ CODE_OF = {
     "what a command prints is a value": (CO, "!value.contains(['`', '\\n'])", "!value.contains('\\n')"),
     "an image that a script starts by a variable is none": (CO, "        for image in started(text) {", "        for image in started(text).into_iter().take(0) {"),
     "the value of an option is the image": (CO, "            if WITH_A_VALUE.contains(&word) {", "            if false {"),
-    # ---- the buckets that are replicated ----
-    "a bucket is replicated into none": (CO, "    out.extend(copies(ids));\n", ""),
-    "a rule that is off replicates": (CO, '.filter(|r| r.text("status") != Some("Disabled"))', '.filter(|r| r.text("status") != Some("x"))'),
-    "a rule whose status the state hides is off": (CO, '.filter(|r| r.text("status") != Some("Disabled"))', '.filter(|r| r.text("status") == Some("Enabled"))'),
-    "rules that the state hides are none": (CO, "            None => vec![(None, false)],", "            None => Vec::new(),"),
-    "the rules in the bucket itself are not read": (CO, """        for c in b.attrs.blocks("replication_configuration") {""", """        for c in b.attrs.blocks("x") {"""),
-    "a bucket that is replicated from outside has no note": (CO, "                if !sources.iter().any(|(_, was)| *was == Is::Yes) {", "                if false {"),
-    "a bucket is not known to be replicated": (CO, "let sure = enabled && is == Is::Yes && *was == Is::Yes;", "let sure = false && enabled && is == Is::Yes && *was == Is::Yes;"),
+    # ---- what a service copies into a bucket (P51h) ----
+    "a bucket is filled from none": (CO, "    out.extend(copies.code);\n", ""),
+    "a rule that is off replicates": (CP, 'Some("Disabled") => {}', 'Some("x") => {}'),
+    "a rule whose status is not given is off": (CP, 'status => add(end(to), status == Some("Enabled")),', 'status if status.is_some() => add(end(to), status == Some("Enabled")),\n                _ => {}'),
+    "rules that are not given are none": (CP, "            add(End::Any(Cloud::Aws), false);\n", "            let _ = &mut add;\n"),
+    "the rules in the bucket itself are not read": (CP, 'for c in b.attrs.blocks("replication_configuration") {', 'for c in b.attrs.blocks("x") {'),
+    "a copy from outside has no note": (CP, "            if !sources.iter().any(|(_, was)| *was == Is::Yes) {", "            if false {"),
+    "no copy is proved": (CP, "let sure = c.on && is == Is::Yes && *was == Is::Yes;", "let sure = false && c.on && is == Is::Yes && *was == Is::Yes;"),
+    "each copy is proved": (CP, "let sure = c.on && is == Is::Yes && *was == Is::Yes;", "let sure = c.on || is == Is::Yes || *was == Is::Yes;"),
+    "a task copies nothing": (CP, "    all.extend(tasks(ids));\n", ""),
+    "a job copies nothing": (CP, "    all.extend(jobs(ids));\n", ""),
+    "a task goes the other way": (CP, """            from: end("source_location_arn"),
+            to: end("destination_location_arn"),""", """            from: end("destination_location_arn"),
+            to: end("source_location_arn"),"""),
+    "a location that is not in the state is no bucket": (CP, "    let Some(r) = found else {\n        return End::Any(Cloud::Aws);", '    let Some(r) = found else {\n        return End::Outside("x".into());'),
+    "a location without its bucket is no bucket": (CP, "            None => End::Any(Cloud::Aws),\n        },\n        \"aws_datasync_location_object", '            None => End::Outside("x".into()),\n        },\n        \"aws_datasync_location_object'),
+    "an access point that is not known is no bucket": (CP, "            None => End::Any(Cloud::Aws),\n        },\n    })", '            None => End::Outside("x".into()),\n        },\n    })'),
+    "a store with the interface of S3 is never S3": (CP, "    bucket_of(ids, &format!(\"https://{bare}/{bucket}/x\"))\n", "    None\n"),
+    "a store with no host is no bucket": (CP, "        return End::Any(Cloud::Aws);\n    };\n    let bare", '        return End::Outside("x".into());\n    };\n    let bare'),
+    "a job that is off runs": (CP, 'matches!(status, Some("DISABLED" | "DELETED"))', 'matches!(status, Some("DELETED"))'),
+    "a job that is deleted runs": (CP, 'matches!(status, Some("DISABLED" | "DELETED"))', 'matches!(status, Some("DISABLED"))'),
+    "a job that goes on is not read": (CP, 'let specs = ["transfer_spec", "replication_spec"];', 'let specs = ["transfer_spec"];'),
+    "a job without its settings copies nothing": (CP, "        if specs.is_empty() {", "        if false {"),
+    "a sink that is no bucket is one": (CP, 'if to.is_empty() && spec.is_set("posix_data_sink") {', "if false {"),
+    "a job without a source has none": (CP, "    if out.is_empty() {\n        out.push(End::Any(Cloud::Google));\n    }\n", ""),
+    "a job copies no bucket of S3": (CP, 'spec.blocks("aws_s3_data_source")', 'spec.blocks("x")'),
+    "the writer of a list names no file": (CP, "        out.extend(list.and_then(|l| bucket_of(ids, l)));\n", ""),
+    "a list is shown whole": (CP, "names\", code::shown(l))", "names\", l)"),
+    "who may change a task has no note": (CP, "            if let Some(by) = &c.by {", "            if let (Some(by), false) = (&c.by, true) {"),
+    "what fills a bucket of Google is not compared": (DR2, 'matches!(kind, Some("aws_s3_bucket" | "google_storage_bucket"))', 'matches!(kind, Some("aws_s3_bucket"))'),
+    # ---- the name of a bucket that is deleted (P51h) ----
+    "S3: no name is taken": (A, '    way("s3:DeleteBucket", Write, Bucket, &["bucket"], Inference),\n', ""),
+    "Google: no name is taken": (G, "        DELETE_BUCKET,\n        Deed::Write,", "        DELETE_BUCKET,\n        Deed::Delete,"),
+    "S3: the name of any bucket is taken": (BN, "named.contains(&b.address) && !is_regional(b)", "!is_regional(b)"),
+    "Google: the name of any bucket is taken": (G, "self.p.is_named_for_code(&r.address)", "true"),
+    "a name of the account is free": (BN, "named.contains(&b.address) && !is_regional(b)", "named.contains(&b.address)"),
+    "a setting of the namespace is not read": (BN, 'b.attrs.text("bucket_namespace") == Some("account-regional")', "false"),
+    "each name with that end is of an account": (BN, "digits == 12", "digits != 13"),
+    "a domain is free": (BN, "is_some_and(|n| n.contains('.'))", "is_some_and(|n| n.contains('/'))"),
+    "S3: nothing has to empty the bucket": (BN, "        Empties::Itself => way(Vec::new()),\n        Empties::Caller { versions } => {", "        Empties::Itself => way(Vec::new()),\n        Empties::Caller { versions } => {\n            way(Vec::new());"),
+    "S3: a mark empties a bucket with versions": (BN, "            if !versions {", "            if !versions || true {"),
+    "S3: no deletion of an object empties it": (BN, "            if !versions {", "            if !versions && false {"),
+    "S3: no deletion of a version empties it": (BN, '            way(vec![("s3:DeleteObjectVersion", objects)]);\n', "            let _ = objects;\n"),
+    "S3: no new rule empties it": (BN, '            way(vec![("s3:PutLifecycleConfiguration", arn.to_string())]);\n', ""),
+    "S3: an object is on the ARN of the bucket": (BN, 'let objects = format!("{arn}/?*");', "let objects = arn.to_string();"),
+    "S3: a rule that is off empties it": (BN, 'r.text("status") != Some("Disabled")', 'r.text("status") != Some("x")'),
+    "S3: rules that are not given are none": (BN, "lives.iter().any(unread) ||", "false && lives.iter().any(unread) ||"),
+    "S3: no rule empties it": (BN, "rules.iter().any(|r| expires(r))", "false"),
+    "S3: a rule empties a bucket with versions": (BN, "(!versions && rules", "(rules"),
+    "S3: a rule for the old versions is not read": (BN, "versions = keeps && !removes_old", "versions = keeps"),
+    "S3: a rule for the marks empties it": (BN, 'e.flag("expired_object_delete_marker") != Some(true)', "true"),
+    "S3: a bucket keeps no version": (BN, "let keeps = apart ||", "let keeps = false && apart ||"),
+    "Google: no rule empties it": (BN, "b.attrs.is_partial(key) || b.attrs.blocks(key).into_iter().any(deletes)", "false"),
+    "Google: each rule empties it": (BN, 'matches!(a.text("type"), None | Some("Delete"))', "true"),
+    "Google: nothing has to empty the bucket": (G, "Some(Empties::Itself) => Need::Nothing,\n                    _ => Need::Beside(&EMPTY_BUCKET),", "Some(Empties::Itself) => Need::Nothing,\n                    _ => Need::Nothing,"),
+    "Google: no change of the bucket empties it": (G, '["storage.objects.delete", "storage.buckets.update"]', '["storage.objects.delete", "storage.objects.delete"]'),
+    "a bucket that is copied into the code is not named": (CO, "    copies.name(&mut named);\n", ""),
+    "the name of a bucket that its own rule copies is taken": (CP, "                    if *by_name {", "                    if *by_name || true {"),
+    "a bucket of code has no note on its name": (CO, "for (bucket, note) in bucket_names::notes(ids, &named) {", "for (bucket, note) in bucket_names::notes(ids, &named).into_iter().take(0) {"),
     "a model may fill a bucket from nothing else": (DR2, "                state.runs && *resource", "                *resource"),
     "what the state does not give is no bucket": (CO, "        for b in buckets.iter().filter(|_| !self.open.is_empty()) {", "        for b in buckets.iter().filter(|_| false) {"),
     "what the state does not give is no repository": (CO, "        for r in repositories.iter().filter(|_| !self.open_images.is_empty()) {", "        for r in repositories.iter().filter(|_| false) {"),

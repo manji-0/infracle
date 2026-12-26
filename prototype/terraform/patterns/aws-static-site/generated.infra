@@ -17,4 +17,3 @@ const S3BucketSite: Component = { label: "aws_s3_bucket.site", type: "s3", in: A
 // not modeled: aws_route53_record.validation["www.example.jp"] (aws_route53_record)
 // not modeled: aws_route53_zone.site (aws_route53_zone)
 // not modeled: aws_s3_bucket_server_side_encryption_configuration.site (aws_s3_bucket_server_side_encryption_configuration)
-// not modeled: aws_s3_bucket_versioning.site (aws_s3_bucket_versioning)
