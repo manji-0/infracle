@@ -23,6 +23,9 @@ enum Place {
     Admits,
 }
 
+/// The mark of a statement and of a name whose being there is not known.
+pub(super) const UNCERTAIN: &str = "uncertain";
+
 impl Place {
     fn help(self) -> &'static str {
         match self {
@@ -37,7 +40,11 @@ impl Resolver {
     pub(super) fn statements(&mut self, subject: Node, field: &Ident, value: &Value) {
         if !matches!(
             subject,
-            Node::PermissionSet(_) | Node::Policy(_) | Node::Guardrail(_) | Node::Component(_)
+            Node::PermissionSet(_)
+                | Node::Policy(_)
+                | Node::Guardrail(_)
+                | Node::UnreadGuardrail(_)
+                | Node::Component(_)
         ) {
             return;
         }
@@ -64,6 +71,8 @@ impl Resolver {
             }
         }
         let allow = field.name == "allow";
+        // A deny that may hold keeps nobody from anything, so it is kept apart.
+        let split = |all: Vec<Statement>| all.into_iter().partition(|st| !st.uncertain);
         match subject {
             Node::Component(c) => self.model.components[c.index()].admits = Some(out),
             Node::PermissionSet(p) => {
@@ -71,7 +80,7 @@ impl Resolver {
                 if allow {
                     set.allow = out
                 } else {
-                    set.deny = out
+                    (set.deny, set.maybe_deny) = split(out)
                 }
             }
             Node::Policy(p) => {
@@ -79,18 +88,19 @@ impl Resolver {
                 if allow {
                     policy.allow = out
                 } else {
-                    policy.deny = out
+                    (policy.deny, policy.maybe_deny) = split(out)
                 }
             }
-            Node::Guardrail(g) => {
-                let guardrail = &mut self.model.guardrails[g.index()];
+            _ => {
+                let Some(guardrail) = self.guardrail_mut(subject) else {
+                    return;
+                };
                 if allow {
                     guardrail.ceiling = Some(out)
                 } else {
-                    guardrail.deny = out
+                    (guardrail.deny, guardrail.maybe_deny) = split(out)
                 }
             }
-            _ => {}
         }
     }
 
@@ -169,9 +179,9 @@ impl Resolver {
 
     /// A guardrail's `bounds`: the permission sets it binds, by name, by account or by pattern.
     pub(super) fn bounds(&mut self, subject: Node, value: &Value) {
-        let Node::Guardrail(g) = subject else {
+        if self.guardrail_mut(subject).is_none() {
             return;
-        };
+        }
         let items: Vec<&Value> = match &value.kind {
             ValueKind::List(vs) => vs.iter().collect(),
             _ => vec![value],
@@ -198,7 +208,9 @@ impl Resolver {
                 ),
             }
         }
-        self.model.guardrails[g.index()].bounds = out;
+        if let Some(guardrail) = self.guardrail_mut(subject) {
+            guardrail.bounds = out;
+        }
     }
 
     fn statement(&mut self, pred: &Predicate, place: Place) -> Option<Statement> {
@@ -272,8 +284,24 @@ impl Resolver {
                     Some(Node::Account(a)) => targets.push(Grantee::Account(a)),
                     Some(Node::Policy(x)) => targets.push(Grantee::Policy(x)),
                     Some(Node::Guardrail(x)) => targets.push(Grantee::Guardrail(x)),
+                    Some(Node::UnreadGuardrail(x)) => {
+                        let message = format!(
+                            "`{}` stands for guardrails that no state shows, so nothing can be done to it",
+                            self.model.unread_guardrail(x).name
+                        );
+                        self.err(Code::WrongKind, arg.span(), message);
+                        ok = false;
+                    }
                     _ => ok = false,
                 },
+                Arg::Call(p) if p.call.name.name == UNCERTAIN => {
+                    self.err(
+                        Code::InvalidClause,
+                        p.span,
+                        "`uncertain(...)` marks a name of `trusts`, `runsAs`, `unlocks`, `codeFrom` or `caller(K)`; a statement is marked whole, as in `read(X).uncertain()`",
+                    );
+                    ok = false;
+                }
                 _ if place == Place::Admits => {
                     let message = format!("`{}` takes names; {ADMITTANCE}", action.word());
                     self.err(Code::InvalidClause, arg.span(), message);
@@ -293,7 +321,21 @@ impl Resolver {
             }
         }
         let mut conditions = Vec::new();
+        let mut uncertain = false;
         for method in &pred.chain {
+            if method.name.name == UNCERTAIN {
+                let message = match (method.args.is_empty(), uncertain) {
+                    (false, _) => "`.uncertain()` takes nothing",
+                    (true, true) => "`.uncertain()` is given twice",
+                    (true, false) => {
+                        uncertain = true;
+                        continue;
+                    }
+                };
+                self.err(Code::InvalidClause, method.span, message);
+                ok = false;
+                continue;
+            }
             match self.condition(method) {
                 Some(c) => conditions.push(c),
                 None => ok = false,
@@ -303,6 +345,7 @@ impl Resolver {
             action,
             targets,
             conditions,
+            uncertain,
             span: pred.span,
         })
     }
@@ -315,7 +358,7 @@ impl Resolver {
                 Code::InvalidClause,
                 method.name.span,
                 format!(
-                    "`.{word}` is no condition; a statement takes `.from(N)` and `.notFrom(N)`"
+                    "`.{word}` is no condition; a statement takes `.from(N)`, `.notFrom(N)` and `.uncertain()`"
                 ),
             );
             return None;

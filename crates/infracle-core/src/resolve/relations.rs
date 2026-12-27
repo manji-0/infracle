@@ -1,10 +1,11 @@
+use super::permissions::UNCERTAIN;
 use super::Resolver;
 use crate::diag::Code;
 use crate::ids::*;
 use crate::model::*;
 use crate::num::{parse_decimal, parse_hours, Ratio};
 use crate::types::{Constraint, Root, Shape};
-use infracle_syntax::{Arg, Const, Ident, Span, Value, ValueKind};
+use infracle_syntax::{Arg, Const, Ident, Predicate, Span, Value, ValueKind};
 use num_traits::Zero;
 use std::collections::HashSet;
 
@@ -12,6 +13,8 @@ use std::collections::HashSet;
 struct RelItem {
     name: Ident,
     word: Option<Ident>,
+    /// `uncertain(X)`, `uncertain(caller(K))`: whether it holds is not known.
+    uncertain: bool,
     /// The grace of `soft(X, 1h)`, in hours (docs/delayed.md).
     grace: Option<Ratio>,
     /// The time of `after(X, 4m)`, in hours (docs/ordered-failures.md).
@@ -334,11 +337,19 @@ impl Resolver {
                         span: v.span,
                     },
                     word: None,
+                    uncertain: false,
                     grace: None,
                     at: None,
                     weight: None,
                     span: v.span,
                 }),
+                ValueKind::Call(p)
+                    if p.chain.is_empty()
+                        && p.call.name.name == UNCERTAIN
+                        && words.contains(&UNCERTAIN) =>
+                {
+                    out.extend(self.uncertain_item(field, p, words));
+                }
                 ValueKind::Call(p)
                     if p.chain.is_empty()
                         && matches!(p.call.args.first(), Some(Arg::Ident(_)))
@@ -375,6 +386,7 @@ impl Resolver {
                     out.push(RelItem {
                         name: target.clone(),
                         word: Some(p.call.name.clone()),
+                        uncertain: false,
                         grace,
                         at,
                         weight,
@@ -386,6 +398,9 @@ impl Resolver {
                         .iter()
                         .map(|&w| match w {
                             "share" => " or `share(Name, 2)`".to_string(),
+                            UNCERTAIN if words.contains(&"caller") => {
+                                " or `uncertain(caller(Name))`".to_string()
+                            }
                             _ => format!(" or `{w}(Name)`"),
                         })
                         .collect();
@@ -401,6 +416,50 @@ impl Resolver {
             }
         }
         out
+    }
+
+    /// `uncertain(X)` in a field that takes the mark, or `uncertain(caller(K))` where what may hold is
+    /// the need for the key.
+    fn uncertain_item(&mut self, field: &Ident, p: &Predicate, words: &[&str]) -> Option<RelItem> {
+        let of_caller = words.contains(&"caller");
+        let (name, word) = match p.call.args.as_slice() {
+            [Arg::Ident(name)] if !of_caller => (name, None),
+            [Arg::Ident(name)] => {
+                let message = format!(
+                    "`uncertain({0})` says nothing in `{1}`: what may hold is that a reader needs the key itself, written `uncertain(caller({0}))`",
+                    name.name, field.name
+                );
+                self.err(Code::InvalidClause, p.span, message);
+                return None;
+            }
+            [Arg::Call(q)] if of_caller && q.chain.is_empty() && q.call.name.name == "caller" => {
+                match q.call.args.as_slice() {
+                    [Arg::Ident(name)] => (name, Some(q.call.name.clone())),
+                    _ => {
+                        let message = "`caller` takes one name, as in `caller(Name)`";
+                        self.err(Code::InvalidClause, q.span, message);
+                        return None;
+                    }
+                }
+            }
+            _ => {
+                let form = match of_caller {
+                    true => "`uncertain` takes one key, as in `uncertain(caller(Name))`",
+                    false => "`uncertain` takes one name, as in `uncertain(Name)`",
+                };
+                self.err(Code::InvalidClause, p.span, form);
+                return None;
+            }
+        };
+        Some(RelItem {
+            name: name.clone(),
+            word,
+            uncertain: true,
+            grace: None,
+            at: None,
+            weight: None,
+            span: p.span,
+        })
     }
 
     /// The nodes a relation field names, with their items. A name that is not declared, has
@@ -655,16 +714,26 @@ impl Resolver {
                 }
             }
             (Node::Component(c), "runsAs") => {
-                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     if let Node::PermissionSet(p) = target {
-                        self.model.components[c.index()].runs_as.push(p);
+                        let component = &mut self.model.components[c.index()];
+                        component.runs_as.push(p);
+                        component
+                            .uncertain
+                            .runs_as
+                            .extend(item.uncertain.then_some(p));
                     }
                 }
             }
             (Node::Component(c), "unlocks") => {
-                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     if let Node::PermissionSet(p) = target {
-                        self.model.components[c.index()].unlocks.push(p);
+                        let component = &mut self.model.components[c.index()];
+                        component.unlocks.push(p);
+                        component
+                            .uncertain
+                            .unlocks
+                            .extend(item.uncertain.then_some(p));
                     }
                 }
             }
@@ -685,7 +754,8 @@ impl Resolver {
                         .encrypted_with
                         .push(KeyUse {
                             key,
-                            caller: item.word.is_some(),
+                            caller: item.word.is_some() && !item.uncertain,
+                            caller_uncertain: item.uncertain,
                             span: item.span,
                         });
                 }
@@ -703,28 +773,32 @@ impl Resolver {
                         self.err(Code::InvalidClause, item.name.span, message);
                         continue;
                     }
-                    self.model.components[c.index()].code_from.push(source);
+                    let component = &mut self.model.components[c.index()];
+                    component.code_from.push(source);
+                    component
+                        .uncertain
+                        .code_from
+                        .extend(item.uncertain.then_some(source));
                 }
             }
             (Node::PermissionSet(p), "trusts") => {
                 let targets = self.targets(field, items, kinds, constraint, owner);
-                let trusted = targets
-                    .iter()
-                    .filter_map(|(target, _)| match target {
-                        Node::PermissionSet(t) => Some(*t),
-                        _ => None,
-                    })
-                    .collect();
-                let accounts = targets
-                    .iter()
-                    .filter_map(|(target, _)| match target {
-                        Node::Account(a) => Some(*a),
-                        _ => None,
-                    })
-                    .collect();
                 let set = &mut self.model.permission_sets[p.index()];
-                set.trusts = Some(trusted);
-                set.trust_accounts = accounts;
+                let trusts = set.trusts.insert(Vec::new());
+                for (target, item) in targets {
+                    match target {
+                        Node::PermissionSet(t) => {
+                            trusts.push(t);
+                            set.uncertain_trusts.extend(item.uncertain.then_some(t));
+                        }
+                        Node::Account(a) => {
+                            set.trust_accounts.push(a);
+                            set.uncertain_trust_accounts
+                                .extend(item.uncertain.then_some(a));
+                        }
+                        _ => {}
+                    }
+                }
             }
             (subject, "account") => {
                 let targets = self.targets(field, items, kinds, constraint, owner);
@@ -743,8 +817,11 @@ impl Resolver {
                     Node::Component(c) => self.model.components[c.index()].account = a,
                     Node::PermissionSet(s) => self.model.permission_sets[s.index()].account = a,
                     Node::Policy(x) => self.model.policies[x.index()].account = a,
-                    Node::Guardrail(g) => self.model.guardrails[g.index()].account = a,
-                    _ => {}
+                    _ => {
+                        if let Some(guardrail) = self.guardrail_mut(subject) {
+                            guardrail.account = a;
+                        }
+                    }
                 }
             }
             (Node::Account(a), "partOf") => {
@@ -782,7 +859,7 @@ impl Resolver {
                     self.model.permission_sets[p.index()].created_by.push(c);
                 }
             }
-            (Node::Guardrail(g), "over") => {
+            (Node::Guardrail(_) | Node::UnreadGuardrail(_), "over") => {
                 let over = self
                     .targets(field, items, kinds, constraint, owner)
                     .into_iter()
@@ -791,9 +868,11 @@ impl Resolver {
                         _ => None,
                     })
                     .collect();
-                self.model.guardrails[g.index()].over = Some(over);
+                if let Some(guardrail) = self.guardrail_mut(subject) {
+                    guardrail.over = Some(over);
+                }
             }
-            (Node::Guardrail(g), "managedFrom") => {
+            (Node::Guardrail(_) | Node::UnreadGuardrail(_), "managedFrom") => {
                 let from = self
                     .targets(field, items, kinds, constraint, owner)
                     .into_iter()
@@ -802,7 +881,9 @@ impl Resolver {
                         _ => None,
                     })
                     .collect();
-                self.model.guardrails[g.index()].managed_from = from;
+                if let Some(guardrail) = self.guardrail_mut(subject) {
+                    guardrail.managed_from = from;
+                }
             }
             (Node::Firewall(f), "allows") => {
                 if self.model.firewall(f).allows_all {

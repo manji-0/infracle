@@ -335,6 +335,7 @@ const STORES: [&str; 6] = ["s3", "dynamodb", "secret", "key", "gcs", "registry"]
 fn stores(model: &Model) -> Vec<ComponentId> {
     let named: HashSet<ComponentId> = model
         .statements()
+        .chain(model.maybe_denies())
         .flat_map(|st| &st.targets)
         .filter_map(|t| match t {
             Grantee::Component(c) => Some(*c),
@@ -762,7 +763,8 @@ fn edges(model: &Model, n: Node) -> Vec<Node> {
         | Node::PermissionSet(_)
         | Node::Account(_)
         | Node::Policy(_)
-        | Node::Guardrail(_) => Vec::new(),
+        | Node::Guardrail(_)
+        | Node::UnreadGuardrail(_) => Vec::new(),
         Node::Network(n) => {
             let net = model.network(n);
             net.placed

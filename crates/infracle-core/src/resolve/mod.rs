@@ -220,6 +220,8 @@ struct Resolver {
     terraform_seen: HashMap<String, (String, Span, Option<String>)>,
     /// The network the declaration being built names in `partOf`, as written.
     part_of_written: Option<String>,
+    /// The declaration being built stands for guardrails that no state shows.
+    unread_written: bool,
     /// The networks some `Link` names in `partOf`, as written: a Transit Gateway in the network
     /// form, whose zone copies share a `terraform` address.
     link_parents: HashSet<String>,
@@ -360,6 +362,7 @@ impl Resolver {
             network_broken: false,
             terraform_seen: HashMap::new(),
             part_of_written: None,
+            unread_written: false,
             link_parents: HashSet::new(),
             keeps_source: Vec::new(),
             deleted: Vec::new(),

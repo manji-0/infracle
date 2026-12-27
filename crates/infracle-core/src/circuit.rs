@@ -850,7 +850,11 @@ impl Builder<'_> {
             }
             Node::Scenario(_) => unreachable!("scenarios have no gate"),
             Node::Firewall(_) => unreachable!("firewalls have no gate"),
-            Node::PermissionSet(_) | Node::Account(_) | Node::Policy(_) | Node::Guardrail(_) => {
+            Node::PermissionSet(_)
+            | Node::Account(_)
+            | Node::Policy(_)
+            | Node::Guardrail(_)
+            | Node::UnreadGuardrail(_) => {
                 unreachable!("permission sets, accounts, policies and guardrails have no gate")
             }
         };

@@ -178,7 +178,7 @@ fn a_malformed_source_is_an_error_and_a_cycle_is_none() {
         ("[S]", "error[WrongKind]: `S` is a permission set, expected a component"),
         ("[R]", "error[WrongKind]: `R` is a domain, expected a component"),
         ("[Nobody]", "error[UnknownReference]: `Nobody` is not declared"),
-        ("[caller(Source)]", "error[InvalidClause]: `codeFrom` takes a name, or a list of them, as in `codeFrom: [A, B]`"),
+        ("[caller(Source)]", "error[InvalidClause]: `codeFrom` takes a name or `uncertain(Name)`, or a list of them, as in `codeFrom: [A, B]`"),
     ] {
         let out = of(sources);
         assert!(out.contains(want), "{sources}: {out}");

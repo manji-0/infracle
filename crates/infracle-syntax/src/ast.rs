@@ -156,7 +156,8 @@ pub enum Arg {
         span: Span,
     },
     Expr(Expr),
-    /// `both(write(Repo), hold(Admin))` of a `cannot`, and each deed in it.
+    /// `both(write(Repo), hold(Admin))` of a `cannot` and each deed in it, and `caller(K)` in
+    /// `uncertain(caller(K))`.
     Call(Predicate),
 }
 

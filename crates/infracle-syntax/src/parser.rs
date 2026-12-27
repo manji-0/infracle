@@ -642,7 +642,8 @@ impl Parser {
         let name = self.ident("a check or method name")?;
         self.expect(&Tok::LParen, "`(`")?;
         let takes_condition = name.name == "always";
-        let takes_deeds = matches!(name.name.as_str(), "cannot" | "both");
+        // `both(read(X), ...)`, `uncertain(caller(K))`.
+        let takes_calls = matches!(name.name.as_str(), "cannot" | "both" | "uncertain");
         let mut args = Vec::new();
         if self.peek(0) != Some(&Tok::RParen) {
             loop {
@@ -650,7 +651,11 @@ impl Parser {
                     Some(Tok::Ident(_) | Tok::LParen) if takes_condition => {
                         Arg::Expr(self.or_expr()?)
                     }
-                    Some(Tok::Ident(_)) if takes_deeds && self.peek(1) == Some(&Tok::LParen) => {
+                    // The mark is read wherever it is written, so that the resolver says what it marks.
+                    Some(Tok::Ident(w))
+                        if (takes_calls || w == "uncertain")
+                            && self.peek(1) == Some(&Tok::LParen) =>
+                    {
                         Arg::Call(self.predicate()?)
                     }
                     Some(Tok::Ident(_)) => Arg::Ident(self.ident("an argument")?),

@@ -269,14 +269,19 @@ const COMPONENT: &[FieldSpec] = &[
     relation("senders", &[Root::Component, Root::Role], &[]),
     field("sendersAll", Shape::Flag),
     field("compromisable", Shape::Flag),
-    relation("runsAs", &[Root::PermissionSet], &[]),
+    relation("runsAs", &[Root::PermissionSet], &["uncertain"]),
     field("shareable", Shape::Flag),
     field("admits", Shape::Statements),
-    relation("encryptedWith", &[Root::Component], &["caller"]),
-    relation("unlocks", &[Root::PermissionSet], &[]),
-    relation("codeFrom", &[Root::Component], &[]),
+    relation(
+        "encryptedWith",
+        &[Root::Component],
+        &["caller", "uncertain"],
+    ),
+    relation("unlocks", &[Root::PermissionSet], &["uncertain"]),
+    relation("codeFrom", &[Root::Component], &["uncertain"]),
     relation("account", &[Root::Account], &[]),
     field("address", Shape::Text),
+    field("marked", Shape::Flag),
     field("terraform", Shape::Text),
 ];
 
@@ -399,11 +404,16 @@ const PERMISSION_SET: &[FieldSpec] = &[
     field("description", Shape::Text),
     field("allow", Shape::Statements),
     field("deny", Shape::Statements),
-    relation("trusts", &[Root::PermissionSet, Root::Account], &[]),
+    relation(
+        "trusts",
+        &[Root::PermissionSet, Root::Account],
+        &["uncertain"],
+    ),
     relation("account", &[Root::Account], &[]),
     relation("policies", &[Root::Policy], &[]),
     field("anyone", Shape::Flag),
     relation("createdBy", &[Root::PermissionSet], &[]),
+    field("marked", Shape::Flag),
     field("terraform", Shape::Text),
 ];
 
@@ -420,6 +430,7 @@ const POLICY: &[FieldSpec] = &[
     field("allow", Shape::Statements),
     field("deny", Shape::Statements),
     relation("account", &[Root::Account], &[]),
+    field("marked", Shape::Flag),
     field("terraform", Shape::Text),
 ];
 
@@ -433,6 +444,7 @@ const GUARDRAIL: &[FieldSpec] = &[
     relation("account", &[Root::Account], &[]),
     // The accounts that administer it (docs/guardrail-import.md, Decision 4).
     relation("managedFrom", &[Root::Account], &[]),
+    field("marked", Shape::Flag),
     field("terraform", Shape::Text),
 ];
 

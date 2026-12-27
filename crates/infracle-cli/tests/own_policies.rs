@@ -541,7 +541,7 @@ fn a_malformed_key_is_an_error() {
         ("[Data]", "error[InvalidClause]: `Data` is encrypted with itself; `encryptedWith` names the key's component"),
         ("[Key, caller(Key)]", "error[InvalidClause]: `Key` is listed twice in `encryptedWith`"),
         ("[S]", "error[WrongKind]: `S` is a permission set, expected a component"),
-        ("[soft(Key)]", "error[InvalidClause]: `encryptedWith` takes a name or `caller(Name)`, or a list of them, as in `encryptedWith: [A, B]`"),
+        ("[soft(Key)]", "error[InvalidClause]: `encryptedWith` takes a name or `caller(Name)` or `uncertain(caller(Name))`, or a list of them, as in `encryptedWith: [A, B]`"),
         ("[caller(Key, 3)]", "error[InvalidClause]: `caller` takes one name, as in `caller(Name)`"),
     ] {
         let out = diagnostics("[]", keys);

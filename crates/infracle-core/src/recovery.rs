@@ -373,7 +373,8 @@ impl<'a> Solver<'a> {
             | Node::PermissionSet(_)
             | Node::Account(_)
             | Node::Policy(_)
-            | Node::Guardrail(_) => (Time::zero(), Cause::Nothing, 0),
+            | Node::Guardrail(_)
+            | Node::UnreadGuardrail(_) => (Time::zero(), Cause::Nothing, 0),
         };
         // A time of 0 has no cause to name, whichever input reached it.
         let result = if result.0.is_zero() {
@@ -626,7 +627,8 @@ impl<'a> Solver<'a> {
             | Node::PermissionSet(_)
             | Node::Account(_)
             | Node::Policy(_)
-            | Node::Guardrail(_) => None,
+            | Node::Guardrail(_)
+            | Node::UnreadGuardrail(_) => None,
         };
         self.stops.insert(n, result.clone());
         result

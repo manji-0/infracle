@@ -1954,43 +1954,48 @@ pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
             format!("pattern \"{p}\" matches no {kinds}"),
         ));
     };
-    for st in model.statements() {
-        for t in &st.targets {
-            let Grantee::Pattern(p, span) = t else {
-                continue;
-            };
-            let a = st.action;
-            let on_components = match a {
-                Action::Grant => any_shareable(p),
-                _ => a.on_components() && any_component(p),
-            };
-            let hit = on_components
-                || (a.on_sets() && any_set(p))
-                || (a.on_layers() && any_layer(p))
-                || (a.on_accounts() && any_account(p));
-            if !hit {
-                let mut kinds = Vec::new();
-                if a == Action::Grant {
-                    if shareable {
-                        kinds.push("shareable component");
-                    }
-                } else if a.on_components() {
-                    kinds.push("component");
+    // A marked deny keeps nobody from anything here, and a mistyped one would be missing where a
+    // check asks whether somebody can. `"*"` there stands for whatever the state does not show.
+    let named = |t: &&Grantee| !matches!(t, Grantee::Pattern(p, _) if p == "*");
+    let maybe = model.maybe_denies();
+    let maybe = maybe.flat_map(|st| st.targets.iter().filter(named).map(move |t| (st, t)));
+    let there = model.statements();
+    let there = there.flat_map(|st| st.targets.iter().map(move |t| (st, t)));
+    for (st, t) in there.chain(maybe) {
+        let Grantee::Pattern(p, span) = t else {
+            continue;
+        };
+        let a = st.action;
+        let on_components = match a {
+            Action::Grant => any_shareable(p),
+            _ => a.on_components() && any_component(p),
+        };
+        let hit = on_components
+            || (a.on_sets() && any_set(p))
+            || (a.on_layers() && any_layer(p))
+            || (a.on_accounts() && any_account(p));
+        if !hit {
+            let mut kinds = Vec::new();
+            if a == Action::Grant {
+                if shareable {
+                    kinds.push("shareable component");
                 }
-                if a.on_sets() {
-                    kinds.push("permission set");
-                }
-                if a.on_layers() {
-                    kinds.push("policy or guardrail");
-                }
-                if a.on_accounts() {
-                    kinds.push("account");
-                }
-                warn(p, *span, &kinds.join(" or "));
+            } else if a.on_components() {
+                kinds.push("component");
             }
+            if a.on_sets() {
+                kinds.push("permission set");
+            }
+            if a.on_layers() {
+                kinds.push("policy or guardrail");
+            }
+            if a.on_accounts() {
+                kinds.push("account");
+            }
+            warn(p, *span, &kinds.join(" or "));
         }
     }
-    for g in &model.guardrails {
+    for g in model.guardrails.iter().chain(&model.unread_guardrails) {
         for b in &g.bounds {
             let Grantee::Pattern(p, span) = b else {
                 continue;

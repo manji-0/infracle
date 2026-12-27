@@ -318,6 +318,7 @@ fn an_override_body_completes_like_a_body_of_its_type() {
         "encryptedWith",
         "unlocks",
         "codeFrom",
+        "marked",
     ] {
         assert!(web.contains(field), "{field}: {web:?}");
     }
@@ -331,6 +332,17 @@ fn an_override_body_completes_like_a_body_of_its_type() {
         components
     );
     assert!(label_set(&at("override Web { encryptedWith: [soft(§")).is_empty());
+    // A mark (docs/permission-questions.md, Decision 2) goes around a name, or around `caller(K)`.
+    assert_eq!(
+        label_set(&at("override Web { codeFrom: [uncertain(§")),
+        components
+    );
+    assert_eq!(
+        label_set(&at("override Web { encryptedWith: [Db, uncertain(caller(§")),
+        components
+    );
+    assert!(label_set(&at("override Web { encryptedWith: [uncertain(§")).is_empty());
+    assert!(label_set(&at("override Web { encryptedWith: [soft(caller(§")).is_empty());
     assert_eq!(label_set(&at("override Web { codeFrom: [§")), components);
     let fields = label_set(&at("override Tier { needs: 2, §"));
     assert!(fields.contains("label"), "{fields:?}");
@@ -632,6 +644,50 @@ const Fn: Component = { label: "fn", type: "function", scope: "global", codeFrom
     let hover = server.at("textDocument/hover", &path, line, col);
     let shown = hover["contents"]["value"].as_str().unwrap();
     assert!(shown.contains("codeFrom: [Data]"), "{shown}");
+}
+
+/// The names inside marks, those of a marked deny among them, which no check reads.
+#[test]
+fn the_names_inside_marks_are_renamed_and_hovered() {
+    let model = r#"const Prod: Account = { label: "prod" }
+const App: PermissionSet = { label: "app", account: Prod, allow: [read(Data).uncertain()], trusts: [uncertain(User)] }
+const Key: Component = { label: "key", type: "key", scope: "global", account: Prod, admits: [read(App).uncertain()] }
+const Data: Component = { label: "data", type: "s3", scope: "global", encryptedWith: [uncertain(caller(Key))], unlocks: [uncertain(User)] }
+const User: PermissionSet = { label: "user", deny: [delete(Data).uncertain()] }
+const Scp: Guardrail = { label: "scp", marked: true, deny: [any("*").uncertain()], bounds: [App, Prod] }
+const Fn: Component = { label: "fn", type: "function", scope: "global", codeFrom: [uncertain(Data)], runsAs: [uncertain(App)] }
+"#;
+    let (_tmp, dir) = temp();
+    let path = dir.join("a.infra");
+    let (mut server, _) = Client::start(&[]);
+    server.open(&path, model);
+    server.settle();
+    for (from, needle, to) in [
+        ("App", "App)]", "Web"),
+        ("Prod", "Prod] }", "Live"),
+        ("Key", "Key))", "Root"),
+        ("User", "User)] }", "Login"),
+        ("Data", "Data).uncertain()] }", "Code"),
+        ("Scp", "Scp: ", "Org"),
+    ] {
+        let (line, col) = position(model, needle);
+        let result = rename(&mut server, &path, line, col, to);
+        let edits = result["result"]["changes"][uri(&path)]
+            .as_array()
+            .unwrap_or_else(|| panic!("{from}: {result}"))
+            .clone();
+        assert_eq!(
+            apply(model, &edits),
+            rename_words(model, from, to),
+            "{from}"
+        );
+        let hover = server.at("textDocument/hover", &path, line, col);
+        let shown = hover["contents"]["value"].as_str().unwrap_or_default();
+        assert!(
+            shown.contains(&format!("const {from}: ")),
+            "{from}: {hover}"
+        );
+    }
 }
 
 /// `text` with every whole word `from` replaced.

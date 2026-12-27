@@ -959,7 +959,8 @@ impl Simulation<'_> {
             | Node::PermissionSet(_)
             | Node::Account(_)
             | Node::Policy(_)
-            | Node::Guardrail(_) => true,
+            | Node::Guardrail(_)
+            | Node::UnreadGuardrail(_) => true,
         }
     }
 

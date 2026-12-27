@@ -1907,10 +1907,11 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: boo
             "unlocks",
             "codeFrom",
             "account",
+            "marked",
         ],
-        Kind::PermissionSet => &["allow", "deny", "trusts", "account", "policies"],
-        Kind::Policy => &["allow", "deny", "account"],
-        Kind::Guardrail => &["deny", "allow", "bounds", "over", "managedFrom"],
+        Kind::PermissionSet => &["allow", "deny", "trusts", "account", "policies", "marked"],
+        Kind::Policy => &["allow", "deny", "account", "marked"],
+        Kind::Guardrail => &["deny", "allow", "bounds", "over", "managedFrom", "marked"],
         _ => &[],
     };
     if permissions && permitted.contains(&field) {

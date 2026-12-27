@@ -1,9 +1,10 @@
+use super::permissions::UNCERTAIN;
 use super::{field_names, old_name, Fields, Resolver, OLD_FIELDS, PARTITION};
 use crate::diag::Code;
 use crate::ids::*;
 use crate::model::*;
 use crate::types::{describe, has_kind, satisfies, show, Root, TypeEntry, BUILTIN_SPAN};
-use infracle_syntax::{Const, Ident, Span, TypeExpr, ValueKind};
+use infracle_syntax::{Const, Ident, Span, TypeExpr, Value, ValueKind};
 use std::collections::{HashMap, HashSet};
 
 /// The `type`s of the components that run code, which an attacker can take over by default
@@ -13,6 +14,30 @@ const COMPUTE_TYPES: [&str; 3] = ["vm", "container", "function"];
 /// The figures a declaration takes from its type all together or not at all
 /// (docs/language-reference.md).
 const FIGURE_GROUP: [&str; 3] = ["estimate", "mtbf", "mttr"];
+
+/// Whether a `Guardrail` stands for guardrails that no state shows (docs/permission-questions.md,
+/// Decision 2): it names no resource, nothing in it is known to hold, and a mark says so, its own
+/// `marked: true` or that of a deny. `override UnreadGuardrails { deny: [] }` settles its marks and
+/// leaves it one: there is still no guardrail there to lift.
+fn is_unread(c: &Const) -> bool {
+    let field = |name: &str| c.fields.iter().find(|(id, _)| id.name == name);
+    if field("terraform").is_some() || field("allow").is_some() {
+        return false;
+    }
+    let is_marked = |v: &Value| match &v.kind {
+        ValueKind::Call(p) => p.chain.iter().any(|m| m.name.name == UNCERTAIN),
+        _ => false,
+    };
+    let denies: &[Value] = match field("deny").map(|(_, v)| v) {
+        None => &[],
+        Some(v) => match &v.kind {
+            ValueKind::List(vs) => vs,
+            _ => std::slice::from_ref(v),
+        },
+    };
+    let marked = field("marked").is_some_and(|(_, v)| v.kind == ValueKind::Bool(true));
+    denies.iter().all(is_marked) && (marked || !denies.is_empty())
+}
 
 impl Resolver {
     /// The defaults of a type, and the literals its constraints fix, as a declaration's base.
@@ -227,8 +252,10 @@ impl Resolver {
             ValueKind::Name(n) if id.name == "partOf" => Some(n.clone()),
             _ => None,
         });
+        self.unread_written = is_unread(c);
         let node = self.build(entry.root, &name, label, c.id.span, &fields);
         self.part_of_written = None;
+        self.unread_written = false;
         self.record_types(node, &key);
         self.relocate(before, &fields, &c.ty);
         self.model.names.insert(name, node);
@@ -279,6 +306,15 @@ impl Resolver {
                 diag.message
                     .push_str(&format!(" (inherited from `{origin}`)"));
             }
+        }
+    }
+
+    /// The guardrail of a node, one that is read or one that stands for those no state shows.
+    pub(super) fn guardrail_mut(&mut self, node: Node) -> Option<&mut Guardrail> {
+        match node {
+            Node::Guardrail(g) => Some(&mut self.model.guardrails[g.index()]),
+            Node::UnreadGuardrail(g) => Some(&mut self.model.unread_guardrails[g.index()]),
+            _ => None,
         }
     }
 
@@ -368,6 +404,8 @@ impl Resolver {
                     compromisable,
                     untyped,
                     runs_as: Vec::new(),
+                    uncertain: UncertainNames::default(),
+                    marked: self.flag(c, "marked") == Some(true),
                     shareable: self.flag(c, "shareable") == Some(true),
                     admits: None,
                     encrypted_with: Vec::new(),
@@ -624,12 +662,16 @@ impl Resolver {
                     span,
                     allow: Vec::new(),
                     deny: Vec::new(),
+                    maybe_deny: Vec::new(),
                     trusts: None,
                     trust_accounts: Vec::new(),
+                    uncertain_trusts: Vec::new(),
+                    uncertain_trust_accounts: Vec::new(),
                     account: None,
                     policies: Vec::new(),
                     anyone: self.flag(c, "anyone") == Some(true),
                     created_by: Vec::new(),
+                    marked: self.flag(c, "marked") == Some(true),
                     terraform: self.terraform(c, &name),
                 };
                 self.model.permission_sets.push(set);
@@ -653,7 +695,9 @@ impl Resolver {
                     span,
                     allow: Vec::new(),
                     deny: Vec::new(),
+                    maybe_deny: Vec::new(),
                     account: None,
+                    marked: self.flag(c, "marked") == Some(true),
                     terraform: self.terraform(c, &name),
                 };
                 self.model.policies.push(policy);
@@ -665,13 +709,20 @@ impl Resolver {
                     label,
                     span,
                     deny: Vec::new(),
+                    maybe_deny: Vec::new(),
                     ceiling: None,
                     bounds: Vec::new(),
                     over: None,
                     account: None,
                     managed_from: Vec::new(),
+                    marked: self.flag(c, "marked") == Some(true),
                     terraform: self.terraform_shared(c),
                 };
+                if self.unread_written {
+                    self.model.unread_guardrails.push(guardrail);
+                    let last = self.model.unread_guardrails.len() as u32 - 1;
+                    return Node::UnreadGuardrail(UnreadGuardrailId(last));
+                }
                 self.model.guardrails.push(guardrail);
                 Node::Guardrail(GuardrailId(self.model.guardrails.len() as u32 - 1))
             }

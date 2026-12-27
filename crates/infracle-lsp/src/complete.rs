@@ -163,7 +163,16 @@ fn context_at(text: &str, offset: usize) -> Option<Context> {
         tokens.pop();
     }
     let cursor_line = text[..offset].matches('\n').count();
-    let frames = frames(text, &tokens, cursor_line);
+    let mut frames = frames(text, &tokens, cursor_line);
+    // `uncertain(caller(` asks for what `caller(` does.
+    if let [_, caller, marked, ..] = frames.as_mut_slice() {
+        let word = |f: &Frame, w: &str| matches!(f.seg.as_slice(), [.., Mark::Word(x), Mark::Open] if x == w);
+        if caller.seg.len() == 2 && word(caller, "caller") && word(marked, "uncertain") {
+            let at = marked.seg.len() - 2;
+            marked.seg[at] = Mark::Word("caller".to_string());
+            frames.remove(1);
+        }
+    }
     let inner = &frames[0];
     let const_body = |frame: usize| -> Option<(Body, usize)> {
         let f = frames.get(frame)?;
@@ -468,8 +477,9 @@ fn relation(
         return Vec::new();
     };
     // `primary(` and `share(` are the wrappers of `fulfils`, and `soft(` and `start(` of
-    // `requires`; any other is no context.
-    if wrap.is_some_and(|w| !words.contains(&w)) {
+    // `requires`; any other is no context. `uncertain(` of a key takes `caller(K)` and no name.
+    let of_key = |w: &str| w == "uncertain" && words.contains(&"caller");
+    if wrap.is_some_and(|w| !words.contains(&w) || of_key(w)) {
         return Vec::new();
     }
     let want = entry.constraint(field).and_then(|c| c.named.as_deref());

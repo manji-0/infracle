@@ -25,6 +25,8 @@ pub enum Node {
     Policy(PolicyId),
     /// A deny, with an optional ceiling, that binds sets from outside them (docs/grant-scope.md).
     Guardrail(GuardrailId),
+    /// What stands for guardrails that no state shows ([`Model::unread_guardrails`]).
+    UnreadGuardrail(UnreadGuardrailId),
 }
 
 impl Node {
@@ -44,7 +46,7 @@ impl Node {
             Node::PermissionSet(_) => Root::PermissionSet,
             Node::Account(_) => Root::Account,
             Node::Policy(_) => Root::Policy,
-            Node::Guardrail(_) => Root::Guardrail,
+            Node::Guardrail(_) | Node::UnreadGuardrail(_) => Root::Guardrail,
         }
     }
 }
@@ -212,8 +214,21 @@ pub struct Component {
     /// The components that hold the code it runs (`codeFrom`, docs/compute-roles.md, Decision 7):
     /// whoever reaches a `write` on one of them reaches it on this one.
     pub code_from: Vec<ComponentId>,
+    /// The names of `runsAs`, `unlocks` and `codeFrom` that are written `uncertain(X)`. Each is in
+    /// its list too: who asks what an attacker may reach reads it as there.
+    pub uncertain: UncertainNames,
+    /// Every mark its fields need is written (`marked: true`): the Terraform import writes it.
+    pub marked: bool,
     /// Where it lives, for the scope of a pattern (`account`, docs/grant-scope.md).
     pub account: Option<AccountId>,
+}
+
+/// The names of a component that may be missing (docs/permission-questions.md, Decision 2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UncertainNames {
+    pub runs_as: Vec<PermissionSetId>,
+    pub unlocks: Vec<PermissionSetId>,
+    pub code_from: Vec<ComponentId>,
 }
 
 /// One key of a component's `encryptedWith`: deleting it deletes the data.
@@ -222,6 +237,8 @@ pub struct KeyUse {
     pub key: ComponentId,
     /// `caller(K)`: a reader of the data uses the key itself, so it needs `read` of it.
     pub caller: bool,
+    /// `uncertain(caller(K))`: a reader may need the key. `caller` is false, as in `[K]`.
+    pub caller_uncertain: bool,
     pub span: Span,
 }
 
@@ -292,12 +309,17 @@ pub struct PermissionSet {
     pub span: Span,
     pub allow: Vec<Statement>,
     pub deny: Vec<Statement>,
+    /// The entries of `deny` marked `.uncertain()`.
+    pub maybe_deny: Vec<Statement>,
     /// Who may assume it (`trusts`). `None` when it is not written: any set whose own `allow`
     /// permits `assume` on it.
     pub trusts: Option<Vec<PermissionSetId>>,
     /// The accounts `trusts` names: any set of such an account (or one below it) whose own
     /// allow permits the assume (docs/grant-scope.md, Trust). Empty when `trusts` names none.
     pub trust_accounts: Vec<AccountId>,
+    /// The names of `trusts` written `uncertain(X)`, which are in `trusts` or `trust_accounts` too.
+    pub uncertain_trusts: Vec<PermissionSetId>,
+    pub uncertain_trust_accounts: Vec<AccountId>,
     /// Where it lives (`account`, docs/grant-scope.md, Scope).
     pub account: Option<AccountId>,
     /// The documents attached to it beyond its own `allow` and `deny` (`policies`).
@@ -306,6 +328,8 @@ pub struct PermissionSet {
     pub anyone: bool,
     /// The sets that may create it (`createdBy`): a principal the attacker creates.
     pub created_by: Vec<PermissionSetId>,
+    /// Every mark its fields need is written (`marked: true`).
+    pub marked: bool,
     pub terraform: Option<TerraformRef>,
 }
 
@@ -329,7 +353,11 @@ pub struct Policy {
     pub span: Span,
     pub allow: Vec<Statement>,
     pub deny: Vec<Statement>,
+    /// The entries of `deny` marked `.uncertain()`.
+    pub maybe_deny: Vec<Statement>,
     pub account: Option<AccountId>,
+    /// Every mark its fields need is written (`marked: true`).
+    pub marked: bool,
     pub terraform: Option<TerraformRef>,
 }
 
@@ -341,6 +369,8 @@ pub struct Guardrail {
     pub label: String,
     pub span: Span,
     pub deny: Vec<Statement>,
+    /// The entries of `deny` marked `.uncertain()`.
+    pub maybe_deny: Vec<Statement>,
     /// `allow`: a request outside it is blocked. `None`: no ceiling.
     pub ceiling: Option<Vec<Statement>>,
     /// The sets it binds: named sets, the sets of named accounts (or below), pattern matches.
@@ -351,6 +381,8 @@ pub struct Guardrail {
     /// The accounts that administer it (docs/guardrail-import.md, Decision 4): a pattern of a set
     /// whose scope holds one of them matches it. Empty: P47's rule, by `account`.
     pub managed_from: Vec<AccountId>,
+    /// Every mark its fields need is written (`marked: true`).
+    pub marked: bool,
     pub terraform: Option<TerraformRef>,
 }
 
@@ -477,6 +509,10 @@ pub struct Statement {
     pub targets: Vec<Grantee>,
     /// All must hold.
     pub conditions: Vec<Condition>,
+    /// `.uncertain()`: whether it is there is not known (docs/permission-questions.md, Decision 2).
+    /// Of a right, an attacker is taken to have it. Of a deny, the declaration keeps it apart, in
+    /// `maybe_deny`.
+    pub uncertain: bool,
     pub span: Span,
 }
 
@@ -1280,6 +1316,10 @@ pub struct Model {
     pub accounts: Vec<Account>,
     pub policies: Vec<Policy>,
     pub guardrails: Vec<Guardrail>,
+    /// The guardrails nobody has seen: what may hold and no state shows, as the policies of an
+    /// organization that is in another state (docs/permission-questions.md, Decision 2). Apart from
+    /// `guardrails`, so that nothing can be done to them and no answer of `cannot` counts them.
+    pub unread_guardrails: Vec<Guardrail>,
     /// The `cannot` checks, in source order.
     pub cannot: Vec<CannotCheck>,
     pub(crate) names: HashMap<String, Node>,
@@ -1480,7 +1520,18 @@ impl Model {
         &self.firewalls[id.index()]
     }
 
-    /// Every statement of the permission sets, the policies and the guardrails.
+    /// Every marked deny: the ones [`Model::statements`] leaves out, since nothing that asks what an
+    /// attacker may reach reads them.
+    pub fn maybe_denies(&self) -> impl Iterator<Item = &Statement> {
+        let sets = self.permission_sets.iter().map(|s| &s.maybe_deny);
+        let policies = self.policies.iter().map(|x| &x.maybe_deny);
+        let guardrails = self.guardrails.iter().chain(&self.unread_guardrails);
+        let guardrails = guardrails.map(|g| &g.maybe_deny);
+        sets.chain(policies).chain(guardrails).flatten()
+    }
+
+    /// Every statement of the permission sets, the policies and the guardrails that is read as
+    /// there: each but the marked denies ([`Model::maybe_denies`]).
     pub fn statements(&self) -> impl Iterator<Item = &Statement> {
         self.permission_sets
             .iter()
@@ -1565,6 +1616,9 @@ impl Model {
     pub fn guardrail(&self, id: GuardrailId) -> &Guardrail {
         &self.guardrails[id.index()]
     }
+    pub fn unread_guardrail(&self, id: UnreadGuardrailId) -> &Guardrail {
+        &self.unread_guardrails[id.index()]
+    }
 
     /// Whether account `x` is `a` or below it by `partOf`, at any depth (`within(a)`).
     pub fn within(&self, x: AccountId, a: AccountId) -> bool {
@@ -1636,6 +1690,7 @@ impl Model {
             Node::Account(a) => &self.account(a).name,
             Node::Policy(p) => &self.policy(p).name,
             Node::Guardrail(g) => &self.guardrail(g).name,
+            Node::UnreadGuardrail(g) => &self.unread_guardrail(g).name,
         }
     }
 
@@ -1654,6 +1709,7 @@ impl Model {
             Node::Account(a) => self.account(a).span,
             Node::Policy(p) => self.policy(p).span,
             Node::Guardrail(g) => self.guardrail(g).span,
+            Node::UnreadGuardrail(g) => self.unread_guardrail(g).span,
         }
     }
 
