@@ -6,7 +6,7 @@
 <!-- constrained-by ./compromise.md#computation -->
 <!-- constrained-by ./sat-performance.md#decision-1-what-a-chain-may-depend-on -->
 
-Status: **the user took every recommended Decision (2026-12-26). P52a is implemented ([Implemented (P52a)](#implemented-p52a)); P52b to P52e are not.** The solver encodings of the later stages are not prototyped, so each of them starts by building and timing its own. The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
+Status: **the user took every recommended Decision (2026-12-26). P52a, P52b and P52c are implemented ([P52a](#implemented-p52a), [P52b](#implemented-p52b), [P52c](#implemented-p52c)); P52d and P52e are not.** The solver encodings of the later stages are not prototyped, so each of them starts by building and timing its own. The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
 
 ## Overview
 
@@ -365,7 +365,7 @@ batsat stays. The formula of a round is an equivalence, so its goal can be asked
 
 The second query needs that the widest reading decides for all of them. That holds because every rule `can` keeps grows with what allows and shrinks with what denies, for the marks. It does not hold for accounts: no one account is the widest for every rule ([corrected in P52a](#two-corrections-of-this-memo)). It is checked and not only argued: the oracle settles the marks and the accounts in every possible way and gets the same verdict.
 
-This encoding is **not prototyped**. `--smt2` would write one file per check for each new form, with its queries and answers, as for a `cannot`. The language server must print the verdicts of the CLI ([lsp.md](./lsp.md#how-to-check-stage-3)), so it runs every new form under the same deadline.
+This section is the design as it was before P52c. What was built, with its costs, is in [Implemented (P52c)](#the-encoding-and-what-it-costs). `--smt2` would write one file per check for each new form, with its queries and answers, as for a `cannot`. The language server must print the verdicts of the CLI ([lsp.md](./lsp.md#how-to-check-stage-3)), so it runs every new form under the same deadline.
 
 ## Output and diagnostics
 
@@ -588,6 +588,79 @@ The commands and results are in [the README](../prototype/permissions/language/R
 1. Is deleting every item of a store the `delete` of the store? **Decided 2026-12-28: no**, one item a call or all at once ([Which rows prove](#which-rows-prove)).
 2. A policy that another state attaches to an IAM user may hold a Deny, and nothing in the state shows it. The import puts every user in `UnreadAttachmentsOfUsers`, so no `can` of a user is `met` without an `override`. The other reading would trust the state and give a false `met` for a user of several states.
 3. No resource shows the policy of a Lambda function or a CodeBuild project. The import marks each of them with `UnreadPolicies`, and one `override` settles all.
+
+## Implemented (P52c)
+
+<!-- derived-from #decision-1-what-can-claims -->
+<!-- derived-from #decision-3-for-whom-on-what-and-from-where -->
+<!-- derived-from #decision-4-which-steps-count-as-access -->
+<!-- derived-from #decision-12-the-short-way-to-say-that-no-denial-is-missing -->
+<!-- constrained-by ./iam-import.md#marks-p52b -->
+
+Branch `p52c-impl`, 2026-12-28: `can(X, "deed", T)` with `.from(N)`, and `noUnseenDenials`. How to write them is in [language-reference.md](./language-reference.md#permission-sets), and what is printed in [cli-reference.md](./cli-reference.md#can). No verdict, output or `--smt2` file of a model without `can` changes.
+
+`can` has a closure of its own (`crates/infracle-core/src/permissions/can.rs`). It shares no rule with the closure of `cannot`, because each wide rule there would be a way to a false `met`. The chain that shows how an attacker gets there anyway is the one that `cannot` prints for the same subject.
+
+### Corrections of this memo by P52c
+
+The first seven follow the memo to a false `met`. `load.py --core` and `imports.py` have a case for each. The eighth was a mistake of the code.
+
+1. **A plain key beside a `caller(K)`.** `encryptedWith: [K, caller(L)]` asks nobody for a key in `cannot`, since the data may be under `K` alone. It may be under `L` as well. `can` rests on `which key the data of X is under` (`Mixed` in `core.infra`).
+2. **An imported firewall or network proves no route.** Decision 4 says that "the routes and a firewall that is written must lead from the place to the target". The import writes who may connect and not to which port, and reads no network ACL. A login behind a group that opens port 22 alone was `met` (`login-behind-another-port` in `imports.py`). So only hand-written firewalls and networks prove a route. An imported network at either end, above one of them or on the way does not. A database that is attached to several networks has to be reached on each, and a firewall that is behind a NAT has to admit the NAT.
+3. **A generated database that attaches to no network** is one whose network the import did not read. Decision 4 has no condition for it. It is `not decided`. A store, such as a bucket, needs no network.
+4. **An own right by way of a role.** [Correction 1 of P52b](#corrections-for-p52c) covers the sets that act on the component themselves. It holds for each set on the way as well: a role of account A that is assumed from B has a right on a component of B only if the owner lets it in (`StrayToo` and `Shelf`).
+5. **`override` of an `account`** says where a component lies, and not that its owner lets others in (`Moved`). The same for `override const`.
+6. **A generated set without an account.** Nobody knows which guardrails bind it, so nothing it may do is proven (`Nobody`, `NobodyToo`). The memo has the rule for components alone.
+7. **A generated declaration without `marked: true`** says nothing of what the import doubted. The memo has the rule for the declarations on the way. A missing `Guardrail` is on no way, so one unmarked declaration makes every `met` of the model `not decided`. A file from before P52b has to be imported again. **A hand-written model that names `terraform` addresses pays for this too:** it needs `marked: true` on each of them.
+8. **A pattern in `any("*")` and the trust of another account.** A set of another account that `T` trusts may assume it by a statement that covers `assume` across accounts. The first version of the code read `any("*")` as one, and the language does not. The oracle found it.
+
+Two more that the memo leaves open:
+
+- **A pattern as the subject** is refused (`InvalidClause`). "Everybody who is named so can" is a sentence somebody may want, but Decision 6 defines the subjects of a pattern for attackers, and leaves out sets and components by rules that would be wrong here.
+- **`"hold"`** is a deed of `can`, as Decision 3 has it for `cannot`: the subject may assume the set.
+
+**What did not turn out to be wrong:** a `Deny` with a pattern stops at the account of its set, so a denial of another account's components might be missed. The import writes those names beside the pattern (`boundary-elsewhere-and-another-account`).
+
+### The encoding and what it costs
+
+One formula per check. Its inputs are the doubts, each true when it is settled for the subject, and for each component of unknown account a choice of one among the accounts of the model, one outside it, and none. **The place is no variable.** Places that no condition and no route tells apart are one group, and the goal is built once per group.
+
+- **`met`:** no choice of the inputs makes the goal of some group false. One query.
+- **`unmet`:** with every doubt settled for the subject, no choice of the accounts makes the goals of all groups true at once. One query. P52c had to choose between this and going through the accounts one by one. A place as a variable would need "for some account, for all places", which one query does not answer. With the goals built per group it is a plain conjunction, and the accounts are inputs. Going through them takes (accounts + 2) to the power of the components on the way, and was not built.
+- **What it rests on:** a list of doubts that is enough for `met` and of which none can be left out. Doubts are dropped in stretches that are halved when one of them is needed, so a few that matter among many cost few queries.
+- **The order of a run:** first the verdict of every check, then the reasons, then the attacker behind an `unmet`. A deadline costs the least first. A check that is stopped is `not decided (Stopped ...)`.
+
+Measured by `cost.py` in user CPU seconds, with other work on the machine. The timer has steps of 0.01 s, and most rows are below it:
+
+| Model | Checks | Time |
+|---|---|---|
+| `../perf/gen.py` with 200 sets, each shape, a fifth of the rights and a guardrail over everybody marked | 5 | at most 0.04 s |
+| The same with 400 sets; `chain` is the slowest and rests on 161 doubts | 5 | 0.14 s |
+| One component of unknown account, among 200 accounts with a guardrail each, 20 networks | 1 | below 0.01 s |
+| A chain of 64 secrets of unknown account, 20 accounts, all 64 in the answer | 1 | 0.02 s |
+| `pgsecure`, every set on every component as imported, reasons included | 414 | 0.01 s |
+| `qsecure`, the same | 312 | 0.01 s |
+| The search for the attacker alone (the same questions as `cannot`), 400 sets, slowest shape (`dense`) | 5 | 0.06 s |
+
+The language server answers the model of 200 sets with five `can` in 0.035 s, start-up included. With a deadline of 0.01 s, three of five are `not decided` and none is a wrong `met`.
+
+### The short form
+
+`noUnseenDenials: true` on an `Account` is [Decision 12](#decision-12-the-short-way-to-say-that-no-denial-is-missing). `short.py` compares it with an `override` of each guardrail on random states of both clouds: 12,000 states, with part of the accounts claimed, some of them by the organization or folder above. Every `can` and `cannot` has the same verdict and rests on the same things, `drift` says the same, and `import --check` does.
+
+On the tracked states the claim settles what [the overrides did](#what-can-would-decide-of-the-tracked-states): 158 of the 265 questions that are not `unmet`.
+
+### Checks of P52c
+
+The commands and results are in [the README](../prototype/permissions/language/README.md#results-with-p52c-2026-12-28). The binary now answers every `can` that `semantics.py` did: `load.py --core`, `oracle.py` with every settling of the marks and accounts by brute force, `imports.py`, `sound.py` and `share.py` ask both and fail where they differ. `mutants.py` plants mistakes in the code of `can`, one or more for each row of the table of Decision 4.
+
+### Limits of `can`
+
+- **What Terraform wrote on a route besides networks and firewalls is believed:** an imported link, NAT or gateway on the way of a hand-written route is read as it is declared.
+- **A route is one that connects.** Whether the path is up, `.during`, is P52d. Ports are not in the language, so a hand-written firewall that admits a network admits it to the database.
+- **A right on a component of another account** is believed as it is written, except on a key (`admits`) and where the account came from an `override`. The import writes one without a mark only where the policy of the owner lets the set in. A hand-written model has no sentence for that policy, so `can` takes the right for enough, as `cannot` does.
+- **The seven [limits of the marks](#limits-of-the-marks)** hold: what the model does not hold at all casts no doubt.
+- **The two implementations follow one memo.** `sound.py` does not read it, and draws no login, no component as the subject, and no route. Those rest on `core.infra`, on the oracle and on the cases of `imports.py`.
 
 ## Left out
 

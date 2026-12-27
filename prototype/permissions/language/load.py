@@ -289,16 +289,21 @@ def binary_answers(binary, text):
     return answers(r.stdout), re.findall(r"error\[(\w+)\]: (.*)", r.stdout + r.stderr), r.returncode
 
 
+def filled(text):
+    """A model with a member for each role that lacks one: the binary refuses it otherwise, a state may have one, and
+    no `can` asks about it."""
+    short = re.findall(r'^const (\w+): Role = .*needs: (\d+)', text, re.M)
+    few = [(r, int(n) - len(re.findall(rf"fulfils: \[[^\]]*\b{r}\b", text))) for r, n in short]
+    return text + "".join(f'const Filler{r}{i}: Component = {{ label: "f", scope: "global", fulfils: [{r}] }}\n'
+                          for r, n in few for i in range(n))
+
+
 def binary_can(binary, path):
     """Of each `can` of the file at `path`, in order, what the binary says: (verdict, the lines under it)."""
     text = open(path).read()
     with tempfile.TemporaryDirectory() as d:
         if not text.startswith("extends "):
-            # The binary refuses a role with too few members, as a state may have one, and no `can` asks about it.
-            short = re.findall(r'^const (\w+): Role = .*needs: (\d+)', text, re.M)
-            few = [(r, int(n) - len(re.findall(rf"fulfils: \[[^\]]*\b{r}\b", text))) for r, n in short]
-            text += "".join(f'const Filler{r}{i}: Component = {{ label: "f", scope: "global", fulfils: [{r}] }}\n'
-                            for r, n in few for i in range(n))
+            text = filled(text)
             path = written(d, text)
         r = subprocess.run([os.path.abspath(binary), "verify", path], capture_output=True, text=True)
     errors = [x for x in (r.stdout + r.stderr).splitlines() if "error" in x]

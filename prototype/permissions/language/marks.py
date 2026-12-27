@@ -13,7 +13,10 @@ what no state shows, each marked deny and each mark go, and then a statement tha
 goes too, since a proven `read(Db)` stands beside an assumed `read("*")`. Everything else of a line, and
 every line without a field that takes a mark, is compared byte for byte.
 
-Run from the repository root: python3 prototype/permissions/language/marks.py models|states R B [...]
+Since P52c the reference may be a binary that writes marks itself, as that of `0607131`: `--before COMMIT` names the
+commit whose files it reads, and its imports have to be equal to those of B but for `unseenIn` (Decision 12).
+
+Run from the repository root: python3 prototype/permissions/language/marks.py models|states R B [--before COMMIT] [...]
 """
 import concurrent.futures as cf
 import fnmatch
@@ -143,7 +146,7 @@ def outputs(binary, path):
                  ["diagram", "--view", "placement"], ["cost"]):
         r = run(binary, args[0], path, *args[1:])
         # The list of fields of an `UnknownClause` names the new one.
-        told = [x.replace(b", marked, terraform", b", terraform") for x in (r.stdout, r.stderr)]
+        told = [re.sub(rb", (marked|noUnseenDenials|unseenIn)(?=, )", b"", x).replace(b", cannot, can", b", cannot") for x in (r.stdout, r.stderr)]
         out[" ".join(args)] = (*told, r.returncode)
     d = tempfile.mkdtemp(prefix="p52b")
     try:
@@ -160,8 +163,9 @@ def models(ref, binary):
     before = tempfile.mkdtemp(prefix="p52b")
     archive = subprocess.run(["git", "archive", BEFORE], capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", before], input=archive, check=True)
-    # `core.infra` has the marks, which R does not read.
+    # `core.infra` has the marks, and a sample may have a `can`, which R does not read.
     paths = [p for p in corpus.tracked() if not p.endswith("language/core.infra")]
+    paths = [p for p in paths if not re.search(r"^can\(", open(p).read(), re.M)]
     paths += corpus.composed() + corpus.oracle(1, 150) + corpus.perf(sizes=(10, 25), seeds=(1,))
 
     def one(path):
@@ -206,7 +210,10 @@ def states(ref, binary, given):
             answers.append([re.sub(rb"[^ ]*-(old|new)\.infra:\d+:\d+", b"", g.stdout + g.stderr) for g in got])
         if isinstance(texts[0], tuple) or isinstance(texts[1], tuple):
             return path, [] if texts[0] == texts[1] else ["one import fails"], 0
-        diff = compare(*texts)
+        if "marked: true" in texts[0]:
+            diff = [] if texts[0] == re.sub(r", unseenIn: \[[\w, ]*\]", "", texts[1]) else ["more than `unseenIn` differs"]
+        else:
+            diff = compare(*texts)
         diff += [f"{c} answers differently" for c, a, b in zip(("verify", "compromise"), *answers) if a != b]
         return path, diff, texts[1].count("uncertain(")
     with cf.ThreadPoolExecutor(JOBS) as ex:
@@ -222,6 +229,10 @@ def states(ref, binary, given):
 
 
 if __name__ == "__main__":
+    if "--before" in sys.argv:
+        i = sys.argv.index("--before")
+        BEFORE = sys.argv[i + 1]
+        del sys.argv[i:i + 2]
     what, R, B, *more = sys.argv[1:]
     R, B = os.path.abspath(R), os.path.abspath(B)
     sys.exit(bool(models(R, B) if what == "models" else states(R, B, more)))

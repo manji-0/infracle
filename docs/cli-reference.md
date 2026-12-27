@@ -34,9 +34,9 @@ infracle lsp
 | `avail` | Per service: basic events, exact availability, failover term, availability with switchover, probability of being up through the soft dependencies, SLO verdict, outage count and mean length, and the `maxOutages` verdict. If the model has flows (`Flow`) and links (`Link`), the per-service sections are followed by availability per flow (end to end) and per link (alone). See [Flows and links](#flows-and-links) |
 | `cuts` | Minimal cut sets per service and per flow |
 | `impact` | Blast radius per basic event and importance per service. See [impact](#impact) |
-| `verify` | All of `avail`, `cuts`, and `impact`, plus the verdict of every `survives`, `tolerates`, `meetsRto`, `meetsRpo`, `property`, `resistsCompromise`, and `cannot` |
+| `verify` | All of `avail`, `cuts`, and `impact`, plus the verdict of every `survives`, `tolerates`, `meetsRto`, `meetsRpo`, `property`, `resistsCompromise`, `cannot`, and `can` |
 | `paths` | One line per path for each flow. It reads no numbers, so it does not depend on the basis. See [paths](#paths) |
-| `compromise` | The minimal compromise sets and verdict of each `resistsCompromise` check, then what each permission set comes to hold, read, write and delete, and the verdict of each `cannot`. It reads no numbers. See [compromise](#compromise) |
+| `compromise` | The minimal compromise sets and verdict of each `resistsCompromise` check, then what each permission set comes to hold, read, write and delete, and the verdict of each `cannot` and `can`. It reads no numbers. See [compromise](#compromise) |
 | `diagram` | The model's Mermaid diagram on standard output, with single points of failure marked. See [diagram](#diagram) |
 | `cost` | Per model: the monthly price of the parts, the expected monthly cost of downtime of each service, and the total. With two or more paths, a table that compares the models. See [cost](#cost) |
 | `presets` | The list of built-in module `interface`s. See [presets](#presets) |
@@ -54,7 +54,7 @@ infracle lsp
 | `--faults N` | 1 | The number of faults a property without `.faults(n)` may cause |
 | `--state-cap N` | 1000000 | The limit on the states one property search keeps. A property that exceeds it without finding a counterexample is `not decided` |
 | `--max-set N` | 3 | `compromise` only. The largest minimal compromise set to enumerate. A check whose `n` in `resistsCompromise(T, n)` is larger than this searches up to `n` |
-| `--smt2 DIR` | none | `compromise` only. Also writes the queries of each permission set and each `cannot` as SMT-LIB 2 files in `DIR` (created if missing): `<Set>.smt2` and `cannot-<i>.smt2`, `i` counting the `cannot` checks from 1. Each query is preceded by a comment with the answer the CLI took, so another solver can check it. A set's file also holds the solve that stops its rounds and the disjunctions that answer its goals together, then one query per goal with the answer the block prints ([permissions.md](./permissions.md#implemented)). A check with a pattern as its subject adds files ([below](#a-pattern-as-the-subject)) |
+| `--smt2 DIR` | none | `compromise` only. Also writes the queries of each permission set and each `cannot` as SMT-LIB 2 files in `DIR` (created if missing): `<Set>.smt2` and `cannot-<i>.smt2`, `i` counting the `cannot` checks from 1, and `can-<i>.smt2` for each `can`. Each query is preceded by a comment with the answer the CLI took, so another solver can check it. A set's file also holds the solve that stops its rounds and the disjunctions that answer its goals together, then one query per goal with the answer the block prints ([permissions.md](./permissions.md#implemented)). A check with a pattern as its subject adds files ([below](#a-pattern-as-the-subject)) |
 | `--who NAME` | none | `compromise` only, and not with `--max-set`. Prints only who reaches the component, role or permission set `NAME` ([Who reaches a target](#who-reaches-a-target)) |
 
 Only `verify` reads `--faults` and `--state-cap`. `avail`, `cuts`, and `impact` accept them and ignore them. `--max-cut` does not affect `impact`. `--basis` does not affect properties, `meetsRto`, or `meetsRpo`. These always read the structure on the `estimate` basis. `--basis sla` prints no outage frequency.
@@ -68,7 +68,7 @@ Only `verify` reads `--faults` and `--state-cap`. `avail`, `cuts`, and `impact` 
 | 1 | At least one verdict is unmet, or there is an error (a diagnostic error, an unreadable file, or a bad flag or argument) |
 | 2 | At least one verdict is not decided, and none is unmet |
 
-The `resistsCompromise` and `cannot` verdicts follow the same rule. `compromise` decides the exit code from the `resistsCompromise` and `cannot` verdicts alone. `verify` combines them with the other verdicts. For a model with no `resistsCompromise`, `compromise` prints no verdict and exits 0.
+The `resistsCompromise`, `cannot` and `can` verdicts follow the same rule. `compromise` decides the exit code from these verdicts alone. `verify` combines them with the other verdicts. For a model with no `resistsCompromise`, `compromise` prints no verdict and exits 0.
 
 Unmet takes priority over not decided. The tool never treats `not decided` as `met`. An availability, failover term, or cut set that cannot be computed also counts as not decided.
 
@@ -318,7 +318,7 @@ resistsCompromise(Audit, 3) from Internet: met
 - A check whose target has `attaches` but where no component is reachable from the origin by a route (firewalls are not considered) also prints only one line: `resistsCompromise(T, n) from N: not decided (the origin reaches no component)`. A check that matches both prints the target's reason.
 - Sets are sorted by size, then by name within a size, and each set's members are in name order. The empty set is written `{}`. If it exists, it is the only set.
 - The attacker's path is not printed.
-- If there is no `resistsCompromise`, no permission set and no `cannot`, the output is only the `bounds:` line and the diagnostics. The exit code is 0.
+- If there is no `resistsCompromise`, no permission set, no `cannot` and no `can`, the output is only the `bounds:` line and the diagnostics. The exit code is 0.
 
 ### Permission sets
 
@@ -380,6 +380,49 @@ cannot("*", both(write(Repo), write(Prod))) except Admin: unmet
 - The chain of a `both` has the steps to every deed, then the deeds in the order written. A line that two deeds share is printed once.
 - The chain is the one that the check of that subject alone prints.
 - **`--smt2`:** each subject has a formula of its own, shared by every check that sends from the same place. From anywhere it is `<Set>.smt2`, the file of the set's block, or `<Component>.smt2`. From a network it is `<Subject>-from-<Network>.smt2`. `cannot-<i>.smt2` says in comments which file answers for each subject, then holds the formula that the chain is read from. When the check is met there is no chain, and the comments are all it holds. Subjects that start with the same sets share the file of the first one.
+
+#### `can`
+
+<!-- constrained-by ./permission-questions.md#decision-1-what-can-claims -->
+<!-- constrained-by ./language-reference.md#permission-sets -->
+
+The verdicts of `can` come after those of `cannot`, in source order, each with its reason. This is from `samples/permissions/breakglass.infra`:
+
+```text
+can(Operator, "delete", Db) from Office: met
+  Operator assumes Glass
+  Glass deletes Db
+
+can(Operator, "delete", Db): unmet
+  Operator does not delete Db from Private, elsewhere
+
+can(Operator, "write", Db): unmet
+  Operator does not write Db
+  an attacker reaches it, as `cannot` reads the model:
+    Operator assumes Glass from Office
+    Glass grants Glass
+    Glass writes Db
+
+can(Dba, "write", Db): not decided
+  rests on the route to Db from Private, elsewhere, which the model does not prove
+
+can(Auditor, "read", Db) from Office: not decided
+  rests on Auditor.allow: read(Db)
+```
+
+- **`met`** prints the chain, one step per line. Where the places differ in their chain, each chain stands under a line `from N, M:`.
+- **`unmet`** prints which member of the target fails and from which places. When an attacker with the same subject reaches the target, the chain that the `cannot` of it would print follows, indented. Search for the reasons and this chain comes after every verdict, so a deadline costs a reason before it costs a verdict.
+- **`not decided`** prints a line `rests on ...` for each thing that has to be settled, and none can be left out. There may be another such list. The lines are:
+  - `Owner.field: statement`, a mark;
+  - `the account of X, which the model does not give`;
+  - `whether the owner of X lets in a set of another account`;
+  - `the route to X from N, which the model does not prove`;
+  - `which key the data of X is under`;
+  - `a target: the check names none`;
+  - `what the import did not say: ...`, with the declarations that have a `terraform` address and no `marked: true`.
+- **`takes X as denying nothing, as `noUnseenDenials` of A says`** follows the chain or the list when the verdict needs the claim of an account.
+- The `bounds:` line ends with `; can: by the rights the model writes, not that the call succeeds (quotas, deletion protection and passwords are not read)` when the model has a `can`.
+- The exit code is 0 for `met`, 1 for `unmet` and 2 for `not decided`, as everywhere. A check that a deadline stops is `not decided`, never `met`. With `--smt2`, `can-<i>.smt2` holds the queries of the check with the answers taken.
 
 #### Who reaches a target
 
@@ -578,8 +621,8 @@ samples/terraform/generated.infra:14:7: error[DriftMissing]: `NatGatewayNatA` wr
 ```
 
 - Only for a model with `resistsCompromise`, the command also compares a firewall's `allowsAll` and `allows`, a component's `guardedBy`, a load balancer's and forwarding rule's `forwardsTo`, `keepsSource`, and `passthrough`. It reports as `DriftUnmodeled` every security group and every enabled inbound allow rule that no declaration writes ([compromise.md](./compromise.md#drift-check), [S2b](./compromise.md#s2b-drift-check)). If a rule in the state does not become a `Firewall` (disabled, deny, or egress) but the model writes it as a `Firewall`, the diagnostic is `DriftKind`. For a model without `resistsCompromise`, a firewall with `terraform` is compared only for whether it is in the state. The `bounds:` line is the same in both cases.
-- Only for a model with `cannot`, the command also compares a permission set's `allow`, `deny`, `trusts`, `account` and `policies`, a `Policy`'s `allow`, `deny` and `account`, and a component's `runsAs`, `shareable`, `encryptedWith`, the `unlocks` of a secret, the `admits` of an `aws_kms_key` and, for one with a policy of its own, `account`. A set with `terraform` is compared by address; a set without it, with the identity of the same `label`. A set gives one `DriftMismatch` at most, its fields joined by `; ` ([iam-import.md](./iam-import.md#drift)). A `Guardrail` is compared on `deny`, `allow`, `bounds`, `over` and `managedFrom`, by address and label, since the guardrails of one attachment, or a boundary and its role, share an address: one the state no longer makes is `DriftMissing`, one no declaration names is `DriftUnmodeled` with its label. Without a `cannot` the fields are not compared, but `DriftMissing` and `DriftUnmodeled` still are, as for sets. `--guardrails` reads the same extra states as `import terraform` ([guardrail-import.md, Decision 15](./guardrail-import.md#decision-15-drift-of-guardrails)).
-- For a model with `cannot`, the marks are compared as well (P52b): a right that the model proves and the state does not is a `DriftMismatch`, and so is the reverse. An `override` may settle what the state does not prove. A generated guardrail `Unread...` that the model lacks is `DriftUnmodeled`. Of a declaration without `marked: true` no mark is compared, and the output ends with a line that starts with `note:`. It counts such declarations and names the command that writes the file again. The exit code does not change ([iam-import.md](./iam-import.md#drift-of-the-marks)).
+- Only for a model with `cannot` or `can`, the command also compares a permission set's `allow`, `deny`, `trusts`, `account` and `policies`, a `Policy`'s `allow`, `deny` and `account`, and a component's `runsAs`, `shareable`, `encryptedWith`, the `unlocks` of a secret, the `admits` of an `aws_kms_key` and, for one with a policy of its own, `account`. A set with `terraform` is compared by address; a set without it, with the identity of the same `label`. A set gives one `DriftMismatch` at most, its fields joined by `; ` ([iam-import.md](./iam-import.md#drift)). A `Guardrail` is compared on `deny`, `allow`, `bounds`, `over` and `managedFrom`, by address and label, since the guardrails of one attachment, or a boundary and its role, share an address: one the state no longer makes is `DriftMissing`, one no declaration names is `DriftUnmodeled` with its label. Without either check the fields are not compared, but `DriftMissing` and `DriftUnmodeled` still are, as for sets. `--guardrails` reads the same extra states as `import terraform` ([guardrail-import.md, Decision 15](./guardrail-import.md#decision-15-drift-of-guardrails)).
+- For a model with `cannot` or `can`, the marks are compared as well (P52b): a right that the model proves and the state does not is a `DriftMismatch`, and so is the reverse. An `override` may settle what the state does not prove. A generated guardrail `Unread...` that the model lacks is `DriftUnmodeled`. Of a declaration without `marked: true` no mark is compared, and the output ends with a line that starts with `note:`. It counts such declarations and names the command that writes the file again. The exit code does not change ([iam-import.md](./iam-import.md#drift-of-the-marks)).
 - The first line is the `bounds:` line. Next come the `check` diagnostics (model errors and warnings). If the model has an error, the command prints the diagnostics and exits 1. It does not compare differences.
 - Then come the drift diagnostics. `DriftMissing`, `DriftMismatch`, and `DriftKind` are errors with the declaration position (`path:line:col`), in source order. There is one per declaration. `DriftKind` also appears when the type the state selects and the declared type do not match, for the type pairs that generation selects by attribute: Transit Gateway Multi-AZ, GCP instance machine family, load balancer Tier, Cloud SQL HA edition, and Cloudflare zone plan. It also appears for a role that writes a Cloudflare DNS record, when that record in the state no longer creates the role (for example, when proxying stopped).
 - `DriftUnmodeled` is a warning. It is a diagnostic about a state resource, so its position is the state file. The form is `<state.json>: warning[DriftUnmodeled]: ...`. It follows the errors, in state order.

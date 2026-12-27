@@ -172,6 +172,7 @@ Verdicts appear as diagnostics on the lines that have them. The diagnostic `sour
 | Properties such as `always` | The property statement (`span` of the `Property`) | Same as the CLI property line |
 | `resistsCompromise` | The check statement (`span` of the `CompromiseCheck`) | Same as the CLI compromise line |
 | `cannot` | The check statement (`span` of the `CannotCheck`) | Same as the CLI `cannot` line, with the chain of an unmet one |
+| `can` | The check statement (`span` of the `CanCheck`) | Same as the CLI `can` lines: what it fails on, or what it rests on |
 
 - The warnings that `verify` adds on top of `check` (`PerfectSla` and `DegradedBelowUnderSla` with `--basis sla`) also appear as warnings together with the verdicts. Like the verdicts, they disappear when they go stale.
 - Severity is: `unmet` is a warning, and `not decided` is information. `met` is not shown, because marking everything that passes would fill the file with marks. The command's answer returns a count per verdict (`{ "met": 7, "unmet": 2, "notDecided": 1 }`). The client can use it to show that the run finished and how many results there are.

@@ -64,8 +64,12 @@ The full set of types, fields and relations is in `docs/language-reference.md`. 
 | Does it recover without repair? | `recovers(Service)` in a `Property` |
 | Where does traffic go? | `Network`, `Flow`, the route table `routes`. `infracle paths` |
 | How many machines must be taken over to reach it? | `Firewall`, `guardedBy`, `resistsCompromise(Target, n)` |
+| What can a stolen role or credential come to do? | `PermissionSet`, `runsAs`, `cannot(Role, "delete", Target)`, or `cannot("*", ...).except(Admin)` for everybody else |
+| Does the break-glass or operator role have the right it needs? | `can(Role, "delete", Target)`, with `.from(Network)` for where the person sits |
 
-Design and examples are in `docs/network.md` for networks, `docs/compromise.md` for compromise, `docs/rto.md` for RTO, `docs/rpo.md` and `docs/corruption.md` for RPO and corruption, and `docs/temporal.md` for properties.
+`can` is not the opposite of `cannot`. `cannot` counts every escalation and reads what is unknown as reachable. `can` counts only the rights that are given (a role that is assumed, a secret that is read), needs them to work from every network asked about and on every target, and is `met` only when nothing unknown could change that. Without `.from` it asks about every network and `elsewhere`.
+
+Design and examples are in `docs/language-reference.md#permission-sets` for permissions, `docs/network.md` for networks, `docs/compromise.md` for compromise, `docs/rto.md` for RTO, `docs/rpo.md` and `docs/corruption.md` for RPO and corruption, and `docs/temporal.md` for properties.
 
 ### Several files and variants
 
@@ -111,10 +115,11 @@ The exit code is 0 if all are met, 1 if any is unmet or there is an error, and 2
 
 ### Handling `not decided`
 
-`not decided` does not mean "satisfied". The reason is a missing number or a computation limit, and it is written in parentheses. Do not report it as met.
+`not decided` does not mean "satisfied". The reason is a missing number or a computation limit, written in parentheses, or for a `can` the lines below it. Do not report it as met.
 
 - `FailoverRateMissing`, `RateMissing`: to get frequency, domains and components need `mtbf` and `mttr`. With only `estimate`, availability is available, but outage count and the failover term are not.
 - `no figure for ...`: no number is available on that basis. `--basis sla` reads only `sla`, so components and domains without `sla` have no number.
+- A `can` that is `not decided` lists `rests on ...`: each line is something to look up. On an imported model, `UnreadGuardrails` and `UnreadPolicies` are what no state shows: service control policies, deny policies above a project, the policies of functions. If the user knows that none of these denies anything, write `override <Account> { noUnseenDenials: true }`. Only the user can know this. Do not write it to get a `met`, and say in the report that the verdict takes it for granted (the output has a line `takes ... as denying nothing`). For organization states that the user has, `--guardrails` reads the real policies instead. The other lines (`UnreadAttachmentsOf...`, a marked right, a route) are not settled by it.
 - When a limit (`--bdd-nodes`, `--state-cap`) is hit, you can raise the limit and rerun.
 
 ## 5. Explain the results and fix

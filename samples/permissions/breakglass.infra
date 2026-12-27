@@ -1,4 +1,4 @@
-// expect: can(Operator, "delete", Db) from Office met; can(Operator, "delete", Db) unmet; can(Operator, "write", Db) unmet; can(Dba, "read", Db) from Office met; can(Dba, "write", Db) not decided; can(Auditor, "read", Db) from Office not decided; cannot("*", "delete", Db) except Glass, Operator met
+// expect: can(Operator, "delete", Db) from Office met; can(Operator, "delete", Db) unmet; can(Operator, "write", Db) unmet; can(Dba, "read", Db) from Office met; can(Dba, "write", Db) notdecided; can(Auditor, "read", Db) from Office notdecided; cannot("*", "delete", Db) except Glass, Operator met
 // Does the break-glass role work when it is needed? `cannot` asks what an attacker comes to do by any
 // escalation. `can` asks whether whoever is meant to do it is given the right (docs/permission-questions.md,
 // Decisions 1 to 4).

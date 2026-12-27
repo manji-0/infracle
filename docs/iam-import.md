@@ -589,8 +589,10 @@ The import reads a state toward reachable: where the state does not decide, it w
 const IamRoleOps: PermissionSet = { label: "aws_iam_role.ops", allow: [read(SqsQueueJobs), delete(DbInstanceOrders).uncertain()],
   trusts: [], account: AwsAccount111111111111, marked: true, terraform: "aws_iam_role.ops" }
 const UnreadGuardrails: Guardrail = { label: "service control policies of 111111111111, not in the state",
-  deny: [any("*").uncertain()], bounds: [AwsAccount111111111111], marked: true }
+  deny: [any("*").uncertain()], bounds: [AwsAccount111111111111], unseenIn: [AwsAccount111111111111], marked: true }
 ```
+
+`can` (P52c) reads the marks. A check on an import that rests on one is `not decided` and names it ([language-reference.md](./language-reference.md#permission-sets)).
 
 **What makes a right proven.** All of these hold, or it is marked:
 
@@ -628,7 +630,8 @@ Here the component does run as the set, so `drift` wants it in `runsAs`, marked 
 **What settles a mark.**
 
 - `UnreadGuardrails` goes away with `--guardrails` and the states of the organization, when they show where the account or the project lies. In AWS it also goes away when the state itself lists what is attached at every level (`aws_organizations_policies_for_target`, for both types of policy). A Google state never settles it alone, because no resource lists the deny policies of a project.
-- `override UnreadGuardrails { deny: [] }` says that nobody is denied anything there. It is a claim of the model, as is `override UnreadAttachmentsOfUsers { deny: [] }`: no other state attaches a policy with a Deny to a user. For a role, refresh the state.
+- **`override AwsAccount111111111111 { noUnseenDenials: true }`** says, for one account and what lies below it, that no denial is missing that no state shows: no service control policy, resource control policy, deny policy or perimeter above it, and no Deny in the policy of a function. It settles each guardrail whose `unseenIn` names only such accounts. The import writes `unseenIn` on `UnreadGuardrails...` and `UnreadPolicies` alone, and leaves it out where it does not know the account of a component. So the claim never settles an attached policy, a trust policy or a Deny that the state shows in part ([permission-questions.md, Decision 12](./permission-questions.md#decision-12-the-short-way-to-say-that-no-denial-is-missing)). A `can` that takes the account at its word prints which guardrails it took as denying nothing.
+- `override UnreadGuardrails { deny: [] }` says the same of one guardrail: nobody is denied anything there. It is a claim of the model, as is `override UnreadAttachmentsOfUsers { deny: [] }`: no other state attaches a policy with a Deny to a user. For a role, refresh the state.
 - **Do not empty the `deny` of a set itself** without reading its notes. It holds the Denies that the state shows and that are read in part, and those of a policy or a boundary that is in no state.
 
 The state has to be a refreshed one. An attribute that is missing proves nothing.
@@ -637,9 +640,9 @@ The state has to be a refreshed one. An attribute that is missing proves nothing
 
 <!-- constrained-by #drift -->
 
-With a `cannot` in the model, `drift` compares the marks with those the state calls for.
+With a `cannot` or a `can` in the model, `drift` compares the marks with those the state calls for.
 
 - **A generated declaration as it is:** each right and each denial has the mark that the state calls for, or none. Anything else is `DriftMismatch`, with the marks in both lists.
 - **A field that an `override` writes:** what the state does not prove may be left out, or written with or without its mark. What the state proves has to be there, and what it does not hold may not be.
-- **`Unread...` guardrails:** one that the state calls for and the model lacks is `DriftUnmodeled`, found by its label. An `override` that settles its `deny` is no difference.
+- **`Unread...` guardrails:** one that the state calls for and the model lacks is `DriftUnmodeled`, found by its label. An `override` that settles its `deny` is no difference, nor is the `noUnseenDenials` of an account. An `unseenIn` with more accounts than the state gives is `DriftMismatch`: a claim would settle too much by it. A file without `unseenIn` is no difference for `drift`, and `import --check` asks to write it again.
 - **A declaration without `marked: true`** is from a file that was generated before P52b. It is compared as it was then, without marks, and its rights and denials are still compared. One line at the end says how many there are and which command writes the file again. `import --check` fails for such a file and says that it was written before the import marked anything.

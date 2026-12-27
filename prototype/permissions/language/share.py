@@ -2,7 +2,7 @@
 
 Imports each state and asks every set of a resource whether it can `read`, `write` and `delete` each component of a resource,
 by the binary and by semantics.py, which have to agree. It asks three times: of the import as it is; with the guardrails of the organization and the
-policies of functions settled by an `override`, as a user may do who knows them; and with the policies that another
+policies of functions settled by `noUnseenDenials` of every account, as a user may do who knows them; and with the policies that another
 state attaches to a set settled as well. An `unmet` is no failing: nobody may do most things.
 
 Run from the repository root: python3 prototype/permissions/language/share.py BINARY [STATE ...]
@@ -21,12 +21,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import load as N  # noqa: E402
 
-UNREAD = re.compile(r"const (UnreadGuardrails\w*|UnreadPolicies\w*): Guardrail")
 SETTLED = ("as imported", "guardrails and function policies settled", "attached policies settled too")
 
 
 def settled(text, how):
-    lines = [x for x in text.splitlines() if how == 0 or not UNREAD.match(x)]
+    lines = text.splitlines()
+    if how:  # Decision 12
+        lines = [re.sub(r"(^const \w+: Account = \{)", r"\1 noUnseenDenials: true,", x) for x in lines]
     if how == 2:
         lines = [x for x in lines if not x.startswith("const UnreadAttachmentsOf")]
     return "\n".join(lines) + "\n"
