@@ -72,6 +72,16 @@ FUNCTION = res("aws_lambda_function", "worker", arn=ARN["function"], id="worker"
                source_kms_key_arn="")
 
 
+PROFILE = res("aws_iam_instance_profile", "atk", arn=f"arn:aws:iam::{A}:instance-profile/atk", id="atk", name="atk", role="atk")
+FOR_EC2 = {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "ec2.amazonaws.com"}}
+
+
+def machine(metadata):
+    return res("aws_instance", "web", arn=f"arn:aws:ec2:{R}:{A}:instance/i-1", id="i-1", ami="ami-1", instance_type="t3.micro", region=R,
+               availability_zone=R + "a", subnet_id="", vpc_security_group_ids=[], iam_instance_profile="atk",
+               metadata_options=[{"http_endpoint": metadata}])
+
+
 def table(**more):
     return res("aws_dynamodb_table", "carts", arn=ARN["table"], id="carts", name="carts", region=R, hash_key="id", server_side_encryption=[],
                replica=[], stream_enabled=False, **more)
@@ -163,10 +173,19 @@ AWS = [
      (ROLE, "delete", DBI), "not decided", "BoundaryAtk.deny", "only with a second factor"),
     ("policy-elsewhere", [DB, *role("atk", DELETE, managed=[f"arn:aws:iam::{A}:policy/more"])], ORG, [], (ROLE, "delete", DBI), "not decided",
      "IamRoleAtk.deny", "yes, unless that policy denies it"),
-    ("role-not-refreshed", [DB, *role("atk", DELETE, shown=False)], ORG, [], (ROLE, "delete", DBI), "not decided", "IamRoleAtk.deny",
+    ("role-not-refreshed", [DB, *role("atk", DELETE, shown=False)], ORG, [], (ROLE, "delete", DBI), "not decided", "UnreadAttachments",
      "yes, unless another state attaches a policy that denies it"),
-    ("user", [DB, *user(DELETE)], ORG, [], (USR, "delete", DBI), "not decided", "IamUserUsr.deny", "the same"),
-    ("user-settled", [DB, *user(DELETE)], ORG, ["override IamUserUsr { deny: [] }"], (USR, "delete", DBI), "met", "", "yes, as the model says"),
+    ("user", [DB, *user(DELETE)], ORG, [], (USR, "delete", DBI), "not decided", "UnreadAttachments", "the same"),
+    ("user-settled", [DB, *user(DELETE)], ORG, ["override UnreadAttachments { deny: [] }"], (USR, "delete", DBI), "met", "", "yes, as the model says"),
+    ("user-settled-beside-a-deny", [DB, *user(DELETE, deny("rds:*", Condition=NO_MFA))], ORG, ["override UnreadAttachments { deny: [] }"], (USR, "delete", DBI),
+     "not decided", "IamUserUsr", "only with a second factor"),
+    ("user-settled-beside-a-deny-of-all", [DB, *user(DELETE, deny("*", Condition=NO_MFA))], ORG, ["override UnreadAttachments { deny: [] }"],
+     (USR, "delete", DBI), "not decided", "IamUserUsr", "only with a second factor"),
+    ("instance", [DB, PROFILE, machine("enabled"), *role("atk", DELETE)], ORG, [], ("InstanceWeb", "delete", DBI), "met", "", "yes"),
+    ("instance-without-metadata", [DB, PROFILE, machine("disabled"), *role("atk", DELETE)], ORG, [], ("InstanceWeb", "delete", DBI), "not decided",
+     "InstanceWeb.runsAs", "no: nothing on it gets the credentials of the role"),
+    ("instance-of-a-role-for-lambda", [DB, PROFILE, machine("enabled"), *role("atk", DELETE, trust=[dict(FOR_EC2, Principal={"Service": "lambda.amazonaws.com"})])],
+     ORG, [], ("InstanceWeb", "delete", DBI), "not decided", "InstanceWeb.runsAs", "no: EC2 may not assume the role"),
     ("trust", [DB, *role("mid", DELETE, trust=[TO_MID]), *role("atk")], ORG, [], (ROLE, "delete", DBI), "met", "", "yes, by the role"),
     ("trust-under-mfa", [DB, *role("mid", DELETE, trust=[dict(TO_MID, Condition=MFA)]), *role("atk")], ORG, [], (ROLE, "hold", "IamRoleMid"), "not decided",
      "IamRoleMid.trusts", "only with a second factor"),

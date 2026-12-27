@@ -19,7 +19,7 @@ use super::messaging::Notes;
 use super::position::{through_a_balancer, At, Position};
 use super::pubsub::first;
 use super::skeleton::{Field, Ty};
-use super::state::{Address, Resource};
+use super::state::{Address, Attrs, Resource};
 use network::Nets;
 use std::collections::{BTreeMap, HashSet};
 
@@ -95,6 +95,9 @@ pub(super) struct Compute<'a> {
     /// Those of them that the state names for the component itself. Each other is read toward reachable, and a
     /// model may leave it out.
     pub proved: Vec<Runs<'a>>,
+    /// Some machine of it has access scopes that may keep its code from what its account may do. They do not
+    /// concern the identities of a workload pool.
+    pub scoped: bool,
     /// Whoever gets onto a machine of it is in it.
     pub machines: bool,
     pub position: Position<'a>,
@@ -128,6 +131,21 @@ fn email(value: Option<&str>) -> Option<&str> {
 
 fn named<'a>(value: Option<&'a str>, of: &'a Resource) -> Runs<'a> {
     email(value).map_or(Runs::Default(of), Runs::As)
+}
+
+/// Whether the access scopes of the machines of this block, `service_account` or `node_config`, let through whatever
+/// the account may do. The roles of the account and the scopes each have to allow a call: "Both of these configurations
+/// must allow access" (Compute Engine, Service accounts). Only `cloud-platform` is for every service. The provider
+/// writes the scopes that the API gives.
+pub(super) fn is_unscoped(block: &Attrs) -> bool {
+    let all = ["scopes", "oauth_scopes"];
+    let mut all = all.iter().flat_map(|k| block.texts(k));
+    all.any(|s| s.rsplit('/').next() == Some("cloud-platform"))
+}
+
+/// The same of an instance or a template.
+pub(super) fn is_unscoped_machine(r: &Resource) -> bool {
+    first(&r.attrs, "service_account").is_some_and(is_unscoped)
 }
 
 /// What a machine made of an instance or a template runs as. The provider attaches no account where the
@@ -186,11 +204,11 @@ impl<'a> Computes<'a> {
         for r in ids.of_types(&types).into_iter().filter(|r| !r.is_data()) {
             out.given.insert(&r.address, Sources::of(vec![r]));
             let place;
-            let (runs, proved) = if GROUPS.contains(&r.tf_type.as_str()) {
-                let (runs, proved, of) = out.versions(&nets, r);
+            let (runs, proved, scoped) = if GROUPS.contains(&r.tf_type.as_str()) {
+                let (runs, proved, of, scoped) = out.versions(&nets, r);
                 place = of;
                 out.about_group(ids, r, &runs);
-                (runs, proved)
+                (runs, proved, scoped)
             } else {
                 let runs = of_service(r);
                 place = match r.tf_type.as_str() {
@@ -204,8 +222,16 @@ impl<'a> Computes<'a> {
                          service account of its project; an override of its runsAs narrows it",
                     );
                 }
+                // "If `oauthScopes` is empty, defaults to" `cloud-platform` (Composer, NodeConfig; the field is of
+                // Composer 1).
+                let config = first(&r.attrs, "config").and_then(|c| first(c, "node_config"));
+                let scoped = config.is_some_and(|c| c.is_set("oauth_scopes") && !is_unscoped(c));
                 let proved = !matches!(runs, Runs::Unknown { .. });
-                (vec![runs], proved.then_some(runs).into_iter().collect())
+                (
+                    vec![runs],
+                    proved.then_some(runs).into_iter().collect(),
+                    scoped,
+                )
             };
             if r.tf_type == COMPOSER {
                 for w in ids.of_types(&USER_WORKLOADS) {
@@ -225,6 +251,7 @@ impl<'a> Computes<'a> {
                 of: r,
                 runs,
                 proved,
+                scoped,
                 machines: GROUPS.contains(&r.tf_type.as_str()),
                 position: Position::new(place),
             });
@@ -259,11 +286,12 @@ impl<'a> Computes<'a> {
         &mut self,
         nets: &Nets<'a, '_>,
         group: &'a Resource,
-    ) -> (Vec<Runs<'a>>, Vec<Runs<'a>>, At<'a>) {
+    ) -> (Vec<Runs<'a>>, Vec<Runs<'a>>, At<'a>, bool) {
         let ids = nets.ids;
         let mut place = At::default();
         let mut out: Vec<Runs<'a>> = Vec::new();
         let mut proved: Vec<Runs<'a>> = Vec::new();
+        let mut scoped = false;
         let mut add = |runs: Runs<'a>, sure: bool| {
             if !out.contains(&runs) {
                 out.push(runs);
@@ -296,6 +324,7 @@ impl<'a> Computes<'a> {
                     sure = true;
                     self.folded.insert(&t.address);
                 }
+                scoped |= !is_unscoped_machine(t);
                 match of_machine(t) {
                     // The default account is that of the project the machines are in, and the state does
                     // not show which project's a template of another one gives.
@@ -343,7 +372,7 @@ impl<'a> Computes<'a> {
                 ),
             );
         }
-        (out, proved, place)
+        (out, proved, place, scoped)
     }
 
     fn source(&mut self, of: &'a Resource) -> &mut Sources<'a> {

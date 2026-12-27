@@ -8,7 +8,7 @@ use super::channels::{
     account_label, admits, open_to_anyone, policy_owners, policy_unknown, Admits,
 };
 use super::compute_actions;
-use super::compute_aws::{own_arn, some_of, Caller, Way, Ways};
+use super::compute_aws::{self, own_arn, some_of, Caller, Way, Ways};
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_names::{account_in, may_share_account, Group, Names, On};
@@ -17,7 +17,7 @@ use super::images;
 use super::logins;
 use super::messaging::{Dropped, Notes};
 use super::secrets::Unlocks;
-use super::skeleton::{Condition, Deed, Grantee, Identity, KeyNeed, Proof};
+use super::skeleton::{Condition, Deed, Grantee, Hold, Identity, KeyNeed, Proof};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -858,8 +858,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         // longer writes the assume P45's D-trust needed.
         let mut policies: Vec<Vec<Policy>> = Vec::new();
         for (i, r) in principals.iter().enumerate() {
-            let hidden = self.doubt_attachments(&r.address);
-            drafts[i].deny.extend(hidden);
+            self.doubt_attachments(&r.address);
             if let Some(boundary) = r
                 .attrs
                 .text("permissions_boundary")
@@ -3272,8 +3271,8 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The `runsAs` of the instances and the functions: the role of an instance's profile, the
     /// role whose ARN a function names.
-    /// Each with whether the state proves it.
-    pub(super) fn runs_as(&mut self) -> Vec<(Address, Vec<(Identity, bool)>)> {
+    /// Each with what the state proves of it.
+    pub(super) fn runs_as(&mut self) -> Vec<(Address, Vec<(Identity, Hold)>)> {
         let mut out = Vec::new();
         for i in self.ids.of_types(&["aws_instance", "aws_lambda_function"]) {
             if !self.p.is_declared(&i.address) {
@@ -3284,27 +3283,34 @@ impl<'p, 'a> Reading<'p, 'a> {
             // A host of ECS tasks holds their roles too (docs/compute-roles.md, Decision 3).
             let hosted = self.p.compute.instances.get(&i.address);
             let hosted = hosted.into_iter().flat_map(|(tasks, _)| tasks);
-            let mut sets: Vec<(Identity, bool)> = Vec::new();
-            let own = roles.iter().map(|r| (r, true));
-            for (r, sure) in own.chain(hosted.map(|r| (r, false))) {
+            let mut sets: Vec<(Identity, Hold)> = Vec::new();
+            let is_cut_off = !compute_aws::gets_credentials(i);
+            let hold = |r: &Resource| {
+                let barred = is_cut_off || !compute_aws::is_taken_by(r, &i.tf_type);
+                Hold::Proven.barred_if(barred)
+            };
+            let own = roles.iter().map(|r| (r, hold(r)));
+            for (r, hold) in own.chain(hosted.map(|r| (r, Hold::Assumed))) {
                 let set = Identity::Resource(r.address.clone());
                 if !sets.iter().any(|(s, _)| *s == set) {
-                    sets.push((set, sure));
+                    sets.push((set, hold));
                 }
             }
             out.push((i.address.clone(), sets));
         }
         for c in &self.p.compute.list {
+            let is_cut_off = self.p.compute.cut_off.contains(&c.of.address);
             let roles = c.roles.iter();
             let roles = roles.map(|r| {
-                let sure = c.proved.contains(&r.address);
-                (Identity::Resource(r.address.clone()), sure)
+                let barred = is_cut_off || !compute_aws::is_taken_by(r, &c.of.tf_type);
+                let hold = Hold::when(c.proved.contains(&r.address)).barred_if(barred);
+                (Identity::Resource(r.address.clone()), hold)
             });
             // The identity of an issuer already assumes each role that trusts it.
             let of_pods = c.issuers.iter().filter_map(|p| {
                 let mut all = self.outside.drafts.iter();
                 let set = all.find(|d| &d.label == p)?.identity.clone();
-                Some((set, c.issuers_proved))
+                Some((set, Hold::when(c.issuers_proved)))
             });
             out.push((c.of.address.clone(), roles.chain(of_pods).collect()));
         }

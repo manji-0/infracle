@@ -549,7 +549,7 @@ pub enum Field {
     Trusts(Vec<(Identity, Proof)>),
     /// The permission sets a component's code runs as, and whether the state proves each: not so a login
     /// that what the component is given may hold (docs/compute-roles.md, Decision 6).
-    RunsAs(Vec<(Identity, bool)>),
+    RunsAs(Vec<(Identity, Hold)>),
     /// `shareable: true`: a component with a resource policy (docs/data-policies.md, Decision 5).
     Shareable,
     /// Whom a component's own policy lets in (docs/data-policies.md, Decision 6): the targets are
@@ -618,6 +618,35 @@ impl Proof {
     /// What either gives.
     pub fn or(self, other: Proof) -> Proof {
         self.min(other)
+    }
+}
+
+/// What the state proves of a set that a component runs as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Hold {
+    /// It runs as it, and its code may do what the set may.
+    Proven,
+    /// It runs as it, so a model has to say so. Something else may keep its code from the rights: no metadata service,
+    /// access scopes, a trust policy that does not let the service in. It is written with a mark.
+    Barred,
+    /// It may not run as it at all, and a model may leave it out.
+    Assumed,
+}
+
+impl Hold {
+    pub fn when(proven: bool) -> Hold {
+        match proven {
+            true => Hold::Proven,
+            false => Hold::Assumed,
+        }
+    }
+
+    /// The same where something may keep the code from the rights.
+    pub(super) fn barred_if(self, barred: bool) -> Hold {
+        match self {
+            Hold::Proven if barred => Hold::Barred,
+            other => other,
+        }
     }
 }
 
@@ -1018,8 +1047,8 @@ impl Decl {
         })
     }
 
-    /// The permission sets a component runs as, and whether the state proves each.
-    pub fn runs_as(&self) -> Vec<(&Identity, bool)> {
+    /// The permission sets a component runs as, and what the state proves of each.
+    pub fn runs_as(&self) -> Vec<(&Identity, Hold)> {
         self.fields
             .iter()
             .filter_map(|f| match f {

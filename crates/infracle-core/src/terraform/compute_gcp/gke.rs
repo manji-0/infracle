@@ -18,6 +18,7 @@ struct Cluster<'a> {
     runs: Vec<Runs<'a>>,
     /// Those that an attribute of its own gives.
     proved: Vec<Runs<'a>>,
+    scoped: bool,
     /// "Autopilot blocks SSH access to nodes. GKE handles all operational aspects of the nodes": nobody gets
     /// onto one, where the others are machines of the project.
     autopilot: bool,
@@ -109,6 +110,7 @@ impl<'a> Computes<'a> {
                 of: c.of,
                 runs: c.runs,
                 proved: c.proved,
+                scoped: c.scoped,
                 machines: !c.autopilot,
                 position: Position::new(place),
             });
@@ -125,6 +127,7 @@ impl<'a> Computes<'a> {
             of: r,
             runs: Vec::new(),
             proved: Vec::new(),
+            scoped: false,
             autopilot: r.attrs.flag("enable_autopilot") == Some(true),
         };
         let unknown = Runs::Unknown {
@@ -142,8 +145,9 @@ impl<'a> Computes<'a> {
             }
         }
         // Each account that an attribute of the cluster itself gives is proved.
-        let mut own_attribute = |runs: Runs<'a>| {
+        let mut own_attribute = |runs: Runs<'a>, whole: bool| {
             add(&mut c.runs, runs);
+            c.scoped |= !whole;
             if !matches!(runs, Runs::Unknown { .. }) {
                 add(&mut c.proved, runs);
             }
@@ -151,10 +155,10 @@ impl<'a> Computes<'a> {
         for n in r.attrs.blocks("node_pool") {
             let configs = n.blocks("node_config");
             if configs.is_empty() {
-                own_attribute(unknown);
+                own_attribute(unknown, false);
             }
             for config in configs {
-                own_attribute(node(config, r));
+                own_attribute(node(config, r), is_unscoped(config));
             }
         }
         // "For responses, this field will be populated with the node configuration of the first node pool". The
@@ -163,7 +167,7 @@ impl<'a> Computes<'a> {
         let others = !own.is_empty() || !r.attrs.blocks("node_pool").is_empty();
         if !(deleted && others) {
             for config in r.attrs.blocks("node_config") {
-                own_attribute(node(config, r));
+                own_attribute(node(config, r), is_unscoped(config));
             }
         }
         for auto in r.attrs.blocks("cluster_autoscaling") {
@@ -172,10 +176,10 @@ impl<'a> Computes<'a> {
             }
             let defaults = auto.blocks("auto_provisioning_defaults");
             if defaults.is_empty() {
-                own_attribute(Runs::Default(r));
+                own_attribute(Runs::Default(r), false);
             }
             for config in defaults {
-                own_attribute(node(config, r));
+                own_attribute(node(config, r), is_unscoped(config));
             }
         }
         if !r.attrs.has("cluster_autoscaling") {
@@ -278,6 +282,8 @@ impl<'a> Computes<'a> {
         // The workload identities of its cluster are those of whichever pods run on it.
         let mut proved = runs.clone();
         proved.retain(|r| !matches!(r, Runs::Unknown { .. }));
+        let mut configs = n.attrs.blocks("node_config").into_iter();
+        let scoped = !configs.all(is_unscoped);
         let found = clusters.iter().map(|c| (c, is_of(ids, n, c.of)));
         let found: Vec<(&Cluster<'a>, Same)> = found.filter(|(_, s)| *s != Same::No).collect();
         let sure = found.iter().find(|(_, s)| *s == Same::Yes).map(|(c, _)| *c);
@@ -330,6 +336,7 @@ impl<'a> Computes<'a> {
             of: n,
             runs,
             proved,
+            scoped,
             machines: !sure.is_some_and(|c| c.autopilot),
             position: Position::new(place),
         });

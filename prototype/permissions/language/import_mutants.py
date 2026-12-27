@@ -34,6 +34,16 @@ MORE = {
     "a marked any hides a named deny": ("iam_sets.rs", "(*d == Deed::Any && p.is_proven())", "*d == Deed::Any"),
     "an assumed pattern swallows a proven name": ("iam_sets.rs", ".is_some_and(|p| *p <= proof)", ".is_some_and(|p| *p <= proof || true)"),
     "the weaker of two proofs wins": ("iam_sets.rs", "*proof = proof.or(i.proof);", "*proof = proof.and(i.proof);"),
+    "a machine without metadata has the rights of its role": ("compute_aws.rs", 'o.text("http_endpoint") == Some("disabled")', 'o.text("http_endpoint") == Some("off")'),
+    "a role is taken by any service": ("compute_aws.rs", ".any(|s| services.contains(&s.strip_suffix(\".cn\").unwrap_or(s)));", ".any(|_| true);"),
+    "a condition of a trust lets the service in": ("compute_aws.rs", "(named && read && ", "(named && "),
+    "a Deny of a trust lets the service in": ("compute_aws.rs", "all.iter().all(|st| st.effect == iam::Effect::Allow) && all", "all"),
+    "a template without metadata gives the rights": ("compute_aws.rs", "if !gets_credentials(t) {", "if false {"),
+    "a launch configuration without metadata gives the rights": ("compute_aws.rs", "if !gets_credentials(c) {", "if false {"),
+    "any scope is whole": ("compute_gcp.rs", '== Some("cloud-platform")', '!= Some("")'),
+    "a barred set may be left out": ("drift.rs", "held(|hold| hold == Hold::Assumed)", "held(|hold| hold != Hold::Proven)"),
+    "a barred set has no mark": ("render.rs", "*hold == Hold::Proven", "*hold != Hold::Assumed"),
+    "a grant on a topic consumes": ("iam_gcp/marks.rs", "if on_topic && ", "if false && on_topic && "),
     "seven assumed deeds make a proven any": ("iam_sets.rs", ".fold(Proof::Proven, |a, b| a.and(*b));", ".fold(Proof::Proven, |a, _| a);"),
 }
 FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}

@@ -848,14 +848,12 @@ fn a_user_may_have_a_policy_that_the_state_does_not_show() {
         ),
     ];
     let got = import([vec![db()], user].concat());
-    got.is(
-        "IamUserUsr",
-        "deny",
-        &[
-            "delete(DbInstanceOrders).uncertain()",
-            "any(\"*\").uncertain()",
-        ],
-    );
+    // What nobody has seen is apart from the Deny that the state shows, so that who says that there is none
+    // does not say it of the other.
+    let seen = "delete(DbInstanceOrders).uncertain()";
+    got.is("IamUserUsr", "deny", &[seen]);
+    got.is("UnreadAttachments", "deny", &["any(\"*\").uncertain()"]);
+    got.is("UnreadAttachments", "bounds", &["IamUserUsr"]);
     // A refresh writes every policy of a role into its resource. Without them it may have any.
     let mut role = atk(json!([allow("rds:DeleteDBInstance", "*")]));
     assert!(import([vec![db()], role.clone()].concat())
@@ -866,7 +864,7 @@ fn a_user_may_have_a_policy_that_the_state_does_not_show() {
         .unwrap()
         .remove("managed_policy_arns");
     let got = import([vec![db()], role].concat());
-    got.is("IamRoleAtk", "deny", &["any(\"*\").uncertain()"]);
+    got.is("UnreadAttachments", "bounds", &["IamRoleAtk"]);
 }
 
 #[test]
@@ -1868,5 +1866,141 @@ fn a_file_from_before_the_marks_does_not_drift() {
         check.stderr.contains("before the import marked"),
         "{}",
         check.stderr
+    );
+}
+
+// ---- what compute runs as ------------------------------------------------------------------------
+
+/// The role of a machine stays its role where nothing on the machine gets its credentials: `drift` does not let a model
+/// leave it out.
+#[test]
+fn a_role_whose_credentials_may_not_arrive_is_marked_and_stays() {
+    let profile = || {
+        res(
+            "aws_iam_instance_profile.atk",
+            json!({"name": "atk", "role": "atk", "arn": format!("arn:aws:iam::{A}:instance-profile/atk")}),
+        )
+    };
+    let options = |endpoint: &str| json!([{"http_endpoint": endpoint}]);
+    let machine = |endpoint: &str| {
+        res(
+            "aws_instance.web",
+            json!({"id": "i-1", "arn": arn("ec2", "instance/i-1"), "region": R, "availability_zone": format!("{R}a"),
+                   "iam_instance_profile": "atk", "metadata_options": options(endpoint)}),
+        )
+    };
+    let group = |endpoint: &str| {
+        let template = res(
+            "aws_launch_template.t",
+            json!({"id": "lt-1", "name": "t", "latest_version": 1, "default_version": 1, "arn": arn("ec2", "launch-template/lt-1"),
+                   "metadata_options": options(endpoint), "iam_instance_profile": [{"name": "atk"}]}),
+        );
+        let group = res(
+            "aws_autoscaling_group.web",
+            json!({"name": "web", "arn": arn("autoscaling", "autoScalingGroup:u:autoScalingGroupName/web"), "region": R,
+                   "availability_zones": [format!("{R}a")], "launch_template": [{"id": "lt-1", "version": "$Latest"}]}),
+        );
+        vec![template, group]
+    };
+    let of = |service: Value, more: Vec<Value>| {
+        let role = role("atk", json!([allow("sqs:ReceiveMessage", "*")]), service);
+        import([vec![queue(""), profile()], role, more].concat())
+    };
+    let ec2 = || json!({"Service": "ec2.amazonaws.com"});
+    let lambda = || json!({"Service": "lambda.amazonaws.com"});
+    for (name, on, off) in [
+        (
+            "InstanceWeb",
+            vec![machine("enabled")],
+            vec![machine("disabled")],
+        ),
+        ("AutoscalingGroupWeb", group("enabled"), group("disabled")),
+    ] {
+        of(ec2(), on.clone()).is(name, "runsAs", &["IamRoleAtk"]);
+        for barred in [of(ec2(), off), of(lambda(), on)] {
+            barred.is(name, "runsAs", &["uncertain(IamRoleAtk)"]);
+            let asks = "cannot(IamRoleAtk, \"delete\", SqsQueueJobs)";
+            let (code, out) = barred.drift(str::to_string, asks);
+            assert_eq!(code, 0, "{out}");
+            let without = format!("override {name} {{ runsAs: [] }}\n{asks}");
+            let (code, out) = barred.drift(str::to_string, &without);
+            assert_eq!(code, 1, "{name} may leave its role out: {out}");
+        }
+    }
+}
+
+/// The scopes of a machine of Google Cloud limit it beside the roles of its account.
+#[test]
+fn an_account_behind_access_scopes_is_marked_and_stays() {
+    let of = |name: &str, block: Value| {
+        res(
+            name,
+            json!({"id": format!("projects/{P}/zones/asia-northeast1-a/x/web"), "name": "web", "project": P,
+                   "zone": "asia-northeast1-a", "location": "asia-northeast1-a", "network_interface": [],
+                   "service_account": block, "node_config": block, "cluster": "c"}),
+        )
+    };
+    let email = format!("atk@{P}.iam.gserviceaccount.com");
+    let whole = "https://www.googleapis.com/auth/cloud-platform";
+    let some = "https://www.googleapis.com/auth/devstorage.read_only";
+    let machine = |scope: &str| {
+        of(
+            "google_compute_instance.web",
+            json!([{"email": email, "scopes": [scope]}]),
+        )
+    };
+    let nodes = |scope: &str| {
+        of(
+            "google_container_node_pool.web",
+            json!([{"service_account": email, "oauth_scopes": [scope]}]),
+        )
+    };
+    let base = || vec![sql(), account(json!({})), member(ADMIN, json!({}))];
+    for (name, open, narrow) in [
+        ("InstanceWeb", machine(whole), machine(some)),
+        ("ContainerNodePoolWeb", nodes(whole), nodes(some)),
+    ] {
+        import([base(), vec![open]].concat()).has(name, "runsAs", "ServiceAccountAtk");
+        let narrow = import([base(), vec![narrow]].concat());
+        narrow.has(name, "runsAs", "uncertain(ServiceAccountAtk)");
+        let without =
+            format!("override {name} {{ runsAs: [] }}\ncannot(ServiceAccountAtk, \"read\", {SQL})");
+        let (code, out) = narrow.drift(str::to_string, &without);
+        assert_eq!(code, 1, "{name} may leave its account out: {out}");
+    }
+}
+
+/// To pull is asked of the subscription. A grant on the topic does not give it.
+#[test]
+fn to_consume_by_a_grant_on_the_topic_is_marked() {
+    let topic = format!("projects/{P}/topics/news");
+    let on = |address: &str, more: Value| {
+        let grant = json!({"project": P, "role": "roles/pubsub.subscriber", "condition": [],
+                           "member": format!("serviceAccount:atk@{P}.iam.gserviceaccount.com")});
+        let all = vec![
+            res(
+                "google_pubsub_topic.news",
+                json!({"id": topic, "name": "news", "project": P}),
+            ),
+            res(
+                "google_pubsub_subscription.s",
+                json!({"id": format!("projects/{P}/subscriptions/s"), "name": "s", "project": P, "topic": topic, "filter": "",
+                       "push_config": [], "bigquery_config": [], "cloud_storage_config": []}),
+            ),
+            account(json!({})),
+            with(res(address, grant), more),
+        ];
+        import(all)
+    };
+    let sub = on(
+        "google_pubsub_subscription_iam_member.m",
+        json!({"subscription": "s"}),
+    );
+    sub.is("ServiceAccountAtk", "allow", &["read(PubsubTopicNews)"]);
+    let topic = on("google_pubsub_topic_iam_member.m", json!({"topic": topic}));
+    topic.is(
+        "ServiceAccountAtk",
+        "allow",
+        &["read(PubsubTopicNews).uncertain()"],
     );
 }

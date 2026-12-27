@@ -27,7 +27,7 @@ SETTLED = ("as imported", "guardrails and function policies settled", "attached 
 def settled(text, how):
     lines = [x for x in text.splitlines() if how == 0 or not UNREAD.match(x)]
     if how == 2:
-        lines = [re.sub(r'(PermissionSet = .*), deny: \[any\("\*"\)\.uncertain\(\)\]', r"\1", x) for x in lines]
+        lines = [x for x in lines if not x.startswith("const UnreadAttachments: ")]
     return "\n".join(lines) + "\n"
 
 

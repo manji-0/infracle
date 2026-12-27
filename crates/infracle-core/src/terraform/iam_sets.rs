@@ -15,7 +15,8 @@ use super::iam_gcp;
 use super::logins;
 use super::messaging::Notes;
 use super::skeleton::{
-    Condition, DeclName, Deed, Field, Grantee, Identity, KeyNeed, Proof, Statement, Ty, UNREAD,
+    Condition, DeclName, Deed, Field, Grantee, Hold, Identity, KeyNeed, Proof, Statement, Ty,
+    UNREAD,
 };
 use super::state::Address;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -441,7 +442,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
     let mut notes = Notes::default();
     let mut outside = Outside::default();
     let mut drafts = Vec::new();
-    let mut runs: Vec<(Address, Vec<(Identity, bool)>)> = Vec::new();
+    let mut runs: Vec<(Address, Vec<(Identity, Hold)>)> = Vec::new();
     let mut reading = iam_aws::Reading::new(p, &mut notes, &mut outside);
     if aws {
         drafts.extend(reading.sets());
@@ -463,6 +464,8 @@ pub(super) fn run(p: &mut Pass<'_>) {
     }
     let given = std::mem::take(&mut outside.given);
     for (address, sets) in given {
+        let sets = sets.into_iter().map(|(set, sure)| (set, Hold::when(sure)));
+        let sets: Vec<(Identity, Hold)> = sets.collect();
         match runs.iter_mut().find(|(a, _)| *a == address) {
             Some((_, own)) => own.extend(sets),
             None => runs.push((address, sets)),
@@ -715,12 +718,12 @@ pub(super) fn run(p: &mut Pass<'_>) {
         p.push_iam(name, Ty::Guardrail, identity, u.label, fields);
     }
     for (address, mut sets) in runs {
-        sets.sort_by_key(|(s, sure)| (name_of(s), !sure));
+        sets.sort_by_key(|(s, hold)| (name_of(s), *hold));
         sets.dedup_by(|a, b| a.0 == b.0);
         p.add_runs_as(&address, sets);
     }
     for (external, set) in joins {
-        p.add_field(&external, Field::RunsAs(vec![(set, true)]));
+        p.add_field(&external, Field::RunsAs(vec![(set, Hold::Proven)]));
     }
     for (component, account) in placed {
         p.add_field(&component, Field::Account(account));

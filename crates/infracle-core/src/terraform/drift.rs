@@ -23,7 +23,7 @@ use super::gcp_security::implied_deny_label;
 use super::given;
 use super::secrets::login_label;
 use super::skeleton::{
-    Decl, Deed, Field, Grantee, Identity, KeyNeed, Kind, Origin, Preset, RouteKey, Skeleton,
+    Decl, Deed, Field, Grantee, Hold, Identity, KeyNeed, Kind, Origin, Preset, RouteKey, Skeleton,
     Target, Ty,
 };
 use super::state::{Address, State};
@@ -143,6 +143,8 @@ struct View {
     runs_as: Option<BTreeSet<String>>,
     /// For the state: those of `runs_as` it does not prove, which a model may leave out.
     may_run_as: BTreeSet<String>,
+    /// For the state: those it writes with a mark.
+    marked_runs_as: BTreeSet<String>,
     /// For a guardrail of a model with a `cannot` (docs/guardrail-import.md, Decision 15).
     /// `None` when not compared.
     guard: Option<GuardView>,
@@ -771,7 +773,7 @@ impl View {
             let found = self.runs_as.clone().unwrap_or_default();
             let lost = expected.difference(&found);
             let lost = lost.filter(|k| !state.may_run_as.contains(*k)).count();
-            let open = |k: &String| state.may_run_as.contains(k);
+            let open = |k: &String| state.marked_runs_as.contains(k);
             let state_marks = expected.iter().map(|k| (k, open(k)));
             if lost > 0 || !found.is_subset(expected) || self.unmarks("runsAs", &found, state_marks)
             {
@@ -1404,8 +1406,12 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
                 .map(|(i, _)| identity_key(i))
                 .collect()
         });
-    let open = decl.runs_as().into_iter().filter(|(_, sure)| !sure);
-    let may_run_as = open.map(|(i, _)| identity_key(i)).collect();
+    let held = |is: fn(Hold) -> bool| {
+        let all = decl.runs_as().into_iter().filter(|(_, hold)| is(*hold));
+        all.map(|(i, _)| identity_key(i)).collect()
+    };
+    let may_run_as = held(|hold| hold == Hold::Assumed);
+    let marked_runs_as = held(|hold| hold != Hold::Proven);
     let guard = (decl.ty == Ty::Guardrail).then(|| {
         let mut g = GuardView::default();
         for f in &decl.fields {
@@ -1491,6 +1497,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         permissions,
         runs_as,
         may_run_as,
+        marked_runs_as,
         guard,
         shared,
         admits,

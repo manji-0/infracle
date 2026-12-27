@@ -325,15 +325,22 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// What a set may have that its resource does not show. A refresh writes every policy that a role has into its
-    /// resource, those of other states too; the resource of a user holds none.
-    pub(super) fn doubt_attachments(&self, set: &'a Address) -> Vec<Item> {
+    /// resource, those of other states too; the resource of a user holds none. It is a guardrail and no `deny` of the
+    /// set, so that an `override` which says that there is none leaves each Deny that the state shows.
+    pub(super) fn doubt_attachments(&mut self, set: &'a Address) {
         let r = self.resource(set);
         let shown = ["inline_policy", "managed_policy_arns"];
         if r.tf_type == "aws_iam_role" && shown.iter().all(|k| r.attrs.has(k)) {
-            return Vec::new();
+            return;
         }
         let dropped = Dropped::without_note("a policy that another state attaches may hold a Deny");
-        self.may_deny_all(dropped, Who::Set(set))
+        self.outside.doubt(Unread {
+            base: "UnreadAttachments".to_string(),
+            label: "policies that another state may attach to a user or a role".to_string(),
+            deny: vec![dropped.on(Deed::Any, Grantee::Pattern("*".to_string()))],
+            bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],
+            over: Vec::new(),
+        });
     }
 
     /// The trust policy of a role may deny what the import reads it as allowing.

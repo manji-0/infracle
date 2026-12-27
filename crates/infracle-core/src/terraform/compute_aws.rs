@@ -98,6 +98,8 @@ pub(super) struct Computes<'a> {
     pub given: BTreeMap<&'a Address, Sources<'a>>,
     /// The ways a role gets onto the instances of a group through its launch template.
     pub passed: HashMap<&'a Address, Ways>,
+    /// The groups that launch some machine which hands out no credentials ([`gets_credentials`]).
+    pub cut_off: HashSet<&'a Address>,
     /// The ids of the instances of the state, which are in no group.
     known_instances: HashSet<&'a str>,
     /// The launch templates and configurations a group uses, the task definitions a service names and the
@@ -348,6 +350,7 @@ impl<'a> Computes<'a> {
             functions: Ways::new(),
             given: BTreeMap::new(),
             passed: HashMap::new(),
+            cut_off: HashSet::new(),
             known_instances: ids
                 .of_type("aws_instance")
                 .iter()
@@ -758,6 +761,9 @@ impl<'a> Reader<'a> {
             }
             for t in of {
                 out.folded.insert(&t.address);
+                if !gets_credentials(t) {
+                    out.cut_off.insert(&g.address);
+                }
                 own.add(self.template_role(t, asked, &at).proved_if(sure));
                 match template_held(t, asked) {
                     Ok(()) => {
@@ -793,6 +799,9 @@ impl<'a> Reader<'a> {
                 given.add_if(c, sure);
                 nets.push((Listed::of(&c.attrs, "security_groups"), sure));
                 if let Some(p) = c.attrs.text("iam_instance_profile") {
+                    if !gets_credentials(c) {
+                        out.cut_off.insert(&g.address);
+                    }
                     own.add(self.profile(p, at.account).proved_if(sure));
                 }
             }
@@ -2066,6 +2075,56 @@ fn lets_in(role: &Resource, service: &str) -> bool {
                 .any(|s| s.strip_suffix(".cn").unwrap_or(s) == service),
             Principal::None => false,
         })
+}
+
+/// Whether the state surely lets a machine made of an instance, a launch template or a launch configuration take the
+/// credentials of its role, which the metadata service hands out: "If you specify a value of `disabled`, you cannot
+/// access your instance metadata" (EC2 API, InstanceMetadataOptionsRequest).
+pub(super) fn gets_credentials(machine: &Resource) -> bool {
+    let options = machine.attrs.blocks("metadata_options");
+    !options
+        .iter()
+        .any(|o| o.text("http_endpoint") == Some("disabled"))
+}
+
+/// Whether the trust policy of a role surely lets in the services that give compute of this type its credentials. A
+/// condition may keep them out, and so may a Deny. An identity provider in it is that of the pods of a cluster.
+pub(super) fn is_taken_by(role: &Resource, tf_type: &str) -> bool {
+    let Some(Ok(all)) = role.attrs.text("assume_role_policy").map(iam::statements) else {
+        return false;
+    };
+    let services: &[&str] = match tf_type {
+        "aws_instance" | "aws_autoscaling_group" => &[EC2],
+        "aws_lambda_function" => &["lambda.amazonaws.com"],
+        "aws_codebuild_project" => &["codebuild.amazonaws.com"],
+        "aws_cloudformation_stack" => &["cloudformation.amazonaws.com"],
+        "aws_glue_job" => &["glue.amazonaws.com"],
+        "aws_sfn_state_machine" => &["states.amazonaws.com"],
+        t if t.starts_with("aws_ecs_") || t.starts_with("aws_batch_") => {
+            &["ecs-tasks.amazonaws.com", EC2]
+        }
+        t if t.starts_with("aws_eks_") => &[
+            EC2,
+            "pods.eks.amazonaws.com",
+            "eks-fargate-pods.amazonaws.com",
+        ],
+        _ => &[],
+    };
+    let lets = |st: &iam::Statement| {
+        let Principal::Object {
+            service, federated, ..
+        } = &st.principal
+        else {
+            return matches!(st.principal, Principal::Any) && st.condition.is_none();
+        };
+        let named = service
+            .iter()
+            .any(|s| services.contains(&s.strip_suffix(".cn").unwrap_or(s)));
+        let read = st.condition.iter().flatten().next().is_none();
+        (named && read && st.action.covers("sts:AssumeRole", false))
+            || (!federated.is_empty() && tf_type.starts_with("aws_eks_"))
+    };
+    all.iter().all(|st| st.effect == iam::Effect::Allow) && all.iter().any(lets)
 }
 
 fn roles_in<'j>(json: &'j serde_json::Value, out: &mut BTreeSet<&'j str>) {

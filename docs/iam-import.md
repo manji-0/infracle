@@ -602,13 +602,21 @@ const UnreadGuardrails: Guardrail = { label: "service control policies of 111111
 
 One statement that proves a right is enough, whatever the others say. A pattern is proven for `assume`, `pass`, `grant` and `revoke` only. For `read`, `write` and `delete`, the names it proves are written beside it, since some kinds of component have no action that does the deed alone.
 
+**What a component runs as** is marked where the state does not prove that it is the one, and also where it is the one and its code may not get the rights:
+
+- An instance, or a group with a template, whose `metadata_options` disable the endpoint that hands out the credentials.
+- A role whose trust policy does not surely let in the service: it does not name it, names it under a condition, or holds a Deny.
+- A machine or a node of Google Cloud whose access scopes lack `cloud-platform`. The nodes that GKE makes with its default account have such scopes. The identities of a workload pool have none.
+
+Here the component does run as the set, so `drift` wants it in `runsAs`, marked or not. A set that the state only may give can be left out.
+
 **What becomes a marked `deny`.** It covers at least everything the unread denial may cover, for everyone it may bind:
 
 | What the state does not show, or the import does not read | Where the marked `deny` is |
 |---|---|
 | A Deny of a policy of the set with an unread condition or a `NotResource`, or one that takes a part of the actions of a deed | The set, or the `Policy` of the document |
 | A policy that is attached and in no state, a boundary that is in no state | `any("*")` on the set |
-| Policies that another state attaches: every IAM user, and a role whose `inline_policy` or `managed_policy_arns` the state does not hold | `any("*")` on the set |
+| Policies that another state attaches: every IAM user, and a role whose `inline_policy` or `managed_policy_arns` the state does not hold | `UnreadAttachments`, one for all of them |
 | A service account whose `disabled` is not shown to be `false` | `any("*")` on the set |
 | A Deny of a resource policy that is not read, and one with `NotPrincipal` | `UnreadDeniesOf<component>` |
 | The policy of a Lambda function or a CodeBuild project, and one in no state | `UnreadPolicies` |
@@ -620,8 +628,8 @@ One statement that proves a right is enough, whatever the others say. A pattern 
 **What settles a mark.**
 
 - `UnreadGuardrails` goes away with `--guardrails` and the states of the organization, when they show where the account or the project lies. In AWS it also goes away when the state itself lists what is attached at every level (`aws_organizations_policies_for_target`, for both types of policy). A Google state never settles it alone, because no resource lists the deny policies of a project.
-- `override UnreadGuardrails { deny: [] }` says that nobody is denied anything there. It is a claim of the model, as is `override IamUserOps { deny: [] }`.
-- **Read the notes of a set before you empty its `deny`.** A Deny that the state shows, and that is read in part, is written by name beside `any("*").uncertain()`. The override drops both. Keep the named one: `override IamUserOps { deny: [delete(DbInstanceOrders).uncertain()] }`. A Deny of every action on every resource under a condition has no name of its own, and only its note tells.
+- `override UnreadGuardrails { deny: [] }` says that nobody is denied anything there. It is a claim of the model, as is `override UnreadAttachments { deny: [] }`: no other state attaches a policy with a Deny.
+- **Do not empty the `deny` of a set itself** without reading its notes. It holds the Denies that the state shows and that are read in part, and those of a policy or a boundary that is in no state.
 
 The state has to be a refreshed one. An attribute that is missing proves nothing.
 

@@ -483,6 +483,7 @@ Branch `p52b-impl`, 2026-12-28: the marks in the language, every mark of the Ter
 - **An organization in the state settles AWS only when the state lists what is attached at each level.** Another state may attach a policy that this one does not show. `--guardrails` is the user's word that the given states hold everything.
 - **A dropped Deny is not swallowed by `any("*").uncertain()`.** Otherwise the `override` that says "nothing else is attached" would also drop a Deny that the state shows. The random check found it.
 - **An allow with a pattern is written in two parts.** `any("*")` becomes `any("*").uncertain()` with the names that it proves beside it, as in `delete(Db, Queue)`. Some kinds of component have no action that does the deed alone, so the pattern as a whole is not proven. The rights are the same.
+- **Policies that another state may attach have a guardrail of their own, `UnreadAttachments`,** and no mark on the set. An `override` that says that there are none then leaves each Deny that the state shows.
 - **`codeFrom` takes `uncertain(X)` too.** The importer has the bit. `can` never reads it (Decision 4).
 - **A mark in an `override`** counts as the user's claim for `drift`.
 
@@ -547,7 +548,7 @@ The commands and results are in [the README](../prototype/permissions/language/R
 - **A write to a store under a customer key** is not proven, since the key action for it (`kms:GenerateDataKey`) has no row.
 - **An AWS managed policy is read from the table** when the state does not hold its document, as before. AWS may have changed it since the table was fetched, and `can` believes the table.
 - **The state has to be refreshed.** In a plan or a mocked state, `disabled` of a service account is null, and its set is marked.
-- **A Deny of everything under a condition that is not read** has the same text as the policies that no state shows, `any("*").uncertain()`. An `override` that empties the `deny` drops both. Its note is what tells them apart.
+- **What keeps a component from its own rights** is read for the metadata service of EC2, the trust policy of a role and the access scopes of Google Cloud ([iam-import.md](./iam-import.md#marks-p52b)). A hop limit, a firewall on the machine or a scope that is enough for the deed asked about is not read.
 
 ### Open questions of P52b
 

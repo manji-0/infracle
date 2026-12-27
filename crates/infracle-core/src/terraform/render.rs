@@ -1,8 +1,8 @@
 //! A [`Skeleton`] as the text of a `.infra` file.
 
 use super::skeleton::{
-    Decl, Field, Fulfil, Grantee, Identity, KeyNeed, Place, Proof, Skeleton, Statement, Target,
-    Wrap, MODULES,
+    Decl, Field, Fulfil, Grantee, Hold, Identity, KeyNeed, Place, Proof, Skeleton, Statement,
+    Target, Wrap, MODULES,
 };
 use super::state::Address;
 use infracle_syntax::escape;
@@ -269,7 +269,7 @@ fn field(field: &Field, names: &Names) -> Option<String> {
             format!("trusts: [{}]", marked_names(sets, names))
         }
         Field::RunsAs(sets) => {
-            let sets = sets.iter().map(|(set, proved)| (set, *proved));
+            let sets = sets.iter().map(|(set, hold)| (set, *hold == Hold::Proven));
             format!("runsAs: [{}]", marked_names(sets, names))
         }
         Field::Shareable => "shareable: true".to_string(),

@@ -3,6 +3,7 @@
 
 use super::super::iam_sets::Unread;
 use super::super::messaging::Dropped;
+use super::super::proves::Fact;
 use super::super::state::Attrs;
 use super::*;
 
@@ -46,6 +47,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         let given = g.proof.and(Proof::when(g.condition.is_none()));
         if proves == Proves::NoStep || !given.is_proven() {
             return given;
+        }
+        // To pull takes "`pubsub.subscriptions.consume` on the requested subscription" (Pub/Sub, Access control),
+        // which a grant on the topic does not give.
+        let on_topic = matches!(g.scope, Scope::Resource(_) | Scope::Each(_));
+        if on_topic && proves == Proves::When(Fact::Subscription) {
+            return Proof::Assumed;
         }
         let role = role_content(self.ids, &g.role);
         given

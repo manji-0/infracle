@@ -20,8 +20,8 @@ use super::registry::{self, Disposition};
 use super::secrets::{self, Unlocks};
 use super::security;
 use super::skeleton::{
-    Assumed, Decl, DeclName, Field, Fulfil, Identity, Kind, NotModeled, Place, Preset, RouteEntry,
-    RouteKey, Skeleton, Stand, Target, Ty, Wrap,
+    Assumed, Decl, DeclName, Field, Fulfil, Hold, Identity, Kind, NotModeled, Place, Preset,
+    RouteEntry, RouteKey, Skeleton, Stand, Target, Ty, Wrap,
 };
 use super::state::{Address, Resource, State};
 use infracle_syntax::escape;
@@ -587,7 +587,7 @@ impl<'a> Pass<'a> {
 
     /// Writes `runsAs` on the declaration of the component `address`, last of its fields, and
     /// records that `drift` compares it. `sets` empty writes nothing.
-    pub(super) fn add_runs_as(&mut self, address: &Address, sets: Vec<(Identity, bool)>) {
+    pub(super) fn add_runs_as(&mut self, address: &Address, sets: Vec<(Identity, Hold)>) {
         self.runs_as.insert(address.clone());
         if sets.is_empty() {
             return;
