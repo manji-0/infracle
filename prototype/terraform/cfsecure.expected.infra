@@ -62,7 +62,7 @@ const External198_51_100_0_24: Component = { label: "198.51.100.0/24", type: "ex
 const GcpProjectShopSynthetic: Account = { label: "shop-synthetic" }
 const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [], account: GcpProjectShopSynthetic, marked: true, terraform: "google_service_account.app" }
 const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [], account: GcpProjectShopSynthetic, marked: true, terraform: "google_service_account.reports" }
-const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], marked: true }
+const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], unseenIn: [GcpProjectShopSynthetic], marked: true }
 
 // note: google_compute_route.proxy: route 0.0.0.0/0 applies only to instances tagged proxy; not modeled
 // note: google_sql_database_instance.orders: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind

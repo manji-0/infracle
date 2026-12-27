@@ -62,6 +62,32 @@ pub(super) struct Unread {
     pub deny: Vec<Item>,
     pub bounds: Vec<Grantee>,
     pub over: Vec<Identity>,
+    pub unseen: Unseen,
+}
+
+/// Whether what an [`Unread`] stands for lies wholly outside every state, so that an account may say that there is
+/// none (docs/permission-questions.md, Decision 12).
+pub(super) enum Unseen {
+    /// It does, in these accounts.
+    In(Vec<Identity>),
+    /// It does, in an account that the state does not name.
+    Nowhere,
+    /// The state shows a part of it, or another state may add to it.
+    No,
+}
+
+impl Unseen {
+    fn join(&mut self, other: Unseen) {
+        match (&mut *self, other) {
+            (Unseen::In(all), Unseen::In(more)) => {
+                all.extend(more);
+                all.sort();
+                all.dedup();
+            }
+            (Unseen::No, _) | (_, Unseen::No) => *self = Unseen::No,
+            _ => *self = Unseen::Nowhere,
+        }
+    }
 }
 
 /// A document of a set that holds a deny: a `Policy` declaration (docs/grant-scope.md, Decision
@@ -282,6 +308,7 @@ impl Outside {
             Some(u) => {
                 u.deny.extend(by.deny);
                 u.bounds.extend(by.bounds);
+                u.unseen.join(by.unseen);
             }
             None => self.unread.push(by),
         }
@@ -709,6 +736,9 @@ pub(super) fn run(p: &mut Pass<'_>) {
         ];
         if !u.over.is_empty() {
             fields.push(Field::Over(u.over));
+        }
+        if let Unseen::In(accounts) = u.unseen {
+            fields.push(Field::UnseenIn(accounts));
         }
         let identity = Identity::Guardrail {
             key: format!("{UNREAD}{}", u.label),

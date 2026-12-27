@@ -7,6 +7,7 @@
 use super::super::build::base_name;
 use super::super::channels::{for_services, is_session_of};
 use super::super::iam_actions::{Row, Target};
+use super::super::iam_sets::Unseen;
 use super::super::images;
 use super::super::messaging::Dropped;
 use super::super::stores::is_for_bucket;
@@ -913,6 +914,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .collect(),
             bounds,
             over: Vec::new(),
+            unseen: Unseen::No,
         });
     }
 
@@ -1227,6 +1229,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             deny,
             bounds,
             over: Vec::new(),
+            unseen: Unseen::No,
         });
     }
 

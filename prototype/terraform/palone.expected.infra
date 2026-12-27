@@ -38,7 +38,7 @@ const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow
 const IdentityShopAppShopSynthetic: PermissionSet = { label: "serviceAccount:shop-app@shop-synthetic.iam.gserviceaccount.com", allow: [write(PubsubTopicJobs, PubsubTopicOrders)], trusts: [], account: GcpProjectShopSynthetic, marked: true }
 const IdentityShopReportsShopSynthetic: PermissionSet = { label: "serviceAccount:shop-reports@shop-synthetic.iam.gserviceaccount.com", allow: [read(PubsubTopicResults), write(PubsubTopicAudit).uncertain()], trusts: [], account: GcpProjectShopSynthetic, marked: true }
 const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@partner-project.iam.gserviceaccount.com", allow: [write(PubsubTopicPartnerIn)], trusts: [], account: GcpProjectPartnerProject, marked: true }
-const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], marked: true }
+const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], unseenIn: [GcpProjectShopSynthetic], marked: true }
 
 // note: google_cloud_run_v2_service.intake: ingress INGRESS_TRAFFIC_ALL lets the Internet call the service; that path is not modeled
 // note: google_cloudfunctions2_function.notifier: ingress ALLOW_ALL lets the Internet call the service; that path is not modeled

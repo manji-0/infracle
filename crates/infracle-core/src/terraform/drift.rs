@@ -186,6 +186,8 @@ struct GuardView {
     bounds: BTreeSet<String>,
     over: BTreeSet<String>,
     managed_from: BTreeSet<String>,
+    /// Where the denials lie that no state shows, which an account may say are not there.
+    unseen_in: BTreeSet<String>,
 }
 
 /// How a guardrail is named in a comparison: its address and its label, since the guardrails of
@@ -661,6 +663,11 @@ impl View {
                 if f != e {
                     out.push(format!("{field}: model {}, state {}", list(f), list(e)));
                 }
+            }
+            // Fewer accounts settle less: a file from before the field says nothing wrong.
+            let (f, e) = (&found.unseen_in, &expected.unseen_in);
+            if !f.is_subset(e) && !self.claimed.contains("unseenIn") {
+                out.push(format!("unseenIn: model {}, state {}", list(f), list(e)));
             }
         }
         if let (Some((_, account)), Some((shareable, found))) = (&state.shared, &self.shared) {
@@ -1431,6 +1438,9 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
                 Field::ManagedFrom(m) => {
                     g.managed_from = m.iter().map(|i| state_key(skeleton, i)).collect();
                 }
+                Field::UnseenIn(a) => {
+                    g.unseen_in = a.iter().map(|i| state_key(skeleton, i)).collect();
+                }
                 _ => {}
             }
         }
@@ -1845,9 +1855,18 @@ impl ModelView<'_> {
                     .iter()
                     .map(|a| self.account_key(*a))
                     .collect(),
+                unseen_in: g.unseen_in.iter().map(|a| self.account_key(*a)).collect(),
             }),
             marked: g.marked,
-            claimed: self.claimed(g.span),
+            // What an account settles is as if an `override` wrote `deny: []`.
+            claimed: match g.taken.is_empty() {
+                true => self.claimed(g.span),
+                false => self
+                    .claimed(g.span)
+                    .into_iter()
+                    .chain(["deny".to_string()])
+                    .collect(),
+            },
             ..View::default()
         }
     }
@@ -2101,7 +2120,15 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: boo
         ],
         Kind::PermissionSet => &["allow", "deny", "trusts", "account", "policies", "marked"],
         Kind::Policy => &["allow", "deny", "account", "marked"],
-        Kind::Guardrail => &["deny", "allow", "bounds", "over", "managedFrom", "marked"],
+        Kind::Guardrail => &[
+            "deny",
+            "allow",
+            "bounds",
+            "over",
+            "managedFrom",
+            "unseenIn",
+            "marked",
+        ],
         _ => &[],
     };
     if permissions && permitted.contains(&field) {

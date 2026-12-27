@@ -577,6 +577,8 @@ pub enum Field {
     Over(Vec<Identity>),
     /// The accounts that administer a guardrail (docs/guardrail-import.md, Decision 4).
     ManagedFrom(Vec<Identity>),
+    /// Where the denials lie that a guardrail in no state stands for (docs/permission-questions.md, Decision 12).
+    UnseenIn(Vec<Identity>),
 }
 
 /// `allow`, `deny` and `trusts` of a permission set (`None` when left out).

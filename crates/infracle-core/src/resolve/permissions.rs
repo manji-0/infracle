@@ -385,6 +385,23 @@ impl Resolver {
         })
     }
 
+    /// Leaves out each denial that stands for ones no state shows, where every account they would lie in says that
+    /// there are none (docs/permission-questions.md, Decision 12). A `deny` that an `override` writes is a later word.
+    pub(super) fn settle_unseen(&mut self) {
+        let model = &self.model;
+        let settled = |g: &Guardrail| {
+            let mut accounts = g.unseen_in.iter();
+            !g.unseen_in.is_empty()
+                && !model.is_overridden(g.span, "deny")
+                && accounts.all(|&a| model.no_unseen_denials(a).is_some())
+        };
+        let settled: Vec<bool> = model.unread_guardrails.iter().map(settled).collect();
+        let all = self.model.unread_guardrails.iter_mut().zip(settled);
+        for (g, _) in all.filter(|(_, settled)| *settled) {
+            g.taken = std::mem::take(&mut g.maybe_deny);
+        }
+    }
+
     /// `cannot(X, "action", target).from(N)` (docs/permissions.md), and the forms of
     /// docs/permission-questions.md: a pattern as `X` with `.except(S, ...)`, `both(...)` in place
     /// of the action and the target, and `.besides(S, ...)`.

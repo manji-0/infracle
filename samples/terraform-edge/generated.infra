@@ -31,7 +31,7 @@ const CfDnsRecordApi: Role = { label: "cloudflare_dns_record.api", needs: 1, req
 const CfOriginShopAlb123ApNortheast1ElbAmazonawsCom: Component = { label: "shop-alb-123.ap-northeast-1.elb.amazonaws.com", type: "origin", scope: "external", attaches: [Internet], fulfils: [CfLoadBalancerWww], address: "shop-alb-123.ap-northeast-1.elb.amazonaws.com", marked: true }
 const UnknownRules: Firewall = { label: "rules that the state does not hold", allowsAll: true }
 const GcpProjectShopSynthetic: Account = { label: "shop-synthetic" }
-const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], marked: true }
+const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], unseenIn: [GcpProjectShopSynthetic], marked: true }
 
 // note: google_compute_route.proxy: route 0.0.0.0/0 applies only to instances tagged proxy; not modeled
 // note: google_sql_database_instance.orders: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind

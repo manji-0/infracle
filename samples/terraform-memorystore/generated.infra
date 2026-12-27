@@ -22,7 +22,7 @@ const Derived: Account = { label: "what a secret, a restored copy or a grant giv
 const GcpProjectPatternsSynthetic: Account = { label: "patterns-synthetic" }
 const SqlDatabaseInstanceMainLogin: PermissionSet = { label: "the login of google_sql_database_instance.main", allow: [read(SqlDatabaseInstanceMain), write(SqlDatabaseInstanceMain)], trusts: [], account: Derived, marked: true }
 const ServiceAccountApi: PermissionSet = { label: "google_service_account.api", allow: [], deny: [any("*").uncertain()], account: GcpProjectPatternsSynthetic, marked: true, terraform: "google_service_account.api" }
-const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of patterns-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectPatternsSynthetic], marked: true }
+const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of patterns-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectPatternsSynthetic], unseenIn: [GcpProjectPatternsSynthetic], marked: true }
 
 // note: google_sql_database_instance.main: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
 // note: google_redis_instance.cache: switchover 30s is Google's average unavailability during an automated repair, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind

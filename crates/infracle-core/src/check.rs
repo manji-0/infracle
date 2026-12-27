@@ -315,6 +315,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
     out.extend(relay_hops(model));
     out.extend(crate::permissions::unmatched(model));
     out.extend(crate::permissions::subjects(model));
+    out.extend(crate::permissions::claims(model));
     out.extend(crate::permissions::not_shareable(model));
     out.extend(crate::permissions::own_policies(model));
     if !has_errors(&out) {

@@ -177,8 +177,26 @@ def load(path):
             if may:
                 m.components[name]["caller?"] = may
     unmark(m)
+    settle_unseen(m, items)
     m.checks = [check(x.strip()) for x in lines]
     return m
+
+
+def settle_unseen(m, items):
+    """Decision 12: what an account says is not there. `unseenIn` names where the denials of a guardrail would lie,
+    and a `deny` that an `override` writes is the later word."""
+    field = lambda kind, name, key: next((it[-1][key] for it in reversed(items) if it[0] in kind and it[1] == name and key in it[-1]), None)
+    both = ("const", "override")
+    claimed = {a for a in m.accounts if field(both, a, "noUnseenDenials") == "true"}
+
+    def says(a):
+        while a is not None and a not in claimed:
+            a = m.accounts[a]
+        return a is not None
+    for g, d in m.guardrails.items():
+        where = L.lst(field(both, g, "unseenIn") or "[]")
+        if where and all(map(says, where)) and field(("override",), g, "deny") is None:
+            d["deny"] = []
 
 
 def mark_text(m, mark):

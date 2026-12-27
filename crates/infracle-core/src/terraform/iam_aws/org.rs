@@ -3,7 +3,7 @@
 //! and group of statements with one principal condition, the SCP ceilings of each level the
 //! state lists whole, and who may lift each of them.
 
-use super::super::iam_sets::{give_anyone, Unread};
+use super::super::iam_sets::{give_anyone, Unread, Unseen};
 use super::super::messaging::Dropped;
 use super::{
     camel, iam, Draft, Effect, GuardDraft, Identity, Item, Match, Reading, Resource, Statement,
@@ -921,6 +921,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         Kind::Rcp => vec![self.account(account)],
                         _ => Vec::new(),
                     },
+                    unseen: Unseen::No,
                 };
                 self.outside.doubt(doubt);
             }

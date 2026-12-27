@@ -393,3 +393,105 @@ can(Op, "read", Orders).from(Office)"#
     let by_network = verdict(&model("Office"));
     assert!(by_network.contains(": not decided"), "{by_network}");
 }
+
+// ---- no denial is missing (Decision 12) -------------------------------------------------------------
+
+const UNSEEN: &str = r#"const Org: Account = { label: "org" }
+const Prod: Account = { label: "prod", partOf: Org }
+const Lab: Account = { label: "lab" }
+const Op: PermissionSet = { label: "o", allow: [read(Db), write(Log)], trusts: [], account: Prod }
+const ProdScp: Guardrail = { label: "scp", deny: [any("*").uncertain()], bounds: [Prod], unseenIn: [Prod], marked: true }
+"#;
+
+#[test]
+fn a_claim_of_an_account_settles_what_the_import_says_is_unseen_there() {
+    let ask = "can(Op, \"read\", Db)";
+    let open = verdict(&format!("{UNSEEN}{ask}"));
+    assert_eq!(
+        open,
+        format!("{ask}: not decided / rests on ProdScp.deny: any(\"*\")")
+    );
+    // Of the account, or of one above it. The verdict says whose word it takes.
+    for by in ["Prod", "Org"] {
+        let met = verdict(&format!(
+            "{UNSEEN}override {by} {{ noUnseenDenials: true }}\n{ask}"
+        ));
+        assert_eq!(met, format!("{ask}: met / Op reads Db / takes ProdScp as denying nothing, as `noUnseenDenials` of {by} says"));
+    }
+    let other = verdict(&format!(
+        "{UNSEEN}override Lab {{ noUnseenDenials: true }}\n{ask}"
+    ));
+    assert_eq!(other, open);
+}
+
+#[test]
+fn a_claim_leaves_every_other_guardrail_as_it_is() {
+    let claim = "override Prod { noUnseenDenials: true }\n";
+    let ask = "can(Op, \"read\", Db)";
+    // By the field, and not by a name or a label: this one has both of what the import writes.
+    let named = r#"const UnreadGuardrails: Guardrail = { label: "service control policies of 111111111111, not in the state", deny: [any("*").uncertain()], bounds: [Prod], marked: true }
+"#;
+    let got = verdict(&format!("{UNSEEN}{named}{claim}{ask}"));
+    let want = "not decided / rests on UnreadGuardrails.deny: any(\"*\") / takes ProdScp as denying nothing, as `noUnseenDenials` of Prod says";
+    assert_eq!(got, format!("{ask}: {want}"));
+    // One that two accounts share needs the word of both.
+    let shared = "const Both: Guardrail = { label: \"b\", deny: [read(Db).uncertain()], bounds: [\"*\"], unseenIn: [Prod, Lab] }\n";
+    let got = verdict(&format!("{UNSEEN}{shared}{claim}{ask}"));
+    assert!(got.contains("rests on Both.deny: read(Db)"), "{got}");
+    let lab = "override Lab { noUnseenDenials: true }\n";
+    let got = verdict(&format!("{UNSEEN}{shared}{claim}{lab}{ask}"));
+    assert!(
+        got.contains(": met") && got.contains("`noUnseenDenials` of Prod, Lab says"),
+        "{got}"
+    );
+    // What an `override` writes itself is the later word.
+    for (deny, want) in [
+        ("read(Db)", "unmet"),
+        ("read(Db).uncertain()", "not decided"),
+        ("", "met"),
+    ] {
+        let own = format!("override ProdScp {{ deny: [{deny}] }}\n");
+        let got = verdict(&format!("{UNSEEN}{own}{claim}{ask}"));
+        assert!(got.starts_with(&format!("{ask}: {want}")), "{deny}: {got}");
+        assert!(!got.contains("takes"), "{deny}: {got}");
+    }
+}
+
+/// A verdict names what it needs of the claims, and nothing else.
+#[test]
+fn a_verdict_names_only_the_claims_it_needs() {
+    let text = r#"const Fn: Guardrail = { label: "f", deny: [write(Log).uncertain()], bounds: ["*"], unseenIn: [Prod] }
+override Prod { noUnseenDenials: true }
+can(Op, "read", Db)
+can(Op, "write", Log)
+can(Op, "delete", Log)
+"#;
+    let all = verdicts(&run("verify", &format!("{BASE}{UNSEEN}{text}")));
+    let takes = |v: &str, name: &str| v.contains(&format!("takes {name} as denying nothing"));
+    assert!(
+        takes(&all[0], "ProdScp") && !takes(&all[0], "Fn"),
+        "{all:?}"
+    );
+    assert!(takes(&all[1], "ProdScp") && takes(&all[1], "Fn"), "{all:?}");
+    assert_eq!(
+        all[2],
+        "can(Op, \"delete\", Log): unmet / Op does not delete Log"
+    );
+}
+
+#[test]
+fn a_claim_that_settles_nothing_is_a_warning() {
+    let got = diagnostics(&format!(
+        "{UNSEEN}override Lab {{ noUnseenDenials: true }}\ncan(Op, \"read\", Db)"
+    ));
+    assert!(
+        got.len() == 1 && got[0].starts_with("VacuousClaim: `noUnseenDenials` of account `Lab`"),
+        "{got:?}"
+    );
+    let real = "const Real: Guardrail = { label: \"r\", deny: [read(Db)], bounds: [\"*\"], unseenIn: [Prod] }\n";
+    let got = diagnostics(&format!("{UNSEEN}{real}"));
+    assert!(
+        got.len() == 1 && got[0].starts_with("InvalidClause: `unseenIn` is for what stands for"),
+        "{got:?}"
+    );
+}

@@ -421,6 +421,8 @@ const ACCOUNT: &[FieldSpec] = &[
     needed("label", Shape::Text),
     field("description", Shape::Text),
     relation("partOf", &[Root::Account], &[]),
+    // The user's word that no denial is missing there (docs/permission-questions.md, Decision 12).
+    field("noUnseenDenials", Shape::Flag),
     field("terraform", Shape::Text),
 ];
 
@@ -444,6 +446,8 @@ const GUARDRAIL: &[FieldSpec] = &[
     relation("account", &[Root::Account], &[]),
     // The accounts that administer it (docs/guardrail-import.md, Decision 4).
     relation("managedFrom", &[Root::Account], &[]),
+    // The accounts of the denials it stands for (docs/permission-questions.md, Decision 12).
+    relation("unseenIn", &[Root::Account], &[]),
     field("marked", Shape::Flag),
     field("terraform", Shape::Text),
 ];

@@ -89,6 +89,9 @@ enum Doubt {
     Route(ComponentId),
     /// The declarations of a file from before the marks hide nothing.
     Unmarked,
+    /// An account says that what the guardrail stands for is not there (Decision 12). The verdict takes it at its
+    /// word, and says so.
+    Taken(UnreadGuardrailId),
 }
 
 /// Where a component lies.
@@ -204,7 +207,10 @@ impl<'m> Decided<'m> {
             Err(Stopped) => (CanVerdict::Stopped, Vec::new()),
             Ok(verdict) => {
                 let because = match verdict {
-                    CanVerdict::Met => self.ask.ways(),
+                    CanVerdict::Met => self.ask.ways().and_then(|mut lines| {
+                        lines.extend(self.ask.relies_on()?);
+                        Ok(lines)
+                    }),
                     CanVerdict::Unmet => self.ask.failures(&mut missed),
                     _ => self.ask.rests_on(&self.best),
                 };
@@ -566,6 +572,18 @@ impl<'m> Ask<'m> {
             let on = (a, obj);
             let scope = Some(is.account);
             let mut by = self.denials(g, owner, &is.deny, &is.maybe_deny, on, scope, None);
+            if let Owner::Unread(id) = owner {
+                for st in &is.taken {
+                    if !self.holds(g, st) {
+                        continue;
+                    }
+                    let names = self.names(st, a, obj, scope, None, false);
+                    if names != self.f.falsity() {
+                        let taken = self.settled(Doubt::Taken(id));
+                        by.push(self.f.both(names, -taken));
+                    }
+                }
+            }
             if let Some(ceiling) = &is.ceiling {
                 let mut inside = Vec::new();
                 for (i, st) in ceiling.iter().enumerate() {
@@ -914,6 +932,7 @@ impl<'m> Ask<'m> {
         let goals = self.goals();
         let fails = self.f.or(goals.iter().map(|&g| -g).collect());
         let mut asked = vec![fails];
+        asked.extend(self.taken().into_iter().map(|d| self.doubt_at[&d]));
         for c in self.without_account() {
             asked.extend(self.lost(c));
         }
@@ -934,6 +953,12 @@ impl<'m> Ask<'m> {
             best.extend(at.map(|(home, _)| (*c, *home)));
         }
         Ok(CanVerdict::NotDecided)
+    }
+
+    /// The denials that an account says are not there, of those that would cover a step of the check.
+    fn taken(&self) -> Vec<Doubt> {
+        let all = self.doubts.iter().map(|&(d, _)| d);
+        all.filter(|d| matches!(d, Doubt::Taken(_))).collect()
     }
 
     /// The components whose account is in doubt.
@@ -961,8 +986,30 @@ impl<'m> Ask<'m> {
         let accounts = self.without_account().into_iter().map(Doubt::Account);
         let others = self.doubts.iter().map(|&(d, _)| d);
         let others = others.filter(|d| !matches!(d, Doubt::Account(_)));
-        let mut kept: Vec<Doubt> = others.chain(accounts).collect();
-        let all = kept.clone();
+        let all: Vec<Doubt> = others.chain(accounts).collect();
+        let kept = self.least(all, best, &[])?;
+        // What an account claims comes last: it is settled already.
+        let (taken, open): (Vec<Doubt>, Vec<Doubt>) =
+            kept.into_iter().partition(|d| matches!(d, Doubt::Taken(_)));
+        let text = |d: &Doubt| {
+            let text = d.text(self.m, &self.groups, &self.entered);
+            match d {
+                Doubt::Taken(_) => text,
+                _ => format!("rests on {text}"),
+            }
+        };
+        Ok(open.iter().chain(&taken).map(text).collect())
+    }
+
+    /// Those of `all` that are enough for `met` where `given` holds, none of which can be left out, when all of
+    /// them are enough.
+    fn least(
+        &mut self,
+        all: Vec<Doubt>,
+        best: &[(ComponentId, Home)],
+        given: &[Lit],
+    ) -> Result<Vec<Doubt>, Stopped> {
+        let mut kept = all.clone();
         // Whole stretches go at once: most of the doubts of a large state decide nothing.
         let mut stretches = vec![(0, all.len())];
         while let Some((from, to)) = stretches.pop() {
@@ -974,7 +1021,7 @@ impl<'m> Ask<'m> {
                 .copied()
                 .filter(|d| !all[from..to].contains(d))
                 .collect();
-            if self.suffices(&rest, &all, best)? {
+            if self.suffices(&rest, &all, best, given)? {
                 kept = rest;
             } else if to - from > 1 {
                 let mid = (from + to) / 2;
@@ -982,19 +1029,21 @@ impl<'m> Ask<'m> {
                 stretches.push((from, mid));
             }
         }
-        let text = |d: &Doubt| format!("rests on {}", d.text(self.m, &self.groups, &self.entered));
-        Ok(kept.iter().map(text).collect())
+        Ok(kept)
     }
 
-    /// Whether the check is met once `settled` are, and the others of `all` go against the subject.
+    /// Whether the check is met once `settled` are, and the others of `all` go against the subject, where `given`
+    /// holds.
     fn suffices(
         &mut self,
         settled: &[Doubt],
         all: &[Doubt],
         best: &[(ComponentId, Home)],
+        given: &[Lit],
     ) -> Result<bool, Stopped> {
         let goals = self.goals();
-        let mut asked = vec![self.f.or(goals.iter().map(|&g| -g).collect())];
+        let mut asked = given.to_vec();
+        asked.push(self.f.or(goals.iter().map(|&g| -g).collect()));
         for d in all {
             let is = settled.contains(d);
             match d {
@@ -1019,12 +1068,25 @@ impl<'m> Ask<'m> {
         Ok(!self.f.query(asked, &note)?)
     }
 
+    /// The denials that a `met` takes as not there since an account says so, but for those it does not need.
+    fn relies_on(&mut self) -> Result<Vec<String>, Stopped> {
+        let lost = self.without_account();
+        let given: Vec<Lit> = lost.into_iter().flat_map(|c| self.lost(c)).collect();
+        let taken = self.least(self.taken(), &[], &given)?;
+        let text = |d: &Doubt| d.text(self.m, &self.groups, &self.entered);
+        Ok(taken.iter().map(text).collect())
+    }
+
     /// The way each place gives, places with the same one together.
     fn ways(&mut self) -> Result<Vec<String>, Stopped> {
         let mut ways: Vec<(Vec<Position>, Vec<String>)> = Vec::new();
         // One settling of the unknown stands for all: that which goes against the subject, with each account
         // outside the model.
-        let against: Vec<Lit> = self.doubts.iter().map(|&(_, l)| -l).collect();
+        let against = self.doubts.iter().map(|&(d, l)| match d {
+            Doubt::Taken(_) => l,
+            _ => -l,
+        });
+        let against: Vec<Lit> = against.collect();
         let outside = self.homes.iter().map(|(_, all)| all[1].1);
         let against: Vec<Lit> = against.into_iter().chain(outside).collect();
         for g in 0..self.groups.len() {
@@ -1412,6 +1474,21 @@ impl Doubt {
                     "the route to {} from {}, which the model does not prove",
                     comp(c),
                     place_names(m, &without.collect::<Vec<_>>())
+                )
+            }
+            Doubt::Taken(g) => {
+                let g = m.unread_guardrail(g);
+                let mut by: Vec<&str> = Vec::new();
+                for &a in &g.unseen_in {
+                    let says = m.no_unseen_denials(a).expect("each account says so");
+                    if !by.contains(&m.account(says).name.as_str()) {
+                        by.push(&m.account(says).name);
+                    }
+                }
+                format!(
+                    "takes {} as denying nothing, as `noUnseenDenials` of {} says",
+                    g.name,
+                    by.join(", ")
                 )
             }
             Doubt::Unmarked => {

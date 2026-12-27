@@ -140,6 +140,7 @@ def scps(*denies):
     return [[doc(FULL), *(doc(d) for d in denies)], [doc(FULL)], [doc(FULL)]]
 
 
+NOTHING_UNSEEN = f"override AwsAccount{A} {{ noUnseenDenials: true }}"
 ROLE, USR, DBI, FN = "IamRoleAtk", "IamUserUsr", "DbInstanceOrders", "LambdaFunctionWorker"
 AWS = [
     # name, resources, the levels of the organization (None: in no state), overrides, question, verdict, rests on, truth
@@ -148,6 +149,19 @@ AWS = [
      "yes, unless a service control policy that no state shows denies it"),
     ("organization-settled-by-hand", [DB, *role("atk", DELETE)], None, ["override UnreadGuardrails { deny: [] }"], (ROLE, "delete", DBI), "met", "",
      "yes, as the model says"),
+    ("organization-claimed", [DB, *role("atk", DELETE)], None, [NOTHING_UNSEEN], (ROLE, "delete", DBI), "met", "", "yes, as the model says"),
+    ("claimed-user", [DB, *user(DELETE)], None, [NOTHING_UNSEEN], (USR, "delete", DBI), "not decided", "UnreadAttachments",
+     "yes, unless another state attaches a policy that denies it"),
+    ("claimed-trust", [DB, *role("mid", DELETE, trust=[TO_MID, {"Effect": "Deny", "Action": "sts:*", "Principal": "*", "Condition": NO_MFA}]), *role("atk")],
+     None, [NOTHING_UNSEEN], (ROLE, "hold", "IamRoleMid"), "not decided", "UnreadTrusts", "only with a second factor"),
+    ("claimed-function", [FUNCTION, *role("mid"), *role("atk", grant("function", "write"))], None, [NOTHING_UNSEEN], (ROLE, "write", FN), "met", "",
+     "yes, as the model says"),
+    ("claimed-partial-deny", [FUNCTION, *role("mid"), *role("atk", grant("function", "write", "lambda:*"), deny("lambda:UpdateFunctionCode", ARN["function"]))],
+     None, [NOTHING_UNSEEN], (ROLE, "write", FN), "not decided", "IamRolePolicyAtk.deny", "it may change the settings and not the code"),
+    ("claimed-scp", [DB, *role("atk", DELETE)], scps(deny("rds:*", Condition=NO_MFA)), [NOTHING_UNSEEN], (ROLE, "delete", DBI), "not decided", "Scp",
+     "only with a second factor"),
+    ("claimed-other-account", [queue_for_b(), *abroad("atk", grant("queue", "read"))], None, [NOTHING_UNSEEN], (ROLE, "read", "SqsQueueJobs"), "not decided",
+     "UnreadGuardrails3", "yes, unless a service control policy of the other account denies it"),
     ("scp", [DB, *role("atk", DELETE)], scps(deny("rds:*", Condition=NO_MFA)), [], (ROLE, "delete", DBI), "not decided", "Scp",
      "only with a second factor"),
     ("scp-notresource", [DB, *role("atk", DELETE)], scps({"Effect": "Deny", "Action": "rds:*", "NotResource": "arn:aws:rds:*:*:db:other"}), [],
@@ -326,7 +340,7 @@ def main():
             [(binary_says, reason)] = N.binary_can(binary, path)
             text = open(os.path.join(tmp, f"{name}.infra")).read()
             old = os.path.join(tmp, f"{name}.old.infra")
-            kept = [c for c in claims if "Unread" not in c]
+            kept = [c for c in claims if "Unread" not in c and "Unseen" not in c]
             with open(old, "w") as f:
                 f.write("\n".join([without_marks(text), *kept, asks, asks.replace("can(", "cannot(")]) + "\n")
             (_, trusted), (_, today) = N.evaluate(old, "old-imports-trusted")

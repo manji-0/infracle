@@ -133,6 +133,9 @@ pub enum Code {
     /// A `cannot(X, "hold", target)` whose target names a set the attacker holds from the start:
     /// it is unmet whatever the sets allow (P46).
     HeldFromStart,
+    /// An `Account` with `noUnseenDenials`, and nothing in the model that stands for denials unseen in it: the
+    /// claim settles nothing (docs/permission-questions.md, Decision 12).
+    VacuousClaim,
     /// A `grant` that names a component without `shareable`: it has no policy to rewrite, so the
     /// statement gives nothing there (docs/data-policies.md, Decision 5).
     NotShareable,
@@ -173,6 +176,7 @@ impl Code {
             | Code::UnmatchedPattern
             | Code::VacuousSubject
             | Code::HeldFromStart
+            | Code::VacuousClaim
             | Code::NotShareable
             | Code::AdmitsNoAccount
             | Code::KeyNotRequired => Severity::Warning,

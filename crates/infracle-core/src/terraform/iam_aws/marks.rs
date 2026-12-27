@@ -2,7 +2,7 @@
 //! whole may take away (docs/permission-questions.md, Decision 2).
 
 use super::super::build::base_name;
-use super::super::iam_sets::{Outside, Unread};
+use super::super::iam_sets::{Outside, Unread, Unseen};
 use super::super::messaging::Dropped;
 use super::super::proves::Proves;
 use super::super::stores;
@@ -296,6 +296,14 @@ impl<'p, 'a> Reading<'p, 'a> {
     pub(super) fn doubt_policy(&mut self, dropped: Dropped, address: &Address) {
         let target = Grantee::Decl(Identity::Resource(address.clone()));
         let deeds = self.deeds_on(address);
+        let declared = self.declared.iter().find(|d| d.address == address);
+        let home = declared
+            .and_then(|d| Self::arn_account(d.arn))
+            .filter(|a| !a.is_empty());
+        let unseen = match home {
+            Some(home) => Unseen::In(vec![self.account(home)]),
+            None => Unseen::Nowhere,
+        };
         self.outside.doubt(Unread {
             base: "UnreadPolicies".to_string(),
             label: "resource policies that the state does not show".to_string(),
@@ -305,6 +313,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .collect(),
             bounds: vec![Grantee::Pattern("*".to_string())],
             over: Vec::new(),
+            unseen,
         });
     }
 
@@ -351,6 +360,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             deny: vec![dropped.on(Deed::Any, Grantee::Pattern("*".to_string()))],
             bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],
             over: Vec::new(),
+            unseen: Unseen::No,
         });
     }
 
@@ -363,6 +373,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             deny: vec![dropped.on(Deed::Assume, role)],
             bounds: vec![Grantee::Pattern("*".to_string())],
             over: Vec::new(),
+            unseen: Unseen::No,
         });
     }
 
@@ -379,6 +390,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             deny: vec![read],
             bounds: vec![Grantee::Pattern("*".to_string())],
             over: Vec::new(),
+            unseen: Unseen::No,
         });
     }
 
@@ -410,6 +422,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 deny: vec![dropped.on(Deed::Any, Grantee::Pattern("*".to_string()))],
                 bounds: vec![Grantee::Pattern("*".to_string())],
                 over: Vec::new(),
+                unseen: Unseen::Nowhere,
             });
         }
         for account in accounts.into_iter().filter(named) {
@@ -430,6 +443,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 deny: vec![any()],
                 bounds: vec![Grantee::Decl(home.clone())],
                 over: Vec::new(),
+                unseen: Unseen::In(vec![home.clone()]),
             });
             if abroad {
                 self.outside.doubt(Unread {
@@ -437,7 +451,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     label: format!("resource control policies of {account}, not in the state"),
                     deny: vec![any()],
                     bounds: vec![Grantee::Pattern("*".to_string())],
-                    over: vec![home],
+                    over: vec![home.clone()],
+                    unseen: Unseen::In(vec![home]),
                 });
             }
         }

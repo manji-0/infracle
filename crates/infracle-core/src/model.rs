@@ -341,6 +341,9 @@ pub struct Account {
     pub label: String,
     pub span: Span,
     pub part_of: Option<AccountId>,
+    /// `noUnseenDenials: true`: nothing denies in it, or in an account below it, that the state does not
+    /// show (docs/permission-questions.md, Decision 12).
+    pub no_unseen_denials: bool,
     pub terraform: Option<TerraformRef>,
 }
 
@@ -381,6 +384,12 @@ pub struct Guardrail {
     /// The accounts that administer it (docs/guardrail-import.md, Decision 4): a pattern of a set
     /// whose scope holds one of them matches it. Empty: P47's rule, by `account`.
     pub managed_from: Vec<AccountId>,
+    /// `unseenIn`: where the denials lie that it stands for, of which a state never shows one. Only the
+    /// import knows, so only what it wrote on is settled by [`Account::no_unseen_denials`].
+    pub unseen_in: Vec<AccountId>,
+    /// The marked denies that the accounts of `unseen_in` say are not there: left out of `maybe_deny`, and kept
+    /// for a `can` to say that it relies on that.
+    pub taken: Vec<Statement>,
     /// Every mark its fields need is written (`marked: true`).
     pub marked: bool,
     pub terraform: Option<TerraformRef>,
@@ -1729,6 +1738,13 @@ impl Model {
         let clauses = self.field_overrides.get(&span).map(|o| &o.clauses);
         let mut clauses = clauses.into_iter().flatten();
         clauses.any(|c| c.fields.iter().any(|f| f == field))
+    }
+
+    /// The account that says that no denial is missing in `a`: `a` itself, or the nearest above it.
+    pub fn no_unseen_denials(&self, a: AccountId) -> Option<AccountId> {
+        let above = std::iter::successors(Some(a), |&a| self.account(a).part_of);
+        let mut above = above.take(self.accounts.len());
+        above.find(|&a| self.account(a).no_unseen_denials)
     }
 
     /// Whether account `x` is `a` or below it by `partOf`, at any depth (`within(a)`).

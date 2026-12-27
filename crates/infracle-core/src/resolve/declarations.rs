@@ -683,6 +683,7 @@ impl Resolver {
                     label,
                     span,
                     part_of: None,
+                    no_unseen_denials: self.flag(c, "noUnseenDenials") == Some(true),
                     terraform: self.terraform(c, &name),
                 };
                 self.model.accounts.push(account);
@@ -715,6 +716,8 @@ impl Resolver {
                     over: None,
                     account: None,
                     managed_from: Vec::new(),
+                    unseen_in: Vec::new(),
+                    taken: Vec::new(),
                     marked: self.flag(c, "marked") == Some(true),
                     terraform: self.terraform_shared(c),
                 };

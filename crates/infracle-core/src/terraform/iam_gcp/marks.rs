@@ -1,7 +1,7 @@
 //! What the state proves of a right that a grant of Google Cloud gives, and what a deny policy that the import does
 //! not read whole may take away (docs/permission-questions.md, Decision 2).
 
-use super::super::iam_sets::Unread;
+use super::super::iam_sets::{Unread, Unseen};
 use super::super::messaging::Dropped;
 use super::super::proves::Fact;
 use super::super::state::Attrs;
@@ -114,6 +114,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             deny,
             bounds: whom.unwrap_or_else(|| vec![Grantee::Pattern(EVERYONE.to_string())]),
             over: Vec::new(),
+            unseen: Unseen::No,
         });
     }
 
@@ -140,6 +141,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             deny: deny.map(|d| dropped.on(*d, target.clone())).collect(),
             bounds: anyone,
             over: Vec::new(),
+            unseen: Unseen::No,
         });
     }
 
@@ -159,7 +161,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 ),
                 deny: vec![dropped.on(Deed::Any, Grantee::Pattern(EVERYONE.to_string()))],
                 bounds: vec![Grantee::Pattern(EVERYONE.to_string())],
-                over: vec![account],
+                over: vec![account.clone()],
+                unseen: Unseen::In(vec![account]),
             });
         }
     }

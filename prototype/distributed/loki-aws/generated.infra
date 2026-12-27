@@ -33,8 +33,8 @@ const IamRoleNode: PermissionSet = { label: "aws_iam_role.node", allow: [write(E
 const IdentityAnyone: PermissionSet = { label: "*", allow: [read(S3BucketLoki).uncertain()], trusts: [], anyone: true, marked: true }
 const UnreadPolicies: Guardrail = { label: "resource policies that the state does not show", deny: [read(S3BucketLoki).uncertain(), write(S3BucketLoki).uncertain()], bounds: ["*"], marked: true }
 const UnreadAccessBlockOfS3BucketLoki: Guardrail = { label: "a public access block of aws_s3_bucket.loki that is not read", deny: [read(S3BucketLoki).uncertain()], bounds: [IdentityAnyone], marked: true }
-const UnreadGuardrails: Guardrail = { label: "service control policies of 111111111111, not in the state", deny: [any("*").uncertain()], bounds: [AwsAccount111111111111], marked: true }
-const UnreadGuardrails2: Guardrail = { label: "resource control policies of 111111111111, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [AwsAccount111111111111], marked: true }
+const UnreadGuardrails: Guardrail = { label: "service control policies of 111111111111, not in the state", deny: [any("*").uncertain()], bounds: [AwsAccount111111111111], unseenIn: [AwsAccount111111111111], marked: true }
+const UnreadGuardrails2: Guardrail = { label: "resource control policies of 111111111111, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [AwsAccount111111111111], unseenIn: [AwsAccount111111111111], marked: true }
 
 // note: aws_eks_cluster.this: whoever created it administers it, and the state does not say who that is: give the set that created it `write` of this component
 // note: aws_eks_cluster.this: what the bindings in it give whom, by name or by group, and what runs in it, are not in the state; a set that can only connect to it gets nothing; nodes that the state does not hold beside those it shows are not read

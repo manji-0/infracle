@@ -78,7 +78,7 @@ const IdentityCloudservicesShopSynthetic: PermissionSet = { label: "the Google A
 const IdentityComputeShopSynthetic: PermissionSet = { label: "the Compute Engine default service account of shop-synthetic", allow: [], account: GcpProjectShopSynthetic, marked: true }
 const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [write(PubsubTopicJobs)], trusts: [], account: GcpDomainExampleCom, marked: true }
 const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@partner-project.iam.gserviceaccount.com", allow: [write(PubsubTopicPartnerIn)], account: GcpProjectPartnerProject, marked: true }
-const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], marked: true }
+const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], unseenIn: [GcpProjectShopSynthetic], marked: true }
 
 // note: google_compute_route.proxy: route 0.0.0.0/0 applies only to instances tagged proxy; not modeled
 // note: google_sql_database_instance.orders: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind

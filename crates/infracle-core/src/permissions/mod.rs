@@ -2203,6 +2203,28 @@ pub fn own_policies(model: &Model) -> Vec<crate::diag::Diagnostic> {
     out
 }
 
+/// `VacuousClaim`: a `noUnseenDenials` of an account that nothing in the model has a doubt about, for instance
+/// since the file was generated before `unseenIn` (docs/permission-questions.md, Decision 12).
+pub fn claims(model: &Model) -> Vec<crate::diag::Diagnostic> {
+    let unseen = model.unread_guardrails.iter().flat_map(|g| &g.unseen_in);
+    let unseen: Vec<AccountId> = unseen.copied().collect();
+    let all = (0..model.accounts.len() as u32).map(AccountId);
+    let vacuous = all.filter(|&a| {
+        model.account(a).no_unseen_denials && !unseen.iter().any(|&x| model.within(x, a))
+    });
+    let warn = |a: AccountId| {
+        crate::diag::Diagnostic::new(
+            crate::diag::Code::VacuousClaim,
+            model.account(a).span,
+            format!(
+                "`noUnseenDenials` of account `{}` settles nothing: no guardrail has `unseenIn` with it or an account below it; a file that was generated before `unseenIn` has to be imported again",
+                model.account(a).name
+            ),
+        )
+    };
+    vacuous.map(warn).collect()
+}
+
 /// The `cannot` checks whose verdict the subject decides before any statement is read (P46):
 /// `VacuousSubject`, a component that runs as no set, so the check is met with nothing to
 /// escalate from; `HeldFromStart`, a `"hold"` whose target names a set the attacker holds from

@@ -175,6 +175,17 @@ CAN = {
     "output: no bounds": (D, 'let can = if model.can.is_empty() { "" } else { CAN_BOUNDS };', 'let can = if true { "" } else { CAN_BOUNDS };'),
     "output: the language server shows a `met`": (D, "CanVerdict::Met => Judged::Met,", "CanVerdict::Met => Judged::Unmet,"),
     "smt2: no file": (M, 'report.smt.extend(text.map(|text| (name, text)));\n        report.can', "let _ = (name, text);\n        report.can"),
+    # Decision 12: the short form.
+    "claim: one account of several is enough": (R, "&& accounts.all(|&a| model.no_unseen_denials(a).is_some())", "&& accounts.any(|&a| model.no_unseen_denials(a).is_some())"),
+    "claim: what names no account is settled": (R, "!g.unseen_in.is_empty()\n                && ", "(!g.unseen_in.is_empty() || model.accounts.iter().any(|a| a.no_unseen_denials))\n                && "),
+    "claim: a deny of an `override` is settled": (R, "&& !model.is_overridden(g.span, \"deny\")\n                && accounts", "&& accounts"),
+    "claim: not of an account below": (L, "let mut above = above.take(self.accounts.len());\n        above.find", "let mut above = above.take(1);\n        above.find"),
+    "claim: a verdict does not say so": (A, "lines.extend(self.ask.relies_on()?);", "let _ = self.ask.relies_on()?;"),
+    "claim: a verdict names each": (A, "let taken = self.least(self.taken(), &[], &given)?;", "let _ = &given;\n        let taken = self.taken();"),
+    "claim: `drift` reports it": ("terraform/drift.rs", "claimed: match g.taken.is_empty() {", "claimed: match g.taken.is_empty() || true {"),
+    "claim: the import says it of attachments": ("terraform/iam_aws/marks.rs", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::No,", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::In(self.own.clone().into_iter().map(|a| self.account(a)).collect()),"),
+    "claim: a policy of no account is of the others": ("terraform/iam_sets.rs", "_ => *self = Unseen::Nowhere,", "(Unseen::Nowhere, x) => *self = x,\n            _ => {}"),
+    "claim: no warning": (M, "vacuous.map(warn).collect()", "vacuous.map(warn).take(0).collect()"),
     # The readers of a check.
     "reader: `drift` does not see that a `can` asks": (L, "!self.cannot.is_empty() || !self.can.is_empty()", "!self.cannot.is_empty()"),
     "reader: a store in a `can` is an orphan": (C, "Access::Do(_, Data::Component(c)) => Some(c),", "Access::Do(_, Data::Component(c)) if false => Some(c),"),
@@ -211,12 +222,16 @@ def seen(name, file, code, mistake, dst):
     if "load.py --core:" not in core.stdout:
         sys.exit(f"mutants.py: {name}: load.py did not run\n{core.stderr[-1500:]}")
     by += ["load.py --core"] if core.returncode else []
+    if by and name in CAN:
+        return by  # one check that sees it is enough, and there are many
     count, form = ("400", "--can") if name in CAN else ("120", "--forms")
     models = run(sys.executable, os.path.join(HERE, "oracle.py"), b, count, "77", form, "--jobs", FAST["CARGO_BUILD_JOBS"])
     if f"oracle.py: {count} models" not in models.stdout and "rejected" not in models.stderr:
         sys.exit(f"mutants.py: {name}: oracle.py did not run\n{models.stderr[-1500:]}")
     # A run this short may leave a rule untried, which is no sight of a mistake.
     by += ["oracle.py"] if "oracle.py: differences 0," not in models.stdout else []
+    if by and name in CAN:
+        return by
     can = [("infracle-cli", ["--test", "can", "--test", "lsp_verify", "--test", "terraform_marks", "--", "--skip", "a_new_run", "--skip", "sample"])]
     for package, tests in can if name in CAN else (("infracle-core", ["--lib", "each"]),
                            ("infracle-cli", ["--test", "permission_questions", "--test", "samples", "--test", "lsp_variants", "--", "--skip",

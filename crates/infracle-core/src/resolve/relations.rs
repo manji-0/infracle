@@ -885,6 +885,25 @@ impl Resolver {
                     guardrail.managed_from = from;
                 }
             }
+            (Node::Guardrail(_) | Node::UnreadGuardrail(_), "unseenIn") => {
+                let accounts = self
+                    .targets(field, items, kinds, constraint, owner)
+                    .into_iter()
+                    .filter_map(|(target, _)| match target {
+                        Node::Account(a) => Some(a),
+                        _ => None,
+                    })
+                    .collect();
+                // An `override` that names a denial makes a guardrail of what stood for unseen ones.
+                let span = self.model.node_span(subject);
+                if matches!(subject, Node::Guardrail(_)) && !self.model.is_overridden(span, "deny")
+                {
+                    let message = "`unseenIn` is for what stands for guardrails that no state shows: each `deny` marked `.uncertain()`, no `allow` and no `terraform`";
+                    self.err(Code::InvalidClause, field.span, message);
+                } else if let Some(guardrail) = self.guardrail_mut(subject) {
+                    guardrail.unseen_in = accounts;
+                }
+            }
             (Node::Firewall(f), "allows") => {
                 if self.model.firewall(f).allows_all {
                     let message = format!(

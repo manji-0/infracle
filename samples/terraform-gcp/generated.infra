@@ -25,7 +25,7 @@ const SqlDatabaseInstanceOrdersStandby: Component = { label: "google_sql_databas
 const RegionInstanceGroupManagerBatch: Component = { label: "google_compute_region_instance_group_manager.batch", type: "vm", in: AsiaNortheast1, attaches: [SubnetworkApp], guardedBy: [UnknownRules], account: GcpProjectShopSynthetic, marked: true, terraform: "google_compute_region_instance_group_manager.batch" }
 const UnknownRules: Firewall = { label: "rules that the state does not hold", allowsAll: true }
 const GcpProjectShopSynthetic: Account = { label: "shop-synthetic" }
-const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], marked: true }
+const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of shop-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectShopSynthetic], unseenIn: [GcpProjectShopSynthetic], marked: true }
 
 // note: google_compute_route.proxy: route 0.0.0.0/0 applies only to instances tagged proxy; not modeled
 // note: google_sql_database_instance.orders: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind

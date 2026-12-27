@@ -2061,3 +2061,103 @@ fn to_consume_by_a_grant_on_the_topic_is_marked() {
         &["read(PubsubTopicNews).uncertain()"],
     );
 }
+
+// ---- what a state never shows (Decision 12) ----------------------------------------------------------
+
+/// `unseenIn` stands on what lies wholly outside the state, and nowhere else.
+#[test]
+fn the_import_says_where_the_denials_lie_that_no_state_shows() {
+    let trust = json!([
+        {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "ec2.amazonaws.com"}},
+        {"Effect": "Deny", "Action": "sts:*", "Principal": "*", "Condition": {"Bool": {"aws:SecureTransport": "false"}}}
+    ]);
+    let mut role = atk(json!([allow("lambda:*", "*")]));
+    role[0]["values"]["assume_role_policy"] = json!(doc(trust));
+    role[0]["values"]["managed_policy_arns"] = json!(null);
+    role[0]["values"]
+        .as_object_mut()
+        .unwrap()
+        .remove("managed_policy_arns");
+    let mut abroad = atk(json!([allow("sqs:SendMessage", "*")]));
+    for r in &mut abroad {
+        let text = r.to_string();
+        let text = text
+            .replace("aws_iam_role.atk", "aws_iam_role.far")
+            .replace("aws_iam_role_policy.atk", "aws_iam_role_policy.far")
+            .replace("role/atk", "role/far")
+            .replace("\"atk\"", "\"far\"")
+            .replace("111111111111:role", "222222222222:role");
+        *r = serde_json::from_str(&text).unwrap();
+    }
+    let got = import([vec![function(), queue("")], role, abroad].concat());
+    let unread: Vec<&str> = got
+        .text
+        .lines()
+        .filter(|l| l.starts_with("const Unread"))
+        .collect();
+    assert!(
+        unread
+            .iter()
+            .any(|l| l.contains("UnreadAttachmentsOfRoles")),
+        "{unread:#?}"
+    );
+    assert!(
+        unread.iter().any(|l| l.contains("UnreadTrusts")),
+        "{unread:#?}"
+    );
+    for line in unread {
+        let unseen = line.contains("unseenIn: [AwsAccount");
+        let outside =
+            line.starts_with("const UnreadGuardrails") || line.starts_with("const UnreadPolicies:");
+        assert_eq!(unseen, outside, "{line}");
+    }
+    got.is("UnreadPolicies", "unseenIn", &["AwsAccount111111111111"]);
+    got.is("UnreadGuardrails2", "unseenIn", &["AwsAccount111111111111"]);
+    got.is("UnreadGuardrails3", "unseenIn", &["AwsAccount222222222222"]);
+}
+
+/// The ARN of a bucket names no account, and here its policy is not shown: no account can say that nothing denies.
+#[test]
+fn a_policy_of_no_known_account_is_settled_by_no_account() {
+    let bucket = res(
+        "aws_s3_bucket.lost",
+        json!({"arn": "arn:aws:s3:::lost", "bucket": "lost", "region": R}),
+    );
+    for all in [
+        vec![function(), bucket.clone()],
+        vec![bucket.clone(), function()],
+    ] {
+        let got = import(all);
+        let both = "read(LambdaFunctionWorker, S3BucketLost).uncertain()";
+        got.has("UnreadPolicies", "deny", both);
+        let unseen = got.field("UnreadPolicies", "unseenIn");
+        assert_eq!(unseen, None, "{}", got.text);
+    }
+}
+
+#[test]
+fn drift_reads_a_claim_as_an_override_of_each() {
+    let got = drifting();
+    let claim = format!("override AwsAccount{A} {{ noUnseenDenials: true }}");
+    let (code, out) = got.drift(str::to_string, &format!("{claim}\n{ASKS}"));
+    let each = "override UnreadGuardrails { deny: [] }";
+    let (want, say) = got.drift(str::to_string, &format!("{each}\n{ASKS}"));
+    assert_eq!((code, out), (want, say));
+    assert_eq!(code, 0);
+    // A generated file that somebody changed is reported, where a claim would settle more by it.
+    let field = ", unseenIn: [AwsAccount111111111111]";
+    let (code, out) = got.drift(|t| t.replace(field, ""), ASKS);
+    assert_eq!(code, 0, "{out}");
+    let user = res(
+        "aws_iam_user.usr",
+        json!({"arn": format!("arn:aws:iam::{A}:user/usr"), "name": "usr", "path": "/"}),
+    );
+    let got = import(vec![db(), user]);
+    let bounds = "bounds: [IamUserUsr]";
+    let (code, out) = got.drift(
+        |t| t.edit(bounds, &format!("{bounds}{field}")),
+        "cannot(IamUserUsr, \"read\", DbInstanceOrders)",
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("unseenIn: model"), "{out}");
+}

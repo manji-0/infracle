@@ -144,6 +144,7 @@ pub fn load_reading(
     }
     r.check_keeps_source();
     r.check_layers();
+    r.settle_unseen();
     r.finish_networks();
     for (_, file) in &files {
         for item in &file.items {
