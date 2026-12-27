@@ -143,6 +143,8 @@ def load(path):
         if it[0] in ("const", "override") and it[1] in m.components:
             if "terraform" in it[-1]:
                 m.components[it[1]]["terraform"] = True
+            if it[0] == "override" and "account" in it[-1]:
+                m.components[it[1]]["placed"] = m.components[it[1]].get("terraform", False)
             comp, f = m.components[it[1]], it[-1]
             for field, key in (("attaches", "attaches"), ("guardedBy", "guarded_by"), ("forwardsTo", "forwards_to"),
                                ("deliversTo", "delivers_to")):

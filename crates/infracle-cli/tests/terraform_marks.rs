@@ -407,6 +407,23 @@ fn a_fact_that_the_state_does_not_show_is_no_proof() {
     }
 }
 
+/// "Cross-account use: No" (AWS KMS, ScheduleKeyDeletion): the policy of the key lets nobody of another account
+/// delete it, whatever it says.
+#[test]
+fn a_delete_in_another_account_is_marked() {
+    let far = "arn:aws:iam::222222222222:role/atk";
+    let lets =
+        json!({"Effect": "Allow", "Principal": {"AWS": far}, "Action": "kms:*", "Resource": "*"});
+    let mut role = atk(json!([
+        allow("kms:Decrypt", "*"),
+        allow("kms:ScheduleKeyDeletion", "*")
+    ]));
+    role[0]["values"]["arn"] = json!(far);
+    let got = import([vec![key(json!([everything_to_the_account(), lets]))], role].concat());
+    got.has("IamRoleAtk", "allow", "read(KmsKeyMain)");
+    got.has("IamRoleAtk", "allow", "delete(KmsKeyMain).uncertain()");
+}
+
 #[test]
 fn a_trust_under_a_condition_is_marked() {
     let caller = || json!({"AWS": format!("arn:aws:iam::{A}:role/atk")});

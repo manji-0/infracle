@@ -53,6 +53,11 @@ def policy(name, *statements):
     return res("aws_iam_policy", name.replace("-", "_"), arn=arn, id=arn, name=name, policy=json.dumps(doc(*statements)))
 
 
+def abroad(name, *statements):
+    """The same of another account."""
+    return json.loads(json.dumps(role(name, *statements)).replace(f"{A}:role", f"{W.B}:role"))
+
+
 def user(*statements):
     return [res("aws_iam_user", "usr", arn=f"arn:aws:iam::{A}:user/usr", id="usr", name="usr", path="/", permissions_boundary=""),
             res("aws_iam_user_policy", "usr", id="usr:p", name="p", user="usr", policy=json.dumps(doc(*statements)))]
@@ -138,6 +143,11 @@ AWS = [
     ("bucket", [*bucket(), *role("atk", grant("bucket", "read"))], ORG, [MINE], (ROLE, "read", "S3BucketData"), "met", "", "yes"),
     ("bucket-of-whom", [*bucket(), *role("atk", grant("bucket", "read"))], ORG, [], (ROLE, "read", "S3BucketData"), "not decided", "account",
      "yes, if the bucket is of the same account"),
+    ("bucket-of-another-account", [*bucket(), *role("mid"), *abroad("atk", grant("bucket", "read"))], ORG, [MINE],
+     (ROLE, "read", "S3BucketData"), "not decided", "account", "no: the owner of the bucket does not let it"),
+    ("key-of-another-account", [key(KMS_ROOT, {"Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{W.B}:role/atk"}, "Action": "kms:*", "Resource": "*"}),
+                                *abroad("atk", grant("key", "delete"))], ORG, [],
+     (ROLE, "delete", "KmsKeyMain"), "not decided", "IamRoleAtk.allow", "no: only the account of a key deletes it"),
     ("bucket-policy", [*bucket(json.dumps(doc({"Effect": "Deny", "Action": "s3:*", "Resource": ARN["bucket"] + "/*", "NotPrincipal": {"AWS": MID}}))),
                        *role("mid"), *role("atk", grant("bucket", "read"))], ORG, [MINE], (ROLE, "read", "S3BucketData"), "not decided", "UnreadDeniesOf", "no"),
     ("objects-one-by-one", [*bucket(), *role("atk", grant("bucket", "read", "s3:DeleteObject"))], ORG, [MINE], (ROLE, "delete", "S3BucketData"), "not decided",

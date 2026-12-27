@@ -20,7 +20,7 @@ The rules used, with the pages:
   a deny policy of Google Cloud goes first, and an exception takes a principal or a permission out
     https://cloud.google.com/iam/docs/deny-overview
 
-Run: python3 prototype/permissions/language/sound.py BINARY [--seeds N] [--first N] [--cloud aws|gcp] [-v]
+Run: python3 prototype/permissions/language/sound.py BINARY [--seeds N] [--first N] [--cloud aws|gcp] [--jobs N] [--keep DIR] [--why 'KIND DEED']
 """
 import concurrent.futures as cf
 import collections
@@ -39,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import load as N  # noqa: E402
 
-A, M = "111111111111", "999999999999"
+A, B, M = "111111111111", "222222222222", "999999999999"
 R = "ap-northeast-1"
 KEY = f"arn:aws:kms:{R}:{A}:key/11111111-2222-3333-4444-555555555555"
 
@@ -122,12 +122,15 @@ def principal(st, arn):
     p = st["Principal"]
     if p == "*":
         return "name"
-    ps = as_list(p.get("AWS", []))
+    ps, own = as_list(p.get("AWS", [])), arn.split(":")[4]
     if "*" in ps or arn in ps:
         return "name"
-    return "account" if any(x in (f"arn:aws:iam::{A}:root", A) for x in ps) else None
+    return "account" if any(x in (f"arn:aws:iam::{own}:root", own) for x in ps) else None
 
 
+# "Cross-account use: No" (AWS KMS API reference); "Cross-account permissions don't apply to the following actions"
+# (Amazon SQS developer guide).
+AT_HOME = ("kms:ScheduleKeyDeletion", "sqs:DeleteQueue", "sqs:SetQueueAttributes")
 CONTEXTS = [dict(zip(("aws:multifactorauthpresent", "aws:sourceip", "aws:sourcevpc", "aws:principaltag/team", "aws:securetransport"), v))
             for v in itertools.product((None, "true", "false"), ("10.0.0.9", "203.0.113.9"), (None, "vpc-1"), (None, "ops"), ("true", "false"))]
 
@@ -141,33 +144,37 @@ class Aws:
     def allowed(self, who, action, on, ctx, resource=None):
         """`resource`: the policy of what the request is on, `None` where it has none."""
         sc, p = self.sc, self.sc["sets"][who]
-        ctx = dict(ctx, **{"aws:username": who if p["kind"] == "user" else None, "aws:principalaccount": A,
+        arn = p["arn"]
+        home = arn.split(":")[4]
+        ctx = dict(ctx, **{"aws:username": who if p["kind"] == "user" else None, "aws:principalaccount": home,
                            "aws:requestedregion": R})
         docs = p["docs"]
         if any(d is None for d in docs):  # a policy that is not in the state may deny
             return False
-        guards = [d for level in sc["scps"] or [] for d in level]
+        levels = (sc["scps"] or [])[:3 if home == A else 2]  # the last one is of the account A
+        guards = [d for level in levels for d in level]
         if any(True for d in docs + guards for _ in says(d, "Deny", action, on, ctx)):
             return False
         if p["boundary"] is not None:
             if p["boundary"] == "unread" or any(says(p["boundary"], "Deny", action, on, ctx)) \
                     or not any(says(p["boundary"], "Allow", action, on, ctx)):
                 return False
-        for level in sc["scps"] or []:
+        for level in levels:
             if not any(True for d in level for _ in says(d, "Allow", action, on, ctx)):
                 return False
-        arn = p["arn"]
         is_mine = lambda st: principal(st, arn)
         own = any(True for d in docs for _ in says(d, "Allow", action, on, ctx))
         if resource is not None:
             if any(says(resource, "Deny", action, on, ctx, is_mine)):
                 return False
             by = {principal(st, arn) for st in says(resource, "Allow", action, on, ctx, is_mine)}
+            if home != A:  # "only if both evaluations return a decision of Allow" (cross-account policy evaluation logic)
+                return bool(by) and own and action not in AT_HOME
             if "name" in by:
                 return True
             if action.startswith("kms:"):
                 return "account" in by and own
-        return own
+        return own and home == A
 
     def assumes(self, who, role, ctx):
         r = self.sc["sets"][role]
@@ -179,6 +186,8 @@ class Aws:
         if any(says(trust, "Deny", "sts:AssumeRole", "", ctx, lambda st: principal(st, arn))):
             return False
         # A trust that names the caller lets it in on its own in one account, and a Deny of the caller still counts.
+        if by and r["arn"].split(":")[4] == B != arn.split(":")[4]:
+            return self.allowed(who, "sts:AssumeRole", r["arn"], ctx)
         if "name" in by:
             doc = {"Statement": [{"Effect": "Allow", "Principal": "*", "Action": "sts:AssumeRole", "Resource": "*"}]}
             return self.allowed(who, "sts:AssumeRole", r["arn"], ctx, doc)
@@ -314,7 +323,7 @@ def aws(seed):
     rng = random.Random(seed)
     kinds = rng.sample(list(ARN), 3)
     out, sc = [], {"sets": {}, "things": {}, "scps": None, "key_policy": None}
-    arn = {n: f"arn:aws:iam::{A}:{'user' if n == 'usr' else 'role'}/{n}" for n in ("atk", "mid", "usr")}
+    arn = {n: f"arn:aws:iam::{B if n == 'far' else A}:{'user' if n == 'usr' else 'role'}/{n}" for n in ("atk", "mid", "usr", "far")}
 
     def statements(who, tight):
         sts = []
@@ -323,7 +332,7 @@ def aws(seed):
             sts.append(grant(k, rng.choice(list(DOES[k]))) if rng.random() < 0.6 else statement(rng, "Allow", k, who))
         if rng.random() < (0.15 if tight else 0.35):
             sts.append(statement(rng, "Deny", rng.choice(kinds), who))
-        if who != "mid" and rng.random() < 0.5:
+        if who not in ("mid", "far") and rng.random() < 0.5:
             st = {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": rng.choice([arn["mid"], arn["mid"], "*", arn["mid"][:-1] + "*"])}
             if rng.random() < 0.2:
                 st["Condition"] = rng.choice(CONDITIONS)
@@ -337,7 +346,7 @@ def aws(seed):
         if x < 0.25:  # a customer managed policy, in the state or not
             managed = doc(*statements(n, False))
             here = rng.random() < 0.7
-            parn = f"arn:aws:iam::{A}:policy/{n}-more"
+            parn = f"arn:aws:iam::{arn[n].split(':')[4]}:policy/{n}-more"
             if here:
                 out.append(res("aws_iam_policy", f"{n}_more", arn=parn, id=parn, name=f"{n}-more", policy=json.dumps(managed)))
             kind = "user" if n == "usr" else "role"
@@ -351,7 +360,7 @@ def aws(seed):
                                        {"Effect": "Allow", "Action": [f"{ARN[k].split(':')[2]}:*", "sts:*"], "Resource": "*"}]))
             if rng.random() < 0.3:
                 boundary["Statement"].append(statement(rng, "Deny", k, n))
-            parn = f"arn:aws:iam::{A}:policy/{n}-limit"
+            parn = f"arn:aws:iam::{arn[n].split(':')[4]}:policy/{n}-limit"
             if rng.random() < 0.8:
                 out.append(res("aws_iam_policy", f"{n}_limit", arn=parn, id=parn, name=f"{n}-limit", policy=json.dumps(boundary)))
             else:
@@ -392,7 +401,7 @@ def aws(seed):
     with_key = "secret" in kinds and rng.random() < 0.5
     needed = kinds + (["key"] if with_key and "key" not in kinds else [])
     root = {"Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{A}:root"}, "Action": "kms:*", "Resource": "*"}
-    named = {"Effect": "Allow", "Principal": {"AWS": arn["atk"]}, "Action": ["kms:Decrypt"], "Resource": "*"}
+    named = {"Effect": "Allow", "Principal": {"AWS": [arn["atk"], arn["far"]]}, "Action": ["kms:Decrypt", "kms:ScheduleKeyDeletion"], "Resource": "*"}
     sc["key_policy"] = doc(*rng.choice([[root], [root, named], [named], [dict(root, Condition=rng.choice(CONDITIONS))]]))
     for k in needed:
         t = {"unseen": False, "policy": None, "deeds": {}}
@@ -403,7 +412,7 @@ def aws(seed):
                 st = statement(rng, "Allow", k, "atk")
                 st.pop("NotResource", None)
                 sts.append(dict(st, Resource=rng.choice([on_all(k), "*"] if k != "bucket" else [on_all(k)]),
-                                Principal=rng.choice([{"AWS": arn["atk"]}, {"AWS": f"arn:aws:iam::{A}:root"}])))
+                                Principal=rng.choice([{"AWS": arn["atk"]}, {"AWS": f"arn:aws:iam::{A}:root"}, {"AWS": arn["far"]}, {"AWS": f"arn:aws:iam::{B}:root"}])))
             if rng.random() < 0.7 or not sts:
                 st = statement(rng, "Deny", k, "atk")
                 st.pop("NotResource", None)
@@ -474,17 +483,19 @@ def organization(levels):
     acct = lambda i, n: {"arn": f"arn:aws:organizations::{M}:account/{oid}/{i}", "email": f"{n}@example.com", "id": i, "name": n,
                          "status": "ACTIVE", "state": "ACTIVE"}
     out = [res("aws_organizations_organization", "org", id=oid, arn=f"arn:aws:organizations::{M}:organization/{oid}", master_account_id=M,
-               master_account_arn=f"arn:aws:organizations::{M}:account/{oid}/{M}", accounts=[acct(M, "mgmt"), acct(A, "prod")],
-               non_master_accounts=[acct(A, "prod")], feature_set="ALL",
+               master_account_arn=f"arn:aws:organizations::{M}:account/{oid}/{M}", accounts=[acct(M, "mgmt"), acct(A, "prod"), acct(B, "lab")],
+               non_master_accounts=[acct(A, "prod"), acct(B, "lab")], feature_set="ALL",
                enabled_policy_types=["SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY"],
                roots=[{"id": root, "arn": f"arn:aws:organizations::{M}:root/{oid}/{root}", "name": "Root",
                        "policy_types": [{"type": t, "status": "ENABLED"} for t in ("SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY")]}]),
-           res("aws_organizations_organizational_unit", "prod", id=ou, name="prod", parent_id=root, accounts=[acct(A, "prod")],
+           res("aws_organizations_organizational_unit", "prod", id=ou, name="prod", parent_id=root, accounts=[acct(A, "prod"), acct(B, "lab")],
                arn=f"arn:aws:organizations::{M}:ou/{oid}/{ou}"),
            res("aws_organizations_account", "prod", id=A, name="prod", email="prod@example.com", parent_id=ou,
-               arn=f"arn:aws:organizations::{M}:account/{oid}/{A}")]
+               arn=f"arn:aws:organizations::{M}:account/{oid}/{A}"),
+           res("aws_organizations_account", "lab", id=B, name="lab", email="lab@example.com", parent_id=ou,
+               arn=f"arn:aws:organizations::{M}:account/{oid}/{B}")]
     n = 0
-    for i, (at, docs) in enumerate(zip((root, ou, A), levels)):
+    for i, (at, docs) in enumerate(zip((root, ou, A, B), [*levels, [doc({"Effect": "Allow", "Action": "*", "Resource": "*"})]])):
         ids = []
         for d in docs:
             n += 1
@@ -788,7 +799,7 @@ def main():
     worlds = {"aws": one_aws, "gcp": one_gcp}
     bad = 0
     for name in [cloud] if cloud else list(worlds):
-        with cf.ProcessPoolExecutor(14) as ex:
+        with cf.ProcessPoolExecutor(int(take("--jobs", 14))) as ex:
             rows = list(ex.map(worlds[name], [binary] * seeds, [tmp] * seeds, range(first, first + seeds), chunksize=4))
         rows = [r for x in rows for r in x]
         wrong = [r for r in rows if r[1] == "met" and not r[2]]

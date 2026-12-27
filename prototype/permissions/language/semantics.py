@@ -154,6 +154,12 @@ class Language:
         acted = self.targets(check) | {k for d in w.components.values() for k, _ in d.get("encrypted_with") or []}
         lost = [c for c, d in w.components.items()
                 if d.get("terraform") and d["account"] is None and (c in acted or d.get("unlocks"))]
+        # One whose account an `override` gives: the import did not know which sets are of another account.
+        placed = [c for c, d in w.components.items() if d.get("placed")] if strict and self.x != "own-allow-is-enough-abroad" else []
+        if placed:
+            w = copy.deepcopy(w)
+            for c in placed:
+                self.abroad(w, c, w.components[c]["account"])
         if not lost or not w.accounts or self.x == "no-account-is-proven":
             return [w]
         out = []

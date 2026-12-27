@@ -1980,6 +1980,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
             for r in rows.iter().copied() {
                 let mut proof = self.proof(st, r, x);
+                if elsewhere && r.deed == Deed::Delete {
+                    // "Cross-account use: No" (AWS KMS, ScheduleKeyDeletion), and Amazon SQS says the same of
+                    // DeleteQueue. No page has been read for the others.
+                    proof = Proof::Assumed;
+                }
                 if patterns.contains(&r.deed) && !elsewhere {
                     // Beside the pattern, what the action surely does.
                     if proof.is_proven() && r.proves.ever() {
