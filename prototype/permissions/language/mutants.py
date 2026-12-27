@@ -1,10 +1,11 @@
-"""Does some check see a mistake in the forms of P52a (docs/permission-questions.md)?
+"""Does some check see a mistake in the forms of P52a, or in `can` (docs/permission-questions.md)?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked) and asks `load.py --core`,
-`oracle.py --forms` over 120 models, and the tests of the forms. Fails when a mistake goes unseen, when the
+`oracle.py --forms` over 120 models (for a mistake in `can`, `oracle.py --can` over 400), and the tests of the forms. Fails when a mistake goes unseen, when the
 code it replaces is not there exactly once, or when the code without a mistake is seen.
 
-Run from the repository root:  python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]   (about ten minutes)
+Run from the repository root:  python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]
+(about twenty minutes; a name that ends in `*` stands for all that start so)
 """
 import os
 import re
@@ -56,6 +57,130 @@ MISTAKES = {
     "variant: the names in a `both` are not read": (V, "Arg::Call(q) => names_of(q, out),", "Arg::Call(_) => {}"),
 }
 
+A, W, L, T = "permissions/can.rs", "compromise.rs", "model.rs", "resolve/checks.rs"
+OBJ = "let obj = Object::Set(PermissionSetId(t as u32));\n        let (own, denied) = self.documents(g, s, Action::Assume, obj);"
+MAY = "let (own, denied) = self.documents(g, s, a, obj);"
+GOAL = "Target::Component(a, c) => self.done(g, &held, a, c),"
+READ = "                for &c in &unlocking {\n                    let read ="
+CAN = {
+    # Decision 4, row by row. The first row holds five steps that `can` does not take.
+    "step: a pass is an assume": (A, "        let same = from.account.is_none() || to", """        let (pass, denied_pass) = self.documents(g, s, Action::Pass, obj);
+        if pass == self.f.truth() && denied_pass == self.f.falsity() {
+            return pass;
+        }
+        let same = from.account.is_none() || to"""),
+    "step: a set that may grant itself does all": (A, MAY, MAY + """
+        let (grants, _) = self.documents(g, s, Action::Grant, Object::Set(PermissionSetId(s as u32)));
+        let own = self.f.either(own, grants);"""),
+    "step: a set that may revoke itself is denied nothing": (A, MAY, MAY + """
+        let (revokes, _) = self.documents(g, s, Action::Revoke, Object::Set(PermissionSetId(s as u32)));
+        let denied = self.f.both(denied, -revokes);"""),
+    "step: who writes a machine is what it runs as": (A, READ, """                for c in (0..m.components.len() as u32).map(ComponentId) {
+                    if !m.component(c).runs_as.is_empty() {
+                        let write = self.done(g, &held, Action::Write, c);
+                        for &t in &m.component(c).runs_as {
+                            gains[t.index()].0.push(write);
+                            gains[t.index()].1.push(write);
+                        }
+                    }
+                }
+""" + READ),
+    "step: a set that is to be created is assumed": (A, "!to.created_by.is_empty() || (!open", "(!open"),
+    "step: who rewrites a policy is let in": (A, MAY, MAY + """
+        let (opens, _) = self.documents(g, s, Action::Grant, obj);
+        let own = self.f.either(own, opens);"""),
+    "policy: detached by who may revoke it": (A, "            let x = m.policy(p);\n            let scope = policy_account(m, p);", """            let x = m.policy(p);
+            let mut all = set.allow.iter().chain(set.policies.iter().flat_map(|&p| &m.policy(p).allow));
+            if all.any(|st| st.action.covers(Action::Revoke) && st.targets.contains(&Grantee::Policy(p))) {
+                continue;
+            }
+            let scope = policy_account(m, p);"""),
+    "deed: to delete the key is to delete the data": (A, GOAL, """Target::Component(a, c) => {
+                        let mut any = vec![self.done(g, &held, a, c)];
+                        for k in m.component(c).encrypted_with.iter().filter(|_| a == Action::Delete) {
+                            any.push(self.done(g, &held, a, k.key));
+                        }
+                        self.f.or(any)
+                    }"""),
+    "deed: to write a source is to write what runs it": (A, GOAL, """Target::Component(a, c) => {
+                        let mut any = vec![self.done(g, &held, a, c)];
+                        for &x in m.component(c).code_from.iter().filter(|_| a == Action::Write) {
+                            any.push(self.done(g, &held, a, x));
+                        }
+                        self.f.or(any)
+                    }"""),
+    "keys: one of several is enough": (A, "            for k in keys {\n                let doubt", "            for k in keys.iter().take(1) {\n                let doubt"),
+    "keys: none is asked for": (A, "if a == Action::Read && all[0] != self.f.falsity() {", "if a == Action::Write && all[0] != self.f.falsity() {"),
+    "keys: beside a plain key none is asked for": (A, "(true, _) => Some(Doubt::OtherKey(c, k.key)),", "(true, _) => continue,"),
+    "keys: a key that may be needed is not": (A, "(false, true) => Some(Doubt::Key(c, k.key)),", "(false, true) => continue,"),
+    "route: a login needs none": (A, "false => self.settled(Doubt::Route(c)),", "false => self.f.truth(),"),
+    "route: a login that has none is `unmet`": (A, "false => self.settled(Doubt::Route(c)),", "false => self.f.falsity(),"),
+    "route: a login that was handed on needs none": (A, "gains[t].1.push(self.f.both(held[s].plain, step));", "gains[t].1.push(self.f.both(held[s].any, step));"),
+    "route: from elsewhere": (A, "Position::Elsewhere => false,\n            }\n        };\n        let entered", "Position::Elsewhere => true,\n            }\n        };\n        let entered"),
+    "route: a generated database on no network is open": (A, "return stores || !generated(&comp.terraform, comp.marked);", "let _ = stores;\n                return true;"),
+    "route: a generated store on no network is closed": (A, "return stores || !generated(&comp.terraform, comp.marked);", "let _ = stores;\n                return !generated(&comp.terraform, comp.marked);"),
+    "route: to one network of the target is enough": (W, "on.iter().all(|&d| {", "on.iter().any(|&d| {"),
+    "route: an imported firewall proves": (W, ".filter(|&g| model.firewall(g).terraform.is_none())", ".filter(|&g| model.firewall(g).terraform.is_none() || true)"),
+    "route: no firewall proves": (W, "if on.is_empty() || imported(from) || on.iter().any(|&d| imported(d)) {", "if written.is_empty() {\n            return true;\n        }\n        if on.is_empty() || imported(from) || on.iter().any(|&d| imported(d)) {"),
+    "route: an imported network proves": (W, "|| imported(from) || on.iter().any(|&d| imported(d))", ""),
+    "route: a part of an imported network proves": (W, ".take(model.networks.len())\n", ".take(1)\n"),
+    "route: an imported network on the way proves": (W, "            if passes {", "            if passes && false {"),
+    "route: a NAT shows the sender": (W, "Seen::Nat(nat) => Actor::Component(nat),\n                    };\n                    self.let_in(&written, actor)", "Seen::Nat(_) => Actor::Network(from),\n                    };\n                    self.let_in(&written, actor)"),
+    "anyone: not held": (A, "for s in start_sets(self.m, self.subject) {\n            let anyone", "for s in start_sets(self.m, self.subject)\n            .into_iter()\n            .filter(|&s| !self.m.permission_set(s).anyone || self.subject == Holder::Set(s))\n        {\n            let anyone"),
+    # Decision 2 and its corrections: what is not known.
+    "doubt: a right that may be missing is there": (A, "let settled = self.settled(doubt);\n        self.f.both(names, settled)", "let _ = doubt;\n        names"),
+    "doubt: a right that may be missing is missing": (A, "let settled = self.settled(doubt);\n        self.f.both(names, settled)", "let _ = doubt;\n        self.f.falsity()"),
+    "doubt: a deny that may be there is not": (A, "out.push(self.f.both(names, -settled));", "let _ = settled;"),
+    "doubt: a deny that may be there is there": (A, "out.push(self.f.both(names, -settled));", "let _ = settled;\n                out.push(names);"),
+    "doubt: a guardrail in no state does not count": (A, "read.chain(unread)", "read.chain(unread.take(0))"),
+    "doubt: a trust": (A, "=> self.settled(Doubt::Trust(id, me)),", "=> self.f.truth(),"),
+    "doubt: a trust of an account": (A, "true => self.settled(Doubt::TrustAccount(id, a)),", "true => self.f.truth(),"),
+    "doubt: what a machine runs as": (A, "                    self.settled(Doubt::RunsAs(c, s))", "                    self.f.truth()"),
+    "doubt: what a secret unlocks": (A, "all.push(self.settled(Doubt::Unlocks(c, t)));", ""),
+    "doubt: a file from before the marks": (A, "false => self.settled(Doubt::Unmarked),", "false => self.f.truth(),"),
+    "doubt: a component from before the marks": (A, "let all = components.chain(sets)", "let all = components.take(0).chain(sets)"),
+    "doubt: a set without an account acts": (A, "let all = vec![allowed, -denied, self.placed(s)];\n        let l", "let all = vec![allowed, -denied];\n        let l"),
+    "doubt: a set without an account denies as far as it is known": (A, "let stops = !unplaced(set);", "let stops = true;"),
+    "doubt: a set without an account is assumed": (A, "-denied, self.placed(s), self.placed(t)];", "-denied, self.placed(s)];"),
+    "doubt: a set without an account is unlocked": (A, "vec![read, self.placed(t.index())]", "vec![read]"),
+    "account: a component without one is in none": (A, "asked.extend(self.lost(c));\n        }\n        let asked = self.f.and(asked);\n        let note = \"some", "let _ = c;\n        }\n        asked.extend(self.homes.iter().map(|(_, all)| all[0].1));\n        let asked = self.f.and(asked);\n        let note = \"some"),
+    "account: a component without one is not outside the model": (A, "[Home::Nowhere, Home::Outside]\n", "[Home::Nowhere, Home::Nowhere]\n"),
+    "account: a set of another needs no owner": (A, "        let sure = !generated(&comp.terraform, comp.marked)", "        let sure = true || !generated(&comp.terraform, comp.marked)"),
+    "account: an `override` says that the owner lets it in": (A, "&& !self.m.is_overridden(comp.span, \"account\")", ""),
+    "account: an `override const` says that the owner lets it in": (L, "if self.replaced.contains(&span) {", "if self.replaced.contains(&span) && false {"),
+    "account: a role that is named needs no owner": (A, "(Object::Component(c), Some(s)) if giver => self.counts(s, c),", "(Object::Component(c), Some(s)) if giver && !matches!(t, Grantee::Role(_)) => self.counts(s, c),"),
+    "account: `over` covers a component of no account": (A, "Home::Nowhere | Home::Outside => false,", "Home::Nowhere | Home::Outside => true,"),
+    # Decision 3: every place, every target, from one place.
+    "place: the first of several": (A, "        self.sites.iter().flat_map(|s| s.goals.clone()).collect()", "        self.sites.iter().take(1).flat_map(|s| s.goals.clone()).collect()"),
+    "place: a condition does not tell two apart": (A, "let key = (told, entered);", "let key = (vec![!told.is_empty()], entered);"),
+    "place: a route does not tell two apart": (A, "keys.iter().position(|k| *k == key)", "keys.iter().position(|k| k.0 == key.0)"),
+    "place: `notFrom` is `from`": (A, "Condition::NotFrom(nets) => !within(nets),\n        })\n    }\n\n    /// Whether `obj`", "Condition::NotFrom(nets) => within(nets),\n        })\n    }\n\n    /// Whether `obj`"),
+    "target: the first of several": (A, "for target in self.targets.clone() {\n                self.stop.check()?;", "for target in self.targets.clone().into_iter().take(1) {\n                self.stop.check()?;"),
+    "target: none is met": (A, "return Ok(CanVerdict::NotDecided);\n        }\n        self.build()?;", "return Ok(CanVerdict::Met);\n        }\n        self.build()?;"),
+    # The rules that `cannot` has too.
+    "rule: a guardrail's ceiling": (A, "by.push(-inside);", "let _ = inside;"),
+    "rule: a guardrail binds by account": (A, "Grantee::Account(a) => set.account.is_some_and(|sa| m.within(sa, *a)),\n                _ => false,\n            })\n        };\n        self.guards", "Grantee::Account(_) => false,\n                _ => false,\n            })\n        };\n        self.guards"),
+    "rule: the scope of a pattern": (A, "(Some(x), Some(a)) => m.within(x, a),\n            _ => true,", "(Some(_), Some(_)) => true,\n            _ => true,"),
+    "rule: a trust admits `any` of another account": (A, "holder.filter(|_| st.action == Action::Assume)", "holder.filter(|_| true)"),
+    "rule: both sides of two accounts": (A, "let abroad = self.f.both(own, some);", "let abroad = self.f.either(own, some);"),
+    "rule: a trust needs an allow of its own": (A, "true => self.f.either(by_allow, named),", "true => by_allow,"),
+    "rule: a trust that names nobody": (A, "false => self.f.both(own, trusted),", "false => own,"),
+    # What is printed.
+    "output: a stop is met": (A, "Err(Stopped) => (CanVerdict::Stopped, Vec::new()),", "Err(Stopped) => (CanVerdict::Met, Vec::new()),"),
+    "output: every doubt is what it rests on": (A, "if self.suffices(&rest, &all, best)? {", "if self.suffices(&rest, &all, best)? && false {"),
+    "output: nothing of an attacker": (A, "            missed.push(Missed {", "            #[allow(clippy::no_effect_underscore_binding)]\n            let _unused = (Missed {"),
+    "output: a target that is reached is named": (A, "if !self.f.query(asked, &note)? {\n                    from.push(g);", "if !self.f.query(asked, &note)? || true {\n                    from.push(g);"),
+    "output: an `unmet` exits with 0": (D, 'CanVerdict::Unmet => ("unmet", 1),', 'CanVerdict::Unmet => ("unmet", 0),'),
+    "output: a `not decided` exits with 0": (D, 'CanVerdict::NotDecided => ("not decided", 2),', 'CanVerdict::NotDecided => ("not decided", 0),'),
+    "output: no bounds": (D, 'let can = if model.can.is_empty() { "" } else { CAN_BOUNDS };', 'let can = if true { "" } else { CAN_BOUNDS };'),
+    "output: the language server shows a `met`": (D, "CanVerdict::Met => Judged::Met,", "CanVerdict::Met => Judged::Unmet,"),
+    "smt2: no file": (M, 'report.smt.extend(text.map(|text| (name, text)));\n        report.can', "let _ = (name, text);\n        report.can"),
+    # The readers of a check.
+    "reader: `drift` does not see that a `can` asks": (L, "!self.cannot.is_empty() || !self.can.is_empty()", "!self.cannot.is_empty()"),
+    "reader: a store in a `can` is an orphan": (C, "Access::Do(_, Data::Component(c)) => Some(c),", "Access::Do(_, Data::Component(c)) if false => Some(c),"),
+    "reader: a target that matches nothing is no warning": (M, "        if !hit {\n            warn(&p.text, p.span, kind);", "        if !hit && false {\n            warn(&p.text, p.span, kind);"),
+}
+
 FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
 
 
@@ -86,11 +211,14 @@ def seen(name, file, code, mistake, dst):
     if "load.py --core:" not in core.stdout:
         sys.exit(f"mutants.py: {name}: load.py did not run\n{core.stderr[-1500:]}")
     by += ["load.py --core"] if core.returncode else []
-    models = run(sys.executable, os.path.join(HERE, "oracle.py"), b, "120", "77", "--forms", "--jobs", FAST["CARGO_BUILD_JOBS"])
-    if "oracle.py: 120 models" not in models.stdout and "rejected" not in models.stderr:
+    count, form = ("400", "--can") if name in CAN else ("120", "--forms")
+    models = run(sys.executable, os.path.join(HERE, "oracle.py"), b, count, "77", form, "--jobs", FAST["CARGO_BUILD_JOBS"])
+    if f"oracle.py: {count} models" not in models.stdout and "rejected" not in models.stderr:
         sys.exit(f"mutants.py: {name}: oracle.py did not run\n{models.stderr[-1500:]}")
-    by += ["oracle.py"] if models.returncode else []
-    for package, tests in (("infracle-core", ["--lib", "each"]),
+    # A run this short may leave a rule untried, which is no sight of a mistake.
+    by += ["oracle.py"] if "oracle.py: differences 0," not in models.stdout else []
+    can = [("infracle-cli", ["--test", "can", "--test", "lsp_verify", "--test", "terraform_marks", "--", "--skip", "a_new_run", "--skip", "sample"])]
+    for package, tests in can if name in CAN else (("infracle-core", ["--lib", "each"]),
                            ("infracle-cli", ["--test", "permission_questions", "--test", "samples", "--test", "lsp_variants", "--", "--skip",
                                              "renaming_every_name_of_the_variants"])):
         test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", package, *tests)
@@ -118,8 +246,9 @@ def main():
             return item[0], e
         finally:
             free.put(dst)
-    todo = {k: v for k, v in MISTAKES.items() if not args or k in args}
-    if not todo or {*args} - {*todo}:
+    named = lambda k, a: k.startswith(a[:-1]) if a.endswith("*") else k == a
+    todo = {k: v for k, v in {**MISTAKES, **CAN}.items() if not args or any(named(k, a) for a in args)}
+    if not todo or any(not any(named(k, a) for k in todo) for a in args):
         sys.exit("mutants.py: no such mistake")
     file, code, _ = next(iter(MISTAKES.values()))
     by = seen("no mistake", file, code, code, os.path.join(HERE, "out", "mutant-0"))
