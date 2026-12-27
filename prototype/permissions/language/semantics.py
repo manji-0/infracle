@@ -46,6 +46,9 @@ MUTANTS = {
     "no-account-is-proven": "a generated component without `account` is in no account",
     "own-allow-is-enough-abroad": "an allow that names a component without `account` works wherever it lies",
     "no-account-is-widest": "for `unmet`, a generated component without `account` is in no account",
+    "own-allow-by-role-is-enough-abroad": "an allow that names a role works on each member wherever it lies",
+    "unplaced-set-is-anywhere": "a generated set without `account` is of the account of whatever it acts on",
+    "unmarked-component-trusted": "a generated component without `marked: true` hides nothing",
     # Decision 3: for whom, and from where
     "any-position": "one position that works is enough",
     "moves-between-requests": "each request picks its own position",
@@ -55,7 +58,15 @@ MUTANTS = {
     "counts-escalation": "every escalation counts as access",
     "direct-only": "an assumed set does not count",
     "login-needs-no-route": "a login works whatever the network says",
+    "one-network-is-enough": "a login works when a route leads to one of the networks of its target",
+    "imported-firewall-proves": "a firewall that the import wrote says that the port of the database is open",
+    "imported-network-proves": "a network that the import wrote carries every packet that its routes do",
+    "unattached-is-open": "a generated database that names no network is entered from everywhere",
     "any-key-is-enough": "of several `caller(K)`, one is enough",
+    "plain-key-frees-the-reader": "beside a key without `caller`, no reader needs one",
+    "policy-is-detached": "a `Policy` that the set may revoke denies nothing",
+    "source-is-the-code": "who writes a source of `codeFrom` writes what runs it",
+    "anyone-not-held": "a set that everybody holds gives the subject nothing",
     "shredding-counts": "deleting the key is a way to delete the data",
     # Decision 5: failures
     "requires-ignored": "a set is usable whatever is down",
@@ -77,6 +88,11 @@ MUTANTS = {
     "connect-needs-credential": "to connect is not enough: a set must permit the deed as well",
     "writes-do-not-send": "a set's `write` on a channel makes no sender",
 }
+
+
+def generated(d):
+    """Whether the import wrote a declaration: it names a resource, or says that its marks are written."""
+    return bool(d.get("terraform")) or d.get("marked") == "true"
 
 
 def deed_text(d):
@@ -140,27 +156,45 @@ class Language:
     def wide(self):
         return self.world({i for i, side in self.marks() if side == "may"})
 
-    def unmarked(self):
+    def unmarked(self, check):
         """The generated declarations that an import without marks wrote. An identity of such a file has
-        no `terraform` to be known by, so one of these is enough to doubt the whole model."""
-        return sorted(n for t in (self.m.sets, self.m.policies, self.m.guardrails) for n, d in t.items()
-                      if d.get("terraform") and not d.get("marked"))
+        no `terraform` to be known by, so one of these is enough to doubt the whole model. A component is
+        doubted when the check acts on it: hand-written ones name their resource for `drift`."""
+        lacks = lambda d: d.get("terraform") and d.get("marked") != "true"
+        out = [n for t in (self.m.sets, self.m.policies, self.m.guardrails) for n, d in t.items() if lacks(d)]
+        if self.x != "unmarked-component-trusted":
+            out += [c for c in self.acted(self.m, check) | {check["subject"]} if c in self.m.components and lacks(self.m.components[c])]
+        return sorted(out)
+
+    def acted(self, w, check):
+        """The components that a step of `check` acts on: its targets, the secrets that unlock a set and the keys."""
+        targets = set() if check["action"] == "hold" else self.targets(check)
+        return targets | {k for d in w.components.values() for k, _ in d.get("encrypted_with") or []} | {
+            c for c, d in w.components.items() if d.get("unlocks")}
+
+    def unplaced(self, s):
+        """A set that the import wrote and could not place. `anyone` sets have no account by nature."""
+        d = self.m.sets[s]
+        return self.x != "unplaced-set-is-anywhere" and generated(d) and d["account"] is None and not d["anyone"]
 
     def homes(self, w, check, strict=True):
         """The worlds that differ in where the generated components without `account` lie. The state does
         not say, so each may be in any account of the model, or in one that the model does not name. Only the
         components that a step of `check` acts on count: its targets, the secrets that unlock a set and the keys.
         `strict`: only what is sure to be there gives something."""
-        acted = self.targets(check) | {k for d in w.components.values() for k, _ in d.get("encrypted_with") or []}
-        lost = [c for c, d in w.components.items()
-                if d.get("terraform") and d["account"] is None and (c in acted or d.get("unlocks"))]
+        acted = self.acted(w, check)
+        lost = [c for c, d in w.components.items() if generated(d) and d["account"] is None and c in acted]
         # One whose account an `override` gives: the import did not know which sets are of another account.
         placed = [c for c, d in w.components.items() if d.get("placed")] if strict and self.x != "own-allow-is-enough-abroad" else []
-        if placed:
-            w = copy.deepcopy(w)
-            for c in placed:
-                self.abroad(w, c, w.components[c]["account"])
-        if not lost or not w.accounts or self.x == "no-account-is-proven":
+        w = copy.deepcopy(w)
+        for c in placed:
+            self.abroad(w, c, w.components[c]["account"])
+        if not strict:
+            # A pattern of a deny stops at the account of its set, and nobody knows that one.
+            for s in filter(self.unplaced, w.sets):
+                for d in [w.sets[s]] + [w.policies[p] for p in w.sets[s]["policies"]]:
+                    d["deny"] = [dict(x, targets=[t for t in x["targets"] if not t[1]]) for x in d["deny"]]
+        if not lost or self.x == "no-account-is-proven":
             return [w]
         out = []
         for where in product(sorted(w.accounts) + ["an account outside the model"], repeat=len(lost)):
@@ -173,15 +207,22 @@ class Language:
             out.append(v)
         return out
 
-    @staticmethod
-    def abroad(v, c, account):
+    def abroad(self, v, c, account):
         """A set of another account needs the owner of `c` too, and the state that shows no `account` for `c` does not
-        show that the owner lets it in: its own statement on `c` gives nothing there."""
+        show that the owner lets it in: its own statement on `c` gives nothing there, by its name or by a role."""
         def rest(xs):
-            kept = [dict(s, targets=[t for t in s["targets"] if t != (c, False)]) for s in xs]
-            return [s for s in kept if s["targets"]]
+            out = []
+            for s in xs:
+                targets = []
+                for t, pattern in s["targets"]:
+                    if not pattern and t in v.roles and self.x != "own-allow-by-role-is-enough-abroad":
+                        targets += [(x, False) for x in v.roles[t] if x != c]
+                    elif (t, pattern) != (c, False):
+                        targets.append((t, pattern))
+                out.append(dict(s, targets=targets))
+            return [s for s in out if s["targets"]]
         for name, st in v.sets.items():
-            if st["account"] == account or not (st["account"] or st.get("terraform")):
+            if st["account"] == account or not (st["account"] or generated(st)):
                 continue
             st["allow"] = rest(st["allow"])
             own = [(f"{p} of {name}", v.policies[p]) for p in st["policies"]]
@@ -224,8 +265,27 @@ class Language:
             self.carried(a, b) for a in self.nets(who) for b in self.nets(c))
 
     def proven_route(self, p, c):
-        """The model says, and does not assume, that `p` connects to `c`."""
-        return p != ELSEWHERE and self.connects(p, c) and self.admits(c, p) is True
+        """The model says, and does not assume, that `p` connects to `c`: to each of its networks, through a
+        firewall. What the import wrote proves nothing here: it reads no port and no network ACL."""
+        if p == ELSEWHERE:
+            return False
+        comp, wrote = self.m.components[c], getattr(self.m, "imported", set())
+        many = any if self.x == "one-network-is-enough" else all
+        if self.x != "imported-network-proves" and {p, *self.nets(c)} & wrote:
+            return False
+        guards = [g for g in comp.get("guarded_by") or [] if g not in wrote or self.x == "imported-firewall-proves"]
+        opens = any(self.m.firewalls[g][0] or any(a in self.above(p) for a in self.m.firewalls[g][1] if a in self.m.networks)
+                    for g in guards)
+        return opens and many(self.carried(p, b) for b in self.nets(c))
+
+    def entered(self, p, c):
+        """Whether who holds a login at `p` surely gets to `c`."""
+        comp = self.m.components[c]
+        if self.x == "login-needs-no-route":
+            return True
+        if not self.nets(c):
+            return not generated(comp) or comp["type"] in STORES or self.x == "unattached-is-open"
+        return self.proven_route(p, c)
 
     # -- `can`: what an operator may do in one world, from one place ---------------------------------------
     def up(self, x, failed):
@@ -240,29 +300,39 @@ class Language:
     def does(self, w, sem, s, login, deed, c, p, strict, failed):
         if not sem.permits(s, deed, c, [p], NOTHING):
             return False
+        if strict and (self.unplaced(s)):
+            return False
         if deed == "read":
             keys = [k for k, caller in w.components[c].get("encrypted_with") or [] if caller]
-            keys = keys if len(keys) == len(w.components[c].get("encrypted_with") or []) else []
+            # Beside a key that asks nothing of the reader, `caller(K)` says that some of the data may be under `K`.
+            if len(keys) < len(w.components[c].get("encrypted_with") or []) and not (
+                    strict and self.x != "plain-key-frees-the-reader"):
+                keys = []
             ok = [sem.permits(s, "read", k, [p], NOTHING) and self.up(k, failed) for k in keys]
             if keys and not (any(ok) if self.x == "any-key-is-enough" else all(ok)):
                 return False
-        if strict and login and self.nets(c) and self.x != "login-needs-no-route":
-            return self.proven_route(p, c)
-        return True
+        return not (strict and login) or self.entered(p, c)
 
     def access(self, w, start, p, strict, failed):
         """The sets an operator at `p` uses, by assuming and by reading a login: {set: by login alone}."""
         sem = C.Semantics(w)
+        if self.x == "policy-is-detached":
+            w = copy.deepcopy(w)
+            for s in start:
+                for x in w.sets[s]["policies"]:
+                    if sem.permits(s, "revoke", x, [p], NOTHING):
+                        w.policies[x]["deny"] = []
+            sem = C.Semantics(w)
         held = {s: False for s in start if self.usable(s, failed)}
         while True:
             new = dict(held)
 
             def gain(t, login):
-                if self.usable(t, failed):
+                if self.usable(t, failed) and not (strict and self.unplaced(t)):
                     new[t] = new.get(t, True) and login
             if self.x != "direct-only":
                 for s, login in held.items():
-                    for t in w.sets:
+                    for t in w.sets if not (strict and self.unplaced(s)) else ():
                         if not w.sets[t]["created_by"] and sem.assumes(s, t, [p], NOTHING):
                             gain(t, login)
                 for c, comp in w.components.items():
@@ -276,7 +346,7 @@ class Language:
 
     def start(self, w, subject):
         base = {subject} if subject in w.sets else set(w.components[subject]["runs_as"])
-        return base | {s for s, st in w.sets.items() if st["anyone"]}
+        return base | {s for s, st in w.sets.items() if st["anyone"] and self.x != "anyone-not-held"}
 
     def able(self, w, check, strict, failed):
         """In one world: whether the subject can do it, from every position, on every target."""
@@ -318,6 +388,10 @@ class Language:
                     return False
                 if any(self.does(w, sem, s, login, check["action"], t, p, strict, failed) for s, login in held.items()):
                     return True
+                if self.x == "source-is-the-code" and check["action"] == "write" and any(
+                        self.does(w, sem, s, login, "write", c, p, strict, failed)
+                        for c in w.components[t].get("code_from", ()) for s, login in held.items()):
+                    return True
                 return self.x == "shredding-counts" and check["action"] == "delete" and any(
                     self.does(w, sem, s, login, "delete", k, p, strict, failed)
                     for k, _ in w.components[t].get("encrypted_with") or [] for s, login in held.items())
@@ -341,7 +415,7 @@ class Language:
             worlds = [may]
         worlds = [self.world(r) for r in worlds]
         if all(self.able(v, check, True, failed) for w in worlds for v in self.homes(w, check)):
-            return "not decided" if self.unmarked() and self.x != "old-imports-trusted" else "met"
+            return "not decided" if self.unmarked(check) and self.x != "old-imports-trusted" else "met"
         # No account is the widest for all: a pattern of an `allow` covers a component in none, and so does
         # one of a `deny`, which does not cover a component in another account.
         wider = [v for w in worlds for v in ([w] if self.x == "no-account-is-widest" else [w] + self.homes(w, check, False))]

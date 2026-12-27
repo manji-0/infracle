@@ -307,15 +307,15 @@ fn run() -> ExitCode {
         !model.properties.is_empty(),
         compromise_bound,
     );
-    // `compromise` prints the permission sets, `verify` the `cannot` verdicts.
+    // `compromise` prints the permission sets, `verify` the verdicts of `cannot` and `can`.
     let reads_permissions = match mode {
-        Mode::Compromise => !model.permission_sets.is_empty() || !model.cannot.is_empty(),
-        Mode::Verify => !model.cannot.is_empty(),
+        Mode::Compromise => !model.permission_sets.is_empty() || model.asks_of_permissions(),
+        Mode::Verify => model.asks_of_permissions(),
         _ => false,
     };
     if reads_permissions {
         bounds_line.pop();
-        bounds_line.push_str(render::PERMISSIONS_BOUNDS);
+        bounds_line.push_str(&render::permissions_bounds(&model));
         bounds_line.push('\n');
     }
     out.push_str(&bounds_line);
@@ -362,7 +362,7 @@ fn run() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 }
-                // unmet over not decided over met; the CLI never stops, so only `cannot` decides
+                // unmet over not decided over met; the CLI never stops, so only `cannot` and `can` decide
                 match render::permissions(&model, &report, true, &mut out) {
                     1 => 1,
                     2 if code == 0 => 2,

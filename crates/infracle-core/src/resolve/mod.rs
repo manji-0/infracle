@@ -373,6 +373,7 @@ impl Resolver {
 }
 
 mod args;
+mod can;
 mod checks;
 mod declarations;
 mod fields;

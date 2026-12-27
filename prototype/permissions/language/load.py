@@ -126,6 +126,8 @@ def load(path):
         for f in made:
             os.unlink(f)
     m.firewalls, m.scenarios, m.needs = {}, {}, {}
+    # The networks and the firewalls that the import wrote.
+    m.imported = {it[1] for it in items if it[0] == "const" and "terraform" in it[-1]} - set(m.components) - set(m.sets)
     for it in items:
         if it[0] != "const":
             continue
@@ -143,8 +145,10 @@ def load(path):
         if it[0] in ("const", "override") and it[1] in m.components:
             if "terraform" in it[-1]:
                 m.components[it[1]]["terraform"] = True
+            if "marked" in it[-1]:
+                m.components[it[1]]["marked"] = it[-1]["marked"]
             if it[0] == "override" and "account" in it[-1]:
-                m.components[it[1]]["placed"] = m.components[it[1]].get("terraform", False)
+                m.components[it[1]]["placed"] = S.generated(m.components[it[1]])
             comp, f = m.components[it[1]], it[-1]
             for field, key in (("attaches", "attaches"), ("guardedBy", "guarded_by"), ("forwardsTo", "forwards_to"),
                                ("deliversTo", "delivers_to")):
@@ -199,7 +203,7 @@ def evaluate(path, mutant=None, detail=False):
             continue
         if v == "not decided" and c["kind"] == "can":
             rests = lang.rests_on(c) if lang.targets(c) else None
-            out.append(("  rests on", "an import without marks" if lang.unmarked() else
+            out.append(("  rests on", "an import without marks" if lang.unmarked(c) else
                         rests if isinstance(rests, str) else
                         ", ".join(sorted(mark_text(m, x) for x in rests)) if rests
                         else "no target" if not lang.targets(c) else "the route from there, which the model does not prove"))
@@ -222,11 +226,11 @@ def expectations(path):
 
 
 def readable(text):
-    """A sentence that the binary reads: P52a has the forms of `cannot` but for the join."""
-    return not re.search(r"^can\(|\.(withFootholds|withPermissions)\(", text)
+    """A sentence that the binary reads: P52a has the forms of `cannot` but for the join, P52c has `can`."""
+    return not re.search(r"\.(withFootholds|withPermissions|during)\(", text)
 
 
-VERDICT = re.compile(r"^((?:cannot|resistsCompromise)\(.*): (met|unmet|not decided)(?: \(|$)")
+VERDICT = re.compile(r"^((?:cannot|can|resistsCompromise)\(.*): (met|unmet|not decided)(?: \(|$)")
 
 
 def answers(stdout):
@@ -271,8 +275,8 @@ def methods(c):
 
 
 def sentence(c):
-    """A `cannot` as a model writes it."""
-    return f'cannot({named(c["subject"], c.get("subject_is_pattern"))}, {arguments(c)})' + "".join(
+    """A `cannot` or a `can` as a model writes it."""
+    return f'{c["kind"]}({named(c["subject"], c.get("subject_is_pattern"))}, {arguments(c)})' + "".join(
         f".{m}({', '.join(names)})" for m, names in methods(c))
 
 
@@ -280,7 +284,7 @@ def printed(c):
     """A check as its verdict line writes it."""
     if c["kind"] == "resistsCompromise":
         return f'resistsCompromise({c["target"]}, {c["n"]}) from {c["origin"]}'
-    return f'cannot({named(c["subject"], c.get("subject_is_pattern"))}, {arguments(c)})' + "".join(
+    return f'{c["kind"]}({named(c["subject"], c.get("subject_is_pattern"))}, {arguments(c)})' + "".join(
         f" {m} {', '.join(names)}" for m, names in methods(c))
 
 
@@ -345,7 +349,13 @@ def core(binary=None):
 
 # What the binary says to each form, alone in a model that is otherwise fine.
 REFUSED = [
-    ('can(Glass, "delete", Db)', "UnknownPredicate", "unknown check `can`"),
+    ('can(Glass, "delete", Db).during(IdpDown)', "UnknownMethod", "is not asked yet"),
+    ('can(Glass, "any", Db)', "InvalidClause", "asks about one deed"),
+    ('can("G*", "delete", Db)', "InvalidClause", "has one subject"),
+    ('can(Glass, both(read(Db), delete(Db)))', "InvalidClause", "one check for each"),
+    ('can(Glass, "delete", Db).except("X*")', "UnknownMethod", "has one subject"),
+    ('can(Glass, "delete", Db).withFootholds(1)', "UnknownMethod", "no method `.withFootholds`"),
+    ('can(Glass, "delete", Db).from(Internet).from(Internet)', "InvalidClause", "given twice"),
     ('cannot(Glass, "delete", Db).withFootholds(0)', "UnknownMethod", "no method `.withFootholds`"),
     ("resistsCompromise(Db, 1).withPermissions()", "UnknownMethod", "no method `.withPermissions`"),
     ("const M: PermissionSet = { label: \"m\", requires: [Idp] }\nconst Idp: Role = { label: \"i\", needs: 1 }", None, None),

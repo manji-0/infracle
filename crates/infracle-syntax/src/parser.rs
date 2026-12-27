@@ -643,7 +643,7 @@ impl Parser {
         self.expect(&Tok::LParen, "`(`")?;
         let takes_condition = name.name == "always";
         // `both(read(X), ...)`, `uncertain(caller(K))`.
-        let takes_calls = matches!(name.name.as_str(), "cannot" | "both" | "uncertain");
+        let takes_calls = matches!(name.name.as_str(), "cannot" | "can" | "both" | "uncertain");
         let mut args = Vec::new();
         if self.peek(0) != Some(&Tok::RParen) {
             loop {

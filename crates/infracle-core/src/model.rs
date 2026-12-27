@@ -493,6 +493,22 @@ pub enum Grantee {
     Pattern(String, Span),
 }
 
+impl Grantee {
+    /// As written: a name, or a pattern in quotes.
+    pub fn text(&self, m: &Model) -> String {
+        let name = match self {
+            Grantee::Component(x) => &m.component(*x).name,
+            Grantee::Role(x) => &m.role(*x).name,
+            Grantee::Set(x) => &m.permission_set(*x).name,
+            Grantee::Account(x) => &m.account(*x).name,
+            Grantee::Policy(x) => &m.policy(*x).name,
+            Grantee::Guardrail(x) => &m.guardrail(*x).name,
+            Grantee::Pattern(p, _) => return format!("\"{p}\""),
+        };
+        name.clone()
+    }
+}
+
 /// A condition on the network a request comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Condition {
@@ -514,6 +530,23 @@ pub struct Statement {
     /// `maybe_deny`.
     pub uncertain: bool,
     pub span: Span,
+}
+
+impl Statement {
+    /// As a model writes it, without its mark.
+    pub fn text(&self, m: &Model) -> String {
+        let targets: Vec<String> = self.targets.iter().map(|t| t.text(m)).collect();
+        let mut out = format!("{}({})", self.action.word(), targets.join(", "));
+        for c in &self.conditions {
+            let (word, nets) = match c {
+                Condition::From(nets) => ("from", nets),
+                Condition::NotFrom(nets) => ("notFrom", nets),
+            };
+            let nets: Vec<&str> = nets.iter().map(|n| m.network(*n).name.as_str()).collect();
+            out += &format!(".{word}({})", nets.join(", "));
+        }
+        out
+    }
 }
 
 /// Who the attacker of a `cannot` holds at the start.
@@ -540,11 +573,27 @@ pub struct NamePattern {
     pub span: Span,
 }
 
+impl NamePattern {
+    pub fn quoted(&self) -> String {
+        format!("\"{}\"", self.text)
+    }
+}
+
 /// Permission sets, by name or by pattern.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SetRef {
     Set(PermissionSetId),
     Pattern(NamePattern),
+}
+
+impl SetRef {
+    /// As written: a name, or a pattern in quotes.
+    pub fn text(&self, m: &Model) -> String {
+        match self {
+            SetRef::Set(s) => m.permission_set(*s).name.clone(),
+            SetRef::Pattern(p) => p.quoted(),
+        }
+    }
 }
 
 /// Whom a `cannot` asks about.
@@ -606,6 +655,17 @@ pub enum Data {
     Pattern(NamePattern),
 }
 
+impl Data {
+    /// As written: a name, or a pattern in quotes.
+    pub fn text(&self, m: &Model) -> String {
+        match self {
+            Data::Component(c) => m.component(*c).name.clone(),
+            Data::Role(r) => m.role(*r).name.clone(),
+            Data::Pattern(p) => p.quoted(),
+        }
+    }
+}
+
 /// The word of a `"hold"`.
 pub const HOLD: &str = "hold";
 
@@ -626,18 +686,10 @@ pub enum Aim {
 impl Aim {
     /// The word of the deed, and its target as written: a name, or a pattern in quotes.
     pub fn text(&self, m: &Model) -> (&'static str, String) {
-        let quoted = |p: &NamePattern| format!("\"{}\"", p.text);
         match self {
-            Aim::Do(deed, data) => {
-                let target = match data {
-                    Data::Component(c) => m.component(*c).name.clone(),
-                    Data::Role(r) => m.role(*r).name.clone(),
-                    Data::Pattern(p) => quoted(p),
-                };
-                (deed.word(), target)
-            }
+            Aim::Do(deed, data) => (deed.word(), data.text(m)),
             Aim::Hold(s) => (HOLD, m.permission_set(*s).name.clone()),
-            Aim::HoldAny { pattern, .. } => (HOLD, quoted(pattern)),
+            Aim::HoldAny { pattern, .. } => (HOLD, pattern.quoted()),
         }
     }
 }
@@ -713,12 +765,9 @@ impl CannotCheck {
         let set = |s: &PermissionSetId| m.permission_set(*s).name.clone();
         let (subject, except): (String, &[SetRef]) = match &self.subject {
             Attackers::One(holder) => (holder.name(m).to_string(), &[]),
-            Attackers::Each { pattern, except } => (format!("\"{}\"", pattern.text), except),
+            Attackers::Each { pattern, except } => (pattern.quoted(), except),
         };
-        let except = except.iter().map(|x| match x {
-            SetRef::Set(s) => set(s),
-            SetRef::Pattern(p) => format!("\"{}\"", p.text),
-        });
+        let except = except.iter().map(|x| x.text(m));
         let from = self.origin.map(|n| m.network(n).name.clone());
         let mut out = format!("cannot({subject}, {})", self.goal.text(m));
         for (word, names) in [
@@ -742,6 +791,48 @@ pub struct CannotCheck {
     pub goal: Goal,
     pub origin: Option<NetworkId>,
     pub span: Span,
+}
+
+/// What the subject of a `can` is to do, to every one of its targets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// One of [`Action::DATA`].
+    Do(Action, Data),
+    /// To hold the set, or each set the pattern matches.
+    Hold(SetRef),
+}
+
+impl Access {
+    /// The word of the deed, and its target as written.
+    pub fn text(&self, m: &Model) -> (&'static str, String) {
+        match self {
+            Access::Do(action, data) => (action.word(), data.text(m)),
+            Access::Hold(set) => (HOLD, set.text(m)),
+        }
+    }
+}
+
+/// `can(X, "deed", target).from(N)`: whoever holds `X` may do the deed to every target, from every
+/// place in `N`, by the rights he is given (docs/permission-questions.md, Decisions 1, 3 and 4).
+#[derive(Clone, Debug)]
+pub struct CanCheck {
+    pub subject: Holder,
+    pub access: Access,
+    pub origin: Option<NetworkId>,
+    pub span: Span,
+}
+
+impl CanCheck {
+    /// The check as its verdict line writes it.
+    pub fn text(&self, m: &Model) -> String {
+        let (word, target) = self.access.text(m);
+        let from = self.origin.map(|n| format!(" from {}", m.network(n).name));
+        format!(
+            "can({}, \"{word}\", {target}){}",
+            self.subject.name(m),
+            from.unwrap_or_default()
+        )
+    }
 }
 
 /// What `resistsCompromise` protects: a component, or a role reached through any member.
@@ -1322,6 +1413,8 @@ pub struct Model {
     pub unread_guardrails: Vec<Guardrail>,
     /// The `cannot` checks, in source order.
     pub cannot: Vec<CannotCheck>,
+    /// The `can` checks, in source order.
+    pub can: Vec<CanCheck>,
     pub(crate) names: HashMap<String, Node>,
     /// The key in [`Model::registry`] of each declaration's type, by the declaration's name. A
     /// `Property` is here too.
@@ -1618,6 +1711,18 @@ impl Model {
     }
     pub fn unread_guardrail(&self, id: UnreadGuardrailId) -> &Guardrail {
         &self.unread_guardrails[id.index()]
+    }
+
+    /// Whether a check asks what a right lets somebody do.
+    pub fn asks_of_permissions(&self) -> bool {
+        !self.cannot.is_empty() || !self.can.is_empty()
+    }
+
+    /// Whether an `override X { ... }` writes `field` of the declaration whose name is at `span`.
+    pub fn is_overridden(&self, span: Span, field: &str) -> bool {
+        let clauses = self.field_overrides.get(&span).map(|o| &o.clauses);
+        let mut clauses = clauses.into_iter().flatten();
+        clauses.any(|c| c.fields.iter().any(|f| f == field))
     }
 
     /// Whether account `x` is `a` or below it by `partOf`, at any depth (`within(a)`).

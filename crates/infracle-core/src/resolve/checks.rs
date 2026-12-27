@@ -36,6 +36,16 @@ impl Resolver {
                 if calls { 2 } else { 3 },
                 &[("from", Some(1)), ("except", None), ("besides", None)],
             ),
+            // One with a deed for its arguments is told so by the check itself.
+            "can" if calls && call.args.len() < 3 => {
+                self.err(
+                    Code::InvalidClause,
+                    call.args[1].span(),
+                    "`can` asks about one deed; write one check for each, as in `can(BreakGlass, \"delete\", Orders)`",
+                );
+                return;
+            }
+            "can" => (3, &[("from", Some(1))]),
             _ if FORMS.contains(&name) => {
                 self.err(
                     Code::UnknownPredicate,
@@ -51,7 +61,7 @@ impl Resolver {
                     Code::UnknownPredicate,
                     call.name.span,
                     format!(
-                        "unknown check `{name}`; expected survives, meetsRto, meetsRpo, tolerates, resistsCompromise or cannot"
+                        "unknown check `{name}`; expected survives, meetsRto, meetsRpo, tolerates, resistsCompromise, cannot or can"
                     ),
                 );
                 return;
@@ -65,7 +75,14 @@ impl Resolver {
                 None => self.err(
                     Code::UnknownMethod,
                     m.name.span,
-                    format!("`{name}` has no method `.{}`", m.name.name),
+                    format!(
+                        "`{name}` has no method `.{}`{}",
+                        m.name.name,
+                        match name {
+                            "can" => super::can::why_not(&m.name.name),
+                            _ => "",
+                        }
+                    ),
                 ),
                 // A list, which the check reads itself.
                 Some(&(_, None)) => {}
@@ -132,6 +149,7 @@ impl Resolver {
             }
             "resistsCompromise" => self.resists_compromise(p),
             "cannot" => self.cannot(p),
+            "can" => self.can(p),
             "survives" => {
                 if let (Some(subject), Some(Node::Scenario(scenario))) = (
                     self.subject(&call.args[0]),

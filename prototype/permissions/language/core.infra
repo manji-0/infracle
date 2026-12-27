@@ -31,7 +31,7 @@ const OpAcct: PermissionSet = { label: "may delete, in the account", allow: [del
 can(OpAcct, "delete", Db) // not decided
 cannot(OpAcct, "delete", Db) // unmet
 // The state does not say which account a bucket is in, and one of them is behind a perimeter.
-const Loose: Component = { label: "a generated bucket without an account", type: "s3", in: R, terraform: "aws_s3_bucket.loose" }
+const Loose: Component = { label: "a generated bucket without an account", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.loose" }
 const Perimeter: Guardrail = { label: "nobody reads what is in the account", deny: [read("*")], bounds: [OpBucket], over: [Acct] }
 const OpBucket: PermissionSet = { label: "reads the bucket", allow: [read(Loose)], trusts: [] }
 can(OpBucket, "read", Loose) // not decided
@@ -42,17 +42,33 @@ const Lent: PermissionSet = { label: "lent role", allow: [delete(Db)], trusts: [
 can(OpGuest, "hold", Lent) // not decided
 cannot(OpGuest, "hold", Lent) // unmet
 // A deny over a pattern covers it only where the set is, and the owner of the other account may admit the set.
-const Lost: Component = { label: "a generated bucket without an account, read from outside", type: "s3", in: R, terraform: "aws_s3_bucket.lost", shareable: true }
+const Lost: Component = { label: "a generated bucket without an account, read from outside", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.lost", shareable: true }
 const OpBlind: PermissionSet = { label: "reads nothing of its own account", allow: [read(Lost)], deny: [read("Lo*")], trusts: [], account: Acct }
 can(OpBlind, "read", Lost) // not decided
 // Nothing denies it, but a set of another account needs the owner of the bucket as well.
-const Stray: Component = { label: "a generated bucket without an account, behind nothing", type: "s3", in: R, terraform: "aws_s3_bucket.stray", shareable: true }
-const Placed: Component = { label: "a generated bucket of the account", type: "s3", in: R, terraform: "aws_s3_bucket.placed", shareable: true, account: Home }
+const Stray: Component = { label: "a generated bucket without an account, behind nothing", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.stray", shareable: true }
+const Placed: Component = { label: "a generated bucket of the account", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.placed", shareable: true, account: Home }
 const Home: Account = { label: "an account that nothing binds" }
 const OpHome: PermissionSet = { label: "reads both buckets by name", allow: [read(Stray, Placed)], trusts: [], account: Home }
 can(OpHome, "read", Stray) // not decided
 cannot(OpHome, "read", Stray) // unmet
 can(OpHome, "read", Placed) // met
+// The same bucket by a role that it is a member of.
+const Shelf: Role = { label: "buckets read together", needs: 1 }
+const StrayToo: Component = { label: "another generated bucket without an account", type: "s3", in: R, fulfils: [Shelf], marked: true, terraform: "aws_s3_bucket.stray2", shareable: true }
+const OpShelf: PermissionSet = { label: "reads the buckets of the role", allow: [read(Shelf)], trusts: [], account: Home }
+can(OpShelf, "read", StrayToo) // not decided
+// An `override` that gives the account does not say that its owner lets the others in.
+const Moved: Component = { label: "a generated bucket whose account the user gives", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.moved", shareable: true, account: Acct }
+const Away: Component = { label: "a generated bucket of another account, as the state shows it", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.away", shareable: true, account: Acct }
+const OpAbroad: PermissionSet = { label: "reads both from another account", allow: [read(Away)], trusts: [], account: Home }
+can(OpAbroad, "read", Away) // met
+// The import could not say whose the set is, so nobody knows what binds it or whether the owner lets it in.
+const Nobody: PermissionSet = { label: "a generated set without an account", allow: [delete(Db)], deny: [read("Aw*")], trusts: [], marked: true, terraform: "aws_iam_role.nobody" }
+const NobodyToo: PermissionSet = { label: "as above, and reads a bucket that its own deny may not reach", allow: [read(Away)], deny: [read("Aw*")], trusts: [], marked: true, terraform: "aws_iam_role.nobody2" }
+can(Nobody, "delete", Db) // not decided
+can(NobodyToo, "read", Away) // not decided
+cannot(Nobody, "delete", Db) // unmet
 
 // Decision 3: from every place, on every target, and in one place at a time.
 const OpLan: PermissionSet = { label: "from the corporate network", allow: [delete(Db).from(Corp)], trusts: [] }
@@ -82,6 +98,22 @@ const OpGrant: PermissionSet = { label: "may give itself anything", allow: [gran
 can(OpUser, "delete", Db) // met
 can(OpUser, "hold", Glass) // met
 can(OpGrant, "delete", Db) // unmet
+// A `Policy` may be detached for one request and used in the next. An operator does not take his own rights apart.
+const Leash: Policy = { label: "allows, and denies the same", allow: [revoke(Leash)], deny: [delete(Db)] }
+const OpLeash: PermissionSet = { label: "may delete, and may take off what denies it", allow: [delete(Db)], policies: [Leash], trusts: [] }
+can(OpLeash, "delete", Db) // unmet
+cannot(OpLeash, "delete", Db) // unmet
+// Who writes the source changes what will run. That is not to write what runs.
+const Src: Component = { label: "an image", type: "registry", in: R }
+const App: Component = { label: "runs the image", type: "container", in: R, codeFrom: [Src] }
+const OpPush: PermissionSet = { label: "writes the image", allow: [write(Src)], trusts: [] }
+can(OpPush, "write", Src) // met
+can(OpPush, "write", App) // unmet
+cannot(OpPush, "write", App) // unmet
+// What everybody may do, the operator may.
+const Board: Component = { label: "a public page", type: "s3", in: R }
+const Everybody: PermissionSet = { label: "everybody", allow: [read(Board)], trusts: [], anyone: true }
+can(OpNone, "read", Board) // met
 cannot(OpGrant, "delete", Db) // unmet
 const DbFw: Firewall = { label: "admits the corporate network", allows: [Corp] }
 const NetDb: Component = { label: "a database entered by password", type: "rdbms", in: R, attaches: [Corp], guardedBy: [DbFw] }
@@ -91,6 +123,26 @@ const OpLogin: PermissionSet = { label: "reads the password", allow: [read(DbSec
 can(OpLogin, "read", NetDb).from(Corp) // met
 can(OpLogin, "read", NetDb).from(Cafe) // not decided
 cannot(OpLogin, "read", NetDb).from(Cafe) // unmet
+// What a route has to be: to each network of the target, by a firewall that somebody wrote.
+const Plant: Network = { label: "a network that Corp does not reach" }
+const TwoNets: Component = { label: "a database in one of two networks", type: "rdbms", in: R, attaches: [Corp, Plant], guardedBy: [DbFw] }
+const NetFw: Firewall = { label: "admits the corporate network, on some port", allows: [Corp], terraform: "aws_security_group.db" }
+const PortDb: Component = { label: "a database behind a group of the state", type: "rdbms", in: R, attaches: [Corp], guardedBy: [NetFw] }
+const Subnet: Network = { label: "a subnet of the state", terraform: "aws_subnet.db" }
+const SubDb: Component = { label: "a database in it", type: "rdbms", in: R, attaches: [Subnet], guardedBy: [SubFw] }
+const SubFw: Firewall = { label: "admits the subnet", allows: [Subnet] }
+const LostDb: Component = { label: "a generated database without a network", type: "rdbms", in: R, marked: true, terraform: "aws_db_instance.lost", account: Home }
+const FreeDb: Component = { label: "a database that names no network", type: "rdbms", in: R }
+const KeyBucket: Component = { label: "a generated bucket", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.key", account: Home }
+const Logins: PermissionSet = { label: "logins of all", allow: [read(TwoNets, PortDb, SubDb, LostDb, FreeDb, KeyBucket)], trusts: [], account: Home }
+const Passwords: Component = { label: "their passwords", type: "secret", in: R, unlocks: [Logins] }
+const OpPass: PermissionSet = { label: "reads the passwords", allow: [read(Passwords)], trusts: [] }
+can(OpPass, "read", TwoNets).from(Corp) // not decided
+can(OpPass, "read", PortDb).from(Corp) // not decided
+can(OpPass, "read", SubDb).from(Subnet) // not decided
+can(OpPass, "read", LostDb).from(Corp) // not decided
+can(OpPass, "read", FreeDb).from(Corp) // met
+can(OpPass, "read", KeyBucket).from(Corp) // met
 const KeyA: Component = { label: "key a", type: "key", in: R }
 const KeyB: Component = { label: "key b", type: "key", in: R }
 const Vault: Component = { label: "under both keys", type: "secret", in: R, encryptedWith: [caller(KeyA), caller(KeyB)] }
@@ -100,9 +152,19 @@ const OpData: PermissionSet = { label: "the data and no key", allow: [read(Maybe
 const OpShred: PermissionSet = { label: "deletes a key", allow: [delete(KeyA)], trusts: [] }
 can(OpKey, "read", Vault) // unmet
 cannot(OpKey, "read", Vault) // unmet
+const Mixed: Component = { label: "some of it under a key that asks nothing of the reader", type: "s3", in: R, encryptedWith: [KeyA, caller(KeyB)] }
+const OpMixed: PermissionSet = { label: "the data and the first key", allow: [read(Mixed), read(KeyA)], trusts: [] }
+const OpBoth: PermissionSet = { label: "the data and the second key", allow: [read(Mixed), read(KeyB)], trusts: [] }
+can(OpMixed, "read", Mixed) // not decided
+can(OpBoth, "read", Mixed) // met
+cannot(OpMixed, "read", Mixed) // unmet
 can(OpData, "read", Maybe) // not decided
 cannot(OpData, "read", Maybe) // unmet
 can(OpShred, "delete", Vault) // unmet
+// A component from a file before the marks: nobody says what its policy or its key may be.
+const Old: Component = { label: "a generated bucket without marks", type: "s3", in: R, terraform: "aws_s3_bucket.old", account: Home }
+const OpOld: PermissionSet = { label: "reads it", allow: [read(Old)], trusts: [], account: Home }
+can(OpOld, "read", Old) // not decided
 cannot(OpShred, "delete", Vault) // unmet
 
 // Decision 5: with the identity provider down. The database may be the very thing that is down.

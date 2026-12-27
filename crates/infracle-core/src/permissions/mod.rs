@@ -18,6 +18,7 @@
 //! up; each round turns on a bit or the closure is fixed, so the number of bits bounds them.
 
 mod bits;
+mod can;
 mod each;
 pub mod formula;
 mod table;
@@ -27,6 +28,7 @@ use crate::model::*;
 use crate::stop::{Stop, Stopped};
 use crate::terraform::iam::glob;
 use bits::{ones, BitRows};
+pub use can::{CanReport, CanVerdict};
 use each::{components_of, matches_some, sets_of, Atom, Known};
 pub use each::{holders, who, Who, WhoTarget};
 use formula::{Batsat, Formula, FxMap, Lit};
@@ -39,6 +41,30 @@ use table::{Admission, Ask, Assume, Picked, Request, Requests, Table};
 pub enum Position {
     Network(NetworkId),
     Elsewhere,
+}
+
+impl Position {
+    fn name(self, m: &Model) -> &str {
+        match self {
+            Position::Network(n) => &m.network(n).name,
+            Position::Elsewhere => "elsewhere",
+        }
+    }
+}
+
+/// The places in `origin`, or every place there is.
+fn positions_of(m: &Model, origin: Option<NetworkId>) -> Vec<Position> {
+    let networks = (0..m.networks.len() as u32).map(NetworkId);
+    match origin {
+        Some(o) => networks
+            .filter(|&x| inside(m, x, o))
+            .map(Position::Network)
+            .collect(),
+        None => networks
+            .map(Position::Network)
+            .chain([Position::Elsewhere])
+            .collect(),
+    }
 }
 
 /// What a request is done to.
@@ -112,9 +138,11 @@ pub struct CannotReport {
 pub struct Report {
     pub blocks: Vec<SetBlock>,
     pub checks: Vec<CannotReport>,
+    /// Every `can`, in source order.
+    pub can: Vec<CanReport>,
     /// `(file name, text)`: `<Set>.smt2` for a block, `cannot-<i>.smt2` for a check, and one per
     /// further formula a check with a pattern as its subject reads ([`each`]); none for a subject
-    /// that was stopped.
+    /// that was stopped. `can-<i>.smt2` for a `can`.
     pub smt: Vec<(String, String)>,
 }
 
@@ -154,6 +182,18 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
             }
         }
     }
+    // Every verdict of a `can` before the reasons of any.
+    let mut attack = crate::compromise::Attack::new(model);
+    let all = 0..model.can.len();
+    let cans: Vec<_> = all
+        .map(|i| can::decide(model, &mut attack, i, smt, stop))
+        .collect();
+    for decided in cans {
+        let (can, text) = decided.explain(&table);
+        let name = format!("can-{}.smt2", can.check + 1);
+        report.smt.extend(text.map(|text| (name, text)));
+        report.can.push(can);
+    }
     for (i, check, subjects) in each {
         decided.push((i, known.each_cannot(&subjects, check)));
     }
@@ -186,7 +226,7 @@ fn one_cannot(
     stop.check()?;
     let literal = Fixpoint::Literal { most: MOST_CLAUSES };
     let mut b = Build::new(table, holder, check.origin, smt, stop, literal)?;
-    let verdict = b.cannot(holder, check)?;
+    let verdict = b.cannot(holder, &check.goal)?;
     Ok((verdict, b.f.smt().map(str::to_string)))
 }
 
@@ -380,18 +420,20 @@ impl<'m> Build<'m> {
         fixpoint: Fixpoint,
     ) -> Result<Self, Stopped> {
         let m = t.m;
+        Build::sent_from(t, subject, positions_of(m, origin), smt, stop, fixpoint)
+    }
+
+    /// [`Build::new`] for an attacker who sends from one of `positions`.
+    fn sent_from(
+        t: &'m Table<'m>,
+        subject: Holder,
+        positions: Vec<Position>,
+        smt: bool,
+        stop: &Stop,
+        fixpoint: Fixpoint,
+    ) -> Result<Self, Stopped> {
+        let m = t.m;
         let n = m.permission_sets.len();
-        let positions = match origin {
-            Some(o) => (0..m.networks.len() as u32)
-                .map(NetworkId)
-                .filter(|&x| inside(m, x, o))
-                .map(Position::Network)
-                .collect(),
-            None => (0..m.networks.len() as u32)
-                .map(|x| Position::Network(NetworkId(x)))
-                .chain([Position::Elsewhere])
-                .collect(),
-        };
         let mut start = vec![false; n];
         for s in start_sets(m, subject) {
             start[s.index()] = true;
@@ -427,10 +469,7 @@ impl<'m> Build<'m> {
     }
 
     fn position_name(&self, p: Position) -> &str {
-        match p {
-            Position::Network(n) => &self.m.network(n).name,
-            Position::Elsewhere => "elsewhere",
-        }
+        p.name(self.m)
     }
 
     /// The request a condition covers or whose target has a policy of its own, built once.
@@ -1165,16 +1204,16 @@ impl<'m> Build<'m> {
         out
     }
 
-    /// The verdict of `check` for `holder`, with the chain read from the model of its one query.
+    /// Whether `holder` reaches what is `asked`, with the chain read from the model of its one query.
     ///
     /// The aims of a `both` are asked together. An attacker who reaches each of them reaches them
     /// in one model: a request keeps the position it has at its first use, and nothing it gains
     /// afterwards takes that away (docs/permission-questions.md, Decision 7).
-    fn cannot(&mut self, holder: Holder, check: &CannotCheck) -> Result<CannotVerdict, Stopped> {
+    fn cannot(&mut self, holder: Holder, asked: &Goal) -> Result<CannotVerdict, Stopped> {
         let k = self.top();
         let m = self.m;
         let mut each = Vec::new();
-        for aim in check.goal.aims() {
+        for aim in asked.aims() {
             let lits = match aim {
                 Aim::Hold(_) | Aim::HoldAny { .. } => {
                     let targets = self.target_sets(aim);
@@ -1193,19 +1232,19 @@ impl<'m> Build<'m> {
             };
             each.push(self.f.or(lits));
         }
-        let (goal, note) = match &check.goal {
+        let (goal, note) = match asked {
             Goal::One(aim) => {
                 let (word, target) = aim.text(m);
                 (each[0], format!("cannot {word} {target}"))
             }
-            Goal::Both { .. } => (self.f.and(each), format!("cannot {}", check.goal.text(m))),
+            Goal::Both { .. } => (self.f.and(each), format!("cannot {}", asked.text(m))),
         };
         if !self.f.query(goal, &note)? {
             return Ok(CannotVerdict::Met);
         }
         let mut chain = Chain::default();
         let mut last: Vec<String> = Vec::new();
-        for aim in check.goal.aims() {
+        for aim in asked.aims() {
             // Two aims may end in the same line, as `write(X)` and `any(X)` do.
             for line in self.explain_aim(aim, &mut chain) {
                 if !last.contains(&line) {
@@ -2035,6 +2074,20 @@ pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
             }
         }
     }
+    for check in &model.can {
+        let (p, hit, kind) = match &check.access {
+            Access::Hold(SetRef::Pattern(p)) => {
+                let mut sets = model.permission_sets.iter();
+                let hit = sets.any(|s| glob(&p.text, &s.name, true));
+                (p, hit, "permission set")
+            }
+            Access::Do(_, Data::Pattern(p)) => (p, any_component(&p.text), "component"),
+            _ => continue,
+        };
+        if !hit {
+            warn(&p.text, p.span, kind);
+        }
+    }
     out
 }
 
@@ -2313,7 +2366,7 @@ mod tests {
                 let never = Stop::never();
                 let mut b = Build::new(&table, holder, None, false, &never, literal).unwrap();
                 let unmet = matches!(
-                    b.cannot(holder, check).unwrap(),
+                    b.cannot(holder, &check.goal).unwrap(),
                     CannotVerdict::Unmet { .. }
                 );
                 (b.top(), unmet)
@@ -2356,7 +2409,7 @@ mod tests {
             };
             let mut b = Build::new(&table, holder, None, true, &never, literal).unwrap();
             let unmet = matches!(
-                b.cannot(holder, check).unwrap(),
+                b.cannot(holder, &check.goal).unwrap(),
                 CannotVerdict::Unmet { .. }
             );
             let says = b.f.smt().unwrap().contains("the rounds end here: round 4");

@@ -239,7 +239,7 @@ pub fn verdicts(
         compromise(model, &[report], false, &mut text);
         push(model.compromise[i].span, judged, text);
     }
-    if !model.cannot.is_empty() {
+    if model.asks_of_permissions() {
         let report = crate::permissions::analyse(model, false, false, stop);
         for r in &report.checks {
             use crate::permissions::CannotVerdict;
@@ -251,6 +251,17 @@ pub fn verdicts(
             let mut text = String::new();
             cannot_lines(model, r, &mut text);
             push(model.cannot[r.check].span, judged, text);
+        }
+        for r in &report.can {
+            use crate::permissions::CanVerdict;
+            let judged = match r.verdict {
+                CanVerdict::Met => Judged::Met,
+                CanVerdict::Unmet => Judged::Unmet,
+                CanVerdict::NotDecided | CanVerdict::Stopped => Judged::NotDecided,
+            };
+            let mut text = String::new();
+            can_lines(model, r, &mut text);
+            push(model.can[r.check].span, judged, text);
         }
     }
     found
@@ -1159,9 +1170,18 @@ pub fn who_bounds_line() -> String {
     format!("bounds: {}\n", PERMISSIONS_BOUNDS.trim_start_matches("; "))
 }
 
-/// The set blocks of `compromise` (when `gap`, each after a blank line) and every `cannot`
-/// verdict with its chain. The exit code: 1 when a `cannot` is unmet, else 2 when a block or a
-/// check is not decided (only a stopped run leaves one so).
+/// What it adds for a `can`: what a `met` does not say (docs/permission-questions.md, Decision 1).
+pub const CAN_BOUNDS: &str = "; can: by the rights the model writes, not that the call succeeds (quotas, deletion protection and passwords are not read)";
+
+/// What the `bounds:` line adds for the permissions of `model`.
+pub fn permissions_bounds(model: &Model) -> String {
+    let can = if model.can.is_empty() { "" } else { CAN_BOUNDS };
+    format!("{PERMISSIONS_BOUNDS}{can}")
+}
+
+/// The set blocks of `compromise` (when `gap`, each after a blank line), every `cannot` verdict with
+/// its chain and every `can` verdict with its reason. The exit code: 1 when a check is unmet, else 2
+/// when a block or a check is not decided.
 pub fn permissions(
     model: &Model,
     report: &crate::permissions::Report,
@@ -1226,6 +1246,16 @@ pub fn permissions(
             _ => {}
         }
     }
+    for r in &report.can {
+        if gap {
+            out.push('\n');
+        }
+        match can_lines(model, r, out) {
+            1 => code = 1,
+            2 if code == 0 => code = 2,
+            _ => {}
+        }
+    }
     code
 }
 
@@ -1279,6 +1309,23 @@ pub fn cannot_lines(model: &Model, r: &crate::permissions::CannotReport, out: &m
         for line in chain {
             writeln!(out, "  {line}").unwrap();
         }
+    }
+    code
+}
+
+/// The line of one `can`, and under it why. The exit code: 1 when unmet, 2 when not decided.
+pub fn can_lines(model: &Model, r: &crate::permissions::CanReport, out: &mut String) -> u8 {
+    use crate::permissions::CanVerdict;
+    let stopped = format!("not decided ({})", crate::compromise::STOPPED);
+    let (word, code) = match r.verdict {
+        CanVerdict::Met => ("met", 0),
+        CanVerdict::Unmet => ("unmet", 1),
+        CanVerdict::NotDecided => ("not decided", 2),
+        CanVerdict::Stopped => (stopped.as_str(), 2),
+    };
+    writeln!(out, "{}: {word}", model.can[r.check].text(model)).unwrap();
+    for line in &r.because {
+        writeln!(out, "  {line}").unwrap();
     }
     code
 }

@@ -2327,11 +2327,6 @@ fn paired<'s>(skeleton: &'s Skeleton, t: &Tracked) -> Option<&'s Decl> {
         .or_else(|| all.first().copied())
 }
 
-/// Whether the model asks what a right lets somebody do, so that its permissions are compared with the state.
-fn asks_of_permissions(model: &Model) -> bool {
-    !model.cannot.is_empty()
-}
-
 /// The declarations of the model that take marks, each with whether it says that they are written, and whether
 /// it names a resource.
 fn taking_marks(model: &Model) -> impl Iterator<Item = (bool, bool)> + '_ {
@@ -2358,7 +2353,7 @@ fn written_with_marks(model: &Model) -> bool {
 /// How many declarations of resources have no `marked: true`, of a model whose permissions are compared: those of a
 /// file that `import terraform` wrote before it wrote marks, and hand-written ones. Their marks are not compared.
 pub fn without_marks(model: &Model) -> usize {
-    match asks_of_permissions(model) {
+    match model.asks_of_permissions() {
         true => taking_marks(model)
             .filter(|(marked, resource)| *resource && !marked)
             .count(),
@@ -2411,7 +2406,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     // The security is compared only for a model that checks it.
     let security = !model.compromise.is_empty();
     // The permissions are compared only for a model that asks about them (Decision D-existing).
-    let permissions = asks_of_permissions(model);
+    let permissions = model.asks_of_permissions();
     let written = build(state)?;
     // What a declaration without `marked: true` is compared with.
     let before = match permissions && !is_marked(model) {

@@ -708,13 +708,46 @@ impl<'m> Attack<'m> {
         shown
     }
 
+    /// Whether the model says, and does not assume, that whoever is on `from` connects to `x`: a route
+    /// leads to each network of `x`, and a firewall that somebody wrote admits every source a packet may
+    /// show there. What the import wrote says less than that: it reads no port and no network ACL, and
+    /// errs toward reachable (docs/permission-questions.md, Decision 4).
+    pub fn surely_connects(&mut self, from: NetworkId, x: ComponentId) -> bool {
+        let model = self.model;
+        let imported = |n: NetworkId| model.network(n).terraform.is_some();
+        let written: Vec<FirewallId> = model.component(x).guarded_by.clone();
+        let written: Vec<FirewallId> = written
+            .into_iter()
+            .filter(|&g| model.firewall(g).terraform.is_none())
+            .collect();
+        let on = &model.component(x).attaches;
+        if on.is_empty() || imported(from) || on.iter().any(|&d| imported(d)) {
+            return false;
+        }
+        on.iter().all(|&d| {
+            let reach = self.reach.entry(d).or_insert_with(|| arrivals(model, d));
+            let shown = reach.get(&from).cloned().unwrap_or_default();
+            !shown.is_empty()
+                && shown.into_iter().all(|seen| {
+                    let actor = match seen {
+                        Seen::Sender => Actor::Network(from),
+                        Seen::Nat(nat) => Actor::Component(nat),
+                    };
+                    self.let_in(&written, actor)
+                })
+        })
+    }
+
     /// No firewall guards `x`, or one of them admits `actor` (docs/compromise.md, When a firewall allows a source).
     fn admits(&self, x: ComponentId, actor: Actor) -> bool {
         let model = self.model;
         let guards = &model.component(x).guarded_by;
-        if guards.is_empty() {
-            return true;
-        }
+        guards.is_empty() || self.let_in(guards, actor)
+    }
+
+    /// One of `guards` admits `actor`.
+    fn let_in(&self, guards: &[FirewallId], actor: Actor) -> bool {
+        let model = self.model;
         let on: Vec<NetworkId> = self
             .networks_of(actor)
             .into_iter()

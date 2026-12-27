@@ -5,8 +5,8 @@ use crate::diag::{has_errors, Code, Diagnostic};
 use crate::ids::*;
 use crate::loss::stopped_events;
 use crate::model::{
-    Aim, Asset, Data, Endpoint, Figures, Grantee, Hold, Hop, Model, Node, Replicas, Replication,
-    Role, Sender, Senders, SlaShortfall, Source,
+    Access, Aim, Asset, Data, Endpoint, Figures, Grantee, Hold, Hop, Model, Node, Replicas,
+    Replication, Role, Sender, Senders, SlaShortfall, Source,
 };
 use std::collections::HashSet;
 
@@ -326,11 +326,11 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
 }
 
 /// The `type` of the data stores the Terraform import writes as plain components.
-const STORES: [&str; 6] = ["s3", "dynamodb", "secret", "key", "gcs", "registry"];
+pub const STORES: [&str; 6] = ["s3", "dynamodb", "secret", "key", "gcs", "registry"];
 
 /// The data stores that only the permission checks read (docs/data-policies.md, Decision 1): a
 /// component of a store type with no figure, which an `account`, `admits`, `encryptedWith`,
-/// `unlocks`, the `codeFrom` of another, a statement, a `cannot` or a Terraform address ties to them. It fulfils no role on purpose. One with a figure is meant for
+/// `unlocks`, the `codeFrom` of another, a statement, a `cannot`, a `can` or a Terraform address ties to them. It fulfils no role on purpose. One with a figure is meant for
 /// an availability check, so an orphan there is still a mistake.
 fn stores(model: &Model) -> Vec<ComponentId> {
     let named: HashSet<ComponentId> = model
@@ -351,6 +351,10 @@ fn stores(model: &Model) -> Vec<ComponentId> {
                     Aim::Do(..) | Aim::Hold(_) | Aim::HoldAny { .. } => None,
                 }),
         )
+        .chain(model.can.iter().filter_map(|c| match c.access {
+            Access::Do(_, Data::Component(c)) => Some(c),
+            _ => None,
+        }))
         .chain(model.components.iter().flat_map(|c| {
             c.encrypted_with
                 .iter()

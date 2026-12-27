@@ -667,7 +667,7 @@ impl Word {
     }
 }
 
-fn pattern(text: &str, span: Span) -> NamePattern {
+pub(super) fn pattern(text: &str, span: Span) -> NamePattern {
     NamePattern {
         text: text.to_string(),
         span,
