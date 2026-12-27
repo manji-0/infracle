@@ -1792,6 +1792,10 @@ fn drift_compares_the_marks() {
         ASKS,
     );
     assert_eq!(code, 1, "{out}");
+    // A `can` asks as well.
+    let can = "can(IamRoleAtk, \"delete\", DbInstanceOrders)";
+    let (code, out) = got.drift(|t| t.edit(&marked, &format!("delete({DB})")), can);
+    assert_eq!(code, 1, "{out}");
     // Nothing asks for a permission, so none is compared.
     let (code, out) = got.drift(|t| t.edit(&marked, &format!("delete({DB})")), "");
     assert_eq!(code, 0, "{out}");

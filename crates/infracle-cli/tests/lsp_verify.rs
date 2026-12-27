@@ -101,8 +101,8 @@ fn member(files: &[PathBuf]) -> &Path {
 }
 
 /// How `verify` judged each check, counted from its output: the `slo` and outage objective
-/// lines of each service, and the lines that start a check, a property, a `resistsCompromise`
-/// or a `cannot`.
+/// lines of each service, and the lines that start a check, a property, a `resistsCompromise`,
+/// a `cannot` or a `can`.
 fn cli_counts(target: &Path, basis: &str) -> (String, Value) {
     let out = Command::new(env!("CARGO_BIN_EXE_infracle"))
         .args(["verify", "--basis", basis])
@@ -119,6 +119,7 @@ fn cli_counts(target: &Path, basis: &str) -> (String, Value) {
         "property ",
         "resistsCompromise(",
         "cannot(",
+        "can(",
     ];
     for line in text.lines() {
         let verdict_line = line.starts_with("  slo ")
@@ -561,6 +562,67 @@ fn each_cannot_sits_on_its_check_with_the_line_and_chain_verify_prints() {
             "{rel}"
         );
     }
+}
+
+/// A `can` is shown like the others: not when it is met, and with why when it is not.
+#[test]
+fn each_can_sits_on_its_check_with_the_reason_verify_prints() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = fs::canonicalize(tmp.path()).unwrap().join("model.infra");
+    let text = r#"const Db: Component = { label: "d", type: "s3", scope: "global" }
+const Op: PermissionSet = { label: "o", allow: [read(Db), write(Db).uncertain(), grant(Op)], trusts: [] }
+can(Op, "delete", Db)
+can(Op, "read", Db)
+can(Op, "write", Db)
+"#;
+    fs::write(&path, text).unwrap();
+    let (cli, counts) = cli_counts(&path, "estimate");
+    let (mut server, _) = Client::start(&[]);
+    server.open(&path, text);
+    server.settle();
+    let answer = verify(&mut server, &path, "estimate");
+    assert_eq!(answer["result"], counts);
+    assert_eq!(counts, json!({ "met": 1, "unmet": 1, "notDecided": 1 }));
+    let published = verdicts(&server.settle());
+    let shown: Vec<(u64, String)> = published[&uri(&path)]
+        .iter()
+        .map(|d| {
+            let line = d["range"]["start"]["line"].as_u64().unwrap();
+            (line, d["message"].as_str().unwrap().to_string())
+        })
+        .collect();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert!(shown[0].1.contains("an attacker reaches it"), "{shown:?}");
+    for ((line, message), want) in shown.iter().zip([2, 4]) {
+        assert_eq!(*line, want);
+        assert!(cli.contains(&format!("{message}\n")), "{message}\n{cli}");
+    }
+}
+
+#[test]
+fn a_can_past_its_deadline_is_not_decided() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = fs::canonicalize(tmp.path()).unwrap().join("chain.infra");
+    let chain = long_chain(1500);
+    let text = chain[..chain.find("cannot(").unwrap()].to_string() + "can(S0, \"hold\", S1499)\n";
+    fs::write(&path, &text).unwrap();
+    let mut server = Client::start_with_options(json!({ "verifyTimeoutSeconds": 0.1 }));
+    server.open(&path, &text);
+    server.settle();
+    let started = Instant::now();
+    let answer = verify(&mut server, &path, "estimate");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert_eq!(
+        answer["result"],
+        json!({ "met": 0, "unmet": 0, "notDecided": 1 })
+    );
+    let published = verdicts(&server.settle());
+    let message = published[&uri(&path)][0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("can(S0, \"hold\", S1499): not decided (Stopped:"),
+        "{message}"
+    );
 }
 
 /// A chain of `n` sets, each assuming the next, and five `cannot` checks along it: each check

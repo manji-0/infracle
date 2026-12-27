@@ -441,10 +441,18 @@ fn the_names_a_deleted_check_writes_are_renamed_with_the_base() {
     assert!(run.status.success(), "{run:?}");
 }
 
-/// The names in `both(...)`, `.except` and `.besides` too, in the check and where a variant deletes it.
+/// The names in `both(...)`, `.except` and `.besides`, and those of a `can`, in the check and where a variant deletes it.
 #[test]
-fn the_names_in_a_both_are_renamed_in_the_check_and_in_its_deletion() {
-    let check = "cannot(\"*\", both(write(Db), hold(\"*\"), hold(Dev))).except(Dev).besides(Dev)\n";
+fn the_names_in_a_check_are_renamed_there_and_in_its_deletion() {
+    for check in [
+        "cannot(\"*\", both(write(Db), hold(\"*\"), hold(Dev))).except(Dev).besides(Dev)\n",
+        "can(Dev, \"write\", Db)\n",
+    ] {
+        renamed_with(check);
+    }
+}
+
+fn renamed_with(check: &str) {
     let base = format!(
         "const Db: Component = {{ label: \"d\", type: \"s3\", scope: \"global\" }}\nconst Dev: PermissionSet = {{ label: \"d\", trusts: [] }}\n{check}"
     );

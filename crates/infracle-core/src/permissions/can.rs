@@ -1125,6 +1125,12 @@ impl<'m> Ask<'m> {
                 break;
             }
         }
+        // What he does himself comes before what he does by way of another set.
+        let steps_to = |s: usize| {
+            let before = |&s: &usize| gained[s].as_ref().and_then(|(_, before, _)| *before);
+            std::iter::successors(Some(s), before).count()
+        };
+        order.sort_by_key(|&s| (m.permission_sets[s].anyone, steps_to(s)));
         let mut lines: Vec<String> = Vec::new();
         let mut used: Vec<usize> = Vec::new();
         let mut last: Vec<(usize, String, Vec<String>)> = Vec::new();
