@@ -397,6 +397,23 @@ can(Op, "read", Orders).from(Office)"#
     assert_eq!(verdict(&format!("{hand}{part}")), met);
 }
 
+/// No condition tells the places apart, and the route does: the first place alone would say `met`.
+#[test]
+fn a_login_has_to_get_there_from_every_place() {
+    let orders = "const Orders: Component = { label: \"d\", type: \"rdbms\", scope: \"global\", attaches: [Internet], guardedBy: [Fw] }\nconst Fw: Firewall = { label: \"f\", allows: [Internet] }\n";
+    let ask = "can(Op, \"read\", Orders)";
+    assert_eq!(
+        verdict(&format!("{LOGIN}{orders}{ask}")),
+        format!("{ask}: not decided / rests on the route to Orders from Corp, elsewhere, which the model does not prove")
+    );
+    let there = verdict(&format!("{LOGIN}{orders}{ask}.from(Internet)"));
+    assert!(there.contains(": met"), "{there}");
+    // A database that no firewall is written for is not known to be open.
+    let bare = orders.replace(", guardedBy: [Fw]", "");
+    let there = verdict(&format!("{LOGIN}{bare}{ask}.from(Internet)"));
+    assert!(there.contains(": not decided"), "{there}");
+}
+
 /// Behind a NAT the target sees the NAT, and the firewall has to admit that.
 #[test]
 fn a_login_through_a_nat_has_to_be_admitted_as_the_nat() {
