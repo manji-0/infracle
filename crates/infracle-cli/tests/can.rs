@@ -342,6 +342,23 @@ fn an_account_that_the_user_gives_does_not_say_that_the_owner_lets_others_in() {
     assert_eq!(shown, format!("{ask}: met / Op reads Lost"));
 }
 
+/// A trust in an account, under a condition that is not read.
+#[test]
+fn an_assumed_trust_of_an_account_is_not_proven() {
+    let model = |trust: &str| {
+        format!(
+            r#"const Op: PermissionSet = {{ label: "o", allow: [assume(Glass)], trusts: [], account: Home }}
+const Glass: PermissionSet = {{ label: "g", allow: [read(Db)], trusts: [{trust}], account: Home }}
+can(Op, "read", Db)"#
+        )
+    };
+    let ask = "can(Op, \"read\", Db)";
+    let met = format!("{ask}: met / Op assumes Glass / Glass reads Db");
+    assert_eq!(verdict(&model("Home")), met);
+    let open = format!("{ask}: not decided / rests on Glass.trusts: Home");
+    assert_eq!(verdict(&model("uncertain(Home)")), open);
+}
+
 // ---- the route of a login ---------------------------------------------------------------------------
 
 const LOGIN: &str = r#"const Secret: Component = { label: "s", type: "secret", scope: "global", unlocks: [Login] }
@@ -372,6 +389,12 @@ can(Op, "read", Orders).from(Office)"#
     assert_eq!(verdict(&model("", imported, "")), open);
     // Nor is one that the packet only passes.
     assert_eq!(verdict(&model(imported, "", "")), open);
+    // Nor one that the target's is a part of, which the packet does not even pass.
+    let vpc = format!("const Vpc: Network = {{ label: \"v\"{imported} }}\n");
+    let part = model("", ", partOf: Vpc", "");
+    assert_eq!(verdict(&format!("{vpc}{part}")), open);
+    let hand = vpc.replace(imported, "");
+    assert_eq!(verdict(&format!("{hand}{part}")), met);
 }
 
 /// Behind a NAT the target sees the NAT, and the firewall has to admit that.

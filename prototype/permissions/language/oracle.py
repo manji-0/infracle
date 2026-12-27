@@ -381,15 +381,11 @@ def asked(binary, seed, rng, m, lang, count, hold, keep):
                          "target": x["targets"][0][0], "target_is_pattern": False})
     with tempfile.TemporaryDirectory() as d:
         model = marked_text(m, list(dict.fromkeys(L.sentence(c) for c in cans)))
-        path = L.written(keep or d, model)
-        if keep:
-            os.replace(path, os.path.join(keep, f"can{seed}.infra"))
-            path = os.path.join(keep, f"can{seed}.infra")
-            if "\noverride " in model:
-                base = os.path.join(keep, f"base{seed}.infra")
-                os.replace(os.path.join(keep, "base.infra"), base)
-                child = open(path).read().replace("./base.infra", f"./base{seed}.infra")
-                with open(path, "w") as f:
+        path = L.written(d, model)
+        if keep:  # the workers share the directory
+            for name in os.listdir(d):
+                child = open(os.path.join(d, name)).read().replace("./base.infra", f"./base{seed}.infra")
+                with open(os.path.join(keep, f"base{seed}.infra" if name == "base.infra" else f"can{seed}.infra"), "w") as f:
                     f.write(child)
         r = subprocess.run([binary, "compromise", path], capture_output=True, text=True)
     errors = [x for x in (r.stdout + r.stderr).splitlines() if "error[" in x]

@@ -726,13 +726,13 @@ impl<'m> Attack<'m> {
             .filter(|&g| model.firewall(g).terraform.is_none())
             .collect();
         let on = &model.component(x).attaches;
-        if on.is_empty() || imported(from) || on.iter().any(|&d| imported(d)) {
+        if on.is_empty() {
             return false;
         }
         on.iter().all(|&d| {
             let reach = self.reach.entry(d).or_insert_with(|| arrivals(model, d));
             let shown = reach.get(&from).cloned().unwrap_or_default();
-            // Nor does a network that the import wrote, on the way.
+            // Nor does a network that the import wrote, on the way or at either end of it.
             let all = (0..model.networks.len() as u32).map(NetworkId);
             let between: Vec<NetworkId> = all
                 .filter(|n| imported(*n) && reach.contains_key(n))
