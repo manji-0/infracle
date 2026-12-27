@@ -774,7 +774,9 @@ fn strongest(items: Vec<Item>) -> BTreeMap<(Deed, Vec<Condition>, Grantee), Proo
 /// every other target of `d` that the pattern matches (`covered`: in the set's scope, not an
 /// `anyone` or created set), and the seven of them for `any("*")`; a name the pattern does not
 /// match stays. What is only assumed stands for nothing the state proves, so a proven `read(Db)` is
-/// written beside an assumed `read("*")`. A marked deny goes where one the import read covers it.
+/// written beside an assumed `read("*")`. A marked deny goes where another covers it, but not where only
+/// a marked `any("*")` does: that one stands for policies the state does not show, and an `override`
+/// that says there are none must not say it of a Deny that the state shows.
 fn statements(
     items: Vec<Item>,
     allow: bool,
@@ -825,13 +827,13 @@ fn statements(
     } else {
         let all = items.clone();
         items.retain(|(deed, conditions, target), proof| {
-            let over = |(d, c, on): &(Deed, Vec<Condition>, Grantee)| {
-                (d == deed || *d == Deed::Any)
+            let over = |((d, c, on), p): (&(Deed, Vec<Condition>, Grantee), &Proof)| {
+                (d == deed || (*d == Deed::Any && p.is_proven()))
                     && (c.is_empty() || c == conditions)
                     && (on == target || (*on == star && matched(target)))
                     && (d, c, on) != (deed, conditions, target)
             };
-            proof.is_proven() || !all.keys().any(over)
+            proof.is_proven() || !all.iter().any(over)
         });
     }
     let mut merged: BTreeMap<(Deed, Vec<Condition>, Proof), Vec<Grantee>> = BTreeMap::new();

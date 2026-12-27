@@ -133,10 +133,10 @@ def stmts(f, key):
 
 def load(path):
     m = Model()
-    overrides = []
-    for it in decls(path):
+    items = decls(path)
+    overrides = [it for it in items if it[0] == "override"]
+    for it in items:
         if it[0] == "override":
-            overrides.append(it)
             continue
         if it[0] == "cannot":
             t, pat = target(it[1][2])
@@ -144,6 +144,8 @@ def load(path):
                              "target_is_pattern": pat, "origin": it[2]})
             continue
         _, name, kind, f = it
+        if kind in ("PermissionSet", "Policy", "Guardrail"):
+            f = {k: v for d in [f, *(o[2] for o in overrides if o[1] == name)] for k, v in d.items()}
         if kind in NETWORK_KINDS:
             m.networks[name] = f.get("partOf")
         elif kind == "Account":
@@ -178,6 +180,8 @@ def load(path):
                                   "runs_as": lst(f.get("runsAs", "[]")),
                                   "roles": lst(f.get("fulfils", "[]")), "account": f.get("account")}
     for _, name, f in overrides:
+        if name not in m.components:
+            continue
         if "runsAs" in f:
             m.components[name]["runs_as"] = lst(f["runsAs"])
         if "account" in f:

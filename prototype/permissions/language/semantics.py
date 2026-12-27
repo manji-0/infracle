@@ -44,6 +44,7 @@ MUTANTS = {
     # Decision 2: a file generated before there were marks (imports.py has the cases)
     "old-imports-trusted": "a generated declaration without `marked: true` is read as proven",
     "no-account-is-proven": "a generated component without `account` is in no account",
+    "own-allow-is-enough-abroad": "an allow that names a component without `account` works wherever it lies",
     "no-account-is-widest": "for `unmet`, a generated component without `account` is in no account",
     # Decision 3: for whom, and from where
     "any-position": "one position that works is enough",
@@ -145,10 +146,14 @@ class Language:
         return sorted(n for t in (self.m.sets, self.m.policies, self.m.guardrails) for n, d in t.items()
                       if d.get("terraform") and not d.get("marked"))
 
-    def homes(self, w):
+    def homes(self, w, check, strict=True):
         """The worlds that differ in where the generated components without `account` lie. The state does
-        not say, so each may be in any account of the model, or in one that the model does not name."""
-        lost = [c for c, d in w.components.items() if d.get("terraform") and d["account"] is None]
+        not say, so each may be in any account of the model, or in one that the model does not name. Only the
+        components that a step of `check` acts on count: its targets, the secrets that unlock a set and the keys.
+        `strict`: only what is sure to be there gives something."""
+        acted = self.targets(check) | {k for d in w.components.values() for k, _ in d.get("encrypted_with") or []}
+        lost = [c for c, d in w.components.items()
+                if d.get("terraform") and d["account"] is None and (c in acted or d.get("unlocks"))]
         if not lost or not w.accounts or self.x == "no-account-is-proven":
             return [w]
         out = []
@@ -157,8 +162,25 @@ class Language:
             v.accounts.setdefault("an account outside the model", None)
             for c, a in zip(lost, where):
                 v.components[c]["account"] = a
+                if strict and self.x != "own-allow-is-enough-abroad":
+                    self.abroad(v, c, a)
             out.append(v)
         return out
+
+    @staticmethod
+    def abroad(v, c, account):
+        """A set of another account needs the owner of `c` too, and the state that shows no `account` for `c` does not
+        show that the owner lets it in: its own statement on `c` gives nothing there."""
+        def rest(xs):
+            kept = [dict(s, targets=[t for t in s["targets"] if t != (c, False)]) for s in xs]
+            return [s for s in kept if s["targets"]]
+        for name, st in v.sets.items():
+            if st["account"] == account or not (st["account"] or st.get("terraform")):
+                continue
+            st["allow"] = rest(st["allow"])
+            own = [(f"{p} of {name}", v.policies[p]) for p in st["policies"]]
+            v.policies.update((p, dict(d, allow=rest(d["allow"]))) for p, d in own)
+            st["policies"] = [p for p, _ in own]
 
     # -- networks -----------------------------------------------------------------------------------------
     def above(self, n):
@@ -312,11 +334,11 @@ class Language:
         if self.x == "marks-ignored":
             worlds = [may]
         worlds = [self.world(r) for r in worlds]
-        if all(self.able(v, check, True, failed) for w in worlds for v in self.homes(w)):
+        if all(self.able(v, check, True, failed) for w in worlds for v in self.homes(w, check)):
             return "not decided" if self.unmarked() and self.x != "old-imports-trusted" else "met"
         # No account is the widest for all: a pattern of an `allow` covers a component in none, and so does
         # one of a `deny`, which does not cover a component in another account.
-        wider = [v for w in worlds for v in ([w] if self.x == "no-account-is-widest" else [w] + self.homes(w))]
+        wider = [v for w in worlds for v in ([w] if self.x == "no-account-is-widest" else [w] + self.homes(w, check, False))]
         if self.x == "undecided-is-unmet" or not any(self.able(w, check, False, failed) for w in wider):
             return "unmet"
         return "not decided"
@@ -331,7 +353,7 @@ class Language:
 
         def met(good):
             return all(self.able(v, check, True, failed)
-                       for v in (self.homes if homes else lambda w: [w])(self.world((may & good) | (deny - good))))
+                       for v in (self.homes if homes else lambda w, _: [w])(self.world((may & good) | (deny - good)), check))
         homes = False
         good = may | deny
         if met(good):

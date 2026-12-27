@@ -1572,7 +1572,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if principal == "*" {
                     open = Some(open.map_or(proof, |p| p.or(proof)));
                     let d = self.outside.get("*", || "IdentityAnyone".to_string());
-                    d.allow.push(Item::on(Deed::Assume, target.clone(), proof));
+                    // It takes the credentials of some account, and those of a set may be denied it.
+                    let assume = Item::on(Deed::Assume, target.clone(), Proof::Assumed);
+                    d.allow.push(assume);
                     continue;
                 }
                 let account = account_of(&principal);
@@ -1899,9 +1901,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         } else {
             st
         };
-        let allow = st.effect == Effect::Allow;
         let (conditions, unread) = self.conditions(st);
-        if !allow {
+        // A `Deny` is read with the other statements of its document (`doc_denies`).
+        if st.effect == Effect::Deny {
             let dropped = if !unread.is_empty() {
                 self.notes.denies(
                     owner,
@@ -1914,6 +1916,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.notes
                     .denies(owner, "a Deny with NotResource is dropped")
             } else {
+                if let (None, Who::Set(set)) = (only, who) {
+                    self.gather_notes(st, set);
+                }
                 Dropped::without_note("one that does not cover every row of a deed denies no deed")
             };
             deny_to.extend(self.may_deny(dropped, st, who, only));
@@ -1930,7 +1935,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .find(|c| c.key == "iam:passedtoservice")
             .cloned();
         let mut patterns: BTreeSet<Deed> = BTreeSet::new();
-        if allow && everything {
+        if everything {
             for d in Deed::SEVEN {
                 if d == Deed::Pass && passed_to.is_some() {
                     continue;
@@ -1946,13 +1951,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         let covers = |arn: &str| st.resource.as_ref().is_none_or(|r| r.covers(arn, true));
         // The rows the statement's actions cover, whatever the declaration.
-        let rows: Vec<&'static iam_actions::Row> = if allow {
-            ROWS.iter()
-                .filter(|r| st.action.covers(r.action, false))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let rows: Vec<&'static iam_actions::Row> = ROWS
+            .iter()
+            .filter(|r| st.action.covers(r.action, false))
+            .collect();
         let mut items: Vec<Item> = patterns
             .iter()
             .map(|d| Item {
@@ -1962,17 +1964,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                 proof: self.pattern_proof(st, *d),
             })
             .collect();
-        // A `Deny` is read with the other statements of its document (`doc_denies`); here only its
-        // notes are written.
-        for x in self.declared.iter().filter(|_| allow) {
+        for x in self.declared.iter() {
             if only.is_some_and(|o| o != x.address) {
                 continue;
             }
             // The set's own allow of a component of another account is one side of a cross-account
             // request, and a pattern stops at the set's account: what both sides allow is written by
             // name beside it.
-            let elsewhere = allow
-                && only.is_none()
+            let elsewhere = only.is_none()
                 && matches!(who, Who::Set(_))
                 && !matches!(x.target, Target::Role | Target::User)
                 && match (self.account_of(who), Self::arn_account(x.arn)) {
@@ -2128,7 +2127,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 {
                     continue;
                 }
-                if r.reading == RowReading::PassRole && allow {
+                if r.reading == RowReading::PassRole {
                     if let Some(c) = &passed_to {
                         if !self::passed_to(&self.trust, self.notes, c, x.address, owner) {
                             continue;
@@ -2138,18 +2137,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if r.reading == RowReading::PassRole
                     && !self.trust.get(x.address).is_some_and(|t| t.service)
                 {
-                    if allow {
-                        self.notes.less(
-                            owner,
-                            format!(
-                                "iam:PassRole on {}, whose trust names no service; read as passing nothing",
-                                x.address
-                            ),
-                        );
-                    }
+                    self.notes.less(
+                        owner,
+                        format!(
+                            "iam:PassRole on {}, whose trust names no service; read as passing nothing",
+                            x.address
+                        ),
+                    );
                     continue;
                 }
-                if r.reading == RowReading::Indirect && allow {
+                if r.reading == RowReading::Indirect {
                     self.notes.beside(
                         owner,
                         format!("{} on {} is read as {}", r.action, x.address, r.deed.word()),
@@ -2291,7 +2288,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         if only.is_none() {
-            if allow && !patterns.contains(&Deed::Revoke) {
+            if !patterns.contains(&Deed::Revoke) {
                 let mut revoked = self.revoked(&Statements(vec![st]), owner, who, true);
                 revoked.extend(self.org_revoked(&Statements(vec![st]), owner, who, true));
                 items.extend(revoked.into_iter().map(|(deed, target)| Item {
@@ -2301,22 +2298,18 @@ impl<'p, 'a> Reading<'p, 'a> {
                     proof: Proof::when(self.is_read(st)),
                 }));
             }
-            if allow {
-                items.extend(self.on_created(st, who, &conditions));
-            }
+            items.extend(self.on_created(st, who, &conditions));
         }
-        if allow {
-            items.extend(self.derives(st, who, only, &conditions));
-            if only.is_none() {
-                items.extend(self.opens_copies(st, who, &conditions));
-            }
+        items.extend(self.derives(st, who, only, &conditions));
+        if only.is_none() {
+            items.extend(self.opens_copies(st, who, &conditions));
         }
         if only.is_none() {
             if let Who::Set(set) = who {
                 self.gather_notes(st, set);
             }
         }
-        if allow && !unread.is_empty() && !items.is_empty() {
+        if !unread.is_empty() && !items.is_empty() {
             // Each of the items is marked: see `is_read`.
             self.notes.gave(
                 owner,
@@ -2326,7 +2319,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 ),
             );
         }
-        if allow && matches!(st.resource, Some(Match::Not(_))) && only.is_none() {
+        if matches!(st.resource, Some(Match::Not(_))) && only.is_none() {
             self.notes.less(
                 owner,
                 "NotResource is read over the generated declarations; a hand-written one is not covered",

@@ -959,7 +959,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     owner,
                     "a Deny with NotPrincipal is not read; it could only remove damage",
                 );
-                self.doubt_denies(dropped, address, std::slice::from_ref(st), everyone());
+                self.doubt_denies(dropped, address, std::slice::from_ref(st), everyone(), &[]);
                 continue;
             }
             if !self.kept_deny(st) {
@@ -972,7 +972,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 let dropped = self.notes.denies(owner, why);
                 let bounds = self.may_bind(st);
-                self.doubt_denies(dropped, address, std::slice::from_ref(st), bounds);
+                self.doubt_denies(dropped, address, std::slice::from_ref(st), bounds, &[]);
                 continue;
             }
             for p in principals_of(st) {
@@ -996,7 +996,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             ),
                         );
                         let bounds = self.may_be(&p);
-                        self.doubt_denies(dropped, address, std::slice::from_ref(st), bounds);
+                        self.doubt_denies(dropped, address, std::slice::from_ref(st), bounds, &[]);
                         continue;
                     }
                 };
@@ -1035,7 +1035,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             let own: Vec<Statement> = own.collect();
             let who = vec![self.bound(bind.clone())];
             let dropped = Dropped::without_note("what `doc_denies` leaves out of them");
-            self.doubt_denies(dropped, address, &own, who);
+            let read = self.doc_denies_quietly(&own, address);
+            self.doubt_denies(dropped, address, &own, who, &read);
             let flat = Statements(
                 statements
                     .iter()
@@ -1188,15 +1189,15 @@ impl<'p, 'a> Reading<'p, 'a> {
         out
     }
 
-    /// What the Denies of the policy of `address` may deny `bounds` beside what is read of them.
+    /// What the Denies of the policy of `address` may deny `bounds` beside `read`, which another guardrail denies them.
     fn doubt_denies(
         &mut self,
         dropped: Dropped,
         address: &'a Address,
         statements: &[Statement],
         bounds: Vec<Grantee>,
+        read: &[Item],
     ) {
-        let read = self.doc_denies_quietly(statements, address);
         let is = |a: &Item, b: &Item| a.deed == b.deed && a.target == b.target;
         let deny: Vec<Item> = statements
             .iter()

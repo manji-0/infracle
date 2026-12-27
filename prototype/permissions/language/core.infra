@@ -45,6 +45,14 @@ cannot(OpGuest, "hold", Lent) // unmet
 const Lost: Component = { label: "a generated bucket without an account, read from outside", type: "s3", in: R, terraform: "aws_s3_bucket.lost", shareable: true }
 const OpBlind: PermissionSet = { label: "reads nothing of its own account", allow: [read(Lost)], deny: [read("Lo*")], trusts: [], account: Acct }
 can(OpBlind, "read", Lost) // not decided
+// Nothing denies it, but a set of another account needs the owner of the bucket as well.
+const Stray: Component = { label: "a generated bucket without an account, behind nothing", type: "s3", in: R, terraform: "aws_s3_bucket.stray", shareable: true }
+const Placed: Component = { label: "a generated bucket of the account", type: "s3", in: R, terraform: "aws_s3_bucket.placed", shareable: true, account: Home }
+const Home: Account = { label: "an account that nothing binds" }
+const OpHome: PermissionSet = { label: "reads both buckets by name", allow: [read(Stray, Placed)], trusts: [], account: Home }
+can(OpHome, "read", Stray) // not decided
+cannot(OpHome, "read", Stray) // unmet
+can(OpHome, "read", Placed) // met
 
 // Decision 3: from every place, on every target, and in one place at a time.
 const OpLan: PermissionSet = { label: "from the corporate network", allow: [delete(Db).from(Corp)], trusts: [] }

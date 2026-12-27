@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import semantics as S  # noqa: E402
@@ -93,25 +94,37 @@ def unmark(m):
 NAMES = re.compile(r"uncertain\((\w+)\)")
 
 
-def load(path):
-    src = open(path).read()
+def copies(path, made):
+    """The path of a copy of the file at `path`, and of what it extends, with the names in `uncertain(...)` plain, and of one
+    with them as they are, both without the checks; and the checks."""
     kept, lines = [], []
-    for line in src.splitlines():
+    for line in open(path).read().splitlines():
         (lines if CHECK.match(line) else kept).append(line.split(" //")[0] if CHECK.match(line) else line)
-    here = os.path.dirname(os.path.abspath(path))
-    text = re.sub(r'^extends\s+"([^"]+)"', lambda x: f'extends "{os.path.join(here, x.group(1))}"', "\n".join(kept), flags=re.M)
-    # names wrapped in `uncertain(...)`: read as plain names, and remembered
-    plain = NAMES.sub(r"\1", re.sub(r"uncertain\(caller\((\w+)\)\)", r"\1", text))
-    with tempfile.NamedTemporaryFile("w", suffix=".infra", delete=False) as f:
-        f.write(plain)
-    with tempfile.NamedTemporaryFile("w", suffix=".infra", delete=False) as g:
-        g.write(text)
+    here, texts = os.path.dirname(os.path.abspath(path)), ["\n".join(kept)] * 2
+    base = re.search(r'^extends\s+"([^"]+)"', texts[0], flags=re.M)
+    if base:
+        bases = copies(os.path.join(here, base.group(1)), made)
+        texts = [t.replace(base.group(0), f'extends "{b}"', 1) for t, b in zip(texts, bases)]
+        lines = bases[2] + lines
+    texts[0] = NAMES.sub(r"\1", re.sub(r"uncertain\(caller\((\w+)\)\)", r"\1", texts[0]))
+    out = []
+    for t in texts:
+        with tempfile.NamedTemporaryFile("w", suffix=".infra", delete=False) as f:
+            f.write(t)
+        out.append(f.name)
+    made += out
+    return (*out, lines)
+
+
+def load(path):
+    made = []
+    plain, text, lines = copies(path, made)
     try:
-        m = P51.load(f.name)
-        items, marked = L.decls(f.name), L.decls(g.name)
+        m = P51.load(plain)
+        items, marked = L.decls(plain), L.decls(text)
     finally:
-        os.unlink(f.name)
-        os.unlink(g.name)
+        for f in made:
+            os.unlink(f)
     m.firewalls, m.scenarios, m.needs = {}, {}, {}
     for it in items:
         if it[0] != "const":
@@ -301,10 +314,12 @@ def core(binary=None):
     for c in m.checks:
         if not asked_only and c["kind"] == "can" and lang.can(c, brute=False) != lang.can(c, brute=True):
             bad.append(f"{c['text']}: the two extreme worlds do not answer for all of them")
-    for mutant in S.MUTANTS:
-        if asked_only or mutant == "old-imports-trusted":
-            continue  # imports.py: one such declaration makes every `can` of a file not decided
-        flips = [t for (t, v), (_, g) in zip(got, evaluate(path, mutant)) if v != g]
+    # imports.py has "old-imports-trusted": one such declaration makes every `can` of a file not decided.
+    mutants = [] if asked_only else [x for x in S.MUTANTS if x != "old-imports-trusted"]
+    with ProcessPoolExecutor(14) as ex:
+        answers = list(ex.map(evaluate, [path] * len(mutants), mutants))
+    for mutant, changed in zip(mutants, answers):
+        flips = [t for (t, v), (_, g) in zip(got, changed) if v != g]
         if not flips:
             bad.append(f"no check catches the reading {mutant}")
         elif "-v" in sys.argv:
