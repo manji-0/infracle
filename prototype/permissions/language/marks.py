@@ -165,7 +165,7 @@ def models(ref, binary):
     subprocess.run(["tar", "-x", "-C", before], input=archive, check=True)
     # `core.infra` has the marks, and a sample may have a `can`, which R does not read.
     paths = [p for p in corpus.tracked() if not p.endswith("language/core.infra")]
-    paths = [p for p in paths if os.path.isdir(p) or not re.search(r"^can\(", open(p).read(), re.M)]
+    paths = [p for p in paths if os.path.isdir(p) or not re.search(r"^can\(", open(p, errors="replace").read(), re.M)]
     paths += corpus.composed() + corpus.oracle(1, 150) + corpus.perf(sizes=(10, 25), seeds=(1,))
 
     def one(path):

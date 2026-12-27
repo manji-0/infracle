@@ -374,6 +374,21 @@ can(Op, "read", Db)"#
     assert_eq!(verdict(&model("uncertain(Home)")), open);
 }
 
+/// A `Policy` without an account lives in that of its set, so its patterns stop there (docs/grant-scope.md, Scope).
+#[test]
+fn the_pattern_of_a_policy_stops_at_the_account_of_its_set() {
+    let model = |account: &str| {
+        format!(
+            r#"const Pol: Policy = {{ label: "p", deny: [any("*")] }}
+const There: Component = {{ label: "t", type: "s3", scope: "global", account: {account} }}
+const Op: PermissionSet = {{ label: "o", allow: [read(There)], trusts: [], account: Home, policies: [Pol] }}
+can(Op, "read", There)"#
+        )
+    };
+    assert!(verdict(&model("Away")).contains(": met"));
+    assert!(verdict(&model("Home")).contains(": unmet"));
+}
+
 // ---- the route of a login ---------------------------------------------------------------------------
 
 const LOGIN: &str = r#"const Secret: Component = { label: "s", type: "secret", scope: "global", unlocks: [Login] }

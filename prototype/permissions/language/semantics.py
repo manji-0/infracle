@@ -152,6 +152,9 @@ class Language:
             if may:
                 d["encrypted_with"] = [(k, (name, "encrypted_with", k) in real if k in may else caller)
                                        for k, caller in d["encrypted_with"]]
+        for s in m.sets.values():  # a `Policy` lives in the account of its set (docs/grant-scope.md, Scope)
+            for p in s["policies"]:
+                m.policies[p]["account"] = m.policies[p].get("account") or s["account"]
         return m
 
     def wide(self):

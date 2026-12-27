@@ -21,6 +21,30 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `share.py` | How much `can` would decide of the tracked states, and how much once the user settles what no state shows | `python3 prototype/permissions/language/share.py B [STATE ...]` |
 | `notes.py`, `data/notes.txt` | Which way each note of the import errs. With files, it sorts their notes | `python3 prototype/permissions/language/notes.py [FILE.infra ...]` |
 
+## Results with P52c (2026-12-28)
+
+`R` is the binary of `0607131`, the last one without `can`. `B` is built from the last change of `crates/` but tests.
+
+| Command | Result |
+|---|---|
+| `load.py --core B` | 110 checks, 42 rejected readings, 96 asked of the binary, 15 of them with who reaches the target, failures 0 |
+| `load.py --today B` | 10 forms refused, failures 0 |
+| `oracle.py B 3000 --can` with seeds 20261228, 77001 and 88002, `oracle.py B 3000 88003`, `oracle.py B 800 53 --forms`, `alone.py B 800 54` | differences 0; no rule untried |
+| `imports.py B` | 70 cases, failures 0 |
+| `sound.py B --cloud aws --seeds 4000 --first 15000000` | 118,356 questions: met 7%, unmet 61%, not decided 32%. Truly allowed 11,420, of them met 8,190 and unmet 0. Wrong 0 |
+| `sound.py B --cloud gcp --seeds 4000 --first 15000000` | 69,446 questions: met 15%, unmet 58%, not decided 27%. Truly allowed 13,243, of them met 10,213 and unmet 0. Wrong 0 |
+| `short.py B --seeds 3000` from 3000000 and from 5000000 | 12,000 states, differences 0 |
+| `share.py B` | of 265 questions that are not `unmet`, met 0 as imported, 158 with `noUnseenDenials` on every account, 164 once attached policies are settled too. All 1,731 questions of a round take the binary about 0.14 s |
+| `cost.py B` | [the table of the memo](../../../docs/permission-questions.md#the-encoding-and-what-it-costs) |
+| `marks.py models R B --before 0607131` | 1,869 models, 4,623 files of `--smt2`, differing 0. Models with a `can` are left out, and so are the names of the new fields and of `can` in the lists of an error message |
+| `marks.py states R B --before 0607131`, the tracked states and 3,313 random ones | 3,344 states, differing by `unseenIn` alone |
+| `../perf/smt2_check.py z3 B Z3` on 602 models with `can`, `Z3` 5.1.0 | 74,185 queries, files where z3 differs 0 |
+| `mutants.py` | 119 mistakes, 85 of them in `can` and `noUnseenDenials`, unseen 0 |
+| `import_mutants.py 'marks.rs doubt' 'org.rs write_org_guards' 'resource.rs'` | IMUT |
+| `../p47`, `../guardrails`, `../templates`, `../compute`, `../datastores`: `checks.py`; `run_p45.sh`, `run_core.sh`, `load.py --core`, and `oracle.py B 300 5` | failures 0, differences 0 |
+
+The oracle found two mistakes in the code while it was written, both a `met` or a `not decided` against the language, and one in `semantics.py`: a `Policy` without an `account` lives in the account of its set, and the rules here read it as in none.
+
 ## Results after `sqs:PurgeQueue` stopped proving (2026-12-28)
 
 `R` is the binary of `aae671c`.
