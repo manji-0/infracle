@@ -25,7 +25,7 @@ TF = "crates/infracle-core/src/terraform/"
 RULES = [(r"(?<!== Some\()Proof::Assumed\b(?!\s*=>)", "Proof::Proven"),
          (r"Proof::when\((?!true)", "Proof::when(true || "),
          (r"self\.outside\.doubt\(", "drop("),
-         (r"(?<!== )KeyNeed::Maybe\b(?!\s*=>)", "KeyNeed::No"),
+         (r"(?<!== )KeyNeed::Maybe\b(?!\)?\s*=>)", "KeyNeed::No"),
          (r"\bself\.doubt_\w+\((dropped|lost|hidden|lacking)\b[^;]*\);", r"drop(\1);"),
          (r"(Fact::\w+) => (?!false)", r"\1 if true => true, \g<0>")]
 NOT_IN = ("skeleton.rs",)  # what a proof is

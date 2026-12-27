@@ -536,7 +536,7 @@ The commands and results are in [the README](../prototype/permissions/language/R
 
 - **`sound.py`** draws states of AWS and Google Cloud and compares `can` on the import with an evaluator of the providers' rules, which reads neither the import nor its tables. On 20,000 states no `met` is wrong, and no `unmet` is either. It found four missing marks. A deed that the state allows and that is never `met` fails the check, but for the write of a bucket and the deletion of a key in Google Cloud, which no single permission does.
 - **`imports.py`** has 51 states, one or more for each class of mark, and says what each verdict rests on.
-- **`import_mutants.py`** takes away one mark at a time, at every place that writes one. MUTANTS2
+- **`import_mutants.py`** takes away one mark at a time, at every place that writes one. Of 116 places, 113 are seen by a check or a test, and 3 change nothing, each with its reason in the script.
 - **`marks.py`** compares with the binary of `dd6a053`. An import differs by marks alone on 30 tracked states and 2,610 random ones, and `verify` and `compromise` answer both the same. No output of 1,865 other models changes, `--smt2` included.
 - **The earlier checks** of `prototype/permissions` pass. They found one defect: the import panicked on a Google state that names an account by its email alone and has a deny policy that is read in part.
 

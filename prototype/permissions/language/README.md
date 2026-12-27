@@ -31,7 +31,7 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `imports.py B` | 51 cases, failures 0 |
 | `sound.py B --cloud aws --seeds 10000 --first 200000` | 296,084 questions: met 5%, unmet 61%, not decided 33%. Truly allowed 29,730, of them met 15,341 and unmet 0. Wrong 0 |
 | `sound.py B --cloud gcp --seeds 10000 --first 200000` | 173,231 questions: met 15%, unmet 58%, not decided 27%. Truly allowed 32,856, of them met 25,130 and unmet 0. Wrong 0 |
-| `import_mutants.py` | MUTANTS |
+| `import_mutants.py` | 116 places: 113 seen, 3 that change nothing, each with its reason in the script. One whole run (67 minutes with 6 jobs) left 6 unseen; tests were added and those places run again |
 | `marks.py models R B` | 1,865 models, 4,555 files of `--smt2`, differing 0 |
 | `marks.py states R B` | 30 tracked states and 2,610 random ones, differing 0 |
 | `share.py B` | of 265 questions that are not `unmet`, met 0 as imported, 158 once the guardrails and the policies of functions are settled, 171 once attached policies are too |
