@@ -616,7 +616,7 @@ Here the component does run as the set, so `drift` wants it in `runsAs`, marked 
 |---|---|
 | A Deny of a policy of the set with an unread condition or a `NotResource`, or one that takes a part of the actions of a deed | The set, or the `Policy` of the document |
 | A policy that is attached and in no state, a boundary that is in no state | `any("*")` on the set |
-| Policies that another state attaches: every IAM user, and a role whose `inline_policy` or `managed_policy_arns` the state does not hold | `UnreadAttachments`, one for all of them |
+| Policies that another state attaches: every IAM user, and a role whose `inline_policy` or `managed_policy_arns` the state does not hold | `UnreadAttachmentsOfUsers` and `UnreadAttachmentsOfRoles` |
 | A service account whose `disabled` is not shown to be `false` | `any("*")` on the set |
 | A Deny of a resource policy that is not read, and one with `NotPrincipal` | `UnreadDeniesOf<component>` |
 | The policy of a Lambda function or a CodeBuild project, and one in no state | `UnreadPolicies` |
@@ -628,7 +628,7 @@ Here the component does run as the set, so `drift` wants it in `runsAs`, marked 
 **What settles a mark.**
 
 - `UnreadGuardrails` goes away with `--guardrails` and the states of the organization, when they show where the account or the project lies. In AWS it also goes away when the state itself lists what is attached at every level (`aws_organizations_policies_for_target`, for both types of policy). A Google state never settles it alone, because no resource lists the deny policies of a project.
-- `override UnreadGuardrails { deny: [] }` says that nobody is denied anything there. It is a claim of the model, as is `override UnreadAttachments { deny: [] }`: no other state attaches a policy with a Deny.
+- `override UnreadGuardrails { deny: [] }` says that nobody is denied anything there. It is a claim of the model, as is `override UnreadAttachmentsOfUsers { deny: [] }`: no other state attaches a policy with a Deny to a user. For a role, refresh the state.
 - **Do not empty the `deny` of a set itself** without reading its notes. It holds the Denies that the state shows and that are read in part, and those of a policy or a boundary that is in no state.
 
 The state has to be a refreshed one. An attribute that is missing proves nothing.

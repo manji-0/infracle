@@ -334,9 +334,20 @@ impl<'p, 'a> Reading<'p, 'a> {
             return;
         }
         let dropped = Dropped::without_note("a policy that another state attaches may hold a Deny");
+        // Apart, since a refresh settles the one of a role and nothing but the user's word that of a user.
+        let (base, label) = match r.tf_type == "aws_iam_role" {
+            true => (
+                "UnreadAttachmentsOfRoles",
+                "policies of a role that its resource does not show",
+            ),
+            false => (
+                "UnreadAttachmentsOfUsers",
+                "policies that another state may attach to a user",
+            ),
+        };
         self.outside.doubt(Unread {
-            base: "UnreadAttachments".to_string(),
-            label: "policies that another state may attach to a user or a role".to_string(),
+            base: base.to_string(),
+            label: label.to_string(),
             deny: vec![dropped.on(Deed::Any, Grantee::Pattern("*".to_string()))],
             bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],
             over: Vec::new(),

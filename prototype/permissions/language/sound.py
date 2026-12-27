@@ -765,8 +765,8 @@ def one_aws(binary, tmp, seed):
         if policies and "function" in sc["things"] and not sc["things"]["function"]["unseen"]:
             out.append(override(policies[1], "deny: []"))
         # It says nothing of a Deny that the state shows and that is read in part.
-        if re.search(r"^const UnreadAttachments: ", text, re.M) and sc["sets"]["usr"]["claim"]:
-            out.append(override("UnreadAttachments", "deny: []"))
+        if re.search(r"^const UnreadAttachmentsOfUsers: ", text, re.M) and sc["sets"]["usr"]["claim"]:
+            out.append(override("UnreadAttachmentsOfUsers", "deny: []"))
         if "bucket" in sc["things"] and not sc["things"]["bucket"]["unseen"]:
             account = re.search(rf'^const (\w+): Account = \{{ label: "{A}"', text, re.M)
             out.append(override(names_[ADDRESS["bucket"]], f"account: {account[1]}"))

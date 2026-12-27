@@ -852,8 +852,12 @@ fn a_user_may_have_a_policy_that_the_state_does_not_show() {
     // does not say it of the other.
     let seen = "delete(DbInstanceOrders).uncertain()";
     got.is("IamUserUsr", "deny", &[seen]);
-    got.is("UnreadAttachments", "deny", &["any(\"*\").uncertain()"]);
-    got.is("UnreadAttachments", "bounds", &["IamUserUsr"]);
+    got.is(
+        "UnreadAttachmentsOfUsers",
+        "deny",
+        &["any(\"*\").uncertain()"],
+    );
+    got.is("UnreadAttachmentsOfUsers", "bounds", &["IamUserUsr"]);
     // A refresh writes every policy of a role into its resource. Without them it may have any.
     let mut role = atk(json!([allow("rds:DeleteDBInstance", "*")]));
     assert!(import([vec![db()], role.clone()].concat())
@@ -864,7 +868,7 @@ fn a_user_may_have_a_policy_that_the_state_does_not_show() {
         .unwrap()
         .remove("managed_policy_arns");
     let got = import([vec![db()], role].concat());
-    got.is("UnreadAttachments", "bounds", &["IamRoleAtk"]);
+    got.is("UnreadAttachmentsOfRoles", "bounds", &["IamRoleAtk"]);
 }
 
 #[test]
@@ -1902,6 +1906,24 @@ fn a_role_whose_credentials_may_not_arrive_is_marked_and_stays() {
         );
         vec![template, group]
     };
+    let configuration = |endpoint: &str| {
+        let configuration = res(
+            "aws_launch_configuration.c",
+            json!({"name": "c", "arn": arn("autoscaling", "launchConfiguration:u:launchConfigurationName/c"), "region": R,
+                   "metadata_options": options(endpoint), "iam_instance_profile": "atk"}),
+        );
+        let mut group = group(endpoint).remove(1);
+        group["values"]["launch_template"] = json!([]);
+        vec![
+            configuration,
+            with(group, json!({"launch_configuration": "c"})),
+        ]
+    };
+    let trusting = |statements: Value, more: Vec<Value>| {
+        let mut role = role("atk", json!([allow("sqs:ReceiveMessage", "*")]), json!({}));
+        role[0]["values"]["assume_role_policy"] = json!(doc(statements));
+        import([vec![queue(""), profile()], role, more].concat())
+    };
     let of = |service: Value, more: Vec<Value>| {
         let role = role("atk", json!([allow("sqs:ReceiveMessage", "*")]), service);
         import([vec![queue(""), profile()], role, more].concat())
@@ -1915,7 +1937,21 @@ fn a_role_whose_credentials_may_not_arrive_is_marked_and_stays() {
             vec![machine("disabled")],
         ),
         ("AutoscalingGroupWeb", group("enabled"), group("disabled")),
+        (
+            "AutoscalingGroupWeb",
+            configuration("enabled"),
+            configuration("disabled"),
+        ),
     ] {
+        // A condition of the trust, or a Deny in it, may keep the service out.
+        let lets = json!({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": ec2()});
+        let mut denies = when(lets.clone());
+        denies["Effect"] = json!("Deny");
+        trusting(json!([lets]), on.clone()).is(name, "runsAs", &["IamRoleAtk"]);
+        for some in [json!([when(lets.clone())]), json!([lets, denies])] {
+            let some = trusting(some, on.clone());
+            some.is(name, "runsAs", &["uncertain(IamRoleAtk)"]);
+        }
         of(ec2(), on.clone()).is(name, "runsAs", &["IamRoleAtk"]);
         for barred in [of(ec2(), off), of(lambda(), on)] {
             barred.is(name, "runsAs", &["uncertain(IamRoleAtk)"]);

@@ -483,7 +483,7 @@ Branch `p52b-impl`, 2026-12-28: the marks in the language, every mark of the Ter
 - **An organization in the state settles AWS only when the state lists what is attached at each level.** Another state may attach a policy that this one does not show. `--guardrails` is the user's word that the given states hold everything.
 - **A dropped Deny is not swallowed by `any("*").uncertain()`.** Otherwise the `override` that says "nothing else is attached" would also drop a Deny that the state shows. The random check found it.
 - **An allow with a pattern is written in two parts.** `any("*")` becomes `any("*").uncertain()` with the names that it proves beside it, as in `delete(Db, Queue)`. Some kinds of component have no action that does the deed alone, so the pattern as a whole is not proven. The rights are the same.
-- **Policies that another state may attach have a guardrail of their own, `UnreadAttachments`,** and no mark on the set. An `override` that says that there are none then leaves each Deny that the state shows.
+- **Policies that another state may attach have guardrails of their own, `UnreadAttachmentsOfUsers` and `UnreadAttachmentsOfRoles`,** and no mark on the set. An `override` that says that there are none then leaves each Deny that the state shows.
 - **`codeFrom` takes `uncertain(X)` too.** The importer has the bit. `can` never reads it (Decision 4).
 - **A mark in an `override`** counts as the user's claim for `drift`.
 
@@ -503,11 +503,11 @@ note: 4 declarations of a resource without `marked: true`: what the state does n
 |---|---|
 | Nothing | 0 |
 | `UnreadGuardrails` and `UnreadPolicies` | 158 (60%) |
-| The policies that another state may attach as well | 171 (65%) |
+| The policies that another state may attach as well | 164 (62%) |
 
 **No tracked state gives a `met` as it is imported,** because none holds its organization and none was given one with `--guardrails`. That is the price of the third widening of Decision 2.
 
-The 94 that stay open:
+The 101 that stay open:
 
 | Question | Count | Why |
 |---|---|---|
@@ -516,6 +516,7 @@ The 94 that stay open:
 | `write` and `delete` of an EKS cluster or its nodes | 17 | The set is the role of the cluster or of its nodes. How far that goes inside the cluster is not read |
 | `read` and `write` of a database | 14 | IAM gives a snapshot, a restore or a new password, and not the data |
 | `read` of a Pub/Sub topic | 10 | The topic has no subscription in the state, or one that pushes or exports |
+| Any deed of a service account | 7 | The state does not show that the account is enabled |
 | Others | 14 | A fact that the state does not show (the replicas of a Cloud SQL instance), a condition, or `actAs` |
 
 ### Which rows prove
@@ -535,10 +536,10 @@ The tables were gone through row by row, 521 rows in all. 83 are for steps that 
 
 The commands and results are in [the README](../prototype/permissions/language/README.md#results-with-p52b-2026-12-28).
 
-- **`sound.py`** draws states of AWS and Google Cloud and compares `can` on the import with an evaluator of the providers' rules, which reads neither the import nor its tables. On 20,000 states no `met` is wrong, and no `unmet` is either. It found four missing marks. A deed that the state allows and that is never `met` fails the check, but for the write of a bucket and the deletion of a key in Google Cloud, which no single permission does.
-- **`imports.py`** has 51 states, one or more for each class of mark, and says what each verdict rests on.
+- **`sound.py`** draws states of AWS and Google Cloud and compares `can` on the import with an evaluator of the providers' rules, which reads neither the import nor its tables. No `met` is wrong, and no `unmet` is either. It found four missing marks. States built by hand found five more, on forms that it does not draw: a machine without a metadata endpoint, a trust that does not let the service in, access scopes, a grant on a topic, and an `override` that took a Deny of the state with it. A deed that the state allows and that is never `met` fails the check, but for the write of a bucket and the deletion of a key in Google Cloud, which no single permission does.
+- **`imports.py`** has 56 states, one or more for each class of mark, and says what each verdict rests on.
 - **`import_mutants.py`** takes away one mark at a time, at every place that writes one. Of 116 places, 113 are seen by a check or a test, and 3 change nothing, each with its reason in the script.
-- **`marks.py`** compares with the binary of `dd6a053`. An import differs by marks alone on 30 tracked states and 2,610 random ones, and `verify` and `compromise` answer both the same. No output of 1,865 other models changes, `--smt2` included.
+- **`marks.py`** compares with the binary of `dd6a053`. An import differs by marks alone on 30 tracked states and 2,610 random ones, and `verify` and `compromise` answer both the same. No output of 1,869 other models changes, `--smt2` included.
 - **The earlier checks** of `prototype/permissions` pass. They found one defect: the import panicked on a Google state that names an account by its email alone and has a deny policy that is read in part.
 
 ### Limits of the marks
@@ -553,7 +554,7 @@ The commands and results are in [the README](../prototype/permissions/language/R
 ### Open questions of P52b
 
 1. Is deleting every item of a store the `delete` of the store ([Which rows prove](#which-rows-prove))? `sqs:PurgeQueue` counts as one today, because it empties a queue in one call.
-2. A policy that another state attaches to an IAM user may hold a Deny, and nothing in the state shows it. The import marks every user, so no `can` of a user is `met` without an `override`. The other reading would trust the state and give a false `met` for a user of several states.
+2. A policy that another state attaches to an IAM user may hold a Deny, and nothing in the state shows it. The import puts every user in `UnreadAttachmentsOfUsers`, so no `can` of a user is `met` without an `override`. The other reading would trust the state and give a false `met` for a user of several states.
 3. No resource shows the policy of a Lambda function or a CodeBuild project. The import marks each of them with `UnreadPolicies`, and one `override` settles all.
 
 ## Left out
