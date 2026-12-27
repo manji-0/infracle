@@ -186,7 +186,7 @@ impl<'a> Reading<'_, 'a> {
                      whose own policies allow the key is read as reaching it, whether or not the \
                      key policy lets the account's policies count",
                 );
-                self.doubt_policy(dropped, key);
+                dropped.is_read_in("read_policies");
                 continue;
             }
             let mut entries = Vec::new();

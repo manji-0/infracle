@@ -880,9 +880,8 @@ fn anyone_may_pull_from_a_public_registry() {
     );
 }
 
-/// How far the policy of an access entry goes in the cluster is not read.
-#[test]
-fn whom_a_cluster_lets_in_is_marked() {
+/// A cluster with an access entry that makes `atk` its administrator.
+fn cluster_of_atk() -> Vec<Value> {
     let who = format!("arn:aws:iam::{A}:role/atk");
     let of = |address: &str, more: Value| {
         with(
@@ -908,7 +907,13 @@ fn whom_a_cluster_lets_in_is_marked() {
         "aws_eks_access_policy_association.atk",
         json!({"policy_arn": policy}),
     );
-    let got = import([vec![cluster, entry, admin], atk(json!([]))].concat());
+    vec![cluster, entry, admin]
+}
+
+/// How far the policy of an access entry goes in the cluster is not read.
+#[test]
+fn whom_a_cluster_lets_in_is_marked() {
+    let got = import([cluster_of_atk(), atk(json!([]))].concat());
     got.is(
         "IamRoleAtk",
         "allow",
@@ -969,6 +974,46 @@ fn the_policy_of_a_function_is_in_no_state() {
             "write(LambdaFunctionWorker).uncertain()",
             "delete(LambdaFunctionWorker).uncertain()",
         ],
+    );
+}
+
+#[test]
+fn a_policy_that_the_state_does_not_show_may_hold_a_deny() {
+    let mut queue = queue("");
+    queue["values"].as_object_mut().unwrap().remove("policy");
+    let mut hidden = key(json!([]));
+    hidden["values"].as_object_mut().unwrap().remove("policy");
+    let wide = with(
+        key(json!([everything_to_the_account()])),
+        json!({"multi_region": true}),
+    );
+    let write = "write(SqsQueueJobs).uncertain()";
+    import(vec![queue]).has("UnreadPolicies", "deny", write);
+    for key in [hidden, wide] {
+        import(vec![key]).is(
+            "UnreadPolicies",
+            "deny",
+            &[
+                "read(KmsKeyMain).uncertain()",
+                "delete(KmsKeyMain).uncertain()",
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_reader_may_need_a_key_that_is_not_in_the_state() {
+    let got = import(vec![with(
+        secret(),
+        json!({"kms_key_id": arn("kms", "key/other")}),
+    )]);
+    let deny = got
+        .field("UnreadKeyOfSecretsmanagerSecretLogin", "deny")
+        .unwrap();
+    assert!(
+        deny.iter()
+            .any(|d| d == "read(SecretsmanagerSecretLogin).uncertain()"),
+        "{deny:?}"
     );
 }
 
@@ -1125,6 +1170,94 @@ fn the_guardrails_of_an_organization_that_no_state_shows_are_one_marked_deny() {
 }
 
 /// It is a target of nothing, so the marks change no verdict and no text of today's commands.
+/// A service control policy of the organization, attached to its root.
+fn scp(statements: Value) -> Vec<Value> {
+    vec![
+        res(
+            "aws_organizations_policy.limit",
+            json!({"id": "p-limit", "name": "limit", "type": "SERVICE_CONTROL_POLICY", "content": doc(statements)}),
+        ),
+        res(
+            "aws_organizations_policy_attachment.limit",
+            json!({"id": "r-ex12:p-limit", "policy_id": "p-limit", "target_id": "r-ex12"}),
+        ),
+    ]
+}
+
+/// The state does not give the ARN of the role, so that a condition on it may hold.
+#[test]
+fn whom_a_service_control_policy_may_bind_is_marked() {
+    let mut st = deny("rds:DeleteDBInstance", "*");
+    st["Condition"] =
+        json!({"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/break-glass"}});
+    let mut role = atk(json!([allow("rds:DeleteDBInstance", "*")]));
+    role[0]["values"].as_object_mut().unwrap().remove("arn");
+    let got = import([vec![db()], role, organization(true), scp(json!([st]))].concat());
+    let may = "delete(DbInstanceOrders).uncertain()";
+    got.is("UnreadScpLimit111111111111", "deny", &[may]);
+    got.is("UnreadScpLimit111111111111", "bounds", &["IamRoleAtk"]);
+}
+
+/// A cluster asks no policy of IAM whom it lets in, so no ceiling keeps the set from it.
+#[test]
+fn a_ceiling_leaves_a_cluster_open_and_marks_it() {
+    let role = atk(json!([allow("rds:DeleteDBInstance", "*")]));
+    let limit = scp(json!([allow("rds:*", "*")]));
+    let mut org = organization(true);
+    for list in &mut org {
+        if list["values"]["ids"] == json!(["p-FullAWSAccess"])
+            && list["values"]["target_id"] == "r-ex12"
+        {
+            list["values"]["ids"] = json!(["p-limit"]);
+        }
+    }
+    let got = import([vec![db()], cluster_of_atk(), role, org, limit].concat());
+    let open = "write(DbInstanceOrders, EksClusterMain).uncertain()";
+    got.has("ScpCeiling111111111111", "allow", open);
+}
+
+#[test]
+fn an_account_block_that_names_no_account_is_marked() {
+    let bucket = json!({"id": "data", "bucket": "data", "arn": "arn:aws:s3:::data", "region": R, "policy": ""});
+    let owns =
+        json!({"id": "data", "bucket": "data", "rule": [{"object_ownership": "ObjectWriter"}]});
+    let off = json!({"id": "data", "bucket": "data", "block_public_acls": false, "ignore_public_acls": false,
+                     "block_public_policy": false, "restrict_public_buckets": false});
+    let on = json!({"id": "x", "block_public_acls": true, "ignore_public_acls": true,
+                    "block_public_policy": true, "restrict_public_buckets": true});
+    let got = import(vec![
+        res("aws_s3_bucket.data", bucket),
+        res("aws_s3_bucket_ownership_controls.data", owns),
+        res("aws_s3_bucket_public_access_block.data", off),
+        res("aws_s3_account_public_access_block.a", on),
+    ]);
+    got.is(
+        "UnreadAccessBlockOfS3BucketData",
+        "deny",
+        &["read(S3BucketData).uncertain()"],
+    );
+}
+
+/// The guardrails over what an account holds bind the sets of others, and a set may be in an account that no state names.
+#[test]
+fn the_guardrails_of_each_account_are_marked() {
+    let far = |arn: Value| {
+        let mut role = atk(json!([allow("sqs:*", "*")]));
+        role[0]["values"]["arn"] = arn;
+        import([vec![queue("")], role].concat())
+    };
+    let two = far(json!("arn:aws:iam::222222222222:role/atk"));
+    two.is("UnreadGuardrails", "bounds", &["AwsAccount111111111111"]);
+    two.is("UnreadGuardrails2", "over", &["AwsAccount111111111111"]);
+    two.is("UnreadGuardrails2", "bounds", &["\"*\""]);
+    two.is("UnreadGuardrails3", "bounds", &["AwsAccount222222222222"]);
+    let mut role = atk(json!([]));
+    role[0]["values"].as_object_mut().unwrap().remove("arn");
+    let nowhere = import(role);
+    nowhere.is("UnreadGuardrails", "deny", &["any(\"*\").uncertain()"]);
+    nowhere.is("UnreadGuardrails", "bounds", &["\"*\""]);
+}
+
 #[test]
 fn what_no_state_shows_is_a_target_of_nothing() {
     let got = import([vec![db()], atk(json!([allow("*", "*")]))].concat());
