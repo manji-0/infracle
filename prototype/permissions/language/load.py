@@ -189,7 +189,7 @@ def mark_text(m, mark):
     if field == "encrypted_with":
         return f"{owner}.{word}: caller({i})"
     table = next(t for t in (m.sets, m.policies, m.guardrails, m.components) if owner in t)
-    return f"{owner}.{word}: {S.P.stmt_text({**table[owner][field][i]})}"
+    return f"{owner}.{word}: {S.P.stmt_text({k: v for k, v in table[owner][field][i].items() if k != 'uncertain'})}"
 
 
 def evaluate(path, mutant=None, detail=False):
@@ -203,7 +203,7 @@ def evaluate(path, mutant=None, detail=False):
             continue
         if v == "not decided" and c["kind"] == "can":
             rests = lang.rests_on(c) if lang.targets(c) else None
-            out.append(("  rests on", "an import without marks" if lang.unmarked(c) else
+            out.append(("  rests on", "an import without marks" if lang.unmarked() else
                         rests if isinstance(rests, str) else
                         ", ".join(sorted(mark_text(m, x) for x in rests)) if rests
                         else "no target" if not lang.targets(c) else "the route from there, which the model does not prove"))
@@ -250,12 +250,50 @@ def answers(stdout):
     return out
 
 
-def binary_answers(binary, text):
-    with tempfile.NamedTemporaryFile("w", suffix=".infra", delete=False) as f:
+def written(folder, text):
+    """`text` as the binary reads it: an `override` stands in a file of its own, which extends the rest."""
+    lines = text.splitlines()
+    apart = [x for x in lines if x.startswith("override ")]
+    if apart:
+        checks = [x for x in lines if CHECK.match(x)]
+        with open(os.path.join(folder, "base.infra"), "w") as f:
+            f.write("\n".join(x for x in lines if x not in apart and not CHECK.match(x)) + "\n")
+        text = "\n".join(['extends "./base.infra"', *apart, *checks]) + "\n"
+    path = os.path.join(folder, "model.infra")
+    with open(path, "w") as f:
         f.write(text)
-    r = subprocess.run([os.path.abspath(binary), "verify", f.name], capture_output=True, text=True)
-    os.unlink(f.name)
+    return path
+
+
+def binary_answers(binary, text):
+    with tempfile.TemporaryDirectory() as d:
+        r = subprocess.run([os.path.abspath(binary), "verify", written(d, text)], capture_output=True, text=True)
     return answers(r.stdout), re.findall(r"error\[(\w+)\]: (.*)", r.stdout + r.stderr), r.returncode
+
+
+def binary_can(binary, path):
+    """Of each `can` of the file at `path`, in order, what the binary says: (verdict, the lines under it)."""
+    text = open(path).read()
+    with tempfile.TemporaryDirectory() as d:
+        if not text.startswith("extends "):
+            # The binary refuses a role with too few members, as a state may have one, and no `can` asks about it.
+            short = re.findall(r'^const (\w+): Role = .*needs: (\d+)', text, re.M)
+            few = [(r, int(n) - len(re.findall(rf"fulfils: \[[^\]]*\b{r}\b", text))) for r, n in short]
+            text += "".join(f'const Filler{r}{i}: Component = {{ label: "f", scope: "global", fulfils: [{r}] }}\n'
+                            for r, n in few for i in range(n))
+            path = written(d, text)
+        r = subprocess.run([os.path.abspath(binary), "verify", path], capture_output=True, text=True)
+    errors = [x for x in (r.stdout + r.stderr).splitlines() if "error" in x]
+    if errors:
+        raise AssertionError(f"{path}: {errors[0]}")
+    out = []
+    for line in r.stdout.splitlines():
+        m = VERDICT.match(line)
+        if m:
+            out.append((m.group(1), m.group(2), []))
+        elif out and line.startswith("  "):
+            out[-1][2].append(line.strip())
+    return [(v, why) for text, v, why in out if text.startswith("can(")]
 
 
 def named(t, pattern):
@@ -305,6 +343,10 @@ def today_text(path):
     return "\n".join(out) + "\n"
 
 
+# The readings of a file from before the marks. One such declaration decides for the whole file.
+AGED = ("old-imports-trusted", "unmarked-component-trusted")
+
+
 def core(binary=None):
     path = os.path.join(HERE, "core.infra")
     want = expectations(path)
@@ -316,8 +358,7 @@ def core(binary=None):
     for c in m.checks:
         if not asked_only and c["kind"] == "can" and lang.can(c, brute=False) != lang.can(c, brute=True):
             bad.append(f"{c['text']}: the two extreme worlds do not answer for all of them")
-    # imports.py has "old-imports-trusted": one such declaration makes every `can` of a file not decided.
-    mutants = [] if asked_only else [x for x in S.MUTANTS if x != "old-imports-trusted"]
+    mutants = [] if asked_only else [x for x in S.MUTANTS if x not in AGED]
     with ProcessPoolExecutor(14) as ex:
         answers = list(ex.map(evaluate, [path] * len(mutants), mutants))
     for mutant, changed in zip(mutants, answers):
@@ -326,11 +367,25 @@ def core(binary=None):
             bad.append(f"no check catches the reading {mutant}")
         elif "-v" in sys.argv:
             print(f"  {mutant}: changes {len(flips)}, first {flips[0]}")
+    # One declaration of a file from before the marks, a component too, and no `can` is `met`.
+    old = "\nconst Old: Component = { label: \"a bucket without marks\", type: \"s3\", in: R, terraform: \"aws_s3_bucket.old\" }\n"
+    with tempfile.TemporaryDirectory() as d:
+        aged = os.path.join(d, "old.infra")
+        with open(aged, "w") as f:
+            f.write(open(path).read() + old)
+        by = {x: dict(evaluate(aged, x)) for x in (None, *([] if asked_only else AGED))}
+    now = {t: "not decided" if t.startswith("can(") and v == "met" else v for t, v in want}
+    bad += [f"{t} beside an old declaration: want {v}, semantics.py gives {by[None][t]}" for t, v in now.items() if by[None][t] != v]
+    bad += [f"no check catches the reading {x}" for x in by if x and by[x] == now]
     asked = lists = 0
     if binary:
         seen, errors, _ = binary_answers(binary, today_text(path))
         bad += [f"the binary: {e}" for e in errors]
+        aged, errors, _ = binary_answers(binary, today_text(path) + old)
+        bad += [f"the binary beside an old declaration: {e}" for e in errors]
         for (t, v), c in zip(want, m.checks):
+            if readable(t) and aged.get(printed(c), (None,))[0] != now[t]:
+                bad.append(f"{t} beside an old declaration: want {now[t]}, the binary gives {aged.get(printed(c))}")
             if not readable(t):
                 continue
             asked += 1
@@ -343,7 +398,7 @@ def core(binary=None):
                     bad.append(f"{t}: reached by {lang.reached_by(c)}, the binary gives {by}")
     for b in bad:
         print(f"  FAIL {b}")
-    print(f"load.py --core: {len(want)} checks, {0 if asked_only else len(S.MUTANTS) - 1} rejected readings, {asked} asked of the binary, {lists} of them with who reaches it, failures {len(bad)}")
+    print(f"load.py --core: {len(want)} checks, {0 if asked_only else len(S.MUTANTS)} rejected readings, {asked} asked of the binary, {lists} of them with who reaches it, failures {len(bad)}")
     return 1 if bad else 0
 
 

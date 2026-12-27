@@ -3,6 +3,7 @@ can answer and against every world where it cannot.
 
 Run: python3 prototype/permissions/language/oracle.py BINARY [count] [seed] [--forms] [--jobs N] [--keep DIR]
   --forms   only the forms of P52a, asked of the binary: about ten times as many models a minute
+  --can     only `can`, asked of the binary
   --keep    writes the models of the forms to DIR, for ../perf/smt2_check.py
 
 Each model is a random P51 model (../compute/oracle.py) with networks, firewalls, relays and channels on
@@ -13,6 +14,12 @@ its components, marks on some statements, and some `requires`. What must hold:
   worlds     `can` by the two extreme worlds is `can` by every world, a component of unknown account in
              each account included
   sound      `can` met implies that the binary says `unmet` to the same `cannot`
+  asked      `can` asked of the binary, of the model with its marks, is `can` by every world. The models
+             have generated components and sets without an account, accounts that an `override` gives,
+             networks and firewalls of the state, and at times a declaration without `marked: true`
+  chain      each step of a `met` is one that semantics.py lets the subject do, in the order it is printed
+  rests      what a `not decided` rests on, when only marks do, is enough for `met`, and no part of it is
+  where      a target that an `unmet` names is not reached
   forms      each form of P52a asked of the binary: a pattern with `.except`, `both`, `.besides`, with
              `.from`, roles and patterns. The verdict and the list of who reaches the target are those of
              semantics.py, and the chain is the one that the check of the first of them alone prints
@@ -198,6 +205,237 @@ def aim(rng, m, hold):
     return d
 
 
+def shapes(rng, m):
+    """What an import writes and a hand-written model does not: declarations that say where they come from, with
+    and without an account, and with one that an `override` gives."""
+    sets, comps, accounts = sorted(m.sets), sorted(m.components), sorted(m.accounts)
+    m.imported = {x for x in sorted(m.networks) + sorted(m.firewalls) if rng.random() < 0.2}
+    for c in comps:
+        comp = m.components[c]
+        if comp.get("terraform"):
+            comp["marked"] = "true"
+        elif comp["account"] and rng.random() < 0.4:
+            comp.update(marked="true", terraform=True, placed=rng.random() < 0.6)
+        if comp.get("attaches") and len(m.networks) > 1 and rng.random() < 0.2:
+            comp["attaches"] = rng.sample(sorted(m.networks), 2)
+        if comp.get("guarded_by") and rng.random() < 0.2:
+            comp["guarded_by"] = ["FwA", "FwB"]
+    for s in sets:
+        st = m.sets[s]
+        if not st["created_by"] and rng.random() < (0.5 if st["account"] else 0.12):
+            st["marked"] = "true"
+            if rng.random() < 0.6:
+                st["terraform"] = True
+    if rng.random() < 0.04:
+        d = rng.choice([m.sets[rng.choice(sets)], m.components[rng.choice(comps)]])
+        d["terraform"] = True
+        d.pop("marked", None)
+    plain = [s for s in sets if not m.sets[s]["created_by"] and not m.sets[s]["anyone"]]
+    if len(plain) < 2:
+        return
+    s, t = rng.sample(plain, 2)
+    c = rng.choice(comps)
+    corner = rng.choice(["trust", "keys", "shelf", "login", "abroad", None, None, None])
+    if corner == "trust":  # a trust that may not be there, and a deny whose pattern reaches a set by its trust
+        m.sets[t]["trusts"], m.sets[t]["trusts?"] = [s], {s}
+        C.allow(m, s, "assume", t)
+        m.sets[s]["deny"].append({"action": rng.choice(["assume", "any"]), "targets": [(rng.choice(["*", t[0] + "*"]), True)], "conds": []})
+    elif corner == "keys" and len(comps) > 2 and not any(m.components[x].get("encrypted_with") for x in comps):
+        k, l = rng.sample([x for x in comps if x != c], 2)
+        m.components[c]["encrypted_with"] = [(k, False), (l, True)]
+        C.allow(m, s, "read", c)
+        C.allow(m, s, "read", rng.choice([k, l]))
+    elif corner in ("shelf", "abroad") and accounts:
+        comp = m.components[c]
+        comp.update(marked="true", terraform=True, account=rng.choice(accounts), placed=True, admits=None)
+        m.roles["Shelf"] = [c]
+        comp["roles"] = [*comp["roles"], "Shelf"]
+        m.sets[s]["account"] = rng.choice(accounts)
+        m.sets[s]["policies"] = []
+        C.allow(m, s, rng.choice(S.DATA), "Shelf" if corner == "shelf" else c)
+    elif corner == "login" and any(x != c and not m.components[x].get("delivers_to") for x in comps):
+        d = rng.choice([x for x in comps if x != c and not m.components[x].get("delivers_to")])
+        m.components[c]["unlocks"] = [t]
+        C.allow(m, s, "read", c)
+        C.allow(m, t, "read", d)
+        net = rng.choice(sorted(m.networks))
+        m.components[c].update(type="s3", admits=None, encrypted_with=[], attaches=[])
+        m.components[d].update(type="rdbms", admits=None, encrypted_with=[], attaches=[net], guarded_by=["FwA"])
+        m.firewalls["FwA"] = (False, [net])
+        m.imported -= {net, "FwA"}
+        for x in (s, t):
+            m.sets[x].update(deny=[], policies=[], account=None)
+            m.sets[x].pop("marked", None)
+            m.sets[x].pop("terraform", None)
+        how = rng.choice(["firewall", "network", "two", "nowhere", "plain", "plain"])
+        if how == "firewall":
+            m.imported.add("FwA")
+        elif how == "network":
+            m.imported.add(rng.choice(S.Language(m).above(net)))
+        elif how == "two" and len(m.networks) > 1:
+            m.components[d]["attaches"] = [net, rng.choice([x for x in sorted(m.networks) if x != net])]
+        elif how == "nowhere":
+            m.components[d].update(attaches=[], guarded_by=[], marked="true", terraform=True)
+        m.login = {"kind": "can", "subject": s, "origin": rng.choice([net, net, None]), "action": "read", "target": d, "target_is_pattern": False}
+
+
+def marked_statement(s, plain=C.D.P.stmt_text):
+    return plain(s) + (".uncertain()" if s.get("uncertain") else "")
+
+
+def marked_text(m, checks):
+    """The model with its marks, as an import writes them. An account that is `placed` stands in an `override`."""
+    # Nothing can be done to a guardrail that no state shows: each deny marked, and no ceiling.
+    unread = {g for g, d in m.guardrails.items() if d["ceiling"] is None and d["deny"] and all(x.get("uncertain") for x in d["deny"])}
+    m = copy.deepcopy(m)
+    for d in [*m.sets.values(), *m.policies.values(), *m.guardrails.values()]:
+        for x in [x for f in ("allow", "deny", "ceiling") for x in d.get(f) or ()]:
+            x["targets"] = [("Zz*", True) if t in unread else (t, pattern) for t, pattern in x["targets"]]
+    P.stmt_text, plain = marked_statement, P.stmt_text
+    try:
+        lines = text(m, []).splitlines()
+    finally:
+        P.stmt_text = plain
+    out, over = [], []
+    for line in lines:
+        name = line.split(" ")[1].rstrip(":")
+        d = m.sets.get(name) or m.components.get(name) or {}
+        for field, key in (("trusts", "trusts?"), ("runsAs", "runs_as?"), ("unlocks", "unlocks?")):
+            for x in d.get(key, ()):
+                line = re.sub(rf"(\b{field}: \[[^\]]*?)\b{x}\b", rf"\1uncertain({x})", line)
+        for x in d.get("caller?", ()):
+            line = re.sub(rf"(encryptedWith: \[[^\]]*?)caller\({x}\)", rf"\1uncertain(caller({x}))", line)
+        if d.get("placed"):
+            line = line.replace(f", account: {d['account']}", "")
+            over.append(f"override {name} {{ account: {d['account']} }}")
+        if d.get("marked"):
+            line = line[:-2] + ", marked: true }"
+        if d.get("terraform") or name in m.imported:
+            line = line[:-2] + f', terraform: "x.{name.lower()}" }}'
+        out.append(line)
+    return "\n".join(out + over + checks) + "\n"
+
+
+STEP = re.compile(r"^(\w+) (assumes|unlocks|reads|writes|deletes|runs as) (.*?)(?:, decrypting with (.*))?$")
+ACTION = {"reads": "read", "writes": "write", "deletes": "delete"}
+
+
+def follows(lang, c, chain):
+    """Whether each step of the chain of a `met` is one that the subject may take, once the ones before it are."""
+    w = lang.homes(lang.world({i for i, side in lang.marks() if side == "deny"}), c)[-1]
+    at = [(None, [])]
+    for line in map(str.strip, chain):
+        if line.startswith("from "):
+            at.append((line[5:-1].split(", ")[0].removesuffix(" itself"), []))
+        else:
+            at[-1][1].append(line)
+    for place, steps in at if len(at) == 1 else at[1:]:
+        place = place or w.positions(c["origin"])[0]
+        sem = C.Semantics(w)
+        held = {s: False for s in lang.start(w, c["subject"])}
+        done, read = set(), None
+        for line in steps:
+            if line == "held from the start":
+                done |= set(held)
+                continue
+            step = STEP.match(line)
+            if not step:
+                return False
+            who, verb, what, _ = step.groups()
+            if verb == "runs as":
+                if not set(what.split(", ")) <= set(held):
+                    return False
+            elif verb == "assumes":
+                if who not in held or not sem.assumes(who, what, [place], S.NOTHING):
+                    return False
+                held[what] = held[who]
+            elif verb == "unlocks":
+                if read != who or not set(what.split(", ")) <= set(w.components[who]["unlocks"]):
+                    return False
+                held.update((t, held.get(t, True)) for t in what.split(", "))
+            else:
+                for x in what.split(", "):
+                    if who not in held or not lang.does(w, sem, who, held[who], ACTION[verb], x, place, True, set()):
+                        return False
+                    done.add((ACTION[verb], x))
+                    read = x
+        done |= set(held)
+        if not all((t if c["action"] == "hold" else (c["action"], t)) in done for t in lang.targets(c)):
+            return False
+    return True
+
+
+def asked(binary, seed, rng, m, lang, count, hold, keep):
+    """`can`, asked of the binary."""
+    sets, comps, nets = sorted(m.sets), sorted(m.components), sorted(m.networks)
+    subjects = sorted({s for s in sets if m.sets[s]["allow"] or m.sets[s]["policies"]}) or sets
+    cans = [{"kind": "can", "subject": rng.choice(subjects if rng.random() < 0.7 else sets + comps),
+             "origin": rng.choice([None, *nets]), **deed(rng, m)} for _ in range(8)]
+    cans += [m.login] if getattr(m, "login", None) else []
+    # What somebody is allowed by name is asked more often than chance would.
+    for s in subjects:
+        own = [x for x in m.sets[s]["allow"] if x["action"] in S.DATA and not x["targets"][0][1]]
+        if own:
+            x = rng.choice(own)
+            cans.append({"kind": "can", "subject": s, "origin": rng.choice([None, *nets]), "action": x["action"],
+                         "target": x["targets"][0][0], "target_is_pattern": False})
+    with tempfile.TemporaryDirectory() as d:
+        model = marked_text(m, list(dict.fromkeys(L.sentence(c) for c in cans)))
+        path = L.written(keep or d, model)
+        if keep:
+            os.replace(path, os.path.join(keep, f"can{seed}.infra"))
+            path = os.path.join(keep, f"can{seed}.infra")
+            if "\noverride " in model:
+                base = os.path.join(keep, f"base{seed}.infra")
+                os.replace(os.path.join(keep, "base.infra"), base)
+                child = open(path).read().replace("./base.infra", f"./base{seed}.infra")
+                with open(path, "w") as f:
+                    f.write(child)
+        r = subprocess.run([binary, "compromise", path], capture_output=True, text=True)
+    errors = [x for x in (r.stdout + r.stderr).splitlines() if "error[" in x]
+    if errors:
+        raise AssertionError(f"rejected: {errors[0]}\n{model}")
+    got = L.answers(r.stdout)
+    marks = {L.mark_text(m, i): i for i, _ in lang.marks()}
+    may = {i for i, side in lang.marks() if side == "may"}
+    deny = {i for i, side in lang.marks() if side == "deny"}
+
+    def enough(c, good):
+        w = lang.world((may & good) | (deny - good))
+        return all(lang.able(v, c, True, set()) for v in lang.homes(w, c)) and not lang.unmarked()
+    for c in cans:
+        v, _, why = got.get(L.printed(c), ("no such line", None, []))
+        want = lang.can(c, brute=True)
+        hold("asked", v == want, L.sentence(c), v, want)
+        count[f"asked: {want}"] += 1
+        for x in CAN_READINGS if seed % 3 == 0 or c is getattr(m, "login", None) else ():
+            count[f"asked: {x}"] += S.Language(m, x).can(c) != want
+        if v == "met":
+            hold("chain", follows(lang, c, why), L.sentence(c), why)
+            count["chain of several steps"] += len(why) > 1
+            count["chain by place"] += why[0].strip().startswith("from ")
+        elif v == "not decided":
+            rests = [x.strip().removeprefix("rests on ") for x in why]
+            hold("rests", bool(rests), L.sentence(c))
+            if rests and all(x in marks for x in rests):
+                good = {marks[x] for x in rests}
+                least = enough(c, good) and not any(enough(c, good - {i}) for i in good)
+                count["rests on several marks"] += len(good) > 1
+                hold("rests", least, L.sentence(c), rests)
+        elif v == "unmet":
+            named = [re.match(r"^  \w+ does not (?:read|write|delete|come to hold) (.*?)(?: from .*)?$", x) for x in why]
+            named = {t for x in named if x for t in x[1].split(", ")}
+            hold("where", bool(named) or why[0].startswith("  no one account"), L.sentence(c), why)
+            hold("where", all(lang.can(dict(c, target=t, target_is_pattern=False)) == "unmet" for t in named), L.sentence(c), why)
+            count["unmet, and an attacker gets there"] += any("an attacker reaches it" in x for x in why)
+
+
+# The rejected readings that change a verdict of the drawn models, each at least once a run.
+CAN_READINGS = ("own-allow-by-role-is-enough-abroad", "override-says-who-lets-in", "unplaced-set-is-anywhere", "plain-key-frees-the-reader",
+                "imported-firewall-proves", "imported-network-proves", "one-network-is-enough", "unattached-is-open",
+                "unmarked-component-trusted", "own-allow-is-enough-abroad", "no-account-is-proven", "any-key-is-enough",
+                "policy-is-detached", "source-is-the-code", "shredding-counts", "anyone-not-held")
+
 PATTERNS = ["*", "*", "*", "Ci*", "A*", "*er", "*e*", "Zz*"]
 
 
@@ -293,11 +531,11 @@ def tried(count, c, by, subjects, lang, w):
 
 
 def one(args):
-    binary, seed, only_forms, keep = args
+    binary, seed, only, keep = args
     rng = random.Random(seed)
     m = base(rng)
     safe = together(rng, m)
-    if only_forms:
+    if only == "forms":
         m.firewalls, m.needs, m.scenarios = {}, {}, {}
         lang, count, wrong = S.Language(m), Counter(), []
 
@@ -309,7 +547,15 @@ def one(args):
         return count, wrong
     network(rng, m)
     mark(rng, m)
+    shapes(rng, m)
     lang, count, wrong = S.Language(m), Counter(), []
+    if only == "can":
+        def hold(name, ok, *why):
+            count[name] += 1
+            if not ok:
+                wrong.append((name, seed, why))
+        asked(binary, seed, rng, m, lang, count, hold, keep)
+        return count, wrong
     w = lang.wide()
     sets, comps, nets = sorted(m.sets), sorted(m.components), sorted(m.networks)
     where = lambda: rng.choice([None, None] + nets)
@@ -373,6 +619,7 @@ def one(args):
     count["besides " + v] += 1
     hold("besides", lang.cannot(besides) == v, besides, v)
     forms(binary, seed, rng, m, lang, w, count, hold, keep, safe)
+    asked(binary, seed, rng, m, lang, count, hold, keep)
     # the join
     a, b = lang.cannot(plain), lang.cannot(joined)
     hold("wider", not (a == "unmet" and b == "met"), plain)
@@ -431,16 +678,18 @@ def main():
     ap.add_argument("binary")
     ap.add_argument("count", type=int, nargs="?", default=400)
     ap.add_argument("seed", type=int, nargs="?", default=4242)
-    ap.add_argument("--forms", action="store_true")
+    ap.add_argument("--forms", dest="only", action="store_const", const="forms")
+    ap.add_argument("--can", dest="only", action="store_const", const="can")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--keep")
+    ap.add_argument("--one", type=int, help="only the model of this seed, as a FAIL line names it")
     a = ap.parse_args()
     binary, n, seed = os.path.abspath(a.binary), a.count, a.seed
     if a.keep:
         os.makedirs(a.keep, exist_ok=True)
     count, wrong = Counter(), []
     with ProcessPoolExecutor(a.jobs) as pool:
-        for c, w in pool.map(one, [(binary, seed * 100003 + i, a.forms, a.keep) for i in range(n)], chunksize=5):
+        for c, w in pool.map(one, [(binary, a.one or seed * 100003 + i, a.only, a.keep) for i in range(1 if a.one else n)], chunksize=5):
             count += c
             wrong += w
     print(f"oracle.py: {n} models (seed {seed})")
@@ -452,7 +701,9 @@ def main():
               "both unmet", "besides met", "rests on marks", "rests on a route", "rests on an account", "pattern subjects that are components",
               "cannot met, joined unmet", "resistsCompromise met, joined unmet", "join: a takeover by permission",
               "join: from several")
-    needed = FORMS if a.forms else needed + FORMS
+    cans = ("asked", "chain", "rests", "where", "chain of several steps", "chain by place", "rests on several marks",
+            "unmet, and an attacker gets there", *(f"asked: {x}" for x in CAN_READINGS))
+    needed = {"forms": FORMS, "can": cans}.get(a.only, needed + FORMS + cans)
     idle = [k for k in needed if not count[k]]
     print(f"oracle.py: differences {len(wrong)}, rules never tried {idle or 'none'}: {'ok' if not wrong and not idle else 'FAIL'}")
     sys.exit(1 if wrong or idle else 0)

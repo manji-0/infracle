@@ -87,10 +87,8 @@ enum Doubt {
     Unplaced(PermissionSetId),
     /// A login gets from the place to the component.
     Route(ComponentId),
-    /// A generated component from a file before the marks hides nothing.
-    Unmarked(ComponentId),
-    /// Nor does any set, `Policy` or guardrail of one.
-    UnmarkedFile,
+    /// The declarations of a file from before the marks hide nothing.
+    Unmarked,
 }
 
 /// Where a component lies.
@@ -198,15 +196,16 @@ pub(super) fn decide<'m>(
 }
 
 impl<'m> Decided<'m> {
-    /// The report, and the SMT-LIB text when it was asked for. A reason that is given up says so and
-    /// leaves the verdict.
-    pub(super) fn explain(mut self, table: &'m Table<'m>) -> (CanReport, Option<String>) {
+    /// The report but for what [`Explained::escalate`] adds. A reason that is given up says so and leaves
+    /// the verdict.
+    pub(super) fn explain(mut self) -> Explained<'m> {
+        let mut missed = Vec::new();
         let (verdict, because) = match self.verdict {
             Err(Stopped) => (CanVerdict::Stopped, Vec::new()),
             Ok(verdict) => {
                 let because = match verdict {
                     CanVerdict::Met => self.ask.ways(),
-                    CanVerdict::Unmet => self.ask.failures(table),
+                    CanVerdict::Unmet => self.ask.failures(&mut missed),
                     _ => self.ask.rests_on(&self.best),
                 };
                 let given_up = |_| vec![format!("why is not worked out ({STOPPED})")];
@@ -218,7 +217,49 @@ impl<'m> Decided<'m> {
             verdict,
             because,
         };
-        (report, self.ask.f.smt().map(str::to_string))
+        Explained {
+            ask: self.ask,
+            report,
+            missed,
+        }
+    }
+}
+
+/// What the subject of an `unmet` does not do.
+struct Missed {
+    /// How many lines of the reason come before what is said of an attacker.
+    at: usize,
+    targets: Vec<Target>,
+    places: Vec<Position>,
+}
+
+/// One check with its reason.
+pub(super) struct Explained<'m> {
+    ask: Ask<'m>,
+    report: CanReport,
+    missed: Vec<Missed>,
+}
+
+impl<'m> Explained<'m> {
+    /// The report, which says of an `unmet` whether an attacker who holds the subject gets there, and the
+    /// SMT-LIB text when it was asked for. This takes a whole closure of a `cannot`, so it comes after the
+    /// verdicts and the reasons of every check.
+    pub(super) fn escalate(mut self, table: &'m Table<'m>) -> (CanReport, Option<String>) {
+        for missed in std::mem::take(&mut self.missed).into_iter().rev() {
+            let lines = match self.ask.escalation(table, &missed.targets, missed.places) {
+                Ok(None) => continue,
+                Ok(Some(chain)) => {
+                    let title = "an attacker reaches it, as `cannot` reads the model:".to_string();
+                    let chain = chain.into_iter().map(|line| format!("  {line}"));
+                    std::iter::once(title).chain(chain).collect()
+                }
+                Err(Stopped) => vec![format!(
+                    "whether an attacker reaches it is not decided ({STOPPED})"
+                )],
+            };
+            self.report.because.splice(missed.at..missed.at, lines);
+        }
+        (self.report, self.ask.f.smt().map(str::to_string))
     }
 }
 
@@ -404,7 +445,8 @@ impl<'m> Ask<'m> {
                     };
                     if let Some(scope) = scope.filter(|_| kind && glob(p, name, true)) {
                         any.push(self.in_scope(scope, obj));
-                        if let (Object::Set(t), Some(s)) = (obj, holder) {
+                        let by_trust = holder.filter(|_| st.action == Action::Assume);
+                        if let (Object::Set(t), Some(s)) = (obj, by_trust) {
                             any.extend(self.trusts(s, t.index()));
                         }
                     }
@@ -610,11 +652,7 @@ impl<'m> Ask<'m> {
                 self.f.either(here, there)
             }
         };
-        let mut all = vec![allowed, -denied];
-        if comp.terraform.is_some() && !comp.marked && allowed != self.f.falsity() {
-            all.push(self.settled(Doubt::Unmarked(c)));
-        }
-        all.push(self.placed(s));
+        let all = vec![allowed, -denied, self.placed(s)];
         let l = self.f.and(all);
         self.perms.insert((g, s, a, obj), l);
         l
@@ -758,17 +796,14 @@ impl<'m> Ask<'m> {
         let mut held = vec![Held { any: f, plain: f }; self.m.permission_sets.len()];
         for s in start_sets(self.m, self.subject) {
             let anyone = self.m.permission_set(s).anyone;
-            let mut all = Vec::new();
-            if let Holder::Component(c) = self.subject {
-                let comp = self.m.component(c);
-                if !anyone && comp.uncertain.runs_as.contains(&s) {
-                    all.push(self.settled(Doubt::RunsAs(c, s)));
+            let l = match self.subject {
+                Holder::Component(c)
+                    if !anyone && self.m.component(c).uncertain.runs_as.contains(&s) =>
+                {
+                    self.settled(Doubt::RunsAs(c, s))
                 }
-                if !anyone && comp.terraform.is_some() && !comp.marked {
-                    all.push(self.settled(Doubt::Unmarked(c)));
-                }
-            }
-            let l = self.f.and(all);
+                _ => self.f.truth(),
+            };
             held[s.index()] = Held { any: l, plain: l };
         }
         held
@@ -784,7 +819,12 @@ impl<'m> Ask<'m> {
             .filter(|&c| !m.component(c).unlocks.is_empty())
             .collect();
         let start = self.start();
-        let old = self.unmarked_file();
+        // An identity of a file from before the marks names no resource, so nobody can tell it from a set
+        // that somebody wrote, and one declaration of such a file is a doubt on all.
+        let old = match unmarked(self.m).is_empty() {
+            true => self.f.truth(),
+            false => self.settled(Doubt::Unmarked),
+        };
         for g in 0..self.groups.len() {
             let mut held = start.clone();
             let mut steps: BTreeMap<usize, Vec<(usize, Lit)>> = BTreeMap::new();
@@ -844,15 +884,6 @@ impl<'m> Ask<'m> {
             self.sites.push(Site { steps, goals });
         }
         Ok(())
-    }
-
-    /// That no set, `Policy` or guardrail comes from a file before the marks. An identity of such a file
-    /// names no resource, so nobody can tell it from a hand-written one.
-    fn unmarked_file(&mut self) -> Lit {
-        match unmarked(self.m).is_empty() {
-            true => self.f.truth(),
-            false => self.settled(Doubt::UnmarkedFile),
-        }
     }
 
     // ---- the verdict --------------------------------------------------------------------------------
@@ -1033,6 +1064,12 @@ impl<'m> Ask<'m> {
         let mut gained: Vec<Option<Step>> = vec![None; n];
         let mut starts: Vec<usize> = Vec::new();
         for s in start_sets(m, self.subject) {
+            if let Holder::Component(c) = self.subject {
+                // One that it may not run as is not what the verdict rests on.
+                if self.is_against(Doubt::RunsAs(c, s)) && !m.permission_set(s).anyone {
+                    continue;
+                }
+            }
             gained[s.index()] = Some((Vec::new(), None, false));
             starts.push(s.index());
         }
@@ -1156,6 +1193,11 @@ impl<'m> Ask<'m> {
         lines
     }
 
+    /// Whether `d` is settled against the subject in the model of the last query.
+    fn is_against(&self, d: Doubt) -> bool {
+        self.doubt_at.get(&d).is_some_and(|&l| !self.f.value(l))
+    }
+
     /// Whether `s`, held `by_login` alone or not, does `a` to `c` in the model of the last query. Only what
     /// the formula asked is read, so that no gate is built after the solve.
     fn is_done(&self, g: usize, s: usize, by_login: bool, a: Action, c: ComponentId) -> bool {
@@ -1187,9 +1229,8 @@ impl<'m> Ask<'m> {
         line
     }
 
-    /// From where, and on what, the subject does not do it even with every doubt in his favour, and whether
-    /// an escalation gets him there.
-    fn failures(&mut self, table: &'m Table<'m>) -> Result<Vec<String>, Stopped> {
+    /// From where, and on what, the subject does not do it even with every doubt in his favour.
+    fn failures(&mut self, missed: &mut Vec<Missed>) -> Result<Vec<String>, Stopped> {
         let m = self.m;
         let doubts: Vec<Lit> = self.doubts.iter().map(|&(_, l)| l).collect();
         // The targets that fail from the same places, with those.
@@ -1241,16 +1282,11 @@ impl<'m> Ask<'m> {
                 false => format!(" from {}", place_names(m, &places)),
             };
             out.push(format!("{who} does not {word} {}{at}", names.join(", ")));
-            match self.escalation(table, &targets, places) {
-                Ok(None) => {}
-                Ok(Some(chain)) => {
-                    out.push("an attacker reaches it, as `cannot` reads the model:".to_string());
-                    out.extend(chain.into_iter().map(|line| format!("  {line}")));
-                }
-                Err(Stopped) => out.push(format!(
-                    "whether an attacker reaches it is not decided ({STOPPED})"
-                )),
-            }
+            missed.push(Missed {
+                at: out.len(),
+                targets,
+                places,
+            });
         }
         Ok(out)
     }
@@ -1354,10 +1390,17 @@ impl Doubt {
                 "whether the owner of {} lets in a set of another account",
                 comp(c)
             ),
-            Doubt::Account(c) => format!("the account of {}, which the model does not give", comp(c)),
-            Doubt::Unplaced(s) => format!("the account of {}, which the model does not give", set(s)),
+            Doubt::Account(c) => {
+                format!("the account of {}, which the model does not give", comp(c))
+            }
+            Doubt::Unplaced(s) => {
+                format!("the account of {}, which the model does not give", set(s))
+            }
             Doubt::Route(c) => {
-                let without = groups.iter().zip(entered).filter(|(_, to)| !to.contains(&c));
+                let without = groups
+                    .iter()
+                    .zip(entered)
+                    .filter(|(_, to)| !to.contains(&c));
                 let without = without.flat_map(|(g, _)| g.places.iter().copied());
                 format!(
                     "the route to {} from {}, which the model does not prove",
@@ -1365,32 +1408,33 @@ impl Doubt {
                     place_names(m, &without.collect::<Vec<_>>())
                 )
             }
-            Doubt::Unmarked(c) => format!(
-                "what the import did not say of {}: it has no `marked: true`, as before the import wrote marks",
-                comp(c)
-            ),
-            Doubt::UnmarkedFile => {
+            Doubt::Unmarked => {
                 let all = unmarked(m);
+                let (what, count) = (all[0], all.len());
+                let more = match count {
+                    1 => String::new(),
+                    _ => format!(" and {} more", count - 1),
+                };
                 format!(
-                    "what the import did not say: {} of the sets, policies and guardrails of resources, {} first, have no `marked: true`, as before the import wrote marks",
-                    all.len(),
-                    all[0]
+                    "what the import did not say: {what}{more} with `terraform` and without `marked: true`, as before the import wrote marks"
                 )
             }
         }
     }
 }
 
-/// The sets, policies and guardrails that name a resource and do not say that their marks are written, in the
+/// The components, sets, policies and guardrails that name a resource and do not say that their marks are written, in the
 /// order of the model.
 fn unmarked(m: &Model) -> Vec<&str> {
+    let components = m.components.iter();
+    let components = components.map(|x| (&x.name, &x.terraform, x.marked));
     let sets = m.permission_sets.iter();
     let sets = sets.map(|x| (&x.name, &x.terraform, x.marked));
     let policies = m.policies.iter();
     let policies = policies.map(|x| (&x.name, &x.terraform, x.marked));
     let guardrails = m.guardrails.iter();
     let guardrails = guardrails.map(|x| (&x.name, &x.terraform, x.marked));
-    let all = sets.chain(policies).chain(guardrails);
+    let all = components.chain(sets).chain(policies).chain(guardrails);
     all.filter(|(_, terraform, marked)| terraform.is_some() && !marked)
         .map(|(name, ..)| name.as_str())
         .collect()

@@ -53,9 +53,9 @@ def policy(name, *statements):
     return res("aws_iam_policy", name.replace("-", "_"), arn=arn, id=arn, name=name, policy=json.dumps(doc(*statements)))
 
 
-def abroad(name, *statements):
+def abroad(name, *statements, **more):
     """The same of another account."""
-    return json.loads(json.dumps(role(name, *statements)).replace(f"{A}:role", f"{W.B}:role"))
+    return json.loads(json.dumps(role(name, *statements, **more)).replace(f"{A}:role/{name}", f"{W.B}:role/{name}"))
 
 
 def user(*statements):
@@ -113,7 +113,27 @@ DELETE = grant("db", "delete")
 MINE = f"override S3BucketData {{ account: AwsAccount{A} }}"
 MID = f"arn:aws:iam::{A}:role/mid"
 ATK = {"AWS": f"arn:aws:iam::{A}:role/atk"}
+TO_MID_B = {"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": f"arn:aws:iam::{W.B}:role/mid"}
 TO_MID = {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": ATK}
+MID_B = abroad("mid", trust=[TO_MID])
+
+
+def queue_for_b():
+    """The queue, whose policy lets a role of another account in."""
+    lets = {"Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{W.B}:role/atk"}, "Action": "sqs:*", "Resource": ARN["queue"]}
+    return dict(QUEUE, values={**QUEUE["values"], "policy": json.dumps(doc(lets))})
+
+
+def subnet(name, cidr):
+    return res("aws_subnet", name, id=f"subnet-{name}", arn=f"arn:aws:ec2:{R}:{A}:subnet/subnet-{name}", vpc_id="vpc-1", cidr_block=cidr,
+               availability_zone=R + "a", region=R, tags={}, tags_all={})
+
+
+VPC = [res("aws_vpc", "main", id="vpc-1", arn=f"arn:aws:ec2:{R}:{A}:vpc/vpc-1", cidr_block="10.0.0.0/16", region=R, tags={}, tags_all={}),
+       subnet("a", "10.0.1.0/24"), res("aws_db_subnet_group", "db", id="db", name="db", subnet_ids=["subnet-a"], region=R),
+       res("aws_security_group", "db", id="sg-1", arn=f"arn:aws:ec2:{R}:{A}:security-group/sg-1", name="db", vpc_id="vpc-1", region=R, egress=[], tags={},
+           ingress=[{"from_port": 22, "to_port": 22, "protocol": "tcp", "cidr_blocks": ["10.0.0.0/16"], "ipv6_cidr_blocks": [], "prefix_list_ids": [],
+                     "security_groups": [], "self": False, "description": ""}])]
 
 
 def scps(*denies):
@@ -205,8 +225,19 @@ AWS = [
      "KmsKeyMain.admits", "only with a second factor"),
     ("key-that-signs", [key(KMS_ROOT, key_usage="SIGN_VERIFY"), *role("atk", grant("key", "read"))], ORG, [], (ROLE, "read", "KmsKeyMain"), "not decided",
      "IamRoleAtk.allow", "no: the key signs"),
-    ("login", [DB, secret(), *role("atk", grant("secret", "read"))], ORG, [], (ROLE, "read", DBI), "not decided", "SecretsmanagerSecretLogin.unlocks",
-     "yes, if the secret holds its password, which the state does not show"),
+    ("login", [DB, secret(), *role("atk", grant("secret", "read"))], ORG, [], (ROLE, "hold", "DbInstanceOrdersLogin"), "not decided",
+     "SecretsmanagerSecretLogin.unlocks", "yes, if the secret holds its password, which the state does not show"),
+    ("login-route", [DB, secret(), *role("atk", grant("secret", "read"))], ORG, ["override SecretsmanagerSecretLogin { unlocks: [DbInstanceOrdersLogin] }"],
+     (ROLE, "read", DBI), "not decided", "route", "yes, from where the network lets it in, and the state names no network"),
+    # A security group that lets a network in on another port. The import reads no port, and the packet of the login is dropped.
+    ("login-behind-another-port", [*VPC, dict(DB, values={**DB["values"], "db_subnet_group_name": "db", "vpc_security_group_ids": ["sg-1"]}), secret(),
+                                   *role("atk", grant("secret", "read"))], ORG,
+     ["override SecretsmanagerSecretLogin { unlocks: [DbInstanceOrdersLogin] }"], (ROLE, "read", DBI, "SubnetA"), "not decided", "route", "no: port 22 only"),
+    ("boundary-elsewhere-and-another-account", [queue_for_b(), *abroad("atk", grant("queue", "read"), boundary=f"arn:aws:iam::{A}:policy/limit")], ORG, [],
+     (ROLE, "read", "SqsQueueJobs"), "not decided", "IamRoleAtk.deny", "yes, if the boundary allows it"),
+    ("boundary-elsewhere-and-a-role-of-another-account", [*role("atk", TO_MID_B, boundary=f"arn:aws:iam::{A}:policy/limit"), *MID_B], ORG, [],
+     (ROLE, "hold", "IamRoleMid"), "not decided", "IamRoleAtk.deny", "yes, if the boundary allows it"),
+    ("another-account", [queue_for_b(), *abroad("atk", grant("queue", "read"))], ORG, [], (ROLE, "read", "SqsQueueJobs"), "met", "", "yes: both sides allow it"),
 ]
 P, NUMBER = W.P, W.NUMBER
 SQL = res("google_sql_database_instance", "orders", "google", name="orders", id="orders", project=P, region="asia-northeast1",
@@ -285,13 +316,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="p52b-imports") as tmp:
         for name, resources, org, claims, question, verdict, rests, truth in AWS + GOOGLE:
             guards = W.organization(org) if org and isinstance(org[0], list) else org
-            who, deed, target = question
+            who, deed, target, *place = question
             _, path = W.ask(binary, tmp, name, resources, guards, lambda text, names: claims, [])
-            asks = f'can({who}, "{deed}", {target})'
+            asks = f'can({who}, "{deed}", {target})' + "".join(f".from({x})" for x in place)
             with open(path, "a") as f:
                 f.write(asks + "\n")
             (_, got), *more = N.evaluate(path, detail=True)
             why = more[0][1] if more else ""
+            [(binary_says, reason)] = N.binary_can(binary, path)
             text = open(os.path.join(tmp, f"{name}.infra")).read()
             old = os.path.join(tmp, f"{name}.old.infra")
             kept = [c for c in claims if "Unread" not in c]
@@ -299,15 +331,20 @@ def main():
                 f.write("\n".join([without_marks(text), *kept, asks, asks.replace("can(", "cannot(")]) + "\n")
             (_, trusted), (_, today) = N.evaluate(old, "old-imports-trusted")
             noticed = N.evaluate(old)[0][1]
+            [(old_says, _)] = N.binary_can(binary, old)
             with open(path, "a") as f:
                 f.write(asks.replace("can(", "cannot(") + "\n")
             marked = N.evaluate(path)[1][1]
-            place = rests == "account"
+            elsewhere = rests in ("account", "route")
             wrong = [w for w, is_so in (
                 (f"can is {got}, not {verdict}", got != verdict),
                 (f"it rests on {why}", rests not in why),
-                (f"without the marks it is {trusted}", verdict == "not decided" and trusted != "met" and not place),
+                (f"the binary says {binary_says}", binary_says != verdict),
+                (f"the binary says that it rests on {reason}", verdict == "not decided" and not any(
+                    rests in x for x in reason if x.startswith("rests on "))),
+                (f"without the marks it is {trusted}", verdict == "not decided" and trusted != "met" and not elsewhere),
                 (f"an import without marks is {noticed}", noticed != ("unmet" if verdict == "unmet" else "not decided")),
+                (f"the binary says {old_says} of an import without marks", old_says != noticed),
                 (f"the marks turn cannot from {today} into {marked}", today != marked),
                 (f"cannot is {marked}", (verdict == "unmet") != (marked == "met"))) if is_so]
             bad += bool(wrong)

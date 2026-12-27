@@ -182,18 +182,11 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
             }
         }
     }
-    // Every verdict of a `can` before the reasons of any.
     let mut attack = crate::compromise::Attack::new(model);
     let all = 0..model.can.len();
     let cans: Vec<_> = all
         .map(|i| can::decide(model, &mut attack, i, smt, stop))
         .collect();
-    for decided in cans {
-        let (can, text) = decided.explain(&table);
-        let name = format!("can-{}.smt2", can.check + 1);
-        report.smt.extend(text.map(|text| (name, text)));
-        report.can.push(can);
-    }
     for (i, check, subjects) in each {
         decided.push((i, known.each_cannot(&subjects, check)));
     }
@@ -208,6 +201,14 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
             Err(Stopped) => CannotVerdict::Stopped,
         };
         report.checks.push(CannotReport { check: i, verdict });
+    }
+    // Every verdict before the reasons of a `can`, and what asks for the most time last.
+    let explained: Vec<_> = cans.into_iter().map(can::Decided::explain).collect();
+    for explained in explained {
+        let (can, text) = explained.escalate(&table);
+        let name = format!("can-{}.smt2", can.check + 1);
+        report.smt.extend(text.map(|text| (name, text)));
+        report.can.push(can);
     }
     report.smt.extend(known.into_smt());
     report

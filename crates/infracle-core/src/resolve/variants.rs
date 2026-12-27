@@ -267,6 +267,7 @@ impl Resolver {
         match find_const(base, &name) {
             Some((f, i, base_name)) => {
                 self.override_bases.insert(c.id.span, base_name);
+                self.model.replaced.insert(c.id.span);
                 self.note_replaced(base_name);
                 base[f].1.items[i] = Item::Const(c);
             }

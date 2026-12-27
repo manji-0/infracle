@@ -747,6 +747,12 @@ def ask(binary, tmp, name, resources, guards, claims, questions):
     with open(probe, "w") as f:
         f.write("\n".join([f'extends "./{name}.infra"', *lines, *(q for _, q in asked), ""]))
     got = N.evaluate(probe)
+    # The binary answers, and semantics.py has to agree. The rules of the providers judge what the binary says.
+    said = [v for v, _ in N.binary_can(binary, probe)]
+    differ = [f"{t}: the binary says {b}, semantics.py {v}" for b, (t, v) in zip(said, got) if b != v]
+    if differ or len(said) != len(got):
+        raise AssertionError(f"{probe}: {differ[:1] or 'a verdict is missing'}")
+    got = [(t, b) for b, (t, _) in zip(said, got)]
     return {k: v for (k, _), (_, v) in zip(asked, got)}, probe
 
 

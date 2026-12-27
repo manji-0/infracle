@@ -714,7 +714,12 @@ impl<'m> Attack<'m> {
     /// errs toward reachable (docs/permission-questions.md, Decision 4).
     pub fn surely_connects(&mut self, from: NetworkId, x: ComponentId) -> bool {
         let model = self.model;
-        let imported = |n: NetworkId| model.network(n).terraform.is_some();
+        let imported = |n: NetworkId| {
+            let above = std::iter::successors(Some(n), |&n| model.network(n).part_of);
+            above
+                .take(model.networks.len())
+                .any(|n| model.network(n).terraform.is_some())
+        };
         let written: Vec<FirewallId> = model.component(x).guarded_by.clone();
         let written: Vec<FirewallId> = written
             .into_iter()
@@ -727,6 +732,18 @@ impl<'m> Attack<'m> {
         on.iter().all(|&d| {
             let reach = self.reach.entry(d).or_insert_with(|| arrivals(model, d));
             let shown = reach.get(&from).cloned().unwrap_or_default();
+            // Nor does a network that the import wrote, on the way.
+            let all = (0..model.networks.len() as u32).map(NetworkId);
+            let between: Vec<NetworkId> = all
+                .filter(|n| imported(*n) && reach.contains_key(n))
+                .collect();
+            let passes = between.into_iter().any(|n| {
+                let to = self.reach.entry(n).or_insert_with(|| arrivals(model, n));
+                to.contains_key(&from)
+            });
+            if passes {
+                return false;
+            }
             !shown.is_empty()
                 && shown.into_iter().all(|seen| {
                     let actor = match seen {

@@ -46,6 +46,7 @@ MUTANTS = {
     "no-account-is-proven": "a generated component without `account` is in no account",
     "own-allow-is-enough-abroad": "an allow that names a component without `account` works wherever it lies",
     "no-account-is-widest": "for `unmet`, a generated component without `account` is in no account",
+    "override-says-who-lets-in": "an `override` that gives the account says that its owner lets the others in",
     "own-allow-by-role-is-enough-abroad": "an allow that names a role works on each member wherever it lies",
     "unplaced-set-is-anywhere": "a generated set without `account` is of the account of whatever it acts on",
     "unmarked-component-trusted": "a generated component without `marked: true` hides nothing",
@@ -156,14 +157,13 @@ class Language:
     def wide(self):
         return self.world({i for i, side in self.marks() if side == "may"})
 
-    def unmarked(self, check):
+    def unmarked(self):
         """The generated declarations that an import without marks wrote. An identity of such a file has
-        no `terraform` to be known by, so one of these is enough to doubt the whole model. A component is
-        doubted when the check acts on it: hand-written ones name their resource for `drift`."""
+        no `terraform` to be known by, so one of these is enough to doubt the whole model."""
         lacks = lambda d: d.get("terraform") and d.get("marked") != "true"
         out = [n for t in (self.m.sets, self.m.policies, self.m.guardrails) for n, d in t.items() if lacks(d)]
         if self.x != "unmarked-component-trusted":
-            out += [c for c in self.acted(self.m, check) | {check["subject"]} if c in self.m.components and lacks(self.m.components[c])]
+            out += [c for c, d in self.m.components.items() if lacks(d)]
         return sorted(out)
 
     def acted(self, w, check):
@@ -185,7 +185,7 @@ class Language:
         acted = self.acted(w, check)
         lost = [c for c, d in w.components.items() if generated(d) and d["account"] is None and c in acted]
         # One whose account an `override` gives: the import did not know which sets are of another account.
-        placed = [c for c, d in w.components.items() if d.get("placed")] if strict and self.x != "own-allow-is-enough-abroad" else []
+        placed = [c for c, d in w.components.items() if d.get("placed")] if strict and self.x not in ("own-allow-is-enough-abroad", "override-says-who-lets-in") else []
         w = copy.deepcopy(w)
         for c in placed:
             self.abroad(w, c, w.components[c]["account"])
@@ -197,7 +197,9 @@ class Language:
         if not lost or self.x == "no-account-is-proven":
             return [w]
         out = []
-        for where in product(sorted(w.accounts) + ["an account outside the model"], repeat=len(lost)):
+        # For `unmet`, a deed that `cannot` reads as reached, with the component in no account, counts too.
+        none = [] if strict else [None]
+        for where in product(sorted(w.accounts) + ["an account outside the model"] + none, repeat=len(lost)):
             v = copy.deepcopy(w)
             v.accounts.setdefault("an account outside the model", None)
             for c, a in zip(lost, where):
@@ -271,7 +273,7 @@ class Language:
             return False
         comp, wrote = self.m.components[c], getattr(self.m, "imported", set())
         many = any if self.x == "one-network-is-enough" else all
-        if self.x != "imported-network-proves" and {p, *self.nets(c)} & wrote:
+        if self.x != "imported-network-proves" and {n for x in (p, *self.nets(c)) for n in self.above(x)} & wrote:
             return False
         guards = [g for g in comp.get("guarded_by") or [] if g not in wrote or self.x == "imported-firewall-proves"]
         opens = any(self.m.firewalls[g][0] or any(a in self.above(p) for a in self.m.firewalls[g][1] if a in self.m.networks)
@@ -415,10 +417,10 @@ class Language:
             worlds = [may]
         worlds = [self.world(r) for r in worlds]
         if all(self.able(v, check, True, failed) for w in worlds for v in self.homes(w, check)):
-            return "not decided" if self.unmarked(check) and self.x != "old-imports-trusted" else "met"
+            return "not decided" if self.unmarked() and self.x != "old-imports-trusted" else "met"
         # No account is the widest for all: a pattern of an `allow` covers a component in none, and so does
         # one of a `deny`, which does not cover a component in another account.
-        wider = [v for w in worlds for v in ([w] if self.x == "no-account-is-widest" else [w] + self.homes(w, check, False))]
+        wider = [v for w in worlds for v in ([w] if self.x == "no-account-is-widest" else self.homes(w, check, False))]
         if self.x == "undecided-is-unmet" or not any(self.able(w, check, False, failed) for w in wider):
             return "unmet"
         return "not decided"

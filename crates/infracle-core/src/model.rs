@@ -1,7 +1,7 @@
 use crate::ids::*;
 use crate::num::Ratio;
 use infracle_syntax::{SourceMap, Span};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A declared name of any kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1426,6 +1426,8 @@ pub struct Model {
     pub(crate) declaration_order: HashMap<infracle_syntax::Span, u32>,
     /// What `override X { ... }` did to a declaration, by the span of its name.
     pub field_overrides: HashMap<infracle_syntax::Span, FieldOverrides>,
+    /// The names of the declarations that an `override const` writes in place of one of a base.
+    pub replaced: HashSet<infracle_syntax::Span>,
 }
 
 /// The `override X { ... }` clauses of one declaration (docs/variants.md, Overriding fields).
@@ -1718,8 +1720,12 @@ impl Model {
         !self.cannot.is_empty() || !self.can.is_empty()
     }
 
-    /// Whether an `override X { ... }` writes `field` of the declaration whose name is at `span`.
+    /// Whether `field` of the declaration whose name is at `span` is written by an `override`: an
+    /// `override X { ... }` with the field, or an `override const X`, which writes them all.
     pub fn is_overridden(&self, span: Span, field: &str) -> bool {
+        if self.replaced.contains(&span) {
+            return true;
+        }
         let clauses = self.field_overrides.get(&span).map(|o| &o.clauses);
         let mut clauses = clauses.into_iter().flatten();
         clauses.any(|c| c.fields.iter().any(|f| f == field))

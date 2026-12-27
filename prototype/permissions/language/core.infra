@@ -59,10 +59,12 @@ const StrayToo: Component = { label: "another generated bucket without an accoun
 const OpShelf: PermissionSet = { label: "reads the buckets of the role", allow: [read(Shelf)], trusts: [], account: Home }
 can(OpShelf, "read", StrayToo) // not decided
 // An `override` that gives the account does not say that its owner lets the others in.
-const Moved: Component = { label: "a generated bucket whose account the user gives", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.moved", shareable: true, account: Acct }
+const Moved: Component = { label: "a generated bucket whose account the user gives", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.moved", shareable: true }
+override Moved { account: Acct }
 const Away: Component = { label: "a generated bucket of another account, as the state shows it", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.away", shareable: true, account: Acct }
-const OpAbroad: PermissionSet = { label: "reads both from another account", allow: [read(Away)], trusts: [], account: Home }
+const OpAbroad: PermissionSet = { label: "reads both from another account", allow: [read(Away, Moved)], trusts: [], account: Home }
 can(OpAbroad, "read", Away) // met
+can(OpAbroad, "read", Moved) // not decided
 // The import could not say whose the set is, so nobody knows what binds it or whether the owner lets it in.
 const Nobody: PermissionSet = { label: "a generated set without an account", allow: [delete(Db)], deny: [read("Aw*")], trusts: [], marked: true, terraform: "aws_iam_role.nobody" }
 const NobodyToo: PermissionSet = { label: "as above, and reads a bucket that its own deny may not reach", allow: [read(Away)], deny: [read("Aw*")], trusts: [], marked: true, terraform: "aws_iam_role.nobody2" }
@@ -161,10 +163,6 @@ cannot(OpMixed, "read", Mixed) // unmet
 can(OpData, "read", Maybe) // not decided
 cannot(OpData, "read", Maybe) // unmet
 can(OpShred, "delete", Vault) // unmet
-// A component from a file before the marks: nobody says what its policy or its key may be.
-const Old: Component = { label: "a generated bucket without marks", type: "s3", in: R, terraform: "aws_s3_bucket.old", account: Home }
-const OpOld: PermissionSet = { label: "reads it", allow: [read(Old)], trusts: [], account: Home }
-can(OpOld, "read", Old) // not decided
 cannot(OpShred, "delete", Vault) // unmet
 
 // Decision 5: with the identity provider down. The database may be the very thing that is down.
