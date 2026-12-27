@@ -1005,6 +1005,15 @@ fn a_deny_of_a_resource_policy_is_marked_for_whom_it_may_bind() {
         "{}",
         read.text
     );
+    // One session of the role is denied, and the state does not say which one asks.
+    let one = json!({"AWS": format!("arn:aws:sts::{A}:assumed-role/atk/me")});
+    let one = import([vec![queue(&policy("Principal", one))], sets()].concat());
+    one.is("UnreadDeniesOfSqsQueueJobs", "bounds", &["IamRoleAtk"]);
+    one.has(
+        "UnreadDeniesOfSqsQueueJobs",
+        "deny",
+        "delete(SqsQueueJobs).uncertain()",
+    );
 }
 
 #[test]
