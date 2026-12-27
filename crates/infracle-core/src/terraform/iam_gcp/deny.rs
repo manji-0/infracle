@@ -202,7 +202,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 format!("the parent {parent} is not read; the deny policy is not read"),
             );
             let every = state_projects(self.ids).into_iter();
-            let every = every.map(str::to_string).collect();
+            let every: Vec<String> = every.map(str::to_string).collect();
             self.doubt_rule(dropped, r, None, every, None, &[]);
             return;
         };

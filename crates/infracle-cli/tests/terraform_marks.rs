@@ -1620,6 +1620,63 @@ fn what_the_lists_of_a_bucket_give_is_marked() {
     above.has("ServiceAccountAtk", "allow", &may);
 }
 
+/// Whether a deny policy is above the project at all may be what the state does not say.
+#[test]
+fn a_deny_policy_that_may_lie_above_the_project_is_marked() {
+    let under = |parent: &str| {
+        let parent = format!(
+            "cloudresourcemanager.googleapis.com%2F{}",
+            parent.replace('/', "%2F")
+        );
+        let policy = with(denied(json!({})), json!({"parent": parent}));
+        import(vec![
+            sql(),
+            account(json!({})),
+            member(ADMIN, json!({})),
+            policy,
+        ])
+    };
+    let marked = format!("delete({SQL}).uncertain()");
+    for parent in [
+        "projects/12345",
+        "folders/77",
+        "organizations/99",
+        "things/1",
+    ] {
+        let got = under(parent);
+        got.is("UnreadDenyD", "deny", &[&marked]);
+        got.is("UnreadDenyD", "bounds", &["\"*\""]);
+    }
+}
+
+/// A rule that spares somebody is not read as binding who holds what everybody does.
+#[test]
+fn whom_a_rule_leaves_out_by_being_anybody_is_marked() {
+    let bucket = res(
+        "google_storage_bucket.data",
+        json!({"name": "data", "project": P, "location": "ASIA-NORTHEAST1", "encryption": [],
+               "public_access_prevention": "inherited", "uniform_bucket_level_access": true}),
+    );
+    let open = res(
+        "google_storage_bucket_iam_member.all",
+        json!({"bucket": "data", "role": "roles/storage.objectViewer", "condition": [], "member": "allUsers"}),
+    );
+    let me = format!(
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/atk@{P}.iam.gserviceaccount.com"
+    );
+    let rule = denied(
+        json!({"denied_permissions": ["storage.googleapis.com/objects.get"], "exception_principals": [me]}),
+    );
+    let admin = member("roles/storage.admin", json!({}));
+    let got = import(vec![bucket, open, account(json!({})), admin, rule]);
+    got.is(
+        "UnreadDenyD",
+        "deny",
+        &["read(StorageBucketData).uncertain()"],
+    );
+    got.is("UnreadDenyD", "bounds", &["IdentityAnyone"]);
+}
+
 /// The state names an account by its email alone, and nothing else of the model is about it.
 #[test]
 fn an_account_that_the_model_lacks_is_in_no_marked_deny() {
