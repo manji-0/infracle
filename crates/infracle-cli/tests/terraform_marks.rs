@@ -280,6 +280,133 @@ fn an_allow_under_a_condition_is_marked() {
     }
 }
 
+/// The policy of a queue of one account, for a role of another and for anyone.
+#[test]
+fn an_open_policy_under_a_condition_is_marked() {
+    let send = "sqs:SendMessage";
+    let sends = |more: Value| {
+        let mut st = json!({"Effect": "Allow", "Principal": "*", "Action": send, "Resource": arn("sqs", "jobs")});
+        for (k, v) in more.as_object().unwrap() {
+            st[k] = v.clone();
+        }
+        let mut role = atk(json!([allow(send, "*")]));
+        role[0]["values"]["arn"] = json!("arn:aws:iam::222222222222:role/atk");
+        import([vec![queue(&doc(json!([st])))], role].concat())
+    };
+    let open = sends(json!({}));
+    open.has("IamRoleAtk", "allow", "write(SqsQueueJobs)");
+    open.has("IdentityAnyone", "allow", "write(SqsQueueJobs)");
+    let some = sends(json!({"Condition": {"StringNotEquals": {"aws:PrincipalTag/team": "x"}}}));
+    some.has("IamRoleAtk", "allow", "write(SqsQueueJobs).uncertain()");
+    some.has("IdentityAnyone", "allow", "write(SqsQueueJobs).uncertain()");
+    let spared = sends(
+        json!({"Principal": null, "NotPrincipal": {"AWS": format!("arn:aws:iam::{A}:role/x")}}),
+    );
+    spared.has("IamRoleAtk", "allow", "write(SqsQueueJobs).uncertain()");
+}
+
+#[test]
+fn a_policy_for_one_session_of_a_role_is_marked() {
+    let lets = |who: String| {
+        let st = json!({"Effect": "Allow", "Principal": {"AWS": who}, "Action": "sqs:SendMessage",
+                        "Resource": arn("sqs", "jobs")});
+        import([vec![queue(&doc(json!([st])))], atk(json!([]))].concat())
+    };
+    let all = lets(format!("arn:aws:iam::{A}:role/atk"));
+    all.is("IamRoleAtk", "allow", &["write(SqsQueueJobs)"]);
+    let one = lets(format!("arn:aws:sts::{A}:assumed-role/atk/me"));
+    one.is("IamRoleAtk", "allow", &["write(SqsQueueJobs).uncertain()"]);
+}
+
+/// Who gets into a task has the secrets that are injected into it. A reference to one field gives a part of the
+/// secret.
+#[test]
+fn what_is_injected_is_marked_where_it_is_a_part() {
+    let task = |from: &str| {
+        let container = json!([{"name": "c", "secrets": [{"name": "DB", "valueFrom": from}]}]);
+        let task = res(
+            "aws_ecs_task_definition.x",
+            json!({"family": "x", "revision": 1, "region": R, "arn": arn("ecs", "task-definition/x:1"),
+                   "container_definitions": container.to_string(), "requires_compatibilities": ["FARGATE"],
+                   "task_role_arn": "", "proxy_configuration": [], "volume": []}),
+        );
+        let k = json!({"kms_key_id": arn("kms", "key/k-1")});
+        import(vec![
+            task,
+            with(secret(), k),
+            key(json!([everything_to_the_account()])),
+        ])
+    };
+    let own = arn("secretsmanager", "secret:login-AbCdEf");
+    let set = "EcsTaskDefinitionXEnvironment";
+    let read = "read(SecretsmanagerSecretLogin)";
+    task(&own).is(set, "allow", &[read]);
+    task(&format!("{own}:password::")).is(set, "allow", &[&format!("{read}.uncertain()")]);
+}
+
+/// `can` never takes these steps. `drift` compares their marks all the same.
+#[test]
+fn a_step_that_changes_rights_is_marked_under_a_condition() {
+    let every = json!([
+        "iam:DeleteRolePolicy",
+        "iam:CreateRole",
+        "iam:AttachRolePolicy",
+        "iam:DeleteRolePermissionsBoundary"
+    ]);
+    let st = json!({"Effect": "Allow", "Action": every, "Resource": "*"});
+    let own = "IamRolePolicyAtk";
+    let read = import(atk(json!([st.clone(), deny("rds:*", "*")])));
+    let made = "grant(IamRoleAtk, IamRoleCreated111111111111)";
+    read.is(own, "allow", &[made, "revoke(IamRolePolicyAtk)"]);
+    let may = import(atk(json!([when(st), deny("rds:*", "*")])));
+    may.is(
+        own,
+        "allow",
+        &[
+            &format!("{made}.uncertain()"),
+            "revoke(IamRolePolicyAtk).uncertain()",
+        ],
+    );
+}
+
+/// A reader of the objects needs their key, which a state that says nothing of the encryption does not name.
+#[test]
+fn a_bucket_whose_encryption_is_not_shown_is_marked() {
+    let reads = |more: Value| {
+        let bucket = json!({"id": "data", "bucket": "data", "arn": "arn:aws:s3:::data", "region": R, "policy": ""});
+        let bucket = with(res("aws_s3_bucket.data", bucket), more);
+        import([vec![bucket], atk(json!([allow("s3:GetObject", "*")]))].concat())
+    };
+    let sse = json!([{"rule": [{"apply_server_side_encryption_by_default":
+                                [{"sse_algorithm": "AES256", "kms_master_key_id": ""}]}]}]);
+    let shown = reads(json!({"server_side_encryption_configuration": sse}));
+    shown.has("IamRoleAtk", "allow", "read(S3BucketData)");
+    reads(json!({})).has("IamRoleAtk", "allow", "read(S3BucketData).uncertain()");
+}
+
+/// Two accounts have a role `atk`, and the resource names it alone.
+#[test]
+fn a_policy_of_one_of_two_roles_is_marked() {
+    let mut near = atk(json!([allow("rds:DeleteDBInstance", "*")]));
+    near[0]["values"]["inline_policy"] = json!([]);
+    let mut far = near[0].clone();
+    far["address"] = json!("aws_iam_role.far");
+    far["name"] = json!("far");
+    far["values"]["arn"] = json!("arn:aws:iam::222222222222:role/atk");
+    let got = import([vec![db(), far], near].concat());
+    got.has("IamRoleAtk", "allow", &format!("delete({DB}).uncertain()"));
+}
+
+/// A policy that no state holds is read as every right, and may hold none.
+#[test]
+fn a_policy_that_is_not_in_the_state_gives_nothing_for_sure() {
+    let mut role = atk(json!([]));
+    role[0]["values"]["managed_policy_arns"] = json!([format!("arn:aws:iam::{A}:policy/more")]);
+    let got = import([vec![db()], role].concat());
+    got.has("IamRoleAtk", "allow", "any(\"*\").uncertain()");
+    got.is("IamRoleAtk", "deny", &["any(\"*\").uncertain()"]);
+}
+
 #[test]
 fn an_action_that_does_something_else_is_marked() {
     let on = arn("rds", "db:orders");
@@ -356,10 +483,13 @@ fn a_fact_that_the_state_does_not_show_is_no_proof() {
         key(json!([everything_to_the_account()])),
         json!({"multi_region": true}),
     );
+    // The tenant databases of a container go first.
+    let tenants = with(db(), json!({"engine": "oracle-ee-cdb"}));
     let copied = with(secret(), json!({"replica": [{"region": "eu-west-1"}]}));
     let mut unshown = secret();
     unshown["values"].as_object_mut().unwrap().remove("replica");
-    let (k, s) = (
+    let (d, k, s) = (
+        arn("rds", "db:orders"),
         arn("kms", "key/k-1"),
         arn("secretsmanager", "secret:login-AbCdEf"),
     );
@@ -382,6 +512,13 @@ fn a_fact_that_the_state_does_not_show_is_no_proof() {
             "kms:ScheduleKeyDeletion",
             &k,
             "delete(KmsKeyMain).uncertain()",
+        ),
+        (db(), "rds:DeleteDBInstance", &d, "delete(DbInstanceOrders)"),
+        (
+            tenants,
+            "rds:DeleteDBInstance",
+            &d,
+            "delete(DbInstanceOrders).uncertain()",
         ),
         (
             secret(),
@@ -441,6 +578,13 @@ fn a_trust_under_a_condition_is_marked() {
     let may = two(json!([when(one())]));
     may.is("IamRoleMid", "trusts", &["uncertain(IamRoleAtk)"]);
     two(json!([when(one()), one()])).is("IamRoleMid", "trusts", &["IamRoleAtk"]);
+    // One session is not every one, and a token of a web identity takes a provider.
+    let session = format!("arn:aws:sts::{A}:assumed-role/atk/me");
+    let session =
+        json!({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": session}});
+    two(json!([session])).is("IamRoleMid", "trusts", &["uncertain(IamRoleAtk)"]);
+    let web = json!({"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": caller()});
+    two(json!([web])).is("IamRoleMid", "trusts", &["uncertain(IamRoleAtk)"]);
     let shut = json!({"Effect": "Deny", "Action": "sts:AssumeRole", "Principal": "*"});
     let shut = two(json!([one(), when(shut)]));
     shut.is("UnreadTrusts", "deny", &["assume(IamRoleMid).uncertain()"]);
@@ -451,6 +595,60 @@ fn a_trust_under_a_condition_is_marked() {
         "IdentityAnyone",
         "allow",
         &["assume(IamRoleMid).uncertain()"],
+    );
+}
+
+/// Who is outside the state: no state shows what their own account lets them do, nor who gets a token.
+#[test]
+fn an_identity_outside_the_state_may_not_get_in() {
+    let trusted = |trust: Value| {
+        let mut mid = role(
+            "mid",
+            json!([allow("rds:DeleteDBInstance", "*")]),
+            json!({}),
+        );
+        mid[0]["values"]["assume_role_policy"] = json!(doc(json!([trust])));
+        import([vec![db()], mid].concat())
+    };
+    let provider = format!("arn:aws:iam::{A}:oidc-provider/token.actions.githubusercontent.com");
+    let token = trusted(
+        json!({"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity",
+                               "Principal": {"Federated": provider}}),
+    );
+    let far = trusted(json!({"Effect": "Allow", "Action": "sts:AssumeRole",
+                             "Principal": {"AWS": "arn:aws:iam::222222222222:root"}}));
+    let name = |got: &Import| {
+        let line = got.text.lines().find(|l| l.starts_with("const Identity"));
+        let line = line.unwrap_or_else(|| panic!("no identity in\n{}", got.text));
+        line["const ".len()..line.find(':').unwrap()].to_string()
+    };
+    let (github, other) = (name(&token), name(&far));
+    token.is(&github, "allow", &["assume(IamRoleMid).uncertain()"]);
+    token.is("IamRoleMid", "trusts", &[&format!("uncertain({github})")]);
+    far.is(&other, "allow", &["assume(IamRoleMid).uncertain()"]);
+    far.is("IamRoleMid", "trusts", &[&other]);
+    // One role of the account is not the account.
+    let one = trusted(json!({"Effect": "Allow", "Action": "sts:AssumeRole",
+                             "Principal": {"AWS": "arn:aws:iam::222222222222:role/ci"}}));
+    one.is("IamRoleMid", "trusts", &[&format!("uncertain({other})")]);
+}
+
+/// The key that AWS manages for Secrets Manager lets in its own account alone, whatever the policy of the secret says.
+#[test]
+fn a_secret_of_another_account_under_the_key_of_aws_is_marked() {
+    let far = "arn:aws:iam::222222222222:role/atk";
+    let read = "secretsmanager:GetSecretValue";
+    let lets = doc(
+        json!([{"Effect": "Allow", "Principal": {"AWS": far}, "Action": read, "Resource": "*"}]),
+    );
+    let mut role = atk(json!([allow(read, "*")]));
+    role[0]["values"]["arn"] = json!(far);
+    let secret = with(secret(), json!({"policy": lets}));
+    let got = import([vec![secret], role].concat());
+    got.has(
+        "IamRoleAtk",
+        "allow",
+        "read(SecretsmanagerSecretLogin).uncertain()",
     );
 }
 
@@ -552,6 +750,80 @@ fn a_boundary_that_is_not_in_the_state_is_a_marked_deny() {
         "BoundaryAtk",
         "allow",
         "delete(DbInstanceOrders).uncertain()",
+    );
+}
+
+/// The pages do not settle for each kind of principal whether what a resource policy gives passes the boundary.
+#[test]
+fn what_a_resource_policy_gives_may_pass_a_boundary() {
+    let limit = format!("arn:aws:iam::{A}:policy/limit");
+    let usr = format!("arn:aws:iam::{A}:user/usr");
+    let lets = json!({"Effect": "Allow", "Principal": {"AWS": usr}, "Action": "sqs:SendMessage",
+                      "Resource": arn("sqs", "jobs")});
+    let got = import(vec![
+        db(),
+        queue(&doc(json!([lets]))),
+        res(
+            "aws_iam_user.usr",
+            json!({"name": "usr", "arn": usr, "permissions_boundary": limit}),
+        ),
+        res(
+            "aws_iam_policy.limit",
+            json!({"id": limit, "arn": limit, "name": "limit", "policy": doc(json!([allow("rds:DeleteDBInstance", "*")]))}),
+        ),
+    ]);
+    got.has("IamUserUsr", "allow", "write(SqsQueueJobs)");
+    got.has("BoundaryUsr", "allow", "delete(DbInstanceOrders)");
+    got.has("BoundaryUsr", "allow", "write(SqsQueueJobs).uncertain()");
+}
+
+#[test]
+fn anyone_may_pull_from_a_public_registry() {
+    let got = import(vec![res(
+        "aws_ecrpublic_repository.tools",
+        json!({"repository_name": "tools", "id": "tools", "region": "us-east-1",
+               "arn": format!("arn:aws:ecr-public::{A}:repository/tools")}),
+    )]);
+    got.is(
+        "IdentityAnyone",
+        "allow",
+        &["read(EcrpublicRepositoryTools).uncertain()"],
+    );
+}
+
+/// How far the policy of an access entry goes in the cluster is not read.
+#[test]
+fn whom_a_cluster_lets_in_is_marked() {
+    let who = format!("arn:aws:iam::{A}:role/atk");
+    let of = |address: &str, more: Value| {
+        with(
+            res(
+                address,
+                json!({"cluster_name": "main", "region": R, "principal_arn": who}),
+            ),
+            more,
+        )
+    };
+    let cluster = res(
+        "aws_eks_cluster.main",
+        json!({"name": "main", "id": "main", "region": R, "arn": arn("eks", "cluster/main"),
+               "role_arn": format!("arn:aws:iam::{A}:role/control"), "identity": [], "compute_config": [],
+               "access_config": [{"authentication_mode": "API", "bootstrap_cluster_creator_admin_permissions": false}]}),
+    );
+    let entry = of(
+        "aws_eks_access_entry.atk",
+        json!({"type": "STANDARD", "kubernetes_groups": []}),
+    );
+    let policy = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy";
+    let admin = of(
+        "aws_eks_access_policy_association.atk",
+        json!({"policy_arn": policy}),
+    );
+    let got = import([vec![cluster, entry, admin], atk(json!([]))].concat());
+    got.is(
+        "IamRoleAtk",
+        "allow",
+        &["write(EksClusterMain).uncertain()"],
     );
 }
 
@@ -769,6 +1041,97 @@ fn a_deny_policy_that_is_read_in_part_is_marked() {
     assert!(!read.declares("UnreadDenyD"), "{}", read.text);
 }
 
+/// A managed folder is a part of its bucket.
+#[test]
+fn a_grant_on_a_folder_of_a_bucket_is_marked() {
+    let bucket = res(
+        "google_storage_bucket.data",
+        json!({"name": "data", "project": P, "location": "ASIA-NORTHEAST1", "public_access_prevention": "enforced",
+               "uniform_bucket_level_access": true, "encryption": []}),
+    );
+    let granted = |ty: &str| {
+        let grant = res(
+            &format!("google_storage_{ty}_iam_member.atk"),
+            json!({"bucket": "data", "managed_folder": "public/", "role": "roles/storage.objectViewer", "condition": [],
+                   "member": format!("serviceAccount:atk@{P}.iam.gserviceaccount.com")}),
+        );
+        import(vec![account(json!({})), bucket.clone(), grant])
+    };
+    let read = "read(StorageBucketData)";
+    granted("bucket").is("ServiceAccountAtk", "allow", &[read]);
+    let part = granted("managed_folder");
+    part.is(
+        "ServiceAccountAtk",
+        "allow",
+        &[&format!("{read}.uncertain()")],
+    );
+}
+
+/// Only a key of that purpose decapsulates, and the state may not say what a key is for.
+#[test]
+fn a_right_to_decapsulate_is_marked_where_the_purpose_is_not_shown() {
+    let reads = |purpose: Value| {
+        let ring = format!("projects/{P}/locations/asia-northeast1/keyRings/main");
+        let key = res(
+            "google_kms_crypto_key.k",
+            json!({"id": format!("{ring}/cryptoKeys/k"), "name": "k", "key_ring": ring, "purpose": purpose}),
+        );
+        let ring = res(
+            "google_kms_key_ring.main",
+            json!({"id": ring, "name": "main", "project": P, "location": "asia-northeast1"}),
+        );
+        import(vec![
+            account(json!({})),
+            ring,
+            key,
+            member("roles/cloudkms.decapsulator", json!({})),
+        ])
+    };
+    let read = "read(KmsCryptoKeyK)";
+    reads(json!("KEY_ENCAPSULATION")).has("ServiceAccountAtk", "allow", read);
+    reads(Value::Null).has("ServiceAccountAtk", "allow", &format!("{read}.uncertain()"));
+}
+
+/// Whom a deny policy names may set the policy of the project, and open it to somebody whom the deny policy leaves out.
+#[test]
+fn whom_a_policy_may_be_opened_to_is_marked() {
+    let me = format!(
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/atk@{P}.iam.gserviceaccount.com"
+    );
+    let admin = member("roles/resourcemanager.projectIamAdmin", json!({}));
+    let policy = denied(json!({"denied_principals": [me]}));
+    let got = import(vec![sql(), account(json!({})), admin, policy]);
+    let allow = got.field("ServiceAccountAtk", "allow").unwrap();
+    let opened = allow.iter().find(|i| i.starts_with("assume(Opened"));
+    assert!(
+        opened.is_some_and(|i| i.ends_with(".uncertain()")),
+        "{allow:?}"
+    );
+}
+
+/// The state names an account by its email alone, and nothing else of the model is about it.
+#[test]
+fn an_account_that_the_model_lacks_is_in_no_marked_deny() {
+    let job = res(
+        "google_cloud_run_v2_job.batch",
+        json!({"name": "batch", "project": P, "location": "asia-northeast1",
+               "id": format!("projects/{P}/locations/asia-northeast1/jobs/batch"),
+               "template": [{"template": [{"service_account": format!("ext@{P}.iam.gserviceaccount.com"),
+                                           "containers": [{"image": "i"}]}]}]}),
+    );
+    let assume = ["iam.googleapis.com/serviceAccounts.getAccessToken"];
+    let policy = denied(json!({"denied_permissions": assume,
+                               "exception_principals": ["principalSet://goog/group/ops@example.com"]}));
+    let got = import(vec![account(json!({})), job, policy]);
+    let deny = got.field("UnreadDenyD", "deny").unwrap();
+    assert_eq!(
+        deny,
+        ["assume(ServiceAccountAtk).uncertain()"],
+        "{}",
+        got.text
+    );
+}
+
 #[test]
 fn what_is_above_a_project_is_settled_by_the_states_of_the_organization_alone() {
     let project = res(
@@ -836,6 +1199,19 @@ fn drift_compares_the_marks() {
     // Nothing asks for a permission, so none is compared.
     let (code, out) = got.drift(|t| t.edit(&marked, &format!("delete({DB})")), "");
     assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn drift_compares_the_mark_of_a_key() {
+    let secret = with(secret(), json!({"kms_key_id": arn("kms", "key/k-1")}));
+    let got = import(vec![secret, key(json!([everything_to_the_account()]))]);
+    let asks = "cannot(\"*\", \"read\", SecretsmanagerSecretLogin)";
+    let marked = "uncertain(caller(KmsKeyMain))";
+    let (code, out) = got.drift(str::to_string, asks);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = got.drift(|t| t.edit(marked, "KmsKeyMain"), asks);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("uncertain(caller("), "{out}");
 }
 
 #[test]

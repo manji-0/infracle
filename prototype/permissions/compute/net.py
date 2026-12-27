@@ -1088,7 +1088,7 @@ def sending(w, names):
 
 
 def runs_as(line):
-    return set((re.search(r"runsAs: \[([^\]]*)\]", line) or [0, ""])[1].split(", "))
+    return set((re.search(r"runsAs: \[([^\]]*)\]", line) or [0, ""])[1].replace("uncertain(", "").replace(")", "").split(", "))
 
 
 def by_roles(w, names, lines, named):

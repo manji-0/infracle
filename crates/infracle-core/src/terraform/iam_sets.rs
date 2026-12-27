@@ -684,7 +684,14 @@ pub(super) fn run(p: &mut Pass<'_>) {
         }
         p.push_iam(name, Ty::Guardrail, g.identity, g.label, fields);
     }
-    for u in unread {
+    // An account that the state only names by its email has no declaration, unless something else needs one.
+    let is_absent = |t: &Grantee| matches!(t, Grantee::Decl(i @ Identity::Credential(_)) if !names.contains_key(i));
+    for mut u in unread {
+        u.deny.retain(|i| !is_absent(&i.target));
+        u.bounds.retain(|b| !is_absent(b));
+        if u.deny.is_empty() || u.bounds.is_empty() {
+            continue;
+        }
         let name = p.claim(u.base, &u.label);
         let by_name = |t: &Grantee| match t {
             Grantee::Pattern(p) => (0, p.clone()),

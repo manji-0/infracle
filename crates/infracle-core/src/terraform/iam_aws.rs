@@ -2628,6 +2628,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         who: Who<'a>,
         conditions: &[super::skeleton::Condition],
     ) -> Vec<Item> {
+        let proof = Proof::when(self.is_read(st));
         let mut out = Vec::new();
         for c in &self.created {
             let Some(made) = c.made_by(who) else {
@@ -2667,7 +2668,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         deed: Deed::Revoke,
                         target: Grantee::Decl(guard.clone()),
                         conditions: conditions.to_vec(),
-                        proof: Proof::when(self.is_read(st)),
+                        proof,
                     });
                 }
             }
@@ -2676,7 +2677,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     deed,
                     target: Grantee::Decl(c.identity.clone()),
                     conditions: conditions.to_vec(),
-                    proof: Proof::when(self.is_read(st)),
+                    proof,
                 });
             }
         }
