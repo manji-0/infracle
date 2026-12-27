@@ -289,6 +289,9 @@ fn an_open_policy_under_a_condition_is_marked() {
         for (k, v) in more.as_object().unwrap() {
             st[k] = v.clone();
         }
+        if st["Principal"].is_null() {
+            st.as_object_mut().unwrap().remove("Principal");
+        }
         let mut role = atk(json!([allow(send, "*")]));
         role[0]["values"]["arn"] = json!("arn:aws:iam::222222222222:role/atk");
         import([vec![queue(&doc(json!([st])))], role].concat())
@@ -342,6 +345,48 @@ fn what_is_injected_is_marked_where_it_is_a_part() {
     let read = "read(SecretsmanagerSecretLogin)";
     task(&own).is(set, "allow", &[read]);
     task(&format!("{own}:password::")).is(set, "allow", &[&format!("{read}.uncertain()")]);
+}
+
+/// Somebody has to restore a copy of the database first, and somebody has to give a set a policy.
+#[test]
+fn what_somebody_has_to_do_first_is_marked() {
+    let copies = import(
+        [
+            vec![db()],
+            atk(json!([allow("rds-db:connect", "*"), allow("rds:*", "*")])),
+        ]
+        .concat(),
+    );
+    copies.has(
+        "IamRoleAtk",
+        "allow",
+        "assume(DbInstanceOrdersCopy).uncertain()",
+    );
+    let far = "arn:aws:iam::222222222222:role/atk";
+    let lets = doc(
+        json!([{"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::222222222222:root"},
+                           "Action": "sqs:SendMessage", "Resource": arn("sqs", "jobs")}]),
+    );
+    let mut admin = role(
+        "admin",
+        json!([allow("iam:PutRolePolicy", "*")]),
+        json!({"Service": "ec2.amazonaws.com"}),
+    );
+    admin[0]["values"]["arn"] = json!("arn:aws:iam::222222222222:role/admin");
+    let mut atk = atk(json!([]));
+    atk[0]["values"]["arn"] = json!(far);
+    let got = import([vec![queue(&lets)], admin.clone(), atk.clone()].concat());
+    got.is("IamRoleAtk", "allow", &["write(SqsQueueJobs).uncertain()"]);
+    let k = json!({"kms_key_id": arn("kms", "key/k-1")});
+    let got = import(
+        [
+            vec![with(secret(), k), key(json!([everything_to_the_account()]))],
+            admin,
+            atk,
+        ]
+        .concat(),
+    );
+    got.is("IamRoleAtk", "allow", &["read(KmsKeyMain).uncertain()"]);
 }
 
 /// `can` never takes these steps. `drift` compares their marks all the same.
@@ -633,6 +678,50 @@ fn an_identity_outside_the_state_may_not_get_in() {
     one.is("IamRoleMid", "trusts", &[&format!("uncertain({other})")]);
 }
 
+/// Whom the policy of a secret lets in: a role of the state, one of another account, and all but one.
+#[test]
+fn whom_a_secret_may_let_in_is_marked() {
+    let lets = |of: &str, who: Value| {
+        let mut st =
+            json!({"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "*"});
+        st[of] = who;
+        let secret = with(secret(), json!({"policy": doc(json!([st]))}));
+        import([vec![secret], atk(json!([]))].concat())
+    };
+    let read = "read(SecretsmanagerSecretLogin)";
+    let may = format!("{read}.uncertain()");
+    let mine = json!({"AWS": format!("arn:aws:iam::{A}:role/atk")});
+    let far = json!({"AWS": "arn:aws:iam::222222222222:role/x"});
+    lets("Principal", mine).is("IamRoleAtk", "allow", &[read]);
+    lets("Principal", far.clone()).is("IdentityAccount222222222222", "allow", &[&may]);
+    lets("NotPrincipal", far).is("IdentityAnyone", "allow", &[&may]);
+}
+
+/// Neither the lists of its objects nor the role of an access grant is in the state.
+#[test]
+fn what_gets_at_a_bucket_past_its_policy_is_marked() {
+    let bucket = json!({"id": "data", "bucket": "data", "arn": "arn:aws:s3:::data", "region": R, "policy": ""});
+    let owns =
+        json!({"id": "data", "bucket": "data", "rule": [{"object_ownership": "ObjectWriter"}]});
+    let grant = json!({"account_id": A, "permission": "READ", "grant_scope": "s3://data/*",
+        "grantee": [{"grantee_type": "IAM", "grantee_identifier": format!("arn:aws:iam::{A}:role/atk")}]});
+    let at = format!("arn:aws:s3:{R}:{A}:access-grants/default");
+    let got = import(
+        [
+            vec![
+                res("aws_s3_bucket.data", bucket),
+                res("aws_s3_bucket_ownership_controls.data", owns),
+                res("aws_s3control_access_grant.g", grant),
+            ],
+            atk(json!([allow("s3:GetDataAccess", &at)])),
+        ]
+        .concat(),
+    );
+    let may = "read(S3BucketData).uncertain()";
+    got.is("IdentityAnyone", "allow", &[may]);
+    got.is("S3AccessGrants111111111111Atk", "allow", &[may]);
+}
+
 /// The key that AWS manages for Secrets Manager lets in its own account alone, whatever the policy of the secret says.
 #[test]
 fn a_secret_of_another_account_under_the_key_of_aws_is_marked() {
@@ -904,6 +993,81 @@ fn a_reader_may_need_the_key_that_the_state_does_not_prove() {
         "KmsKeyMain",
         "admits",
         "read(AwsAccount111111111111, KmsKeyMainGrantee).uncertain()",
+    );
+}
+
+/// Whom a key lets in: by its policy, by a grant, and by being somebody who may get one.
+#[test]
+fn whom_a_key_may_let_in_is_marked() {
+    let far = "arn:aws:iam::222222222222";
+    let user = || {
+        res(
+            "aws_iam_user.usr",
+            json!({"name": "usr", "arn": format!("arn:aws:iam::{A}:user/usr"), "permissions_boundary": ""}),
+        )
+    };
+    let lets = |principal: Value| json!({"Effect": "Allow", "Principal": principal, "Action": "kms:Decrypt", "Resource": "*"});
+    let import = |st: Value, more: Vec<Value>| {
+        import([vec![key(json!([st])), user()], atk(json!([])), more].concat())
+    };
+    let admits = |st: Value| import(st, vec![]).field("KmsKeyMain", "admits").unwrap();
+    let aws = |who: String| lets(json!({"AWS": who}));
+    let own = "read(AwsAccount111111111111)";
+    let grantee = "read(KmsKeyMainGrantee).uncertain()";
+    let all = admits(everything_to_the_account());
+    assert_eq!(all[..2], [own, grantee]);
+    let mut spares = lets(json!("*"));
+    spares.as_object_mut().unwrap().remove("Principal");
+    spares["NotPrincipal"] = json!({"AWS": format!("{far}:role/x")});
+    for (st, want) in [
+        (
+            aws(format!("arn:aws:iam::{A}:role/atk")),
+            "read(IamRoleAtk)",
+        ),
+        (
+            aws(format!("arn:aws:sts::{A}:assumed-role/atk/me")),
+            "read(IamRoleAtk).uncertain()",
+        ),
+        (
+            aws(format!("arn:aws:sts::{A}:federated-user/me")),
+            "read(AwsAccount111111111111, IamUserUsr).uncertain()",
+        ),
+        (aws(format!("{far}:root")), "read(AwsAccount222222222222)"),
+        (
+            aws(format!("{far}:role/x")),
+            "read(AwsAccount222222222222).uncertain()",
+        ),
+        (
+            lets(json!("*")),
+            "read(IamRoleAtk, IamUserUsr, IdentityAnyone)",
+        ),
+        (
+            spares,
+            "read(IamRoleAtk, IamUserUsr, IdentityAnyone).uncertain()",
+        ),
+    ] {
+        assert_eq!(admits(st), [want]);
+    }
+    let grant = res(
+        "aws_kms_grant.g",
+        json!({"key_id": "k-1", "grantee_principal": format!("arn:aws:iam::{A}:role/atk"), "operations": ["Decrypt"],
+               "constraints": [], "grant_id": "g", "name": "g"}),
+    );
+    let granted = import(everything_to_the_account(), vec![grant]);
+    granted.has(
+        "KmsKeyMain",
+        "admits",
+        "read(IamRoleAtk, KmsKeyMainGrantee).uncertain()",
+    );
+    granted.is("IamRoleAtk", "allow", &["read(KmsKeyMain).uncertain()"]);
+    // The state does not say of which account the role is.
+    let mut lost = role("lost", json!([]), json!({"Service": "ec2.amazonaws.com"}));
+    lost[0]["values"].as_object_mut().unwrap().remove("arn");
+    let lost = import(everything_to_the_account(), lost);
+    lost.has(
+        "KmsKeyMain",
+        "admits",
+        "read(IamRoleLost, KmsKeyMainGrantee).uncertain()",
     );
 }
 
