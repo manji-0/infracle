@@ -369,7 +369,7 @@ In [`prototype/permissions/language/`](../prototype/permissions/language/README.
   - `can` by the two extreme worlds with `can` by every world, each account of an unplaced component included;
   - a `met` `can` with the binary's `cannot`, which must be `unmet`;
   - the rights an attacker of the join ends with, with the binary's answer for one component that holds them.
-- **`imports.py`**: nine states. In each the binary says `unmet`, and without the rules of Decision 2 `can` would be `met`. With them one is `met` and eight are `not decided`.
+- **`imports.py`** (before P52b, with marks written by hand): nine states. In each the binary says `unmet`, and without the rules of Decision 2 `can` would be `met`. With them one is `met` and eight are `not decided`.
 - **`notes.py`**: which way each note errs.
 
 **Not covered.** The network half of the join has no route tables in the oracle, only networks that share a parent. The closure of the join as a whole has no second implementation: each half is compared with the binary, and the whole with 11 hand-derived verdicts. The oracle does not read `corrupts`, or a failed zone, in `.during`. No provider was asked, and the truth column of `imports.py` is this memo's reading.
@@ -465,6 +465,96 @@ Seconds, one core, the machine otherwise idle, on the models of `perf/`. Each mo
 - The language server completes nothing inside a check, as before P52a.
 - Two deeds in a `both` are one attacker's. Two people are two subjects ([Decision 7](#decision-7-separation-of-duties)).
 
+## Implemented (P52b)
+
+<!-- derived-from #decision-2-how-an-assumption-reaches-the-verdict -->
+<!-- derived-from #decision-11-the-order -->
+<!-- constrained-by ./iam-import.md#marks-p52b -->
+<!-- constrained-by ./guardrail-import.md#decision-14-guardrails-held-in-another-state -->
+
+Branch `p52b-impl`, 2026-12-28: the marks in the language, every mark of the Terraform import, and `drift` of the marks. How to write a mark is in [language-reference.md](./language-reference.md#permission-sets). What the import marks, and what settles a mark, is in [iam-import.md](./iam-import.md#marks-p52b). The import writes marks on what it wrote before, and `UnreadGuardrails` and its like beside it. No verdict, output or `--smt2` file of an existing model changes.
+
+**The types.** Each right, trust, admission and ceiling entry of the importer is built with a `Proof`, `Proven` or `Assumed`, and there is no default. A note is written through the method that says which way it errs, and gets its mark from it: `gives` returns the `Proof` that the right needs, `denies` a `Dropped` that a marked `deny` is made of, `key` a `KeyNeed`. Leaving the result unused does not compile. Each row of the action tables has a `Proves`: alone, where the state shows a fact, one item at a time, or not at all. A unit test ties every row that proves to a line of `proves.tsv` with the page and the sentence.
+
+**Where it departs from the memo:**
+
+- **More than one guardrail stands for what no state shows.** The memo has `UnreadGuardrails`. A resource policy, a trust policy or a deny policy that is not read has no set to carry its marked `deny`, so each has a guardrail of its own ([the table](./iam-import.md#marks-p52b)). AWS gets a second `UnreadGuardrails` for resource control policies where a set lives outside the account.
+- **`UnreadGuardrails` bounds everyone in Google Cloud**, over the project, since a deny policy binds the caller of any project.
+- **An organization in the state settles AWS only when the state lists what is attached at each level.** Another state may attach a policy that this one does not show. `--guardrails` is the user's word that the given states hold everything.
+- **A dropped Deny is not swallowed by `any("*").uncertain()`.** Otherwise the `override` that says "nothing else is attached" would also drop a Deny that the state shows. The random check found it.
+- **An allow with a pattern is written in two parts.** `any("*")` becomes `any("*").uncertain()` with the names that it proves beside it, as in `delete(Db, Queue)`. Some kinds of component have no action that does the deed alone, so the pattern as a whole is not proven. The rights are the same.
+- **`codeFrom` takes `uncertain(X)` too.** The importer has the bit. `can` never reads it (Decision 4).
+- **A mark in an `override`** counts as the user's claim for `drift`.
+
+**A file from before the marks.** Every command reads it as before. With a `cannot` in the model, `drift` compares it as it was generated, exits as before, and adds one line:
+
+```text
+note: 4 declarations of a resource without `marked: true`: what the state does not prove of them is not compared. `infracle import terraform <state> -o <file>` writes a generated file again with its marks
+```
+
+`import terraform STATE -o FILE --check` exits 1, as it does for any file that the state would write differently, and adds: `It was written before the import marked what a state does not prove`. What makes `drift` compare permissions is one function, `asks_of_permissions` in `drift.rs`. P52c adds `can` there.
+
+### What `can` would decide of the tracked states
+
+`share.py` asks `semantics.py` about each set and each component of a resource in the tracked states, three deeds each: 1,755 questions. 1,490 are `unmet`. Of the other 265:
+
+| What the user has settled | `met` |
+|---|---|
+| Nothing | 0 |
+| `UnreadGuardrails` and `UnreadPolicies` | 158 (60%) |
+| The policies that another state may attach as well | 171 (65%) |
+
+**No tracked state gives a `met` as it is imported,** because none holds its organization and none was given one with `--guardrails`. That is the price of the third widening of Decision 2.
+
+The 94 that stay open:
+
+| Question | Count | Why |
+|---|---|---|
+| `read` and `write` of a machine or a group of machines | 21 | No action does it alone. `ec2:CreateSnapshot` copies a disk, and `ssm:SendCommand` needs a document as well |
+| `delete` of an SQS queue | 18 | The set holds `sqs:DeleteMessage`, which deletes one message |
+| `write` and `delete` of an EKS cluster or its nodes | 17 | The set is the role of the cluster or of its nodes. How far that goes inside the cluster is not read |
+| `read` and `write` of a database | 14 | IAM gives a snapshot, a restore or a new password, and not the data |
+| `read` of a Pub/Sub topic | 10 | The topic has no subscription in the state, or one that pushes or exports |
+| Others | 14 | A fact that the state does not show (the replicas of a Cloud SQL instance), a condition, or `actAs` |
+
+### Which rows prove
+
+The tables were gone through row by row, 521 rows in all. 83 are for steps that `can` never takes. 81 prove their deed, some of them only where the state shows a fact, and each has a line in `proves.tsv`. The other 357 do not prove it. A row that nobody could establish does not prove.
+
+**One item at a time.** `dynamodb:DeleteItem`, `s3:DeleteObject`, `ecr:BatchDeleteImage`, `secretmanager.versions.destroy`, `storage.objects.delete` and their like destroy what a component holds, one item a call. They do not prove `delete`. `ITEMS_ARE_A_DELETE` in `proves.rs` turns all of them at once. Until then `delete` of a bucket is never proven, as the action that deletes the bucket itself (`s3:DeleteBucket`, `storage.buckets.delete`) has no row for it and needs an empty bucket.
+
+### Corrections for P52c
+
+<!-- constrained-by #how-the-solver-answers-can -->
+
+1. **A set's own allow is not enough for a component of another account.** A generated bucket without `account` may be of another account, whose owner has to let the set in as well. Its own `read(Bucket)` therefore gives nothing in the worlds where the bucket lies elsewhere. The rule of Decision 2 looked only at guardrails. The same holds once an `override` gives the bucket its `account`: the statements of sets of other accounts give nothing for `can`. `semantics.py` has the rule, and the old reading is rejected (`own-allow-is-enough-abroad`). The solver needs to know that the account of a generated component comes from an `override`.
+2. **`unmet` keeps the wide reading.** The owner may let the set in, so those statements still count there.
+
+### Checks of P52b
+
+The commands and results are in [the README](../prototype/permissions/language/README.md#results-with-p52b-2026-12-28).
+
+- **`sound.py`** draws states of AWS and Google Cloud and compares `can` on the import with an evaluator of the providers' rules, which reads neither the import nor its tables. On 20,000 states no `met` is wrong, and no `unmet` is either. It found four missing marks. A deed that the state allows and that is never `met` fails the check, but for the write of a bucket and the deletion of a key in Google Cloud, which no single permission does.
+- **`imports.py`** has 51 states, one or more for each class of mark, and says what each verdict rests on.
+- **`import_mutants.py`** takes away one mark at a time, at every place that writes one. MUTANTS2
+- **`marks.py`** compares with the binary of `dd6a053`. An import differs by marks alone on 30 tracked states and 2,610 random ones, and `verify` and `compromise` answer both the same. No output of 1,865 other models changes, `--smt2` included.
+- **The earlier checks** of `prototype/permissions` pass. They found one defect: the import panicked on a Google state that names an account by its email alone and has a deny policy that is read in part.
+
+### Limits of the marks
+
+- **Two actions that do a deed only together prove nothing.** Among them: a versioned bucket (`s3:DeleteObject` with `s3:DeleteObjectVersion` and `s3:ListBucketVersions`), an Aurora cluster (`rds:DeleteDBCluster` with `rds:DeleteDBInstance`), an EKS cluster (`eks:DeleteCluster` with `eks:DeleteNodegroup` and `eks:DeleteFargateProfile`), a replicated secret (`secretsmanager:DeleteSecret` with `secretsmanager:RemoveRegionsFromReplication`), a push to or a pull from ECR, a write to a bucket of Google Cloud (`storage.objects.create` with `storage.objects.delete`), and the update of a Cloud Run service with `iam.serviceAccounts.actAs`. `can` says `not decided` for a role that has both.
+- **What the model does not hold at all is not marked:** the policy of a VPC endpoint, a session policy, the rights of a login inside a database, quotas, and whether deletion protection is on. `can` is about permissions ([Decision 1](#decision-1-what-can-claims)).
+- **A write to a store under a customer key** is not proven, since the key action for it (`kms:GenerateDataKey`) has no row.
+- **An AWS managed policy is read from the table** when the state does not hold its document, as before. AWS may have changed it since the table was fetched, and `can` believes the table.
+- **The state has to be refreshed.** In a plan or a mocked state, `disabled` of a service account is null, and its set is marked.
+- **A Deny of everything under a condition that is not read** has the same text as the policies that no state shows, `any("*").uncertain()`. An `override` that empties the `deny` drops both. Its note is what tells them apart.
+
+### Open questions of P52b
+
+1. Is deleting every item of a store the `delete` of the store ([Which rows prove](#which-rows-prove))? `sqs:PurgeQueue` counts as one today, because it empties a queue in one call.
+2. A policy that another state attaches to an IAM user may hold a Deny, and nothing in the state shows it. The import marks every user, so no `can` of a user is `met` without an `override`. The other reading would trust the state and give a false `met` for a user of several states.
+3. No resource shows the policy of a Lambda function or a CodeBuild project. The import marks each of them with `UnreadPolicies`, and one `override` settles all.
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
@@ -476,6 +566,6 @@ Seconds, one core, the machine otherwise idle, on the models of `perf/`. Each mo
 ## Open questions
 
 1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)?
-2. How many rows of the action tables are `proves`? They were not gone through for this memo.
+2. How many rows of the action tables are `proves`? Answered in P52b: [81 lines](#which-rows-prove).
 3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2?
 4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. No check covers this.

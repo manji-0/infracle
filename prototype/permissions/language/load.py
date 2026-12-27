@@ -285,8 +285,8 @@ def printed(c):
 
 
 def today_text(path):
-    """core.infra as the binary can read it: the marks read as `cannot` reads them, no new field,
-    and only the sentences it reads. A marked deny is left out, a marked allow is kept."""
+    """core.infra as the binary can read it: with its marks, no field of a later stage, and only the
+    sentences it reads."""
     out = []
     for line in open(path):
         line = line.rstrip("\n")
@@ -295,10 +295,6 @@ def today_text(path):
             if readable(text):
                 out.append(text)
             continue
-        line = re.sub(r"uncertain\((?:caller\((\w+)\)|(\w+))\)", lambda x: x.group(1) or x.group(2), line)
-        line = re.sub(r"(deny: \[)([^\]]*)\]", lambda x: x.group(1) + ", ".join(
-            s for s in L.split(x.group(2)) if ".uncertain()" not in s) + "]", line)
-        line = line.replace(".uncertain()", "")
         if ": PermissionSet" in line:
             line = re.sub(r", requires: \[[^\]]*\]", "", line)
         out.append(line)
@@ -352,10 +348,6 @@ REFUSED = [
     ('can(Glass, "delete", Db)', "UnknownPredicate", "unknown check `can`"),
     ('cannot(Glass, "delete", Db).withFootholds(0)', "UnknownMethod", "no method `.withFootholds`"),
     ("resistsCompromise(Db, 1).withPermissions()", "UnknownMethod", "no method `.withPermissions`"),
-]
-MARKED = [
-    ("const M: PermissionSet = { label: \"m\", allow: [read(Db).uncertain()] }", "InvalidClause", "`.uncertain` is no condition"),
-    ("const M: PermissionSet = { label: \"m\", trusts: [uncertain(Admin)] }", None, None),
     ("const M: PermissionSet = { label: \"m\", requires: [Idp] }\nconst Idp: Role = { label: \"i\", needs: 1 }", None, None),
 ]
 PLAIN = """const R: Region = { label: "r" }
@@ -368,7 +360,7 @@ const Glass: PermissionSet = { label: "glass", allow: [delete(Db)], trusts: [] }
 
 def today(binary):
     bad = 0
-    for text, code, words in REFUSED + MARKED:
+    for text, code, words in REFUSED:
         _, errors, status = binary_answers(binary, PLAIN + text + "\n")
         ok = status != 0 and errors and (code is None or any(c == code and words in t for c, t in errors))
         bad += not ok
@@ -380,7 +372,7 @@ def today(binary):
     ok = got == {'cannot(Lone, "hold", "*")': "met", 'cannot(Admin, "hold", "*")': "unmet"}
     print(f"  {'ok' if ok else 'FAIL'} cannot(X, \"hold\", \"*\") leaves out what X holds from the start: {got}")
     bad += not ok
-    print(f"load.py --today: {len(REFUSED) + len(MARKED)} forms the binary has no reading for, failures {bad}")
+    print(f"load.py --today: {len(REFUSED)} forms the binary has no reading for, failures {bad}")
     return 1 if bad else 0
 
 

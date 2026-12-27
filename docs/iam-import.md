@@ -577,3 +577,61 @@ Verification (against the `bd08371` binary):
 - `avail`, `cuts`, `paths`, `verify` and `compromise` on the 1,056 models under `samples/` and `prototype/` (5,280 runs): 5 differ, all `prototype/permissions/audit/core/c1.infra`, by the two warnings.
 
 Left open: the rest of the audit's P46 list moved to P47 with the meaning of `grant` (O1, O2, O8, the two boundary rows, the doc drift); S3c's reading of who may publish still matches a project grant by the project's id only, so a grant that names the project by number gives no sender there; S3c does not read federated members for senders.
+
+## Marks (P52b)
+
+<!-- derived-from ./permission-questions.md#decision-2-how-an-assumption-reaches-the-verdict -->
+<!-- constrained-by ./guardrail-import.md#decision-14-guardrails-held-in-another-state -->
+
+The import reads a state toward reachable: where the state does not decide, it writes the right and leaves out the denial. That is safe for `cannot`. For `can` it would be a false `met`. Since P52b the import says which is which.
+
+```ts
+const IamRoleOps: PermissionSet = { label: "aws_iam_role.ops", allow: [read(SqsQueueJobs), delete(DbInstanceOrders).uncertain()],
+  trusts: [], account: AwsAccount111111111111, marked: true, terraform: "aws_iam_role.ops" }
+const UnreadGuardrails: Guardrail = { label: "service control policies of 111111111111, not in the state",
+  deny: [any("*").uncertain()], bounds: [AwsAccount111111111111], marked: true }
+```
+
+**What makes a right proven.** All of these hold, or it is marked:
+
+- The state shows that the set has the policy or the grant, and holds its document or the content of the role.
+- Each condition of the statement is read as it is. A condition on `aws:SourceVpc` or `aws:SourceVpce` that becomes a `.from` is read wider than it is, so it is marked.
+- The statement covers the whole component. `s3:GetObject` on `data/public/*` does not, nor does a table's index.
+- The action does the deed by itself. Each row of the action tables says so in its column `proves`, and `crates/infracle-core/src/terraform/proves.tsv` holds the page and the sentence. `rds:CreateDBSnapshot` gives an attacker the data and does not give an operator `read`. Some rows need a fact of the state: `secretsmanager:DeleteSecret` proves `delete` of a secret that has no replica.
+- A `delete` stays in the account of the set. AWS KMS and Amazon SQS refuse it across accounts.
+
+One statement that proves a right is enough, whatever the others say. A pattern is proven for `assume`, `pass`, `grant` and `revoke` only. For `read`, `write` and `delete`, the names it proves are written beside it, since some kinds of component have no action that does the deed alone.
+
+**What becomes a marked `deny`.** It covers at least everything the unread denial may cover, for everyone it may bind:
+
+| What the state does not show, or the import does not read | Where the marked `deny` is |
+|---|---|
+| A Deny of a policy of the set with an unread condition or a `NotResource`, or one that takes a part of the actions of a deed | The set, or the `Policy` of the document |
+| A policy that is attached and in no state, a boundary that is in no state | `any("*")` on the set |
+| Policies that another state attaches: every IAM user, and a role whose `inline_policy` or `managed_policy_arns` the state does not hold | `any("*")` on the set |
+| A service account whose `disabled` is not shown to be `false` | `any("*")` on the set |
+| A Deny of a resource policy that is not read, and one with `NotPrincipal` | `UnreadDeniesOf<component>` |
+| The policy of a Lambda function or a CodeBuild project, and one in no state | `UnreadPolicies` |
+| A Deny of a trust policy | `UnreadTrusts` |
+| A rule of a Google Cloud deny policy that is read in part | `UnreadDeny<policy>` |
+| Which key a store is under | `UnreadKeyOf<component>` |
+| Service control policies and resource control policies, deny policies above a project, principal access boundaries, VPC Service Controls | `UnreadGuardrails` |
+
+**What settles a mark.**
+
+- `UnreadGuardrails` goes away with `--guardrails` and the states of the organization, when they show where the account or the project lies. In AWS it also goes away when the state itself lists what is attached at every level (`aws_organizations_policies_for_target`, for both types of policy). A Google state never settles it alone, because no resource lists the deny policies of a project.
+- `override UnreadGuardrails { deny: [] }` says that nobody is denied anything there. It is a claim of the model, as is `override IamUserOps { deny: [] }`.
+- **Read the notes of a set before you empty its `deny`.** A Deny that the state shows, and that is read in part, is written by name beside `any("*").uncertain()`. The override drops both. Keep the named one: `override IamUserOps { deny: [delete(DbInstanceOrders).uncertain()] }`. A Deny of every action on every resource under a condition has no name of its own, and only its note tells.
+
+The state has to be a refreshed one. An attribute that is missing proves nothing.
+
+### Drift of the marks
+
+<!-- constrained-by #drift -->
+
+With a `cannot` in the model, `drift` compares the marks with those the state calls for.
+
+- **A generated declaration as it is:** each right and each denial has the mark that the state calls for, or none. Anything else is `DriftMismatch`, with the marks in both lists.
+- **A field that an `override` writes:** what the state does not prove may be left out, or written with or without its mark. What the state proves has to be there, and what it does not hold may not be.
+- **`Unread...` guardrails:** one that the state calls for and the model lacks is `DriftUnmodeled`, found by its label. An `override` that settles its `deny` is no difference.
+- **A declaration without `marked: true`** is from a file that was generated before P52b. It is compared as it was then, without marks, and its rights and denials are still compared. One line at the end says how many there are and which command writes the file again. `import --check` fails for such a file and says that it was written before the import marked anything.

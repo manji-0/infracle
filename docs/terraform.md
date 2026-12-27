@@ -49,6 +49,7 @@ Before this layout was decided, generation was a one-time skeleton. After that y
 | Addition | Types it applies to | Value | Meaning |
 |---|---|---|---|
 | Field `terraform` | `Network`, `Link`, `Component`, `Role` | String | The address of the Terraform resource this declaration models. Only `drift` reads it |
+| Field `marked` (P52b) | `Component`, `PermissionSet`, `Policy`, `Guardrail` | Boolean | What the state does not prove of the declaration's permissions is marked `.uncertain()` or `uncertain(X)` ([iam-import.md](./iam-import.md#marks-p52b)) |
 | String escapes `\"` and `\\` | | | To write the address `aws_subnet.private["a"]` as is |
 
 ```ts
@@ -134,6 +135,7 @@ For each declaration that has `terraform`, `drift` compares the model's values w
 - Fields you added by hand (numbers, `requires`, hand-written roles with `fulfils`, and so on) are not compared.
 - Like `check`, `drift` loads the whole model. If the model has an error, it prints that first and stops.
 - A permission set's `allow`, `deny` and `trusts`, and a component's `runsAs`, `shareable`, `admits`, `encryptedWith`, `unlocks` and `account` (the last for one with a policy of its own), are compared only when the model has a `cannot` ([P45](#permission-sets-p45)). Of the compute of [compute-roles.md](./compute-roles.md#proved-and-assumed), a set, a sender, a network or a guard that the state does not prove may be left out of the model.
+- The marks of these fields are compared too (P52b). An `override` may settle what the state does not prove: leave it out, or write it without its mark. How a file without marks is read is in [iam-import.md](./iam-import.md#drift-of-the-marks).
 
 ## Values checked by example
 

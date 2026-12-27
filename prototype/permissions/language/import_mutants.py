@@ -26,8 +26,8 @@ RULES = [(r"(?<!== Some\()Proof::Assumed\b(?!\s*=>)", "Proof::Proven"),
          (r"Proof::when\((?!true)", "Proof::when(true || "),
          (r"self\.outside\.doubt\(", "drop("),
          (r"(?<!== )KeyNeed::Maybe\b(?!\s*=>)", "KeyNeed::No"),
-         (r"\bself\.doubt_\w+\(((?:dropped|lost|hidden|lacking)[^;]*)\);", r"drop((\1));"),
-         (r"Fact::\w+ => (?!false)", r"\g<0>true || ")]
+         (r"\bself\.doubt_\w+\((dropped|lost|hidden|lacking)\b[^;]*\);", r"drop(\1);"),
+         (r"(Fact::\w+) => (?!false)", r"\1 if true => true, \g<0>")]
 NOT_IN = ("skeleton.rs",)  # what a proof is
 MORE = {
     "an unsure attachment keeps its Denies": ("iam_aws.rs", "        if !sure {\n            let all", "        if false {\n            let all"),
@@ -38,7 +38,15 @@ MORE = {
 }
 FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
 # The mistakes that nothing sees, each with why it is none.
-UNSEEN = {}
+UNSEEN = {
+    "iam_gcp/marks.rs row_proves: r.map_or(Proof::Assumed, |r| proves.on(r, self.ids))":
+        "each target of a row is a resource of the state, so it is always found",
+    "iam_aws/keys.rs find_admissions: .map(|a| (What::Grantee(a), Proof::Assumed)),":
+        "nothing reads whether an entry for who may make a grant is proven",
+}
+
+
+NO_BUILD = "does not build"
 
 
 def sites():
@@ -75,9 +83,10 @@ def run(*cmd):
 
 
 def copy(src, dst):
+    # Without the times: cargo takes a changed file with an old time for one that it has built.
     os.makedirs(dst, exist_ok=True)
     for d in ("crates", "presets", "docs", "samples", "prototype"):
-        subprocess.run(["rsync", "-a", "--checksum", "--delete", "--exclude", "out", "--exclude", "target", "--exclude", "__pycache__",
+        subprocess.run(["rsync", "-a", "--no-times", "--checksum", "--delete", "--exclude", "out", "--exclude", "target", "--exclude", "__pycache__",
                         os.path.join(src, d) + "/", os.path.join(dst, d) + "/"], check=True)
     for f in ("Cargo.toml", "Cargo.lock"):
         shutil.copy(os.path.join(src, f), dst)
@@ -94,7 +103,7 @@ def seen(site, dst):
     manifest = ["--release", "--quiet", "--manifest-path", os.path.join(dst, "Cargo.toml")]
     build = run("cargo", "build", *manifest)
     if build.returncode:
-        return ["does not build"]
+        return [NO_BUILD]
     b = os.path.join(dst, "target", "release", "infracle")
     by = []
     if run(sys.executable, os.path.join(HERE, "imports.py"), b).returncode:
@@ -103,7 +112,7 @@ def seen(site, dst):
         by.append("sound.py")
     if by:
         return by
-    test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-core", "--lib")
+    test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-core", "--lib", "terraform::")
     more = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", "--test", "terraform*")
     failed = re.findall(r"^    ([\w:]+)$", test.stdout + more.stdout, re.M)
     if (test.returncode or more.returncode) and not failed:
@@ -134,13 +143,14 @@ def main():
     by = one(("no mistake", None))[1]
     if by:
         sys.exit(f"import_mutants.py: the code without a mistake is seen by {'; '.join(by)}")
-    unseen = 0
+    unseen = no_build = 0
     with ThreadPoolExecutor(jobs) as pool:
         for name, by in pool.map(one, todo.items()):
-            word = "seen  " if by else "none  " if name in UNSEEN else "UNSEEN"
+            no_build += by == [NO_BUILD]
+            word = "-     " if by == [NO_BUILD] else "seen  " if by else "none  " if name in UNSEEN else "UNSEEN"
             unseen += word == "UNSEEN"
             print(f"{word} {name}: {'; '.join(by) or UNSEEN.get(name, '')}", flush=True)
-    print(f"import_mutants.py: {len(todo)} mistakes, unseen {unseen}")
+    print(f"import_mutants.py: {len(todo) - no_build} mistakes, unseen {unseen}; {no_build} more do not build")
     return 1 if unseen else 0
 
 

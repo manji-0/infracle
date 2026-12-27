@@ -2,18 +2,39 @@
 
 <!-- derived-from ../../../docs/permission-questions.md#checks -->
 
-Written before any implementation, from [permission-questions.md](../../../docs/permission-questions.md) alone. Since P52a the binary is asked for the forms it reads: a pattern as the subject, `.except`, `both`, `.besides` and `--who`. Run every command from the repository root. `B` is the release build.
+Written before the implementation, from [permission-questions.md](../../../docs/permission-questions.md) alone. Since P52a the binary is asked for the forms it reads: a pattern as the subject, `.except`, `both`, `.besides` and `--who`. Run every command from the repository root. `B` is the release build.
 
 | File | What it checks | Run |
 |---|---|---|
-| `semantics.py` | The proposed rules by explicit fixpoints, on the P51 oracle (`../compute/oracle.py`), and 29 rejected readings, each named by its Decision | used by the others |
-| `core.infra` | 86 verdicts derived by hand, one beside each check | read by `load.py --core` |
+| `semantics.py` | The proposed rules by explicit fixpoints, on the P51 oracle (`../compute/oracle.py`), and 30 rejected readings, each named by its Decision | used by the others |
+| `core.infra` | 89 verdicts derived by hand, one beside each check | read by `load.py --core` |
 | `load.py` | `--core`: `semantics.py` gives the verdicts, each rejected reading but one changes a verdict, the two extreme worlds answer for all of them, and the binary gives the verdict of each sentence it reads, with the list of who reaches the target. `--today`: what the binary says to each form of a later stage. With a file: every verdict, and what a `not decided` rests on | `python3 prototype/permissions/language/load.py --core B`, `--today B`, or `FILE.infra` |
 | `oracle.py` | Random models against the binary where it can answer, and against every settling of the marks where it cannot. `--forms`: only the forms of P52a. `--keep DIR` writes their models, for `../perf/smt2_check.py z3` | `python3 prototype/permissions/language/oracle.py B [count] [seed] [--forms] [--jobs N]` |
 | `alone.py` | A pattern against every set and every component asked alone, by the binary only, so that a wrong rule for who is a subject shows | `python3 prototype/permissions/language/alone.py B [count] [seed]` |
 | `mutants.py` | Plants a mistake at a time in the code of P52a: `load.py`, `oracle.py --forms` or a test must see each | `python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]` |
-| `imports.py` | Nine Terraform states: what `can` says of an import without marks and with them. It has the one rejected reading that `core.infra` cannot hold | `python3 prototype/permissions/language/imports.py [B]` |
+| `imports.py` | 51 Terraform states, one or more for each class of mark: what `can` says of the import as the binary writes it, what the verdict rests on, and what it would say without the marks. It has the one rejected reading that `core.infra` cannot hold | `python3 prototype/permissions/language/imports.py [B] [-v]` |
+| `sound.py` | Random states of AWS and Google Cloud: `can` on the import against an evaluator of the providers' own rules, which reads neither the import nor its tables. `met` where it says no is a failure, and so is a kind of question that is never `met` | `python3 prototype/permissions/language/sound.py B [--seeds N] [--first N] [--cloud aws\|gcp] [--jobs N] [--keep DIR] [--why 'KIND DEED']` |
+| `import_mutants.py` | Takes away one mark of the import at a time, at every place that writes one: `imports.py`, `sound.py` or a test must see each | `python3 prototype/permissions/language/import_mutants.py [--jobs N] [--list] [PART OF A NAME...]` |
+| `marks.py` | Whether P52b changes nothing but the marks: every tracked model on two binaries, and every tracked state, or those of a directory, imported by both | `python3 prototype/permissions/language/marks.py models\|states R B [STATE or DIR ...]` |
+| `share.py` | How much `can` would decide of the tracked states, and how much once the user settles what no state shows | `python3 prototype/permissions/language/share.py B [STATE ...]` |
 | `notes.py`, `data/notes.txt` | Which way each note of the import errs. With files, it sorts their notes | `python3 prototype/permissions/language/notes.py [FILE.infra ...]` |
+
+## Results with P52b (2026-12-28)
+
+`R` is the binary of `dd6a053`.
+
+| Command | Result |
+|---|---|
+| `load.py --core B` | 89 checks, 29 rejected readings, 47 asked of the binary with their marks, 15 of them with who reaches the target, failures 0 |
+| `load.py --today B` | 4 forms refused, all of later stages; failures 0 |
+| `oracle.py B 800` with seeds 1 and 4242, `oracle.py B 800 31337 --forms`, `alone.py B 800 4242` | differences 0; no rule untried |
+| `imports.py B` | 51 cases, failures 0 |
+| `sound.py B --cloud aws --seeds 10000 --first 200000` | 296,084 questions: met 5%, unmet 61%, not decided 33%. Truly allowed 29,730, of them met 15,341 and unmet 0. Wrong 0 |
+| `sound.py B --cloud gcp --seeds 10000 --first 200000` | 173,231 questions: met 15%, unmet 58%, not decided 27%. Truly allowed 32,856, of them met 25,130 and unmet 0. Wrong 0 |
+| `import_mutants.py` | MUTANTS |
+| `marks.py models R B` | 1,865 models, 4,555 files of `--smt2`, differing 0 |
+| `marks.py states R B` | 30 tracked states and 2,610 random ones, differing 0 |
+| `share.py B` | of 265 questions that are not `unmet`, met 0 as imported, 158 once the guardrails and the policies of functions are settled, 171 once attached policies are too |
 
 ## Results with P52a (2026-12-26)
 
@@ -44,5 +65,5 @@ The generator of random models changed with P52a, so a seed draws other models t
 - The oracle has no route tables: two networks reach each other when they share a parent.
 - The join as a whole has no second implementation. Its permission half is compared with the binary through one component that runs as all the attacker holds, its network half through `resistsCompromise` without permissions. The rest is 11 verdicts of `core.infra`.
 - `.during` stops the components a scenario names. A failed zone and `corrupts` are not read.
-- The marks of `imports.py` are written by hand. They show what the import must write, and not that it can.
+- `sound.py` draws a role of another account, users, boundaries, resource policies, key policies, trusts, service control policies and the common conditions, on eight kinds of component of AWS and five of Google Cloud. It draws no group, no cluster, no compute but one function, no resource control policy, no organization policy and no public grant. Whether an action does its deed is written there by hand from the providers' pages, for those kinds. For the other rows `proves.tsv` is the only evidence.
 - Which way a note errs is a judgement, one regular expression per kind.

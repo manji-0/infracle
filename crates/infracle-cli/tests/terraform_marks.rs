@@ -476,6 +476,8 @@ fn a_policy_that_is_not_in_the_state_gives_nothing_for_sure() {
     role[0]["values"]["managed_policy_arns"] = json!([format!("arn:aws:iam::{A}:policy/more")]);
     let got = import([vec![db()], role].concat());
     got.has("IamRoleAtk", "allow", "any(\"*\").uncertain()");
+    let allow = got.field("IamRoleAtk", "allow").unwrap();
+    assert!(allow.iter().all(|i| i.ends_with(".uncertain()")), "{allow:?}");
     got.is("IamRoleAtk", "deny", &["any(\"*\").uncertain()"]);
 }
 
