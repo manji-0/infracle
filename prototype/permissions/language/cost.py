@@ -4,6 +4,7 @@ Run from the repository root: python3 prototype/permissions/language/cost.py BIN
 
 - The models of ../perf/gen.py, whose five `cannot` give way to five `can`, with every fifth statement marked and a
   guardrail of marks over everybody, as an import writes them.
+- A login to a database from every one of many networks.
 - A component of unknown account among a growing number of accounts, and of growing length of the way to it.
 - The largest tracked states, with a `can` of every set of a resource on every component of a resource.
 - The search for the attacker that the answer of an `unmet` prints: the same questions as `cannot`.
@@ -45,6 +46,17 @@ def ask(binary, d, name, body, checks, note=""):
     rests = out.count("rests on ")
     count = ", ".join(f"{k} {said.count(k)}" for k in ("met", "unmet", "not decided") if said.count(k))
     print(f"  {name}: {len(checks)} checks in {max(0, all_ - none):.2f} s ({count}; {rests} lines of what it rests on){note}", flush=True)
+
+
+def login(n):
+    """N networks that reach the network of a database through a hub, and an operator who reads its password."""
+    hub = ", ".join(["Db0: Gate"] + [f"N{i}: Gate{i}" for i in range(n)])
+    out = ['const Z: Region = { label: "z" }', f'const Hub: Network = {{ label: "hub", routes: {{ {hub} }} }}', 'const Db0: Network = { label: "db", routes: { default: Gate } }',
+           'const Gate: Component = { label: "g", type: "router", in: Z, attaches: [Hub, Db0] }', 'const Fw: Firewall = { label: "f", allows: [Hub, Db0, ' + ", ".join(f"N{i}" for i in range(n)) + "] }",
+           'const Db: Component = { label: "d", type: "rdbms", in: Z, attaches: [Db0], guardedBy: [Fw] }', 'const Sec: Component = { label: "s", type: "secret", in: Z, unlocks: [L] }',
+           'const L: PermissionSet = { label: "l", allow: [read(Db)], trusts: [] }', 'const Op: PermissionSet = { label: "o", allow: [read(Sec)], trusts: [] }']
+    out += [f'const N{i}: Network = {{ label: "n", routes: {{ default: Gate{i} }} }}\nconst Gate{i}: Component = {{ label: "g", type: "router", in: Z, attaches: [N{i}, Hub] }}' for i in range(n)]
+    return "\n".join(out) + "\n"
 
 
 def marked(text):
@@ -94,6 +106,9 @@ def main():
             body += [f'const Sec{i}: Component = {{ label: "s", type: "secret", in: Z, unlocks: [L{i}], marked: true }}\nconst L{i}: PermissionSet = {{ label: "l", allow: [read(Sec{i + 1})], trusts: [], account: A0 }}' for i in range(k)]
             body += [f'const Sec{k}: Component = {{ label: "s", type: "s3", in: Z, account: A0 }}', 'const Op: PermissionSet = { label: "o", allow: [read(Sec0)], trusts: [], account: A0 }']
             ask(binary, d, f"secrets {k}", "\n".join(body) + "\n", [f'can(Op, "read", Sec{k})'])
+        print("a login to a database, from each of N networks on a hub, by a router of each")
+        for n in (50, 200, 500):
+            ask(binary, d, f"networks {n}", login(n), ['can(Op, "read", Db)'])
         print("tracked states, every set on every component, three deeds")
         for name in ("pgsecure", "qsecure"):
             out = os.path.join(d, name + ".base")

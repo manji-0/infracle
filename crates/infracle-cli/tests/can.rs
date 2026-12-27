@@ -418,6 +418,13 @@ can(Op, "read", Orders).from(Office)"#
     assert_eq!(verdict(&link), met);
     let link = link.replace("type: \"vpn\"", "type: \"vpn\", terraform: \"x.y\"");
     assert_eq!(verdict(&link), open);
+    // Of two hops that may carry it, each has to be one that somebody wrote.
+    let both = |address: &str| {
+        let more = format!("\nconst Gate3: Component = {{ label: \"i\", type: \"router\", scope: \"global\", attaches: [Hub, Inner]{address} }}");
+        model("", "", "").replace("Inner: Gate2 }", "Inner: [Gate2, Gate3] }") + &more
+    };
+    assert_eq!(verdict(&both("")), met);
+    assert_eq!(verdict(&both(", marked: true")), open);
     // A network of the state beside the way is no matter.
     let beside = model(", partOf: Outer", ", partOf: Outer", "")
         + "\nconst Outer: Network = { label: \"o\" }\nconst Beside: Network = { label: \"b\", partOf: Outer, terraform: \"x.z\" }";
@@ -550,6 +557,16 @@ can(Op, "delete", Log)
         all[2],
         "can(Op, \"delete\", Log): unmet / Op does not delete Log"
     );
+    // Another way is there, whatever the guardrail denies.
+    let two = r#"const Other: PermissionSet = { label: "x", allow: [read(Db)], account: Prod }
+const Me: PermissionSet = { label: "m", allow: [read(Db), assume(Other)], trusts: [], account: Prod }
+const Own: Guardrail = { label: "f", deny: [read(Db).uncertain()], bounds: [Me], unseenIn: [Lab] }
+override Lab { noUnseenDenials: true }
+can(Me, "read", Db)"#;
+    let head = UNSEEN.lines().filter(|l| !l.contains("Guardrail"));
+    let head: Vec<&str> = head.collect();
+    let got = verdict(&format!("{}\n{two}", head.join("\n")));
+    assert!(got.contains(": met") && !got.contains("takes Own"), "{got}");
 }
 
 #[test]

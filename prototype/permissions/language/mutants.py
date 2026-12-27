@@ -127,7 +127,7 @@ CAN = {
     "route: an imported hop on the way proves": (W, " || hops.into_iter().any(carried)", ""),
     "route: an imported link on the way proves": (W, "Hop::Link(l) => model.link(l).terraform.is_some(),", "Hop::Link(_) => false,"),
     "route: a NAT shows the sender": (W, "Seen::Nat(nat) => Actor::Component(nat),\n                    };\n                    self.let_in(&written, actor)", "Seen::Nat(_) => Actor::Network(from),\n                    };\n                    self.let_in(&written, actor)"),
-    "anyone: not held": (A, "for s in start_sets(self.m, self.subject) {\n            let anyone", "for s in start_sets(self.m, self.subject)\n            .into_iter()\n            .filter(|&s| !self.m.permission_set(s).anyone || matches!(self.subject, Holder::Set(x) if x == s))\n        {\n            let anyone"),
+    "anyone: not held": (A, "let anyone = self.m.permission_set(s).anyone;", "let anyone = self.m.permission_set(s).anyone;\n            if anyone && !matches!(self.subject, Holder::Set(x) if x == s) {\n                continue;\n            }"),
     # Decision 2 and its corrections: what is not known.
     "doubt: a right that may be missing is there": (A, "let settled = self.settled(doubt);\n        self.f.both(names, settled)", "let _ = doubt;\n        names"),
     "doubt: a right that may be missing is missing": (A, "let settled = self.settled(doubt);\n        self.f.both(names, settled)", "let _ = doubt;\n        self.f.falsity()"),
