@@ -1109,6 +1109,100 @@ fn whom_a_policy_may_be_opened_to_is_marked() {
     );
 }
 
+/// A bucket whose project the state does not say may lie outside the project of the grant.
+#[test]
+fn a_grant_on_a_project_is_marked_where_the_bucket_may_be_of_another() {
+    let reads = |project: Value| {
+        let bucket = res(
+            "google_storage_bucket.data",
+            json!({"name": "data", "project": project, "location": "ASIA-NORTHEAST1", "encryption": [],
+                   "public_access_prevention": "enforced", "uniform_bucket_level_access": true}),
+        );
+        import(vec![
+            account(json!({})),
+            bucket,
+            member("roles/storage.objectViewer", json!({})),
+        ])
+    };
+    let read = "read(StorageBucketData)";
+    reads(json!(P)).is("ServiceAccountAtk", "allow", &[read]);
+    reads(Value::Null).is(
+        "ServiceAccountAtk",
+        "allow",
+        &[&format!("{read}.uncertain()")],
+    );
+}
+
+/// An organization may keep the public out of every bucket below it.
+#[test]
+fn what_the_public_reads_may_be_kept_from_it() {
+    let open = |prevention: &str| {
+        let bucket = res(
+            "google_storage_bucket.data",
+            json!({"name": "data", "project": P, "location": "ASIA-NORTHEAST1", "encryption": [],
+                   "public_access_prevention": prevention, "uniform_bucket_level_access": true}),
+        );
+        let grant = res(
+            "google_storage_bucket_iam_member.all",
+            json!({"bucket": "data", "role": "roles/storage.objectViewer", "condition": [], "member": "allUsers"}),
+        );
+        import(vec![bucket, grant])
+    };
+    let may = open("inherited");
+    let read = "read(StorageBucketData).uncertain()";
+    may.is(
+        "UnreadPublicAccessPreventionOfStorageBucketData",
+        "deny",
+        &[read],
+    );
+    assert!(!open("enforced").declares("UnreadPublicAccessPreventionOfStorageBucketData"));
+}
+
+/// The access control lists of a bucket and the values that stand for the members of a project.
+#[test]
+fn what_the_lists_of_a_bucket_give_is_marked() {
+    let import = |uniform: bool, prevention: &str, more: Vec<Value>| {
+        let bucket = res(
+            "google_storage_bucket.data",
+            json!({"name": "data", "project": P, "location": "ASIA-NORTHEAST1", "encryption": [],
+                   "public_access_prevention": prevention, "uniform_bucket_level_access": uniform}),
+        );
+        import([vec![account(json!({})), bucket], more].concat())
+    };
+    let read = "read(StorageBucketData)";
+    let may = format!("{read}.uncertain()");
+    let entity = format!("OWNER:user-atk@{P}.iam.gserviceaccount.com");
+    let list = res(
+        "google_storage_bucket_acl.data",
+        json!({"bucket": "data", "role_entity": [entity], "predefined_acl": ""}),
+    );
+    let listed = import(false, "enforced", vec![list]);
+    let sets = "grant(StorageBucketData).uncertain()";
+    listed.has("ServiceAccountAtk", "allow", sets);
+    let open = import(false, "inherited", vec![]);
+    open.has("IdentityAnyone", "allow", &may);
+    let viewers = |condition: Value, basic: Vec<Value>| {
+        let grant = json!({"bucket": "data", "role": "roles/storage.objectViewer", "member": format!("projectViewer:{P}"),
+                           "condition": condition});
+        let grant = res("google_storage_bucket_iam_member.viewers", grant);
+        import(true, "enforced", [vec![grant], basic].concat())
+    };
+    let viewer = || vec![member("roles/viewer", json!({}))];
+    viewers(json!([]), viewer()).has("ServiceAccountAtk", "allow", read);
+    let when =
+        json!([{"title": "t", "expression": "resource.name.startsWith(\"x\")", "description": ""}]);
+    viewers(when, viewer()).has("ServiceAccountAtk", "allow", &may);
+    // Google speaks of the members of a role on the project, and this one is granted above it.
+    let project =
+        json!({"project_id": P, "name": P, "number": "111", "folder_id": "77", "org_id": ""});
+    let mut above = viewer().remove(0);
+    above["address"] = json!("google_folder_iam_member.atk");
+    above["type"] = json!("google_folder_iam_member");
+    above["values"]["folder"] = json!("folders/77");
+    let above = viewers(json!([]), vec![res("google_project.own", project), above]);
+    above.has("ServiceAccountAtk", "allow", &may);
+}
+
 /// The state names an account by its email alone, and nothing else of the model is about it.
 #[test]
 fn an_account_that_the_model_lacks_is_in_no_marked_deny() {
