@@ -342,6 +342,21 @@ fn an_account_that_the_user_gives_does_not_say_that_the_owner_lets_others_in() {
     assert_eq!(shown, format!("{ask}: met / Op reads Lost"));
 }
 
+/// The trust of another account opens the way to an `assume` of a pattern, and to no other statement
+/// (docs/grant-scope.md, Scope): `any("*")` stays in the account of its set.
+#[test]
+fn a_pattern_reaches_a_set_that_trusts_it_by_assume_alone() {
+    let model = |allow: &str| {
+        format!(
+            r#"const Op: PermissionSet = {{ label: "o", allow: [{allow}], trusts: [], account: Away }}
+const Glass: PermissionSet = {{ label: "g", allow: [read(Db)], trusts: [Op], account: Home }}
+can(Op, "hold", Glass)"#
+        )
+    };
+    assert!(verdict(&model("assume(\"*\")")).contains(": met"));
+    assert!(verdict(&model("any(\"*\")")).contains(": unmet"));
+}
+
 /// A trust in an account, under a condition that is not read.
 #[test]
 fn an_assumed_trust_of_an_account_is_not_proven() {
