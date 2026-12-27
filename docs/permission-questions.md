@@ -519,7 +519,7 @@ The 94 that stay open:
 
 ### Which rows prove
 
-The tables were gone through row by row, 521 rows in all. 83 are for steps that `can` never takes. 81 prove their deed, some of them only where the state shows a fact, and each has a line in `proves.tsv`. The other 357 do not prove it. A row that nobody could establish does not prove.
+The tables were gone through row by row, 521 rows in all. 83 are for steps that `can` never takes. 46 prove their deed alone, and 23 where the state shows a fact. 12 delete what a component holds one item at a time, and count as not proving [until the user decides](#open-questions-of-p52b). These 81 have a line each in `proves.tsv`. The other 357 do not prove their deed. A row that nobody could establish does not prove.
 
 **One item at a time.** `dynamodb:DeleteItem`, `s3:DeleteObject`, `ecr:BatchDeleteImage`, `secretmanager.versions.destroy`, `storage.objects.delete` and their like destroy what a component holds, one item a call. They do not prove `delete`. `ITEMS_ARE_A_DELETE` in `proves.rs` turns all of them at once. Until then `delete` of a bucket is never proven, as the action that deletes the bucket itself (`s3:DeleteBucket`, `storage.buckets.delete`) has no row for it and needs an empty bucket.
 
@@ -566,6 +566,6 @@ The commands and results are in [the README](../prototype/permissions/language/R
 ## Open questions
 
 1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)?
-2. How many rows of the action tables are `proves`? Answered in P52b: [81 lines](#which-rows-prove).
+2. How many rows of the action tables are `proves`? Answered in P52b: [69 of 521](#which-rows-prove).
 3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2?
 4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. No check covers this.

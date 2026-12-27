@@ -325,7 +325,7 @@ fn a_policy_for_one_session_of_a_role_is_marked() {
 /// secret.
 #[test]
 fn what_is_injected_is_marked_where_it_is_a_part() {
-    let task = |from: &str| {
+    let task = |from: &str, more: Vec<Value>| {
         let container = json!([{"name": "c", "secrets": [{"name": "DB", "valueFrom": from}]}]);
         let task = res(
             "aws_ecs_task_definition.x",
@@ -334,17 +334,35 @@ fn what_is_injected_is_marked_where_it_is_a_part() {
                    "task_role_arn": "", "proxy_configuration": [], "volume": []}),
         );
         let k = json!({"kms_key_id": arn("kms", "key/k-1")});
-        import(vec![
-            task,
-            with(secret(), k),
-            key(json!([everything_to_the_account()])),
-        ])
+        import(
+            [
+                vec![
+                    task,
+                    with(secret(), k),
+                    key(json!([everything_to_the_account()])),
+                ],
+                more,
+            ]
+            .concat(),
+        )
     };
     let own = arn("secretsmanager", "secret:login-AbCdEf");
     let set = "EcsTaskDefinitionXEnvironment";
     let read = "read(SecretsmanagerSecretLogin)";
-    task(&own).is(set, "allow", &[read]);
-    task(&format!("{own}:password::")).is(set, "allow", &[&format!("{read}.uncertain()")]);
+    task(&own, vec![]).is(set, "allow", &[read]);
+    task(&format!("{own}:password::"), vec![]).is(set, "allow", &[&format!("{read}.uncertain()")]);
+    // The password that RDS keeps under a key, which its reader needs: no key is in an environment.
+    let password = json!([{"secret_arn": own, "kms_key_id": arn("kms", "key/k-1"), "secret_status": "active"}]);
+    let kept = task(
+        &own,
+        vec![with(db(), json!({"master_user_secret": password}))],
+    );
+    kept.is(
+        "SecretsmanagerSecretLogin",
+        "encryptedWith",
+        &["caller(KmsKeyMain)"],
+    );
+    kept.has(set, "allow", "read(KmsKeyMain).uncertain()");
 }
 
 /// Who makes a grant on a key says what it holds, and somebody has to make it.
@@ -477,7 +495,10 @@ fn a_policy_that_is_not_in_the_state_gives_nothing_for_sure() {
     let got = import([vec![db()], role].concat());
     got.has("IamRoleAtk", "allow", "any(\"*\").uncertain()");
     let allow = got.field("IamRoleAtk", "allow").unwrap();
-    assert!(allow.iter().all(|i| i.ends_with(".uncertain()")), "{allow:?}");
+    assert!(
+        allow.iter().all(|i| i.ends_with(".uncertain()")),
+        "{allow:?}"
+    );
     got.is("IamRoleAtk", "deny", &["any(\"*\").uncertain()"]);
 }
 
