@@ -17,7 +17,7 @@ use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
 use crate::minimal::minimal_sets;
 use crate::model::*;
-use crate::network::{ancestors_or_self, arrivals, Seen};
+use crate::network::{ancestors_or_self, arrivals, on_the_way, Seen};
 use crate::stop::Stop;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -720,6 +720,17 @@ impl<'m> Attack<'m> {
                 .take(model.networks.len())
                 .any(|n| model.network(n).terraform.is_some())
         };
+        let part = |c: ComponentId| {
+            let c = model.component(c);
+            c.terraform.is_some() || c.marked
+        };
+        let carried = |hop: Hop| match hop {
+            Hop::Component(c) => part(c),
+            Hop::Link(l) => model.link(l).terraform.is_some(),
+            Hop::Role(r) => {
+                model.role(r).terraform.is_some() || model.flat_members(r).iter().any(|&c| part(c))
+            }
+        };
         let written: Vec<FirewallId> = model.component(x).guarded_by.clone();
         let written: Vec<FirewallId> = written
             .into_iter()
@@ -732,16 +743,9 @@ impl<'m> Attack<'m> {
         on.iter().all(|&d| {
             let reach = self.reach.entry(d).or_insert_with(|| arrivals(model, d));
             let shown = reach.get(&from).cloned().unwrap_or_default();
-            // Nor does a network that the import wrote, on the way or at either end of it.
-            let all = (0..model.networks.len() as u32).map(NetworkId);
-            let between: Vec<NetworkId> = all
-                .filter(|n| imported(*n) && reach.contains_key(n))
-                .collect();
-            let passes = between.into_iter().any(|n| {
-                let to = self.reach.entry(n).or_insert_with(|| arrivals(model, n));
-                to.contains_key(&from)
-            });
-            if passes {
+            // Nor does a network, a link or a hop that the import wrote, wherever it is on the way.
+            let (networks, hops) = on_the_way(model, from, d);
+            if networks.into_iter().any(imported) || hops.into_iter().any(carried) {
                 return false;
             }
             !shown.is_empty()

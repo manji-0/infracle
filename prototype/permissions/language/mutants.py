@@ -123,9 +123,11 @@ CAN = {
     "route: an imported firewall proves": (W, ".filter(|&g| model.firewall(g).terraform.is_none())", ".filter(|&g| model.firewall(g).terraform.is_none() || true)"),
     "route: no firewall proves": (W, "if on.is_empty() {\n            return false;", "if written.is_empty() {\n            return true;\n        }\n        if on.is_empty() {\n            return false;"),
     "route: a part of an imported network proves": (W, ".take(model.networks.len())\n", ".take(1)\n"),
-    "route: an imported network on the way proves": (W, "            if passes {", "            if passes && false {"),
+    "route: an imported network on the way proves": (W, "networks.into_iter().any(imported) || ", ""),
+    "route: an imported hop on the way proves": (W, " || hops.into_iter().any(carried)", ""),
+    "route: an imported link on the way proves": (W, "Hop::Link(l) => model.link(l).terraform.is_some(),", "Hop::Link(_) => false,"),
     "route: a NAT shows the sender": (W, "Seen::Nat(nat) => Actor::Component(nat),\n                    };\n                    self.let_in(&written, actor)", "Seen::Nat(_) => Actor::Network(from),\n                    };\n                    self.let_in(&written, actor)"),
-    "anyone: not held": (A, "for s in start_sets(self.m, self.subject) {\n            let anyone", "for s in start_sets(self.m, self.subject)\n            .into_iter()\n            .filter(|&s| !self.m.permission_set(s).anyone || self.subject == Holder::Set(s))\n        {\n            let anyone"),
+    "anyone: not held": (A, "for s in start_sets(self.m, self.subject) {\n            let anyone", "for s in start_sets(self.m, self.subject)\n            .into_iter()\n            .filter(|&s| !self.m.permission_set(s).anyone || matches!(self.subject, Holder::Set(x) if x == s))\n        {\n            let anyone"),
     # Decision 2 and its corrections: what is not known.
     "doubt: a right that may be missing is there": (A, "let settled = self.settled(doubt);\n        self.f.both(names, settled)", "let _ = doubt;\n        names"),
     "doubt: a right that may be missing is missing": (A, "let settled = self.settled(doubt);\n        self.f.both(names, settled)", "let _ = doubt;\n        self.f.falsity()"),
@@ -166,7 +168,7 @@ CAN = {
     "rule: a trust that names nobody": (A, "false => self.f.both(own, trusted),", "false => own,"),
     # What is printed.
     "output: a stop is met": (A, "Err(Stopped) => (CanVerdict::Stopped, Vec::new()),", "Err(Stopped) => (CanVerdict::Met, Vec::new()),"),
-    "output: every doubt is what it rests on": (A, "if self.suffices(&rest, &all, best)? {", "if self.suffices(&rest, &all, best)? && false {"),
+    "output: every doubt is what it rests on": (A, "if self.suffices(&[settled, &rest].concat(), all, best, given)? {", "if self.suffices(&[settled, &rest].concat(), all, best, given)? && false {"),
     "output: nothing of an attacker": (A, "            missed.push(Missed {", "            #[allow(clippy::no_effect_underscore_binding)]\n            let _unused = (Missed {"),
     "output: a target that is reached is named": (A, "if !self.f.query(asked, &note)? {\n                    from.push(g);", "if !self.f.query(asked, &note)? || true {\n                    from.push(g);"),
     "output: an `unmet` exits with 0": (D, 'CanVerdict::Unmet => ("unmet", 1),', 'CanVerdict::Unmet => ("unmet", 0),'),
@@ -182,7 +184,7 @@ CAN = {
     "claim: a verdict does not say so": (A, "lines.extend(self.ask.relies_on()?);", "let _ = self.ask.relies_on()?;"),
     "claim: a verdict names each": (A, "let taken = self.least(all.clone(), &[], &all, &[], &given)?;", "let _ = &given;\n        let taken = all;"),
     "claim: `drift` reports it": ("terraform/drift.rs", "claimed: match g.taken.is_empty() {", "claimed: match g.taken.is_empty() || true {"),
-    "claim: the import says it of attachments": ("terraform/iam_aws/marks.rs", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::No,", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::In(self.own.clone().into_iter().map(|a| self.account(a)).collect()),"),
+    "claim: the import says it of attachments": ("terraform/iam_aws/marks.rs", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::No,", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::In(vec![Identity::Resource(set.clone())]),"),
     "claim: a policy of no account is of the others": ("terraform/iam_sets.rs", "_ => *self = Unseen::Nowhere,", "(Unseen::Nowhere, x) => *self = x,\n            _ => {}"),
     "claim: no warning": (M, "vacuous.map(warn).collect()", "vacuous.map(warn).take(0).collect()"),
     # The readers of a check.

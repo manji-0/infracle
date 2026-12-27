@@ -404,6 +404,24 @@ can(Op, "read", Orders).from(Office)"#
     assert_eq!(verdict(&model("", imported, "")), open);
     // Nor is one that the packet only passes.
     assert_eq!(verdict(&model(imported, "", "")), open);
+    // Nor is a hop, whether it is a component or a link.
+    for by in [", marked: true, terraform: \"x.y\"", ", marked: true"] {
+        let hop = "label: \"h\"";
+        let hop = model("", "", "").replace(hop, &format!("{hop}{by}"));
+        assert_eq!(verdict(&hop), open);
+    }
+    let gate = "const Gate2: Component = { label: \"h\", type: \"router\", scope: \"global\", attaches: [Inner] }";
+    let link = model("", "", "").replace(
+        gate,
+        "const Gate2: Link = { label: \"h\", type: \"vpn\", between: [Hub, Inner] }",
+    );
+    assert_eq!(verdict(&link), met);
+    let link = link.replace("type: \"vpn\"", "type: \"vpn\", terraform: \"x.y\"");
+    assert_eq!(verdict(&link), open);
+    // A network of the state beside the way is no matter.
+    let beside = model(", partOf: Outer", ", partOf: Outer", "")
+        + "\nconst Outer: Network = { label: \"o\" }\nconst Beside: Network = { label: \"b\", partOf: Outer, terraform: \"x.z\" }";
+    assert_eq!(verdict(&beside), met);
     // Nor one that the target's is a part of, which the packet does not even pass.
     let vpc = format!("const Vpc: Network = {{ label: \"v\"{imported} }}\n");
     let part = model("", ", partOf: Vpc", "");

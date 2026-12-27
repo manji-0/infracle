@@ -226,19 +226,7 @@ pub enum Seen {
 /// sources it can show on arrival, with every element up. Compromise reads only this, never the
 /// paths (docs/compromise.md).
 pub fn arrivals(model: &Model, target: NetworkId) -> HashMap<NetworkId, HashSet<Seen>> {
-    let mut walker = Walker {
-        model,
-        target,
-        for_paths: false,
-        found: Found::default(),
-        carried: Vec::new(),
-        next: HashMap::new(),
-        reaches: HashSet::new(),
-        sinks: HashMap::new(),
-        stops: HashMap::new(),
-        moves: 0,
-    };
-    walker.aim(target);
+    let walker = Walker::aimed(model, target);
     let mut before: HashMap<At, Vec<(At, Option<ComponentId>)>> = HashMap::new();
     for (&n, successors) in &walker.next {
         for &(m, nat) in successors {
@@ -272,6 +260,31 @@ pub fn arrivals(model: &Model, target: NetworkId) -> HashMap<NetworkId, HashSet<
         .filter(|(at, _)| !at.edge)
         .map(|(at, shown)| (at.network, shown))
         .collect()
+}
+
+/// The networks that a packet from `from` to `target` may be in, both ends among them, and the hops that may
+/// carry it on. Both are empty when the route tables do not carry it there.
+pub fn on_the_way(
+    model: &Model,
+    from: NetworkId,
+    target: NetworkId,
+) -> (HashSet<NetworkId>, Vec<Hop>) {
+    let walker = Walker::aimed(model, target);
+    let mut seen: HashSet<At> = HashSet::new();
+    let mut stack = vec![At::fresh(from)];
+    while let Some(at) = stack.pop() {
+        if walker.reaches.contains(&at) && seen.insert(at) {
+            stack.extend(walker.next[&at].iter().map(|&(to, _)| to));
+        }
+    }
+    let networks: HashSet<NetworkId> = seen.into_iter().map(|at| at.network).collect();
+    let mut hops = Vec::new();
+    for &n in networks.iter().filter(|&&n| n != target) {
+        if let Some(Choice::Route(route)) = choose(model, n, target) {
+            hops.extend(route.hops.iter().map(|h| h.hop));
+        }
+    }
+    (networks, hops)
 }
 
 /// What a hop shows as the source: the NAT itself for a component with `type: "nat"`, `None`
@@ -384,6 +397,24 @@ struct Walker<'m> {
 }
 
 impl Walker<'_> {
+    /// A walker that asks no more than whether a packet gets to `target`.
+    fn aimed(model: &Model, target: NetworkId) -> Walker<'_> {
+        let mut walker = Walker {
+            model,
+            target,
+            for_paths: false,
+            found: Found::default(),
+            carried: Vec::new(),
+            next: HashMap::new(),
+            reaches: HashSet::new(),
+            sinks: HashMap::new(),
+            stops: HashMap::new(),
+            moves: 0,
+        };
+        walker.aim(target);
+        walker
+    }
+
     /// Works out where packets bound for `target` can go from every network, by how they
     /// arrived, and from which states they reach it.
     fn aim(&mut self, target: NetworkId) {

@@ -606,7 +606,7 @@ Branch `p52c-impl`, 2026-12-28: `can(X, "deed", T)` with `.from(N)`, and `noUnse
 The first seven follow the memo to a false `met`. `load.py --core` and `imports.py` have a case for each. The eighth was a mistake of the code.
 
 1. **A plain key beside a `caller(K)`.** `encryptedWith: [K, caller(L)]` asks nobody for a key in `cannot`, since the data may be under `K` alone. It may be under `L` as well. `can` rests on `which key the data of X is under` (`Mixed` in `core.infra`).
-2. **An imported firewall or network proves no route.** Decision 4 says that "the routes and a firewall that is written must lead from the place to the target". The import writes who may connect and not to which port, and reads no network ACL. A login behind a group that opens port 22 alone was `met` (`login-behind-another-port` in `imports.py`). So only hand-written firewalls and networks prove a route. An imported network at either end, above one of them or on the way does not. A database that is attached to several networks has to be reached on each, and a firewall that is behind a NAT has to admit the NAT.
+2. **An imported firewall or network proves no route.** Decision 4 says that "the routes and a firewall that is written must lead from the place to the target". The import writes who may connect and not to which port, and reads no network ACL. A login behind a group that opens port 22 alone was `met` (`login-behind-another-port` in `imports.py`). So only what somebody wrote by hand proves a route. A firewall, network, link or hop of the import does not, be it a network at either end, above one of them or on the way. A database that is attached to several networks has to be reached on each, and a firewall that is behind a NAT has to admit the NAT.
 3. **A generated database that attaches to no network** is one whose network the import did not read. Decision 4 has no condition for it. It is `not decided`. A store, such as a bucket, needs no network.
 4. **An own right by way of a role.** [Correction 1 of P52b](#corrections-for-p52c) covers the sets that act on the component themselves. It holds for each set on the way as well: a role of account A that is assumed from B has a right on a component of B only if the owner lets it in (`StrayToo` and `Shelf`).
 5. **`override` of an `account`** says where a component lies, and not that its owner lets others in (`Moved`). The same for `override const`.
@@ -656,7 +656,6 @@ The commands and results are in [the README](../prototype/permissions/language/R
 
 ### Limits of `can`
 
-- **What Terraform wrote on a route besides networks and firewalls is believed:** an imported link, NAT or gateway on the way of a hand-written route is read as it is declared.
 - **A route is one that connects.** Whether the path is up, `.during`, is P52d. Ports are not in the language, so a hand-written firewall that admits a network admits it to the database.
 - **A right on a component of another account** is believed as it is written, except on a key (`admits`) and where the account came from an `override`. The import writes one without a mark only where the policy of the owner lets the set in. A hand-written model has no sentence for that policy, so `can` takes the right for enough, as `cannot` does.
 - **The seven [limits of the marks](#limits-of-the-marks)** hold: what the model does not hold at all casts no doubt.
