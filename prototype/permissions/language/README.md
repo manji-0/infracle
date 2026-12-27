@@ -40,10 +40,10 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `marks.py states R B --before 0607131`, the tracked states and 3,313 random ones | 3,344 states, differing by `unseenIn` alone |
 | `../perf/smt2_check.py z3 B Z3` on 602 models with `can`, `Z3` 5.1.0 | 74,185 queries, files where z3 differs 0 |
 | `mutants.py` | 119 mistakes, 85 of them in `can` and `noUnseenDenials`, unseen 0 |
-| `import_mutants.py 'marks.rs doubt' 'org.rs write_org_guards' 'resource.rs'` | IMUT |
+| `import_mutants.py 'marks.rs doubt' 'org.rs write_org_guards' 'resource.rs'` | the 29 places that write an `Unread...` guardrail or read a resource policy: unseen 0. The other 99 were not run again |
 | `../p47`, `../guardrails`, `../templates`, `../compute`, `../datastores`: `checks.py`; `run_p45.sh`, `run_core.sh`, `load.py --core`, and `oracle.py B 300 5` | failures 0, differences 0 |
 
-The oracle found two mistakes in the code while it was written, both a `met` or a `not decided` against the language, and one in `semantics.py`: a `Policy` without an `account` lives in the account of its set, and the rules here read it as in none.
+The oracle found two mistakes in the code while it was written, a `met` where the language says no and a `not decided` where it says yes, and one in `semantics.py`: a `Policy` without an `account` lives in the account of its set, and the rules here read it as in none.
 
 ## Results after `sqs:PurgeQueue` stopped proving (2026-12-28)
 

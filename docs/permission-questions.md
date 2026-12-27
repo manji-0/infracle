@@ -628,7 +628,7 @@ One formula per check. Its inputs are the doubts, each true when it is settled f
 - **`met`:** no choice of the inputs makes the goal of some group false. One query.
 - **`unmet`:** with every doubt settled for the subject, no choice of the accounts makes the goals of all groups true at once. One query. P52c had to choose between this and going through the accounts one by one. A place as a variable would need "for some account, for all places", which one query does not answer. With the goals built per group it is a plain conjunction, and the accounts are inputs. Going through them takes (accounts + 2) to the power of the components on the way. That way was not built, so this is an argument and not a measurement; what is measured below is that the one query is cheap.
 - **What it rests on:** a list of doubts that is enough for `met` and of which none can be left out. Doubts are dropped in stretches that are halved when one of them is needed, so a few that matter among many cost few queries.
-- **The order of a run:** first the verdict of every check, then the reasons, then the attacker behind an `unmet`. A deadline costs the least first. A check that is stopped is `not decided (Stopped ...)`.
+- **The order of a run:** first the verdict of every check, then the reasons, then the attacker behind an `unmet`. So a deadline takes the chain of the attacker first and a verdict last. A check that is stopped is `not decided (Stopped ...)`.
 
 Measured by `cost.py` in user CPU seconds, with other work on the machine. The timer has steps of 0.01 s, and most rows are below it:
 
@@ -643,7 +643,7 @@ Measured by `cost.py` in user CPU seconds, with other work on the machine. The t
 | `qsecure`, the same | 312 | 0.01 s |
 | The search for the attacker alone (the same questions as `cannot`), 400 sets, slowest shape (`dense`) | 5 | 0.06 s |
 
-The language server answers the model of 200 sets with five `can` in 0.035 s, start-up included. With a deadline of 0.01 s, three of five are `not decided` and none is a wrong `met`. The routes of a login are worked out without a look at the deadline: with 500 networks the answer came after 0.075 s instead of 0.01 s.
+The language server answers the model of 200 sets with five `can` in 0.035 s. With a deadline of 0.01 s, three of five are `not decided` and none is a wrong `met`. The routes of a login are worked out without a look at the deadline: with 500 networks the answer came after 0.075 s instead of 0.01 s.
 
 ### The short form
 
