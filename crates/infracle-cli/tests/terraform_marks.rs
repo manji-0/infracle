@@ -347,6 +347,33 @@ fn what_is_injected_is_marked_where_it_is_a_part() {
     task(&format!("{own}:password::")).is(set, "allow", &[&format!("{read}.uncertain()")]);
 }
 
+/// Who makes a grant on a key says what it holds, and somebody has to make it.
+#[test]
+fn a_grantee_of_a_key_is_marked() {
+    let grantee = "KmsKeyMainGrantee";
+    let keys = |st: Value| vec![key(json!([everything_to_the_account(), st]))];
+    let makes = atk(json!([allow("kms:CreateGrant", "*")]));
+    let got = import([keys(everything_to_the_account()), makes].concat());
+    got.is(
+        "IamRoleAtk",
+        "allow",
+        &["assume(KmsKeyMainGrantee).uncertain()"],
+    );
+    got.is(grantee, "allow", &["read(KmsKeyMain).uncertain()"]);
+    got.is(grantee, "trusts", &["uncertain(IamRoleAtk)"]);
+    // A set of another account that the key lets in, and that may be given the right.
+    let far = "222222222222";
+    let lets = json!({"Effect": "Allow", "Principal": {"AWS": format!("arn:aws:iam::{far}:root")}, "Action": "kms:*", "Resource": "*"});
+    let mut admin = role(
+        "admin",
+        json!([allow("iam:PutRolePolicy", "*")]),
+        json!({"Service": "ec2.amazonaws.com"}),
+    );
+    admin[0]["values"]["arn"] = json!(format!("arn:aws:iam::{far}:role/admin"));
+    let got = import([keys(lets), admin].concat());
+    got.is(grantee, "trusts", &["uncertain(IamRoleAdmin)"]);
+}
+
 /// Somebody has to restore a copy of the database first, and somebody has to give a set a policy.
 #[test]
 fn what_somebody_has_to_do_first_is_marked() {
