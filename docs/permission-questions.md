@@ -626,7 +626,7 @@ Two more that the memo leaves open:
 One formula per check. Its inputs are the doubts, each true when it is settled for the subject, and for each component of unknown account a choice of one among the accounts of the model, one outside it, and none. **The place is no variable.** Places that no condition and no route tells apart are one group, and the goal is built once per group.
 
 - **`met`:** no choice of the inputs makes the goal of some group false. One query.
-- **`unmet`:** with every doubt settled for the subject, no choice of the accounts makes the goals of all groups true at once. One query. P52c had to choose between this and going through the accounts one by one. A place as a variable would need "for some account, for all places", which one query does not answer. With the goals built per group it is a plain conjunction, and the accounts are inputs. Going through them takes (accounts + 2) to the power of the components on the way, and was not built.
+- **`unmet`:** with every doubt settled for the subject, no choice of the accounts makes the goals of all groups true at once. One query. P52c had to choose between this and going through the accounts one by one. A place as a variable would need "for some account, for all places", which one query does not answer. With the goals built per group it is a plain conjunction, and the accounts are inputs. Going through them takes (accounts + 2) to the power of the components on the way. That way was not built, so this is an argument and not a measurement; what is measured below is that the one query is cheap.
 - **What it rests on:** a list of doubts that is enough for `met` and of which none can be left out. Doubts are dropped in stretches that are halved when one of them is needed, so a few that matter among many cost few queries.
 - **The order of a run:** first the verdict of every check, then the reasons, then the attacker behind an `unmet`. A deadline costs the least first. A check that is stopped is `not decided (Stopped ...)`.
 
@@ -638,15 +638,16 @@ Measured by `cost.py` in user CPU seconds, with other work on the machine. The t
 | The same with 400 sets; `chain` is the slowest and rests on 161 doubts | 5 | 0.14 s |
 | One component of unknown account, among 200 accounts with a guardrail each, 20 networks | 1 | below 0.01 s |
 | A chain of 64 secrets of unknown account, 20 accounts, all 64 in the answer | 1 | 0.02 s |
+| A login to a database from each of 50, 200 and 500 networks | 1 | below 0.01 s, 0.01 s, 0.07 s |
 | `pgsecure`, every set on every component as imported, reasons included | 414 | 0.01 s |
 | `qsecure`, the same | 312 | 0.01 s |
 | The search for the attacker alone (the same questions as `cannot`), 400 sets, slowest shape (`dense`) | 5 | 0.06 s |
 
-The language server answers the model of 200 sets with five `can` in 0.035 s, start-up included. With a deadline of 0.01 s, three of five are `not decided` and none is a wrong `met`.
+The language server answers the model of 200 sets with five `can` in 0.035 s, start-up included. With a deadline of 0.01 s, three of five are `not decided` and none is a wrong `met`. The routes of a login are worked out without a look at the deadline: with 500 networks the answer came after 0.075 s instead of 0.01 s.
 
 ### The short form
 
-`noUnseenDenials: true` on an `Account` is [Decision 12](#decision-12-the-short-way-to-say-that-no-denial-is-missing). `short.py` compares it with an `override` of each guardrail on random states of both clouds: 12,000 states, with part of the accounts claimed, some of them by the organization or folder above. Every `can` and `cannot` has the same verdict and rests on the same things, `drift` says the same, and `import --check` does.
+`noUnseenDenials: true` on an `Account` is [Decision 12](#decision-12-the-short-way-to-say-that-no-denial-is-missing). `short.py` compares it with an `override` of each guardrail on random states of both clouds: 12,000 states, with part of the accounts claimed, some of them by the organization or folder above. Every `can` and `cannot` has the same verdict and rests on the same things, listed in any order, and `drift` says the same. `import --check` reads the generated file, which neither form touches, so it passes for both.
 
 On the tracked states the claim settles what [the overrides did](#what-can-would-decide-of-the-tracked-states): 158 of the 265 questions that are not `unmet`.
 

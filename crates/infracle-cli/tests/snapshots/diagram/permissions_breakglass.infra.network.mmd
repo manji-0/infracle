@@ -1,0 +1,10 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Office["Office<br/>本社"]
+  end
+  subgraph Private["Private<br/>DB subnet"]
+    Db["Db<br/>orders"]
+  end
+  Office <-->|DbVpn| Private
+  classDef spof stroke:#c00,stroke-width:3px

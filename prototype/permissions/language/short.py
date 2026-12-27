@@ -10,7 +10,8 @@ Imports random states of sound.py, claims a random part of the accounts, and com
   read from the labels here, and not from `unseenIn`, so that a wrong field of the import is seen.
 
 Every `can` and `cannot` of a set of a resource on a component has the same verdict in both, and the same lines, in any order, but for
-those that say whose word it takes; `drift` and `import --check` say the same. A verdict takes an account at its word
+those that say whose word it takes; `drift` says the same, and `import --check` passes on
+the generated file, which neither form touches. A verdict takes an account at its word
 only where the import without the claim does not give it.
 """
 import argparse
