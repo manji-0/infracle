@@ -6,7 +6,7 @@ use super::build::{base_name, Pass};
 use super::iam_sets::{Draft, Item, Outside};
 use super::messaging::Notes;
 use super::secrets::{login_label, signing_label, Held, Login, Unlocks, DATABASES};
-use super::skeleton::{Deed, Identity};
+use super::skeleton::{Deed, Identity, Proof};
 use super::state::Address;
 use super::{gcp_names::SECRETS, iam_aws, iam_gcp};
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,7 +51,7 @@ pub(super) fn write(
         false => aws_iam,
     });
     for (address, text) in &unlocks.notes {
-        notes.add(address, text.clone());
+        notes.gave(address, text.clone());
     }
     let identity = |l: &Login| match l {
         Login::Database(a) => Identity::Credential(login_label(a)),
@@ -74,7 +74,7 @@ pub(super) fn write(
         };
         some = true;
         if let Some(text) = held.unseen {
-            notes.add(secret, text);
+            notes.less(secret, text);
         }
         let proven = held
             .proven
@@ -85,7 +85,7 @@ pub(super) fn write(
         if !assumed.is_empty() {
             let who: Vec<String> = assumed.iter().map(|l| l.label()).collect();
             let why: Vec<&str> = held.why.iter().map(String::as_str).collect();
-            notes.add(
+            notes.gave(
                 secret,
                 format!(
                     "what it unlocks is not proved ({}), so whoever reads it is read as holding {}; if it \
@@ -130,7 +130,7 @@ pub(super) fn write(
             continue;
         };
         for text in &g.notes {
-            notes.add(&g.of, text.clone());
+            notes.gave(&g.of, text.clone());
         }
         for held in [&g.shown, &g.inside] {
             for l in held.proven.iter().chain(&held.assumed) {
@@ -149,7 +149,7 @@ pub(super) fn write(
             .collect();
         if !assumed.is_empty() {
             let why: Vec<&str> = g.inside.why.iter().map(String::as_str).collect();
-            notes.add(
+            notes.gave(
                 &g.of,
                 format!(
                     "what it is given is not proved ({}), so whoever gets into it is read as holding {}, and \
@@ -167,10 +167,10 @@ pub(super) fn write(
                 .unlocks
                 .push((Identity::Resource(g.of.clone()), shown));
         }
-        let secrets: Vec<Address> = g
+        let secrets: Vec<(Address, bool)> = g
             .secrets
             .iter()
-            .filter(|s| names.contains_key(s))
+            .filter(|(s, _)| names.contains_key(s))
             .cloned()
             .collect();
         if !secrets.is_empty() {
@@ -221,14 +221,17 @@ pub(super) fn write(
             Some(Vec::new()),
         );
         let on = Identity::Resource(db.clone());
-        d.allow = vec![Item::on(Deed::Read, on.clone()), Item::on(Deed::Write, on)];
+        // Whoever has a login of it reads and writes what is in it. Which secret holds one says `unlocks`.
+        d.allow = [Deed::Read, Deed::Write]
+            .map(|d| Item::on(d, on.clone(), Proof::Proven))
+            .into();
         d.account = Some(outside.derived_home());
         drafts.push(d);
     }
     if some {
         for r in p.ids.of_types(&DATABASES) {
             if r.arn().is_some() && names.contains_key(&r.address) {
-                notes.add(
+                notes.less(
                     &r.address,
                     "a user made in it with SQL is in no state, so a secret that holds only such a user's \
                      password is read as unlocking nothing here",
@@ -237,7 +240,7 @@ pub(super) fn write(
         }
         for r in p.ids.of_type("google_sql_database_instance") {
             if names.contains_key(&r.address) {
-                notes.add(
+                notes.less(
                     &r.address,
                     "a user made in it outside Terraform is in no state, so a secret that holds only such a \
                      user's password is read as unlocking nothing here",

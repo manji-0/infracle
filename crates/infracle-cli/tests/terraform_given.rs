@@ -3,6 +3,7 @@
 //! in user data or in arguments. `prototype/permissions/compute/given.py` checks the same over random states.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -81,7 +82,9 @@ fn deny(action: Value, resource: &str) -> Value {
 struct Import {
     _dir: tempfile::TempDir,
     state: String,
+    /// Without the marks, and with them.
     out: String,
+    marked: String,
 }
 
 /// The containers in `v` with each attribute that a provider writes for them, those left out as empty.
@@ -128,8 +131,9 @@ fn import(mut parts: Vec<Vec<Value>>) -> Import {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     Import {
         _dir: dir,
+        out: unmarked(&path, &run.stdout),
+        marked: run.stdout,
         state: path,
-        out: run.stdout,
     }
 }
 
@@ -169,9 +173,11 @@ impl Import {
     }
 
     fn is_followed(&self) {
-        let (_dir, path) = fixture(&self.out);
-        let run = infracle(&["drift", &path, &self.state]);
-        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        for text in [&self.out, &self.marked] {
+            let (_dir, path) = fixture(text);
+            let run = infracle(&["drift", &path, &self.state]);
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        }
     }
 }
 

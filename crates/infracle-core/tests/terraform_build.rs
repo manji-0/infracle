@@ -41,7 +41,10 @@ fn subnet(address: &str, id: &str, zone: &str) -> Resource {
 }
 
 fn state(resources: Vec<Resource>) -> State {
-    State { resources }
+    State {
+        resources,
+        ..State::default()
+    }
 }
 
 fn text_of(state: &State) -> String {

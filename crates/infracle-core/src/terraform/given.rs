@@ -87,8 +87,8 @@ pub(super) struct Given<'a> {
     /// The attributes that are null, which is also what the provider writes for one that is not set, each with
     /// whether it could name code.
     pub unsaid: BTreeMap<String, bool>,
-    /// The secrets injected into it.
-    pub secrets: BTreeSet<&'a Address>,
+    /// The secrets injected into it, each with whether the state proves that the whole of its value is.
+    pub secrets: BTreeMap<&'a Address, bool>,
     pub beside: Vec<&'a Address>,
     pub notes: Vec<String>,
     /// What its attributes name as its code.
@@ -144,8 +144,8 @@ struct Reading<'a> {
     lacks_inside: BTreeSet<String>,
     unsaid: BTreeMap<String, bool>,
     notes: BTreeSet<String>,
-    /// The secrets it names, each with the name of its variable.
-    named: Vec<(String, Named)>,
+    /// The secrets it names, each with the name of its variable and whether they are surely of the component.
+    named: Vec<(String, Named, bool)>,
     /// What it may inject is not known.
     any_secret: bool,
     /// What it reads is for who is inside only.
@@ -572,7 +572,7 @@ impl<'a> Reading<'a> {
             secret: secret.to_string(),
             project: project.map(str::to_string),
         };
-        self.named.push((what.to_string(), named));
+        self.named.push((what.to_string(), named, self.sure));
     }
 
     fn unnamed(&mut self, what: &str) {
@@ -623,12 +623,12 @@ impl<'a> Reading<'a> {
         match member(e, "value") {
             Some(Value::String(v)) if kind == Some("SECRETS_MANAGER") => {
                 self.named
-                    .push((name.to_string(), Named::AwsSecret(v.clone())));
+                    .push((name.to_string(), Named::AwsSecret(v.clone()), self.sure));
                 None
             }
             Some(Value::String(v)) if kind == Some("PARAMETER_STORE") => {
                 self.named
-                    .push((name.to_string(), Named::AwsParameter(v.clone())));
+                    .push((name.to_string(), Named::AwsParameter(v.clone()), self.sure));
                 None
             }
             Some(Value::Null) | None => {
@@ -645,7 +645,7 @@ impl<'a> Reading<'a> {
     fn source(&mut self, from: &Value, name: &str) {
         if let Value::String(text) = from {
             self.named
-                .push((name.to_string(), Named::Aws(text.clone())));
+                .push((name.to_string(), Named::Aws(text.clone()), self.sure));
             return;
         }
         // A secret or a config map of a cluster is read where the state holds it.
@@ -966,7 +966,7 @@ impl<'a> Reading<'a> {
     fn done(
         self,
         sources: &Sources<'a>,
-        secrets: BTreeSet<&'a Address>,
+        secrets: BTreeMap<&'a Address, bool>,
         parameters: Map<String, Value>,
         notes: Vec<String>,
     ) -> Given<'a> {

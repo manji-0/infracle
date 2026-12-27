@@ -2,6 +2,7 @@
 //! location (docs/iam-import.md, Names and accounts): several projects of a state use one name.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -87,7 +88,7 @@ fn import(resources: &[Value]) -> String {
     std::fs::write(&path, state.to_string()).unwrap();
     let run = infracle(&["import", "terraform", &path.display().to_string()]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    run.stdout
+    unmarked(&path.display().to_string(), &run.stdout)
 }
 
 /// Whether the attacker may delete the thing at each of `labels`.

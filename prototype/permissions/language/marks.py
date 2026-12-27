@@ -1,6 +1,6 @@
 """Whether P52b changes nothing but the marks (docs/permission-questions.md, Decision 2).
 
-`models R B`: every tracked model, and the random models of ../perf/corpus.py, on the reference binary R
+`models R B`: every tracked model as it was before the marks, and the random models of ../perf/corpus.py, on the reference binary R
 and on B: the output, the errors, the exit code and every `--smt2` file must be byte-equal, but for the
 list of the fields a declaration takes, which names `marked`.
 
@@ -8,8 +8,8 @@ list of the fields a declaration takes, which names `marked`.
 directory stands for the `*.json` in it). The import of B with its marks taken out must be the import of
 R, and `verify` and `compromise` must answer the same on both, with a `cannot` for each component added.
 
-What "taken out" means is written here and not read from the binary: `marked: true`, the guardrails that no
-state shows, each marked deny and each mark go, and then a statement that another one of its field covers
+What "taken out" means is written here and not read from the binary: `marked: true`, the guardrails of
+what no state shows, each marked deny and each mark go, and then a statement that another one of its field covers
 goes too, since a proven `read(Db)` stands beside an assumed `read("*")`. Everything else of a line, and
 every line without a field that takes a mark, is compared byte for byte.
 
@@ -28,6 +28,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "perf"))
 JOBS = 14
+# The commit before the import wrote marks.
+BEFORE = "dd6a053"
 STATEMENTS = ("allow", "deny", "admits")
 NAMES = ("trusts", "runsAs", "unlocks", "codeFrom", "encryptedWith")
 FIELD = re.compile(r", (%s): " % "|".join(STATEMENTS + NAMES))
@@ -50,8 +52,8 @@ def split(text):
     return out + ([tail] if tail else [])
 
 
-def value_end(line, i):
-    """The end of the value that begins at `i`."""
+def value_end(line, i, until=","):
+    """The end of the value that begins at `i`: the comma after it, or the bracket around it."""
     depth, q = 0, False
     while True:
         c = line[i]
@@ -59,7 +61,7 @@ def value_end(line, i):
             q = not q
         elif not q:
             depth += (c in "([{") - (c in ")]}")
-            if depth < 0 or (c == "," and depth == 0):
+            if depth < 0 or (c == until and depth == 0):
                 return i
         i += 1
 
@@ -69,7 +71,7 @@ def statements(text, deny):
     out = set()
     for s in split(text[1:-1]):
         deed, rest = s.split("(", 1)
-        end = value_end(rest, 0)
+        end = value_end(rest, 0, ")")
         chain = rest[end + 1:]
         if chain.endswith(".uncertain()"):
             if deny:
@@ -105,7 +107,7 @@ def stripped(line, new):
     fields, at = {}, 0
     while m := FIELD.search(line, at):
         end = value_end(line, m.end())
-        text = line[m.end():end]
+        text = line[m.end():end].strip()
         name = m[1]
         got = statements(text, name == "deny") if name in STATEMENTS else names(text)
         # A field that holds nothing but marked denies was not there.
@@ -119,7 +121,7 @@ def stripped(line, new):
 def compare(old, new):
     """What differs between an import of R and one of B, beyond the marks."""
     a = old.splitlines()
-    b = [x for x in new.splitlines() if not x.startswith("const UnreadGuardrails")]
+    b = [x for x in new.splitlines() if not re.match(r"const Unread\w*: Guardrail = ", x)]
     if len(a) != len(b):
         gone = [x for x in a if x.split(" = ")[0] not in {y.split(" = ")[0] for y in b}]
         more = [x for x in b if x.split(" = ")[0] not in {y.split(" = ")[0] for y in a}]
@@ -154,15 +156,22 @@ def outputs(binary, path):
 
 def models(ref, binary):
     import corpus
+    # The files as they were before the marks: R does not read a generated file of today.
+    before = tempfile.mkdtemp(prefix="p52b")
+    archive = subprocess.run(["git", "archive", BEFORE], capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", before], input=archive, check=True)
     # `core.infra` has the marks, which R does not read.
     paths = [p for p in corpus.tracked() if not p.endswith("language/core.infra")]
     paths += corpus.composed() + corpus.oracle(1, 150) + corpus.perf(sizes=(10, 25), seeds=(1,))
 
     def one(path):
-        a, b = outputs(ref, path), outputs(binary, path)
+        old = os.path.join(before, path)
+        file = old if os.path.exists(old) else path
+        a, b = outputs(ref, file), outputs(binary, file)
         return path, [k for k in a if a[k] != b[k]], len(a["--smt2"])
     with cf.ThreadPoolExecutor(JOBS) as ex:
         got = list(ex.map(one, paths))
+    shutil.rmtree(before, ignore_errors=True)
     bad = [(p, d) for p, d, _ in got if d]
     for p, d in bad[:20]:
         print(f"  {p}: {', '.join(d)}")

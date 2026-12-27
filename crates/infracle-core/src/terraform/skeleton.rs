@@ -544,8 +544,9 @@ pub enum Field {
     /// written; `deny` only when it has a statement.
     Allow(Vec<Statement>),
     Deny(Vec<Statement>),
-    /// Who may assume a permission set. Not there: `trusts` is left out.
-    Trusts(Vec<Identity>),
+    /// Who may assume a permission set, and whether the state proves each. Not there: `trusts` is left
+    /// out.
+    Trusts(Vec<(Identity, Proof)>),
     /// The permission sets a component's code runs as, and whether the state proves each: not so a login
     /// that what the component is given may hold (docs/compute-roles.md, Decision 6).
     RunsAs(Vec<(Identity, bool)>),
@@ -555,7 +556,7 @@ pub enum Field {
     /// permission sets and accounts.
     Admits(Vec<Statement>),
     /// The keys its data is under, and whether the reader itself needs the key (Decision 7).
-    EncryptedWith(Vec<(Identity, bool)>),
+    EncryptedWith(Vec<(Identity, KeyNeed)>),
     /// The sets whoever reads it holds, and whether the state proves each (Decision 9).
     Unlocks(Vec<(Identity, bool)>),
     /// The components that hold its code, and whether the state proves each (docs/compute-roles.md, Decision 7).
@@ -579,7 +580,57 @@ pub enum Field {
 }
 
 /// `allow`, `deny` and `trusts` of a permission set (`None` when left out).
-pub type Permissions<'a> = (&'a [Statement], &'a [Statement], Option<&'a [Identity]>);
+pub type Permissions<'a> = (
+    &'a [Statement],
+    &'a [Statement],
+    Option<&'a [(Identity, Proof)]>,
+);
+
+/// Whether the state proves a right that the import writes, or a deny (docs/permission-questions.md,
+/// Decision 2). A right that is only assumed is written `.uncertain()` or `uncertain(X)`, and an assumed
+/// deny is one the import cannot say holds. There is no default: whoever makes an item says which it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[must_use = "a right that is only assumed is written with a mark"]
+pub enum Proof {
+    /// It holds in every completion of what the state does not say.
+    Proven,
+    /// It may not hold.
+    Assumed,
+}
+
+impl Proof {
+    pub fn when(holds: bool) -> Proof {
+        match holds {
+            true => Proof::Proven,
+            false => Proof::Assumed,
+        }
+    }
+
+    pub fn is_proven(self) -> bool {
+        self == Proof::Proven
+    }
+
+    /// What needs both.
+    pub fn and(self, other: Proof) -> Proof {
+        self.max(other)
+    }
+
+    /// What either gives.
+    pub fn or(self, other: Proof) -> Proof {
+        self.min(other)
+    }
+}
+
+/// Whether whoever reads a component needs a key of its data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KeyNeed {
+    /// `K`: the service uses the key.
+    No,
+    /// `uncertain(caller(K))`: the state does not say.
+    Maybe,
+    /// `caller(K)`.
+    Caller,
+}
 
 /// The deeds of a statement (docs/permissions.md, Statements), in the order a set writes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -640,6 +691,7 @@ pub struct Statement {
     pub deed: Deed,
     pub targets: Vec<Grantee>,
     pub conditions: Vec<Condition>,
+    pub proof: Proof,
 }
 
 /// What a declaration is, so that a reference to it is written with its name. A declaration of a
@@ -779,7 +831,24 @@ pub struct Decl {
     pub fields: Vec<Field>,
 }
 
+/// How the key of a guardrail that no state shows begins.
+pub(super) const UNREAD: &str = "unread:";
+
 impl Decl {
+    /// Whether the declaration has fields that take a mark, and so says that its marks are written
+    /// (`marked: true`, docs/permission-questions.md, Decision 2).
+    pub fn takes_marks(&self) -> bool {
+        matches!(
+            self.ty.kind(),
+            Kind::Component | Kind::PermissionSet | Kind::Policy | Kind::Guardrail
+        )
+    }
+
+    /// Whether it stands for guardrails that no state shows.
+    pub fn is_unread(&self) -> bool {
+        matches!(&self.identity, Identity::Guardrail { key, .. } if key.starts_with(UNREAD))
+    }
+
     /// The resource the declaration writes as `terraform`.
     pub fn address(&self) -> Option<&Address> {
         match &self.identity {
@@ -1073,6 +1142,8 @@ pub struct Skeleton {
     /// The generated tables the import read, with their fetch dates (docs/managed-templates.md,
     /// Decision 4), which the file's first line names.
     pub tables: Vec<String>,
+    /// It says what the state does not prove. One of [`State::unmarked`](super::state::State::unmarked) does not.
+    pub marked: bool,
 }
 
 impl Skeleton {

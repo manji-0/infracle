@@ -6,38 +6,52 @@ use super::super::images;
 use super::*;
 use Source::{Inference, Page};
 
-pub(super) const REPOSITORIES: [(&str, Deed, Source); 14] = [
-    (UPLOAD, Deed::Write, Page),
-    ("artifactregistry.tags.update", Deed::Write, Inference),
-    ("artifactregistry.tags.create", Deed::Write, Inference),
+pub(super) const REPOSITORIES: [(&str, Deed, Source, Proves); 14] = [
+    (UPLOAD, Deed::Write, Page, No),
+    ("artifactregistry.tags.update", Deed::Write, Inference, No),
+    ("artifactregistry.tags.create", Deed::Write, Inference, No),
     // What a remote or a virtual repository takes its images from ([`applies`]).
-    (UPDATE, Deed::Write, Inference),
+    (UPDATE, Deed::Write, Inference, No),
     (
         "artifactregistry.repositories.downloadArtifacts",
         Deed::Read,
         Page,
+        Alone,
     ),
     (
         "artifactregistry.repositories.exportArtifacts",
         Deed::Read,
         Inference,
+        No,
     ),
-    ("artifactregistry.files.download", Deed::Read, Inference),
-    (DELETE, Deed::Delete, Page),
+    ("artifactregistry.files.download", Deed::Read, Inference, No),
+    (DELETE, Deed::Delete, Page, Alone),
     (
         "artifactregistry.repositories.deleteArtifacts",
         Deed::Delete,
         Page,
+        Items(None),
     ),
-    ("artifactregistry.packages.delete", Deed::Delete, Page),
-    ("artifactregistry.versions.delete", Deed::Delete, Page),
-    ("artifactregistry.tags.delete", Deed::Delete, Inference),
+    (
+        "artifactregistry.packages.delete",
+        Deed::Delete,
+        Page,
+        Items(None),
+    ),
+    (
+        "artifactregistry.versions.delete",
+        Deed::Delete,
+        Page,
+        Items(None),
+    ),
+    ("artifactregistry.tags.delete", Deed::Delete, Inference, No),
     // A cleanup policy that deletes every version.
-    (UPDATE, Deed::Delete, Inference),
+    (UPDATE, Deed::Delete, Inference, No),
     (
         "artifactregistry.repositories.setIamPolicy",
         Deed::Grant,
         Page,
+        NoStep,
     ),
 ];
 
@@ -85,7 +99,7 @@ pub(super) fn applies(permission: &str, deed: Deed, r: &Resource) -> bool {
     }
 }
 
-pub(super) fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
+pub(super) fn rows() -> impl Iterator<Item = RowOf> {
     let all = REPOSITORIES.iter();
-    all.map(|(p, d, _)| (*p, *d, Kind::Repository, false))
+    all.map(|(p, d, _, x)| (*p, *d, Kind::Repository, false, *x))
 }

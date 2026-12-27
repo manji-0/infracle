@@ -3,12 +3,13 @@
 //! and group of statements with one principal condition, the SCP ceilings of each level the
 //! state lists whole, and who may lift each of them.
 
-use super::super::iam_sets::give_anyone;
+use super::super::iam_sets::{give_anyone, Unread};
+use super::super::messaging::Dropped;
 use super::{
     camel, iam, Draft, Effect, GuardDraft, Identity, Item, Match, Reading, Resource, Statement,
     Statements, Template, Who,
 };
-use crate::terraform::skeleton::{Deed, Grantee};
+use crate::terraform::skeleton::{Deed, Grantee, Proof};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The `ids` of `data.aws_organizations_policies_for_target` that stands for the SCP AWS attaches
@@ -62,6 +63,12 @@ pub(super) struct Organization<'a> {
     roots: Vec<&'a str>,
     /// The ARN of each root, OU and account, by id.
     arns: BTreeMap<&'a str, &'a str>,
+    /// The accounts of which the state does not show each unit above them.
+    unplaced: BTreeSet<&'a str>,
+    /// The levels of which it holds a guardrail that the import does not write.
+    lacking: BTreeSet<&'a str>,
+    /// It holds one of which it does not say whom it binds.
+    pub lost: bool,
     /// The accounts the delegation policy lets administer policies, with the policy types it
     /// limits them to (`None`: every type). `None`: the policy is not in the state.
     delegated: Option<Vec<(String, Option<Vec<String>>)>>,
@@ -161,11 +168,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         // A listed account with no parent the state gives lies below the root.
+        let given: BTreeSet<&str> = org.parent.keys().copied().collect();
         if let [root] = org.roots[..] {
             for a in org.accounts.clone() {
                 org.parent.entry(a).or_insert(root);
             }
         }
+        let missing = |a: &&&str| !given.contains(**a);
+        org.unplaced = org.accounts.iter().filter(missing).copied().collect();
         org.delegated = ids
             .of_type("aws_organizations_resource_policy")
             .first()
@@ -180,7 +190,8 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// not read and dropped, toward reachable.
     fn read_delegation(&mut self, r: &'a Resource) -> Vec<(String, Option<Vec<String>>)> {
         let owner = r.address.to_string();
-        let statements = self.parse(&owner, r.attrs.text("content"));
+        // It says who may lift a guardrail, which nobody does at work.
+        let (statements, _) = self.parse(&owner, r.attrs.text("content"));
         let mut out = Vec::new();
         let lifting = [
             "organizations:AttachPolicy",
@@ -394,10 +405,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                 continue;
             };
             let Some(policy) = policy_of(pid) else {
-                self.notes.add(
+                let dropped = self.notes.denies(
                     &at.address,
                     format!("the policy {pid} is not in the state; the attachment is not read"),
                 );
+                self.lacks_level(dropped, Some(target));
                 continue;
             };
             let ty = type_of(policy);
@@ -406,25 +418,30 @@ impl<'p, 'a> Reading<'p, 'a> {
                 continue;
             }
             if self.org.as_ref().and_then(|o| o.master).is_none() {
-                self.notes.add(
+                let dropped = self.notes.denies(
                     &at.address,
                     "the organization's management account is not in the state, so which accounts \
                      the attachment binds is not known; it binds none",
                 );
+                self.lacks_level(dropped, None);
                 continue;
             }
             let Some(accounts) = self.below(target) else {
-                self.notes.add(
+                let dropped = self.notes.denies(
                     &at.address,
                     format!(
                         "the state does not place {target} in the organization; the attachment binds \
                          no account"
                     ),
                 );
+                self.lacks_level(dropped, None);
                 continue;
             };
             let owner = policy.address.to_string();
-            let statements = self.parse(&owner, policy.attrs.text("content"));
+            let (statements, lost) = self.parse(&owner, policy.attrs.text("content"));
+            if let Some(lost) = lost {
+                self.lacks_level(lost, Some(target));
+            }
             let groups = principal_groups(&statements);
             let several = groups.len() > 1;
             let kind = if ty == SCP { Kind::Scp } else { Kind::Rcp };
@@ -468,7 +485,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             if let Some(org) = self.org.as_ref() {
                 if org.delegated.is_none() {
                     if let Some(r) = org.resource {
-                        self.notes.add(
+                        self.notes.beside(
                             &r.address,
                             "the delegation policy (aws_organizations_resource_policy) is not in the \
                              state, so every member account may be a delegated administrator of \
@@ -504,6 +521,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect();
         let parent = org.parent.clone();
         let mut levels_seen: BTreeSet<&'a str> = BTreeSet::new();
+        let mut lacking: Vec<(Dropped, &'a str)> = Vec::new();
         let attachments: Vec<&'a Resource> =
             ids.of_type("aws_organizations_policy_attachment").to_vec();
         for a in members {
@@ -546,7 +564,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             .iter()
                             .find(|at| at.attrs.text("target_id") == Some(level))
                         {
-                            self.notes.add(
+                            let dropped = self.notes.denies(
                                 &at.address,
                                 format!(
                                     "the state does not list every SCP attached at {level} \
@@ -554,6 +572,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                      written for it"
                                 ),
                             );
+                            lacking.push((dropped, level));
                         }
                     }
                     continue;
@@ -572,13 +591,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 if !whole {
                     if levels_seen.insert(level) {
-                        self.notes.add(
+                        let dropped = self.notes.denies(
                             &data.address,
                             format!(
                                 "a policy listed at {level} is not in the state; no ceiling is \
                                  written for it"
                             ),
                         );
+                        lacking.push((dropped, level));
                     }
                     continue;
                 }
@@ -614,6 +634,72 @@ impl<'p, 'a> Reading<'p, 'a> {
                 });
             }
         }
+        for (dropped, level) in lacking {
+            self.lacks_level(dropped, Some(level));
+        }
+    }
+
+    /// A guardrail of `level`, or of one the state does not name, is not written.
+    fn lacks_level(&mut self, _dropped: Dropped, level: Option<&'a str>) {
+        if let Some(org) = self.org.as_mut() {
+            org.lacking.extend(level);
+            org.lost |= level.is_none();
+        }
+    }
+
+    /// Whether the state holds every guardrail that binds `account` or what is in it: the organization, the account's
+    /// place in it, and either the states that `--guardrails` names, which are read as holding all, or a list of
+    /// what is attached at each level. The management account is bound by none.
+    pub(super) fn is_settled(&self, account: &str) -> bool {
+        let Some(org) = self.org.as_ref() else {
+            return false;
+        };
+        let Some(master) = org.master else {
+            return false;
+        };
+        if org.lost {
+            return false;
+        }
+        if master == account {
+            return true;
+        }
+        let mut path = vec![account];
+        while let Some(up) = path.last().and_then(|at| org.parent.get(at)) {
+            if path.contains(up) {
+                return false;
+            }
+            path.push(up);
+        }
+        let is_root = |id: &&str| org.roots.contains(id);
+        if org.unplaced.contains(account) || !path.last().is_some_and(is_root) {
+            return false;
+        }
+        if path.iter().any(|at| org.lacking.contains(at)) {
+            return false;
+        }
+        self.ids.guardrails
+            || path
+                .iter()
+                .all(|at| [SCP, RCP].iter().all(|ty| self.lists(at, ty)))
+    }
+
+    /// Whether the state lists what is attached of the type at the level, and holds each with its attachment.
+    fn lists(&self, level: &str, ty: &str) -> bool {
+        let all = self.ids.of_type("aws_organizations_policies_for_target");
+        let mut mine = all.iter().filter(|d| {
+            d.attrs.text("target_id") == Some(level) && d.attrs.text("filter") == Some(ty)
+        });
+        let attached = self.ids.of_type("aws_organizations_policy_attachment");
+        let policies = self.ids.of_type("aws_organizations_policy");
+        let read = |id: &&str| {
+            [FULL_ACCESS, "p-RCPFullAWSAccess"].contains(id)
+                || (policies.iter().any(|p| p.attrs.text("id") == Some(*id))
+                    && attached.iter().any(|a| {
+                        a.attrs.text("policy_id") == Some(*id)
+                            && a.attrs.text("target_id") == Some(level)
+                    }))
+        };
+        mine.any(|d| d.attrs.has("ids") && d.attrs.texts("ids").iter().all(read))
     }
 
     /// The ways a principal of `account` may lift `g` (Decision 5), each an action and the ARNs
@@ -717,7 +803,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .iter()
                     .any(|(a, c)| *c && *a == "organizations:LeaveOrganization")
             {
-                self.notes.add(
+                self.notes.beside(
                     owner,
                     "organizations:LeaveOrganization is read as possible; its preconditions (a \
                      payment method, the account's age) are not in the state",
@@ -740,9 +826,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             let who = Who::Account(account);
             let mut deny = Vec::new();
             let mut allow = None;
+            // What the statements deny, bound to whom they may be for.
+            let mut whole: Vec<Item> = Vec::new();
             for p in &policies {
                 let owner = p.address.to_string();
-                let statements = self.parse(&owner, p.attrs.text("content"));
+                // Read before, and a policy that is not JSON is a level that lacks one.
+                let (statements, _) = self.parse(&owner, p.attrs.text("content"));
                 match kind {
                     Kind::Ceiling => {
                         // A condition is dropped, which widens the ceiling: toward reachable
@@ -762,11 +851,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 &mut Vec::new(),
                             );
                         }
+                        let items = self.prove_ceiling(items, &statements);
                         allow.get_or_insert_with(Vec::new).extend(items);
                         let admitted = self.p.compute.admitted.iter().map(|a| a.to);
                         let admitted = admitted.filter(|to| self.is_admitted(who, to));
                         let writes: Vec<Item> = admitted
-                            .map(|to| Item::on(Deed::Write, Identity::Resource(to.clone())))
+                            .map(|to| {
+                                let to = Identity::Resource(to.clone());
+                                Item::on(Deed::Write, to, Proof::Assumed)
+                            })
                             .collect();
                         allow.get_or_insert_with(Vec::new).extend(writes);
                     }
@@ -784,20 +877,53 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 .collect();
                         }
                         let mut items = self.doc_denies(&group, &owner, who, None);
+                        for st in &group {
+                            let dropped =
+                                Dropped::without_note("what `doc_denies` leaves out of it");
+                            let may = self.may_deny(dropped, st, who, None);
+                            whole.extend(may.iter().cloned());
+                            items.extend(may);
+                        }
                         if kind == Kind::Rcp {
                             // An RCP binds the resources of its account only. A bucket's ARN names
                             // none: `over` protects it once the model says it is there
                             // (docs/data-policies.md, Decision 13).
                             items.retain(|i| match self.item_account(i) {
                                 Some(a) => a == account,
-                                None => self.has_no_account(i),
+                                // `over` keeps a pattern to what is in the account.
+                                None => {
+                                    self.has_no_account(i)
+                                        || matches!(i.target, Grantee::Pattern(_))
+                                }
                             });
                         }
                         deny.extend(items);
                     }
                 }
             }
-            let bounds = self.org_bounds(kind, account, &principal);
+            let (bounds, unsure) = self.org_bounds(kind, account, &principal);
+            if !unsure.is_empty() {
+                let dropped =
+                    Dropped::without_note("whether a condition holds for them is not known");
+                let base = &self.org_guards[i].base;
+                let doubt = Unread {
+                    base: format!("Unread{base}"),
+                    label: format!("{}, for whom it may bind", self.org_guards[i].label),
+                    deny: whole
+                        .iter()
+                        .map(|i| Item {
+                            conditions: i.conditions.clone(),
+                            ..dropped.on(i.deed, i.target.clone())
+                        })
+                        .collect(),
+                    bounds: unsure,
+                    over: match kind {
+                        Kind::Rcp => vec![self.account(account)],
+                        _ => Vec::new(),
+                    },
+                };
+                self.outside.doubt(doubt);
+            }
             if bounds.is_empty() {
                 continue;
             }
@@ -873,7 +999,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .is_some_and(|(s, _)| RCP_SERVICES.iter().any(|r| s.eq_ignore_ascii_case(r)))
         });
         if !left.is_empty() {
-            self.notes.add(
+            self.notes.other(
                 owner,
                 format!(
                     "RCPs do not apply to {}; that part of the statement gives nothing",
@@ -889,19 +1015,21 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The sets a guardrail binds (Decision 6): with no principal condition, the account (an
     /// SCP's) or `"*"` (an RCP's); with one, each set the condition surely selects, in the account
-    /// for an SCP, anywhere for an RCP.
+    /// for an SCP, anywhere for an RCP. Then the sets of which it cannot be told.
     fn org_bounds(
         &self,
         kind: Kind,
         account: &'a str,
         principal: &[iam::Condition],
-    ) -> Vec<Grantee> {
+    ) -> (Vec<Grantee>, Vec<Grantee>) {
         if kind == Kind::Ceiling || principal.is_empty() {
-            return match kind {
-                Kind::Rcp => vec![Grantee::Pattern("*".to_string())],
-                _ => vec![Grantee::Decl(Identity::Scope(format!("aws:{account}")))],
+            let all = match kind {
+                Kind::Rcp => Grantee::Pattern("*".to_string()),
+                _ => Grantee::Decl(Identity::Scope(format!("aws:{account}"))),
             };
+            return (vec![all], Vec::new());
         }
+        let (mut bound, mut unsure) = (Vec::new(), Vec::new());
         let org = self.org.as_ref();
         let member = |a: &str| -> Option<bool> {
             let org = org?;
@@ -910,6 +1038,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut subjects: Vec<(Identity, Subject)> = Vec::new();
         for r in &self.principals {
             let Some(arn) = r.arn() else {
+                unsure.push(Grantee::Decl(Identity::Resource(r.address.clone())));
                 continue;
             };
             let acct = Self::arn_account(arn).map(str::to_string);
@@ -955,22 +1084,26 @@ impl<'p, 'a> Reading<'p, 'a> {
                         member: member(id),
                     }
                 } else {
+                    unsure.push(Grantee::Decl(d.identity.clone()));
                     continue;
                 };
                 subjects.push((d.identity.clone(), subject));
             }
         }
-        subjects
-            .into_iter()
-            .filter(|(_, s)| kind == Kind::Rcp || s.account.as_deref() == Some(account))
-            .filter(|(_, s)| {
-                principal
-                    .iter()
-                    .map(|c| holds(c, s, org.and_then(|o| o.id)))
-                    .all(|t| t == Tri::Yes)
-            })
-            .map(|(i, _)| Grantee::Decl(i))
-            .collect()
+        for (i, s) in subjects {
+            // One whose ARN the state does not give may be of any account.
+            if kind != Kind::Rcp && s.account.as_deref().is_some_and(|a| a != account) {
+                continue;
+            }
+            let of = |c| holds(c, &s, org.and_then(|o| o.id));
+            let all: Vec<Tri> = principal.iter().map(of).collect();
+            if all.iter().all(|t| *t == Tri::Yes) && s.account.is_some() | (kind == Kind::Rcp) {
+                bound.push(Grantee::Decl(i));
+            } else if !all.contains(&Tri::No) {
+                unsure.push(Grantee::Decl(i));
+            }
+        }
+        (bound, unsure)
     }
 }
 

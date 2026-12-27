@@ -49,7 +49,7 @@ pub(super) fn is_uniform(bucket: &Resource) -> bool {
 /// naming another member, which is not public.
 fn lifts(permission: &str) -> bool {
     permission == "storage.buckets.update"
-        || rows().any(|(p, d, k, _)| p == permission && d == Deed::Grant && k == Kind::Bucket)
+        || rows().any(|(p, d, k, _, _)| p == permission && d == Deed::Grant && k == Kind::Bucket)
 }
 
 fn is_for(r: &Resource, bucket: &Resource) -> bool {
@@ -86,7 +86,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             _ => false,
         };
         // (where, role, basic role, project)
-        let mut values: Vec<(Scope<'a>, String, &'static str, String)> = Vec::new();
+        let mut values: Vec<(Scope<'a>, String, &'static str, String, Proof)> = Vec::new();
         let mut out: Vec<Grant<'a>> = Vec::new();
         let basics = |g: &&Grant<'a>| gcp_roles::LEGACY_BASIC.contains(&g.role.as_str());
         let known: Vec<Grant<'a>> = grants.iter().filter(basics).cloned().collect();
@@ -96,7 +96,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     let held =
                         |x: &Grant<'a>| x.role == basic && projects.covers(&x.scope, project);
                     if !known.iter().any(held) {
-                        self.notes.add(
+                        self.notes.less(
                             &g.owner,
                             format!(
                                 "{} stands for the members of {basic} on {project}, and the state \
@@ -106,7 +106,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                         );
                     }
                     if let Some(title) = &g.condition {
-                        self.notes.add(
+                        // The condition is dropped below, and the mark is not.
+                        self.notes.gave(
                             &g.owner,
                             format!(
                                 "the condition {title} is not read; read as granting {} to {}",
@@ -114,7 +115,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                             ),
                         );
                     }
-                    values.push((on.clone(), g.role.clone(), basic, project.to_string()));
+                    let proof = g.proof.and(Proof::when(g.condition.is_none()));
+                    let project = project.to_string();
+                    values.push((on.clone(), g.role.clone(), basic, project, proof));
                 }
                 _ => out.push(g),
             }
@@ -155,12 +158,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                         role.to_string(),
                         basic,
                         p.to_string(),
+                        // The bucket may have been made without them, or have lost them since.
+                        Proof::Assumed,
                     ));
                 }
             }
         }
         let mut more: Vec<Grant<'a>> = Vec::new();
-        for (on, role, basic, project) in values {
+        for (on, role, basic, project, proof) in values {
             for g in out.iter().filter(|g| g.role == basic) {
                 if !projects.covers(&g.scope, &project) {
                     continue;
@@ -171,6 +176,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     member: g.member.clone(),
                     condition: g.condition.clone(),
                     owner: g.owner.clone(),
+                    // A grant on a folder may cover the project only as far as the state guesses.
+                    proof: g
+                        .proof
+                        .and(proof)
+                        .and(Proof::when(matches!(g.scope, Scope::Projects(_)))),
                 };
                 let same = |x: &Grant<'a>| {
                     x.scope == new.scope
@@ -178,8 +188,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                         && x.member == new.member
                         && x.condition == new.condition
                 };
-                if !more.iter().any(same) {
-                    more.push(new);
+                match more.iter_mut().find(|x| same(x)) {
+                    Some(x) => x.proof = x.proof.or(new.proof),
+                    None => more.push(new),
                 }
             }
         }
@@ -229,11 +240,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         for r in self.accounts.clone() {
             let identity = Self::signing(&r.address);
             let target = Grantee::Decl(identity.clone());
-            let creators: Vec<Identity> = drafts
+            // To make a key is no way that somebody at work takes to read a bucket.
+            let creators: Vec<(Identity, Proof)> = drafts
                 .iter()
                 .chain(&self.outside.drafts)
                 .filter(|d| d.allow.iter().any(|i| i.target == target))
-                .map(|d| d.identity.clone())
+                .map(|d| (d.identity.clone(), Proof::Assumed))
                 .collect();
             // Who reads a secret with one of its keys holds it too (Decision 9), and so does compute that is
             // given one.
@@ -317,7 +329,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     };
                     let members = self.listed(entity, &r.address);
                     if members.is_empty() {
-                        self.notes.add(
+                        self.notes.less(
                             &r.address,
                             format!("the entity {entity} of the list is not read"),
                         );
@@ -327,6 +339,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                         role: role.to_string(),
                         member,
                         condition: None,
+                        // How the lists and the legacy roles act together is not settled here.
+                        proof: Proof::Assumed,
                         owner: Cow::Borrowed(&r.address),
                     }));
                 }
@@ -347,7 +361,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         ];
         for (prefix, value) in team {
             if let Some(number) = entity.strip_prefix(prefix) {
-                let projects = self.projects_of_grant(number, owner);
+                // Every entry of a list is marked.
+                let (projects, _) = self.projects_of_grant(number, owner);
                 return projects.iter().map(|p| format!("{value}:{p}")).collect();
             }
         }
@@ -379,7 +394,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             if !lists.is_empty() {
                 let d = self.outside.get("*", || "IdentityAnyone".to_string());
                 for deed in &lists {
-                    d.allow.push(Item::on(*deed, target.clone()));
+                    d.allow
+                        .push(Item::on(*deed, target.clone(), Proof::Assumed));
                 }
             }
             let mut open: BTreeSet<Deed> = BTreeSet::new();
@@ -400,12 +416,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 continue;
             }
             if bucket.attrs.text("public_access_prevention") != Some("enforced") {
-                self.notes.add(
+                let dropped = self.notes.denies(
                     &bucket.address,
                     "whether the organization prevents public access is not in the state; read as off",
                 );
+                self.doubt_public(dropped, bucket, &open, anyone);
                 if !lists.is_empty() {
-                    self.notes.add(
+                    self.notes.gave(
                         &bucket.address,
                         "uniform bucket-level access is not on and public access is not prevented, so \
                          its objects are read as open to anyone; uniform_bucket_level_access = true \
@@ -433,7 +450,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 label: format!("the prevention of public access to {}", bucket.address),
                 deny: open
                     .into_iter()
-                    .map(|d| Item::on(d, target.clone()))
+                    .map(|d| Item::on(d, target.clone(), Proof::Proven))
                     .collect(),
                 allow: None,
                 bounds: anyone,
@@ -454,7 +471,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 } else {
                     self.holder(&g.member, &g.owner)
                 };
-                let revoke = Item::on(Deed::Revoke, guard.clone());
+                let revoke = Item::on(Deed::Revoke, guard.clone(), Proof::Proven);
                 if let Some(d) = drafts
                     .iter_mut()
                     .chain(self.outside.drafts.iter_mut())

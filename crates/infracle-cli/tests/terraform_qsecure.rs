@@ -4,6 +4,7 @@
 //! mappings and subscriptions deliver, and every row of the drift table.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -39,11 +40,19 @@ fn state_file(state: &Value, file: &str) -> (tempfile::TempDir, String) {
     (dir, path)
 }
 
-fn import_named(state: &Value, file: &str) -> String {
+/// The import as the command prints it, with its marks.
+fn printed(state: &Value, file: &str) -> String {
     let (_dir, path) = state_file(state, file);
     let run = infracle(&["import", "terraform", &path]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     run.stdout
+}
+
+fn import_named(state: &Value, file: &str) -> String {
+    let (_dir, path) = state_file(state, file);
+    let run = infracle(&["import", "terraform", &path]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    unmarked(&path, &run.stdout)
 }
 
 fn import_of(state: &Value) -> String {
@@ -256,7 +265,7 @@ fn coded(run: &Run) -> Vec<(String, String)> {
 
 #[test]
 fn import_of_the_qsecure_state_is_the_expected_file_and_the_generated_half_of_the_sample() {
-    let out = import_of(&qsecure_state());
+    let out = printed(&qsecure_state(), "qsecure.tfstate.json");
     assert_eq!(
         out,
         read(repo_root().join("prototype/terraform/qsecure.expected.infra"))
@@ -294,7 +303,7 @@ fn channels_only() -> Value {
 
 #[test]
 fn a_state_of_channels_and_functions_alone_is_the_expected_file() {
-    let out = import_named(&channels_only(), "alone.json");
+    let out = printed(&channels_only(), "alone.json");
     let expected = read(repo_root().join("prototype/terraform/qalone.expected.infra"));
     // The first line names the state file; the expected file's is `alone.json` too.
     assert_eq!(out, expected);
@@ -387,7 +396,7 @@ fn compromise_gives_the_verdicts_of_the_example() {
 fn a_function_a_channel_delivers_to_is_decided_though_it_attaches_to_no_network() {
     // `notifier` is outside the VPC and is reached by the topic only: its check has an answer
     // (docs/compromise.md, Additions to S3a). Without the topic's delivery it has none.
-    let out = generated();
+    let out = import_of(&qsecure_state());
     assert!(!decl_line(&out, "LambdaFunctionNotifier").contains("attaches"));
     let notifier = |text: &str| {
         let dir = tempfile::tempdir().unwrap();
@@ -433,7 +442,7 @@ fn the_state_the_model_was_generated_from_has_no_drift() {
 
 #[test]
 fn a_channel_writes_its_senders_by_name_and_the_readers_of_its_mappings_and_subscriptions() {
-    let out = generated();
+    let out = import_of(&qsecure_state());
     // Senders by name, an account among them.
     assert!(decl_line(&out, "SqsQueuePartnerIn").contains(
         "senders: [Account444455556666, InstanceReports], deliversTo: [SqsQueuePartnerInReaders], account: AwsAccount111122223333, shareable: true, terraform:"
@@ -1256,7 +1265,7 @@ const REWRITES: &[Rewrite] = &[
 
 #[test]
 fn every_rewrite_changes_the_output_as_the_prototype_does() {
-    let base = generated();
+    let base = import_of(&qsecure_state());
     let mut changed = 0;
     for r in REWRITES {
         let mut state = qsecure_state();

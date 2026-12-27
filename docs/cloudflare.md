@@ -182,11 +182,11 @@ Generation adds `fulfils: [CfLoadBalancerWww, CfDnsRecordApi]` to `GlobalForward
 ```ts
 import { BusinessProxy } from "cloudflare"
 
-const CfZoneShop: BusinessProxy = { label: "cloudflare_zone.shop", scope: "global", attaches: [Internet], forwardsTo: [CfLoadBalancerWww, CfDnsRecordApi], fulfils: [CfZoneShopEdge], terraform: "cloudflare_zone.shop" }
+const CfZoneShop: BusinessProxy = { label: "cloudflare_zone.shop", scope: "global", attaches: [Internet], forwardsTo: [CfLoadBalancerWww, CfDnsRecordApi], fulfils: [CfZoneShopEdge], marked: true, terraform: "cloudflare_zone.shop" }
 const CfZoneShopEdge: Role = { label: "cloudflare_zone.shop (edge)", needs: 1 }
 const CfLoadBalancerWww: Role = { label: "cloudflare_load_balancer.www", needs: 1, requires: [CfZoneShopEdge], terraform: "cloudflare_load_balancer.www" }
 const CfDnsRecordApi: Role = { label: "cloudflare_dns_record.api", needs: 1, requires: [CfZoneShopEdge], terraform: "cloudflare_dns_record.api" }
-const CfOriginShopAlb123ApNortheast1ElbAmazonawsCom: Component = { label: "shop-alb-123.ap-northeast-1.elb.amazonaws.com", type: "origin", scope: "external", attaches: [Internet], fulfils: [CfLoadBalancerWww], address: "shop-alb-123.ap-northeast-1.elb.amazonaws.com" }
+const CfOriginShopAlb123ApNortheast1ElbAmazonawsCom: Component = { label: "shop-alb-123.ap-northeast-1.elb.amazonaws.com", type: "origin", scope: "external", attaches: [Internet], fulfils: [CfLoadBalancerWww], address: "shop-alb-123.ap-northeast-1.elb.amazonaws.com", marked: true }
 
 // note: cloudflare_load_balancer_pool.aws: origin shop-alb-123.ap-northeast-1.elb.amazonaws.com is no resource of the state; CfOriginShopAlb123ApNortheast1ElbAmazonawsCom stands for it
 // not modeled: cloudflare_dns_record.mail (cloudflare_dns_record)

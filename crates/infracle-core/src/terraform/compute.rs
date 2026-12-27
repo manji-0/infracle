@@ -514,7 +514,7 @@ pub(super) fn note_roles(
                     && !of_google.is_some_and(|c| identities.runs(c, n.role))
             });
             if !own.is_empty() {
-                notes.add(
+                notes.less(
                     &r.address,
                     format!(
                         "it names {} too, which its code is not read as running as; who may use a \
@@ -536,7 +536,7 @@ pub(super) fn note_roles(
                 1 => format!("that {noun}"),
                 _ => format!("those {noun}s"),
             };
-            notes.add(
+            notes.less(
                 &r.address,
                 format!(
                     "it names {}; whoever may change it may act as {may}, and who may is not read",
@@ -545,7 +545,7 @@ pub(super) fn note_roles(
             );
         }
         if !execution.is_empty() {
-            notes.add(
+            notes.less(
                 &r.address,
                 format!(
                     "its containers are started with {}, which they do not get themselves{}",

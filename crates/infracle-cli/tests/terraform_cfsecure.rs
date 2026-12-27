@@ -4,6 +4,7 @@
 //! allow Cloudflare's IP ranges, and every row of the drift table.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -35,7 +36,7 @@ fn import_of(state: &Value) -> String {
     let (_dir, path) = state_file(state);
     let run = infracle(&["import", "terraform", &path]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    run.stdout
+    unmarked(&path, &run.stdout)
 }
 
 fn decl_line<'a>(out: &'a str, name: &str) -> &'a str {
@@ -160,7 +161,8 @@ fn coded(run: &Run) -> Vec<(String, String)> {
 
 #[test]
 fn import_of_the_cfsecure_state_is_the_expected_file_and_the_generated_half_of_the_sample() {
-    let out = import_of(&cfsecure_state());
+    let run = infracle(&["import", "terraform", &state_file(&cfsecure_state()).1]);
+    let out = run.stdout;
     assert_eq!(
         out,
         read(repo_root().join("prototype/terraform/cfsecure.expected.infra"))

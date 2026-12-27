@@ -126,7 +126,7 @@ impl<'a> Iam<'a> {
             return Vec::new();
         };
         iam::statements(policy).unwrap_or_else(|_| {
-            notes.add(owner, "the policy is not JSON; it is not read");
+            notes.less(owner, "the policy is not JSON; it is not read");
             Vec::new()
         })
     }
@@ -181,7 +181,7 @@ impl<'a> Iam<'a> {
                     statements: doc.read(arn, &r.address, notes).0,
                 }
             } else {
-                notes.add(
+                notes.beside(
                     &r.address,
                     format!(
                         "the content of {arn} is not in the state; read as allowing every send"
@@ -213,7 +213,7 @@ impl<'a> Iam<'a> {
             {
                 if st.condition.is_some() {
                     allowed |= st.effect == Effect::Allow;
-                    notes.add(
+                    notes.beside(
                         &policy.owner,
                         format!("a condition is not read; read as allowing {action} to {arn}"),
                     );
@@ -369,7 +369,7 @@ fn find_readers<'a>(
         };
         if m.attrs.flag("enabled") == Some(false) {
             // C2 makes no role of a disabled load balancer; a disabled mapping delivers nothing.
-            notes.add(
+            notes.other(
                 &m.address,
                 format!(
                     "the mapping is disabled; {} is not read as a reader of {}",
@@ -396,7 +396,7 @@ fn find_readers<'a>(
                     readers[topic].push(target);
                 }
             }
-            _ => notes.add(
+            _ => notes.other(
                 &s.address,
                 format!("delivers to {protocol} {endpoint}, outside the state"),
             ),
@@ -437,7 +437,7 @@ fn find_senders<'a>(
                 .and_then(|a| a.split(':').nth(4))
                 .is_some_and(|a| !a.is_empty() && here.is_some_and(|h| h != a));
             if elsewhere && unknown {
-                notes.add(
+                notes.beside(
                     &role.address,
                     format!(
                         "the resource policy of {} is not in the state; {action} from another \
@@ -463,7 +463,7 @@ fn find_senders<'a>(
             }
         }
         if c.kind == Kind::Queue && c.readers.is_empty() {
-            notes.add(
+            notes.other(
                 &c.resource.address,
                 "no event source mapping reads the queue; a reader that polls it is not in the state",
             );
@@ -582,7 +582,7 @@ fn read_grant<'a>(
             c.senders.all = true;
         }
         if open_to_anyone(st) && !keys.is_empty() {
-            notes.add(
+            notes.beside(
                 &c.resource.address,
                 format!(
                     "the condition on {} is not read; read as letting anyone send",
@@ -701,7 +701,7 @@ fn note_untaken_roles<'a>(
             .map(|c| c.resource.address.as_str())
             .collect();
         if !reach.is_empty() {
-            notes.add(
+            notes.other(
                 &role.address,
                 format!(
                     "may send to {}; no part of the state takes the role",
@@ -734,7 +734,7 @@ fn note_pollers<'a>(
         }
         if !by.is_empty() {
             let by: Vec<&str> = by.into_iter().collect();
-            notes.add(
+            notes.other(
                 &c.resource.address,
                 format!(
                     "{} may take messages out of it, and fulfils no role that it delivers to: what a \
@@ -801,7 +801,7 @@ fn declare_functions<'a>(
         for id in vpc.iter().flat_map(|v| v.texts("subnet_ids")) {
             match subnets.get(id) {
                 Some(subnet) => attaches.push(Target::Resource((*subnet).clone())),
-                None => notes.add(
+                None => notes.other(
                     &f.address,
                     format!("vpc_config.subnet_ids {id} is not in the state"),
                 ),
@@ -821,7 +821,7 @@ fn declare_functions<'a>(
             guards = group_ids.iter().map(|g| groups[g]).collect();
             guards.sort_by_key(|a| p.name_of(a).map(|n| n.as_str().to_string()));
         } else {
-            notes.add(
+            notes.other(
                 &f.address,
                 format!(
                     "security group {} is no security group of the state, so its rules are \
@@ -867,7 +867,7 @@ fn declare_accounts(p: &mut Pass<'_>, channels: &[Channel<'_>], notes: &mut Note
             .map(|c| c.resource.address.as_str())
             .collect();
         reached.sort_unstable();
-        notes.add(
+        notes.other(
             format!("Account{id}"),
             format!(
                 "another account may send to {}; read as a part an attacker may take over",

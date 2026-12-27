@@ -14,7 +14,9 @@ use super::iam_aws;
 use super::iam_gcp;
 use super::logins;
 use super::messaging::Notes;
-use super::skeleton::{Condition, DeclName, Deed, Field, Grantee, Identity, Statement, Ty};
+use super::skeleton::{
+    Condition, DeclName, Deed, Field, Grantee, Identity, KeyNeed, Proof, Statement, Ty, UNREAD,
+};
 use super::state::Address;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -24,16 +26,41 @@ pub(super) struct Item {
     pub deed: Deed,
     pub target: Grantee,
     pub conditions: Vec<Condition>,
+    /// Whether the state proves it. A right it does not prove is written with a mark, and a deny it does
+    /// not prove is one that may hold ([`Dropped`]).
+    pub proof: Proof,
 }
 
 impl Item {
-    pub(super) fn on(deed: Deed, target: Identity) -> Item {
+    pub(super) fn on(deed: Deed, target: Identity, proof: Proof) -> Item {
         Item {
             deed,
             target: Grantee::Decl(target),
             conditions: Vec::new(),
+            proof,
         }
     }
+
+    /// The same, as something the import only assumes.
+    pub(super) fn but(self, proof: Proof) -> Item {
+        Item {
+            proof: self.proof.and(proof),
+            ..self
+        }
+    }
+}
+
+/// Guardrails that no state shows, or that the import reads as less than they may be: what they may deny,
+/// to whom (docs/permission-questions.md, Decision 2). It has no address, since nobody has seen it, and
+/// nothing can be done to it.
+pub(super) struct Unread {
+    pub base: String,
+    /// What it stands for. Its name goes by this, so it says nothing that changes from one import to
+    /// the next.
+    pub label: String,
+    pub deny: Vec<Item>,
+    pub bounds: Vec<Grantee>,
+    pub over: Vec<Identity>,
 }
 
 /// A document of a set that holds a deny: a `Policy` declaration (docs/grant-scope.md, Decision
@@ -52,11 +79,12 @@ pub(super) struct Draft {
     pub base: String,
     pub label: String,
     pub allow: Vec<Item>,
-    /// The set's own deny. The import writes none: a deny lives in a [`Doc`].
+    /// The set's own deny. The import writes none that holds, since those live in a [`Doc`]: these are
+    /// the ones that may.
     pub deny: Vec<Item>,
     /// `trusts`: `None` when it is left out (an AWS trust that names anyone, a service account,
     /// which has none).
-    pub trusts: Option<Vec<Identity>>,
+    pub trusts: Option<Vec<(Identity, Proof)>>,
     /// The `Account` it lives in.
     pub account: Option<Identity>,
     pub docs: Vec<Doc>,
@@ -71,7 +99,7 @@ impl Draft {
         identity: Identity,
         base: String,
         label: String,
-        trusts: Option<Vec<Identity>>,
+        trusts: Option<Vec<(Identity, Proof)>>,
     ) -> Draft {
         Draft {
             identity,
@@ -211,16 +239,18 @@ pub(super) struct Outside {
     pub admits: Vec<(Identity, Vec<Item>)>,
     /// The keys the data of a component is under, and whether its reader needs the key (Decision
     /// 7).
-    pub encrypted: Vec<(Identity, Vec<(Identity, bool)>)>,
+    pub encrypted: Vec<(Identity, Vec<(Identity, KeyNeed)>)>,
     /// The sets whoever reads a component holds, and whether the state proves each (Decision 9).
     pub unlocks: Vec<(Identity, Vec<(Identity, bool)>)>,
     /// The logins and the sets that whoever is in a component has by what it is given (docs/compute-roles.md,
     /// Decision 6), and whether the state proves each.
     pub given: Vec<(Address, Vec<(Identity, bool)>)>,
-    /// The sets of the secrets injected into a component, with those secrets.
-    pub injected: Vec<(Identity, Vec<Address>)>,
+    /// The sets of the secrets injected into a component, with those secrets and whether the state proves each.
+    pub injected: Vec<(Identity, Vec<(Address, bool)>)>,
     /// The guardrails, in the order found.
     pub guards: Vec<GuardDraft>,
+    /// Those nobody has seen.
+    pub unread: Vec<Unread>,
     /// Resources of a read type that the import still does not model (an Organizations policy
     /// of a type other than an SCP or an RCP), listed as not modeled.
     pub unmodeled: Vec<Address>,
@@ -230,13 +260,30 @@ pub(super) struct Outside {
 pub(super) const ANYONE: [&str; 3] = ["*", "allUsers", "allAuthenticatedUsers"];
 
 impl Outside {
+    /// The key of [`Self::derived_home`].
+    pub(super) const DERIVED: &'static str = "derived";
+
     /// The account the derived sets live in, which is no account of a provider.
     pub(super) fn derived_home(&mut self) -> Identity {
         self.accounts.get(
-            "derived",
+            Self::DERIVED,
             || "Derived".to_string(),
             "what a secret, a restored copy or a grant gives",
         )
+    }
+
+    /// Writes what `by` may deny: beside what the same guardrails may deny already.
+    pub(super) fn doubt(&mut self, by: Unread) {
+        if by.deny.is_empty() || by.bounds.is_empty() {
+            return;
+        }
+        match self.unread.iter_mut().find(|u| u.label == by.label) {
+            Some(u) => {
+                u.deny.extend(by.deny);
+                u.bounds.extend(by.bounds);
+            }
+            None => self.unread.push(by),
+        }
     }
 
     /// The identity labelled `label`, made with no statement and `trusts: []` the first time.
@@ -281,11 +328,7 @@ pub(super) fn give_anyone(bounds: &[Grantee], drafts: &mut [Draft], outside: &mu
         .chain(outside.iter_mut().filter(|d| !d.anyone))
         .filter(|d| !bound(&d.identity));
     for d in left_out {
-        for item in &given {
-            if !d.allow.contains(item) {
-                d.allow.push(item.clone());
-            }
-        }
+        d.allow.extend(given.iter().cloned());
     }
 }
 
@@ -307,21 +350,27 @@ fn inject(outside: &mut Outside, drafts: &[Draft]) {
     let mut all: BTreeSet<Identity> = BTreeSet::new();
     let sets: BTreeSet<Identity> = injected.iter().map(|(set, _)| set.clone()).collect();
     for (set, secrets) in injected {
-        let mut reads: BTreeSet<Identity> = BTreeSet::new();
-        for secret in secrets.into_iter().map(Identity::Resource) {
+        let mut reads: BTreeMap<Identity, Proof> = BTreeMap::new();
+        for (secret, proven) in secrets {
+            let secret = Identity::Resource(secret);
             for (_, keys) in outside.encrypted.iter().filter(|(c, _)| *c == secret) {
-                let needed = keys.iter().filter(|(_, needed)| *needed);
-                reads.extend(needed.map(|(k, _)| k.clone()));
+                let needed = keys.iter().filter(|(_, need)| *need == KeyNeed::Caller);
+                // No key is in an environment.
+                reads.extend(needed.map(|(k, _)| (k.clone(), Proof::Assumed)));
             }
-            reads.insert(secret);
+            reads.insert(secret, Proof::when(proven));
         }
-        for (_, admits) in outside.admits.iter_mut().filter(|(c, _)| reads.contains(c)) {
-            admits.push(Item::on(Deed::Read, set.clone()));
+        for (_, admits) in outside
+            .admits
+            .iter_mut()
+            .filter(|(c, _)| reads.contains_key(c))
+        {
+            admits.push(Item::on(Deed::Read, set.clone(), Proof::Proven));
         }
-        all.extend(reads.iter().cloned());
+        all.extend(reads.keys().cloned());
         if let Some(d) = outside.drafts.iter_mut().find(|d| d.identity == set) {
-            let reads = reads.into_iter().map(|on| Item::on(Deed::Read, on));
-            d.allow = reads.collect();
+            let reads = reads.into_iter();
+            d.allow = reads.map(|(on, p)| Item::on(Deed::Read, on, p)).collect();
         }
     }
     let everyone = Grantee::Pattern("*".to_string());
@@ -350,6 +399,33 @@ fn inject(outside: &mut Outside, drafts: &[Draft]) {
         g.bounds.retain(|b| *b != everyone);
         g.bounds.extend(others.iter().cloned());
     }
+}
+
+/// The widest world: each right is there, and no deny that only may hold.
+fn forget(drafts: &mut [Draft], outside: &mut Outside) {
+    let rights = |items: &mut Vec<Item>| items.iter_mut().for_each(|i| i.proof = Proof::Proven);
+    let denies = |items: &mut Vec<Item>| items.retain(|i| i.proof.is_proven());
+    for d in drafts.iter_mut().chain(&mut outside.drafts) {
+        rights(&mut d.allow);
+        denies(&mut d.deny);
+        for doc in &mut d.docs {
+            rights(&mut doc.allow);
+            denies(&mut doc.deny);
+        }
+        let trusts = d.trusts.iter_mut().flatten();
+        trusts.for_each(|(_, proof)| *proof = Proof::Proven);
+    }
+    for g in &mut outside.guards {
+        denies(&mut g.deny);
+        g.allow.iter_mut().for_each(rights);
+    }
+    outside.admits.iter_mut().for_each(|(_, i)| rights(i));
+    for (_, need) in outside.encrypted.iter_mut().flat_map(|(_, keys)| keys) {
+        if *need == KeyNeed::Maybe {
+            *need = KeyNeed::No;
+        }
+    }
+    outside.unread.clear();
 }
 
 /// Declares the accounts, the permission sets and their documents, and the `runsAs` and
@@ -407,7 +483,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
         .map(|(of, code)| {
             // With no grant in the state, what it lacks concerns nobody, as for what compute is given.
             if granted || !code.from.is_empty() {
-                code.notes.iter().for_each(|n| notes.add(of, n));
+                code.notes.iter().for_each(|n| notes.beside(of, n));
             }
             let from = code.from.iter();
             let from = from.map(|(a, sure)| (Identity::Resource(a.clone()), *sure));
@@ -430,6 +506,9 @@ pub(super) fn run(p: &mut Pass<'_>) {
         p.set_notes(notes.sorted(ids));
         return;
     }
+    if ids.unmarked {
+        forget(&mut drafts, &mut outside);
+    }
     let Outside {
         drafts: identities,
         accounts,
@@ -440,6 +519,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
         encrypted,
         unlocks,
         guards,
+        unread,
         ..
     } = outside;
     // Names: the accounts by name base, the sets of the state in their order, then the
@@ -553,8 +633,8 @@ pub(super) fn run(p: &mut Pass<'_>) {
             fields.push(Field::Policies(doc_ids));
         }
         if let Some(mut trusts) = d.trusts {
-            trusts.sort_by_key(|t| name_of(t));
-            trusts.dedup();
+            trusts.sort_by_key(|(t, proof)| (name_of(t), *proof));
+            trusts.dedup_by(|a, b| a.0 == b.0);
             fields.push(Field::Trusts(trusts));
         }
         if let Some(a) = holder.clone() {
@@ -604,6 +684,29 @@ pub(super) fn run(p: &mut Pass<'_>) {
         }
         p.push_iam(name, Ty::Guardrail, g.identity, g.label, fields);
     }
+    for u in unread {
+        let name = p.claim(u.base, &u.label);
+        let by_name = |t: &Grantee| match t {
+            Grantee::Pattern(p) => (0, p.clone()),
+            Grantee::Decl(i) => (1, name_of(i)),
+        };
+        let mut bounds = u.bounds;
+        bounds.sort_by_key(by_name);
+        bounds.dedup();
+        let mut fields = vec![
+            Field::Deny(statements(u.deny, false, &name_of, &|_| true)),
+            Field::Bounds(bounds),
+        ];
+        if !u.over.is_empty() {
+            fields.push(Field::Over(u.over));
+        }
+        let identity = Identity::Guardrail {
+            key: format!("{UNREAD}{}", u.label),
+            label: u.label.clone(),
+            terraform: None,
+        };
+        p.push_iam(name, Ty::Guardrail, identity, u.label, fields);
+    }
     for (address, mut sets) in runs {
         sets.sort_by_key(|(s, sure)| (name_of(s), !sure));
         sets.dedup_by(|a, b| a.0 == b.0);
@@ -619,20 +722,15 @@ pub(super) fn run(p: &mut Pass<'_>) {
         p.add_field(&component, Field::Shareable);
     }
     for (component, entries) in admits {
-        // The entries that have no condition stand for the same ones that have.
-        let free: BTreeSet<Item> = entries
-            .iter()
-            .filter(|i| i.conditions.is_empty())
-            .cloned()
-            .collect();
+        // The entries that have no condition stand for the same ones that have, where the state proves them
+        // as well.
+        let free = entries.iter().filter(|i| i.conditions.is_empty());
+        let free = strongest(free.cloned().collect());
         let entries = entries
             .into_iter()
             .filter(|i| {
-                i.conditions.is_empty()
-                    || !free.contains(&Item {
-                        conditions: Vec::new(),
-                        ..i.clone()
-                    })
+                let same = (i.deed, Vec::new(), i.target.clone());
+                i.conditions.is_empty() || free.get(&same).is_none_or(|p| *p > i.proof)
             })
             .collect();
         let entries = statements(entries, false, &name_of, &|_| false);
@@ -658,11 +756,25 @@ fn resource_name(of: &HashMap<Address, DeclName>, identity: &Identity) -> String
     }
 }
 
+/// The items of a list, each once: an item the state proves stands for the same one it only assumes,
+/// and a deny it proves for the same one that may hold.
+fn strongest(items: Vec<Item>) -> BTreeMap<(Deed, Vec<Condition>, Grantee), Proof> {
+    let mut out: BTreeMap<_, Proof> = BTreeMap::new();
+    for i in items {
+        let proof = out
+            .entry((i.deed, i.conditions, i.target))
+            .or_insert(i.proof);
+        *proof = proof.or(i.proof);
+    }
+    out
+}
+
 /// The statements of a list, merged: a deed and conditions with several targets is one
 /// statement, its targets in name order. In an `allow`, `d("*")` with no condition stands for
 /// every other target of `d` that the pattern matches (`covered`: in the set's scope, not an
 /// `anyone` or created set), and the seven of them for `any("*")`; a name the pattern does not
-/// match stays.
+/// match stays. What is only assumed stands for nothing the state proves, so a proven `read(Db)` is
+/// written beside an assumed `read("*")`. A marked deny goes where one the import read covers it.
 fn statements(
     items: Vec<Item>,
     allow: bool,
@@ -674,64 +786,73 @@ fn statements(
         Grantee::Decl(i) => covered(i),
         Grantee::Pattern(_) => true,
     };
-    let mut items: BTreeSet<Item> = items.into_iter().collect();
+    let mut items = strongest(items);
+    let every: BTreeSet<Vec<Condition>> = items.keys().map(|(_, c, _)| c.clone()).collect();
+    // A pattern covers the names it matches of its deed under the same conditions, and an
+    // unconditional one under any.
+    let covers = |by: &BTreeMap<(Deed, Vec<Condition>, Grantee), Proof>,
+                  deed: Deed,
+                  conditions: &Vec<Condition>,
+                  proof: Proof| {
+        [Vec::new(), conditions.clone()].into_iter().any(|c| {
+            by.get(&(deed, c, star.clone()))
+                .is_some_and(|p| *p <= proof)
+        })
+    };
     if allow {
-        // By conditions: a pattern covers the names it matches of its deed under the same
-        // conditions, and an unconditional one under any.
-        let groups: BTreeSet<Vec<Condition>> = items.iter().map(|i| i.conditions.clone()).collect();
-        let open = |deed: Deed, conditions: &Vec<Condition>, items: &BTreeSet<Item>| {
-            items.iter().any(|i| {
-                i.deed == deed
-                    && i.target == star
-                    && (i.conditions.is_empty() || &i.conditions == conditions)
-            })
-        };
-        let snapshot = items.clone();
-        items.retain(|i| {
-            i.target == star || !matched(&i.target) || !open(i.deed, &i.conditions, &snapshot)
+        let all = items.clone();
+        items.retain(|(deed, conditions, target), proof| {
+            *target == star || !matched(target) || !covers(&all, *deed, conditions, *proof)
         });
-        let snapshot = items.clone();
-        items.retain(|i| {
-            i.target != star || i.conditions.is_empty() || !open(i.deed, &Vec::new(), &snapshot)
+        let all = items.clone();
+        items.retain(|(deed, conditions, target), proof| {
+            *target != star || conditions.is_empty() || !covers(&all, *deed, &Vec::new(), *proof)
         });
-        for conditions in groups {
-            if Deed::SEVEN.iter().all(|d| {
-                items.contains(&Item {
-                    deed: *d,
-                    target: star.clone(),
-                    conditions: conditions.clone(),
-                })
-            }) {
-                items.retain(|i| {
-                    !((i.conditions == conditions || conditions.is_empty()) && matched(&i.target))
-                });
-                items.insert(Item {
-                    deed: Deed::Any,
-                    target: star.clone(),
-                    conditions,
-                });
+        for conditions in every {
+            let seven = Deed::SEVEN.map(|d| items.get(&(d, conditions.clone(), star.clone())));
+            if seven.iter().any(|p| p.is_none()) {
+                continue;
             }
+            let any = seven
+                .into_iter()
+                .flatten()
+                .fold(Proof::Proven, |a, b| a.and(*b));
+            items.retain(|(_, c, target), proof| {
+                any > *proof || !((*c == conditions || conditions.is_empty()) && matched(target))
+            });
+            items.insert((Deed::Any, conditions, star.clone()), any);
         }
+    } else {
+        let all = items.clone();
+        items.retain(|(deed, conditions, target), proof| {
+            let over = |(d, c, on): &(Deed, Vec<Condition>, Grantee)| {
+                (d == deed || *d == Deed::Any)
+                    && (c.is_empty() || c == conditions)
+                    && (on == target || (*on == star && matched(target)))
+                    && (d, c, on) != (deed, conditions, target)
+            };
+            proof.is_proven() || !all.keys().any(over)
+        });
     }
-    let mut merged: BTreeMap<(Deed, Vec<Condition>), Vec<Grantee>> = BTreeMap::new();
-    for i in items {
+    let mut merged: BTreeMap<(Deed, Vec<Condition>, Proof), Vec<Grantee>> = BTreeMap::new();
+    for ((deed, conditions, target), proof) in items {
         merged
-            .entry((i.deed, i.conditions))
+            .entry((deed, conditions, proof))
             .or_default()
-            .push(i.target);
+            .push(target);
     }
     merged
         .into_iter()
-        .map(|((deed, conditions), mut targets)| {
+        .map(|((deed, conditions, proof), mut targets)| {
             targets.sort_by_key(|t| match t {
                 Grantee::Pattern(p) => (0, p.clone()),
                 Grantee::Decl(i) => (1, name_of(i)),
             });
-            targets.dedup();
             Statement {
                 deed,
                 targets,
                 conditions,
+                proof,
             }
         })
         .collect()

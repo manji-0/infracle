@@ -5,6 +5,7 @@
 //! and a state with both AWS and Google Cloud.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -39,7 +40,7 @@ fn import_of(state: &Value) -> String {
     let (_dir, path) = state_file(state);
     let run = infracle(&["import", "terraform", &path]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    run.stdout
+    unmarked(&path, &run.stdout)
 }
 
 fn decl_line<'a>(out: &'a str, name: &str) -> &'a str {
@@ -1044,7 +1045,7 @@ fn apply(name: &str, s: &mut Value) {
 
 #[test]
 fn every_edit_gives_the_lines_the_prototype_gives() {
-    let base = generated();
+    let base = import_of(&gsecure_state());
     for (name, removed, added) in CASES {
         let mut state = gsecure_state();
         apply(name, &mut state);

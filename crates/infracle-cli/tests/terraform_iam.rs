@@ -4,6 +4,7 @@
 //! them: statements as sets, one per target, whatever their order.
 
 mod common;
+use common::unmarked::{unmarked, unmarked_with};
 use common::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,7 +38,7 @@ fn import_of(state: &Value) -> String {
     let (_dir, path) = state_file(state);
     let run = infracle(&["import", "terraform", &path]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    run.stdout
+    unmarked(&path, &run.stdout)
 }
 
 fn resources(state: &mut Value) -> &mut Vec<Value> {
@@ -1679,8 +1680,9 @@ fn guardrails_held_in_another_state_are_read_with_the_workloads() {
         &org_path,
     ]);
     assert_eq!(run.code, 0, "{}", run.stderr);
+    let out = unmarked_with(&workload_path, &[&org_path], &run.stdout);
     assert_eq!(
-        guardrails(&run.stdout),
+        guardrails(&out),
         guardrails(&import_of(&whole)),
         "{}",
         run.stdout

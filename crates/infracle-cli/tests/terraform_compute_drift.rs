@@ -4,6 +4,7 @@
 //! is a difference.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -445,6 +446,7 @@ fn of_google() -> Vec<Kind> {
 /// The import of a state, in a file that a model extends.
 struct Import {
     dir: tempfile::TempDir,
+    /// Without the marks.
     out: String,
     state: String,
 }
@@ -460,7 +462,7 @@ fn import(resources: Vec<Value>) -> Import {
     std::fs::write(dir.path().join("generated.infra"), &run.stdout).unwrap();
     Import {
         dir,
-        out: run.stdout,
+        out: unmarked(&path, &run.stdout),
         state: path,
     }
 }

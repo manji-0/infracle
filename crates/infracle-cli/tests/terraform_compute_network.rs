@@ -3,6 +3,7 @@
 //! has a note. `prototype/permissions/compute/net.py` asks the same of random states.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -42,6 +43,7 @@ fn put(r: &Value, path: &str, value: Option<Value>) -> Value {
 
 struct Import {
     dir: tempfile::TempDir,
+    /// Without the marks.
     out: String,
     state: String,
 }
@@ -57,7 +59,7 @@ fn import(resources: Vec<Value>) -> Import {
     std::fs::write(dir.path().join("generated.infra"), &run.stdout).unwrap();
     Import {
         dir,
-        out: run.stdout,
+        out: unmarked(&path, &run.stdout),
         state: path,
     }
 }

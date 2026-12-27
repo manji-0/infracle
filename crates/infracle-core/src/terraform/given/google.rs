@@ -302,10 +302,10 @@ fn find<'a>(
     this: Option<&'a Resource>,
     sources: &Sources<'a>,
 ) -> Given<'a> {
-    let mut secrets: BTreeSet<&'a Address> = BTreeSet::new();
+    let mut secrets: BTreeMap<&'a Address, bool> = BTreeMap::new();
     let mut notes: Vec<String> = Vec::new();
     let all = ids.of_types(&gcp_names::SECRETS);
-    for (name, named) in std::mem::take(&mut reading.named) {
+    for (name, named, _) in std::mem::take(&mut reading.named) {
         let Named::Google { secret, project } = &named else {
             continue;
         };
@@ -342,7 +342,10 @@ fn find<'a>(
                 ),
             });
         }
-        secrets.extend(found.iter().map(|(s, _)| &s.address));
+        // Which version it names is not read here, and an old one is not what the secret holds.
+        for (s, _) in &found {
+            secrets.entry(&s.address).or_default();
+        }
     }
     if reading.any_secret {
         let of = this.and_then(|t| gcp_names::project_of(ids, t));
@@ -351,7 +354,9 @@ fn find<'a>(
             gcp_names::same_project(ids, of, &theirs) != Same::No
         };
         let all: Vec<&'a Resource> = all.iter().copied().filter(here).collect();
-        secrets.extend(all.iter().map(|s| &s.address));
+        for s in &all {
+            secrets.entry(&s.address).or_default();
+        }
         notes.push(match all.is_empty() {
             true => aws::NO_SECRET.to_string(),
             false => "the state does not show every secret it is given; it is read as given each secret of its \

@@ -3,6 +3,7 @@
 //! same over random states.
 
 mod common;
+use common::unmarked::unmarked_with;
 use common::*;
 use serde_json::{json, Value};
 
@@ -82,7 +83,9 @@ fn instance(name: &str, account: &str, profile: Option<&str>) -> Value {
 struct Import {
     _dir: tempfile::TempDir,
     state: String,
+    /// Without the marks, and with them.
     out: String,
+    marked: String,
 }
 
 fn import_with(resources: Vec<Value>, more: &[&str]) -> Import {
@@ -93,10 +96,16 @@ fn import_with(resources: Vec<Value>, more: &[&str]) -> Import {
     std::fs::write(&path, state.to_string()).unwrap();
     let run = infracle(&[&["import", "terraform", &path], more].concat());
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let guardrails: Vec<&str> = more
+        .iter()
+        .copied()
+        .filter(|m| *m != "--guardrails")
+        .collect();
     Import {
         _dir: dir,
-        state: path,
-        out: run.stdout,
+        state: path.clone(),
+        out: unmarked_with(&path, &guardrails, &run.stdout),
+        marked: run.stdout,
     }
 }
 
@@ -139,9 +148,12 @@ impl Import {
     /// `drift` and `--check` find nothing between the state and its own import, and each resource is the
     /// `terraform` of one declaration at most.
     fn is_followed(&self) {
-        let (_dir, path) = fixture(&self.out);
-        let run = infracle(&["drift", &path, &self.state]);
-        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        for text in [&self.out, &self.marked] {
+            let (_dir, path) = fixture(text);
+            let run = infracle(&["drift", &path, &self.state]);
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        }
+        let (_dir, path) = fixture(&self.marked);
         let run = infracle(&["import", "terraform", &self.state, "-o", &path, "--check"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     }

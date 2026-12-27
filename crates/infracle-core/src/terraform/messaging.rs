@@ -4,18 +4,98 @@
 //! that stands for a sender outside the state.
 
 use super::build::{Ids, Pass};
-use super::skeleton::{DeclName, Field, Fulfil, Identity, Target, Ty, Wrap};
+use super::iam_sets::Item;
+use super::skeleton::{
+    DeclName, Deed, Field, Fulfil, Grantee, Identity, KeyNeed, Proof, Target, Ty, Wrap,
+};
 use super::state::Address;
 use std::collections::{BTreeSet, HashMap};
+use std::fmt::Display;
 
 /// The notes of a provider's channels, each with the resource it names: they are written in the
 /// order of the state by that resource, and the ones that name none last.
 #[derive(Default)]
 pub(super) struct Notes(Vec<(String, String)>);
 
+/// A Deny, a ceiling or a boundary that the import reads as less than it may be. Whoever has one writes
+/// the marked deny it calls for ([`Dropped::on`], [`Unread`](super::iam_sets::Unread)): nothing else
+/// takes it.
+#[must_use = "a deny that is left out is written with a mark"]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Dropped(());
+
+impl Dropped {
+    /// The marked denies are written where the statement is read, from the statement itself.
+    pub(super) fn is_read_in(self, _place: &'static str) {}
+
+    /// What is dropped binds nobody of the model.
+    pub(super) fn binds_nobody(self, _why: &'static str) {}
+
+    /// One that no note tells of. `why` is for who reads the code.
+    pub(super) fn without_note(_why: &'static str) -> Dropped {
+        Dropped(())
+    }
+
+    /// The marked deny of `deed` on `target`.
+    pub(super) fn on(self, deed: Deed, target: Grantee) -> Item {
+        Item {
+            deed,
+            target,
+            conditions: Vec::new(),
+            proof: Proof::Assumed,
+        }
+    }
+}
+
+/// A note says which way it errs (docs/permission-questions.md, Decision 2), and one that calls for a
+/// mark gives what the mark is made from.
 impl Notes {
+    /// It gives a right that may not be there: the right is only assumed.
+    pub(super) fn gives(&mut self, owner: impl Display, rest: impl Display) -> Proof {
+        self.add(owner, rest);
+        Proof::Assumed
+    }
+
+    /// The same, of rights that were marked where they were made: the note gathers them.
+    pub(super) fn gave(&mut self, owner: impl Display, rest: impl Display) {
+        self.add(owner, rest);
+    }
+
+    /// It leaves out a deny, a ceiling or a boundary, or reads less of it than there may be.
+    pub(super) fn denies(&mut self, owner: impl Display, rest: impl Display) -> Dropped {
+        self.add(owner, rest);
+        Dropped(())
+    }
+
+    /// Whoever reads the data may need the key.
+    pub(super) fn key(&mut self, owner: impl Display, rest: impl Display) -> KeyNeed {
+        self.add(owner, rest);
+        KeyNeed::Maybe
+    }
+
+    /// It gives too much or denies too little on a step that `can` never takes (Decision 4): `pass`,
+    /// `grant`, `revoke`, a takeover, `codeFrom`, a sender.
+    pub(super) fn beside(&mut self, owner: impl Display, rest: impl Display) {
+        self.add(owner, rest);
+    }
+
+    /// It leaves the account of a component out, which the missing field shows.
+    pub(super) fn place(&mut self, owner: impl Display, rest: impl Display) {
+        self.add(owner, rest);
+    }
+
+    /// It leaves a right out.
+    pub(super) fn less(&mut self, owner: impl Display, rest: impl Display) {
+        self.add(owner, rest);
+    }
+
+    /// It says nothing of what a set may do.
+    pub(super) fn other(&mut self, owner: impl Display, rest: impl Display) {
+        self.add(owner, rest);
+    }
+
     /// `owner: rest`, once.
-    pub(super) fn add(&mut self, owner: impl std::fmt::Display, rest: impl std::fmt::Display) {
+    fn add(&mut self, owner: impl Display, rest: impl Display) {
         let (owner, text) = (owner.to_string(), format!("{owner}: {rest}"));
         if !self.0.iter().any(|(_, t)| *t == text) {
             self.0.push((owner, text));

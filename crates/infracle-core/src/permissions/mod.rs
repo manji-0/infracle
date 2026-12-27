@@ -1995,14 +1995,14 @@ pub fn unmatched(model: &Model) -> Vec<crate::diag::Diagnostic> {
             warn(p, *span, &kinds.join(" or "));
         }
     }
-    for g in model.guardrails.iter().chain(&model.unread_guardrails) {
-        for b in &g.bounds {
-            let Grantee::Pattern(p, span) = b else {
-                continue;
-            };
-            if !model.permission_sets.iter().any(|s| glob(p, &s.name, true)) {
-                warn(p, *span, "permission set");
-            }
+    let bounds = model.guardrails.iter().flat_map(|g| &g.bounds);
+    let unread = model.unread_guardrails.iter().flat_map(|g| &g.bounds);
+    for b in bounds.chain(unread.filter(named)) {
+        let Grantee::Pattern(p, span) = b else {
+            continue;
+        };
+        if !model.permission_sets.iter().any(|s| glob(p, &s.name, true)) {
+            warn(p, *span, "permission set");
         }
     }
     for check in &model.cannot {

@@ -3,6 +3,7 @@
 //! reader out stands beside the case that must still reach the database.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -64,7 +65,7 @@ fn import(resources: &[Value]) -> String {
     let (_dir, model) = fixture(&run.stdout);
     let check = infracle(&["check", &model]);
     assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
-    run.stdout
+    unmarked(&path, &run.stdout)
 }
 
 fn doc(statements: Value) -> String {

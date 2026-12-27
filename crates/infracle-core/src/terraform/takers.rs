@@ -65,7 +65,7 @@ pub(super) fn settle(p: &mut Pass<'_>, channels: &[(&Address, &Assumed<'_>)], no
     for (part, (to, by)) in by_part {
         let to: Vec<&str> = to.iter().map(|a| a.as_str()).collect();
         let by: Vec<String> = by.into_iter().collect();
-        notes.add(
+        notes.beside(
             part,
             format!(
                 "the state does not prove that it acts as {}; it is read as a sender of {} by that, and an \
@@ -108,7 +108,7 @@ pub(super) fn logins<'a>(p: &Pass<'a>) -> Vec<(Login, Taker<'a>)> {
             add(&o.inside, None);
             // What it is given by its secrets is in the set of its environment.
             let environment = Identity::Credential(super::logins::environment_label(&o.of));
-            for held in o.secrets.iter().filter_map(|s| unlocks.secrets.get(s)) {
+            for held in o.secrets.iter().filter_map(|(s, _)| unlocks.secrets.get(s)) {
                 add(held, Some(&environment));
             }
         }

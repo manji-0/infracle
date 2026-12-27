@@ -4,6 +4,7 @@
 //! what the subscriptions deliver, and every row of the drift table.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -33,11 +34,19 @@ fn state_file(state: &Value, file: &str) -> (tempfile::TempDir, String) {
     (dir, path)
 }
 
-fn import_named(state: &Value, file: &str) -> String {
+/// The import as the command prints it, with its marks.
+fn printed(state: &Value, file: &str) -> String {
     let (_dir, path) = state_file(state, file);
     let run = infracle(&["import", "terraform", &path]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     run.stdout
+}
+
+fn import_named(state: &Value, file: &str) -> String {
+    let (_dir, path) = state_file(state, file);
+    let run = infracle(&["import", "terraform", &path]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    unmarked(&path, &run.stdout)
 }
 
 fn import_of(state: &Value) -> String {
@@ -181,7 +190,7 @@ fn coded(run: &Run) -> Vec<(String, String)> {
 
 #[test]
 fn import_of_the_pgsecure_state_is_the_expected_file_and_the_generated_half_of_the_sample() {
-    let out = import_of(&pgsecure_state());
+    let out = printed(&pgsecure_state(), "pgsecure.tfstate.json");
     assert_eq!(
         out,
         read(repo_root().join("prototype/terraform/pgsecure.expected.infra"))
@@ -219,7 +228,7 @@ fn pubsub_only() -> Value {
 
 #[test]
 fn a_state_of_topics_services_and_functions_alone_is_the_expected_file() {
-    let out = import_named(&pubsub_only(), "alone.json");
+    let out = printed(&pubsub_only(), "alone.json");
     let expected = read(repo_root().join("prototype/terraform/palone.expected.infra"));
     // The first line names the state file; the expected file's is `alone.json` too.
     assert_eq!(out, expected);
@@ -243,7 +252,7 @@ fn the_notes_of_s3c_follow_those_of_s3b_in_a_state_of_both() {
         .clone();
     both.append(resources(&mut state));
     *resources(&mut state) = both;
-    let out = import_named(&state, "pgq.json");
+    let out = printed(&state, "pgq.json");
     assert_eq!(
         out,
         read(repo_root().join("prototype/terraform/pgq.expected.infra"))
@@ -352,7 +361,7 @@ fn the_state_the_model_was_generated_from_has_no_drift() {
 
 #[test]
 fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
-    let out = generated();
+    let out = import_of(&pgsecure_state());
     // Senders by name, a person among them.
     assert!(decl_line(&out, "PubsubTopicJobs").contains(
         "scope: \"global\", senders: [InstanceAppA, InstanceAppB, PrincipalOpsExample], deliversTo: [PubsubTopicJobsReaders], account: GcpProjectShopSynthetic, terraform:"
@@ -436,7 +445,7 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
 fn a_service_a_topic_delivers_to_is_decided_though_it_attaches_to_no_network() {
     // `worker` is reached by the topic only: its check has an answer (docs/compromise.md, Additions
     // to S3a). Without the topic's delivery it has none.
-    let out = generated();
+    let out = import_of(&pgsecure_state());
     let worker = |text: &str| {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("MODEL"), "").unwrap();
@@ -1528,7 +1537,7 @@ const REWRITES: &[Rewrite] = &[
 
 #[test]
 fn every_rewrite_changes_the_output_as_the_prototype_does() {
-    let base = generated();
+    let base = import_of(&pgsecure_state());
     let mut changed = 0;
     for r in REWRITES {
         let mut state = pgsecure_state();

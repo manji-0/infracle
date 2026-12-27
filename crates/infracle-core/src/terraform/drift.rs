@@ -23,7 +23,8 @@ use super::gcp_security::implied_deny_label;
 use super::given;
 use super::secrets::login_label;
 use super::skeleton::{
-    Decl, Field, Grantee, Identity, Kind, Origin, Preset, RouteKey, Skeleton, Target, Ty,
+    Decl, Deed, Field, Grantee, Identity, KeyNeed, Kind, Origin, Preset, RouteKey, Skeleton,
+    Target, Ty,
 };
 use super::state::{Address, State};
 use crate::diag::Code;
@@ -133,6 +134,10 @@ struct View {
     /// For a permission set of a model with a `cannot`: its statements and `trusts` by key
     /// (docs/iam-import.md, drift). `None` when not compared.
     permissions: Option<SetView>,
+    /// For the model: it writes `marked: true`, so its marks are compared, and the fields that an
+    /// `override X { ... }` writes, which say what the user claims of them.
+    marked: bool,
+    claimed: BTreeSet<String>,
     /// For a component of a model with a `cannot`: the sets it runs as, by key. `None` when not
     /// compared.
     runs_as: Option<BTreeSet<String>>,
@@ -152,7 +157,7 @@ struct View {
     admits: Option<Option<BTreeSet<Grant>>>,
     /// For a component of AWS, of a model with a `cannot`: the keys of its `encryptedWith`, and
     /// whether each is `caller(K)` (Decision 7). `None` when not compared.
-    keys: Option<BTreeMap<String, bool>>,
+    keys: Option<BTreeMap<String, KeyNeed>>,
     /// For a component of a model with a `cannot`: the sets its reader holds, and whether the state
     /// proves each (Decision 9). `None` when not compared.
     unlocks: Option<BTreeMap<String, bool>>,
@@ -165,6 +170,8 @@ struct View {
     /// For the state: the sets whose place it knows about, so that one of them the model writes and
     /// the state does not is a difference. Any other is the model's own.
     logins: BTreeSet<String>,
+    /// For the model: those of `runs_as`, of `unlocks` and of `code` that are written `uncertain(X)`.
+    uncertain: BTreeSet<(&'static str, String)>,
 }
 
 /// What is compared of a guardrail: its statements as a set's, the sets and accounts it binds,
@@ -189,8 +196,60 @@ fn guard_key(terraform: Option<&str>, label: &str) -> String {
 }
 
 /// One statement for one target: the deed, the target's [key](identity_key) (a pattern in
-/// quotes), and the conditions as written with keys (`.from(aws_vpc.main)`).
-type Grant = (String, String, String);
+/// quotes), the conditions as written with keys (`.from(aws_vpc.main)`), and whether it is marked
+/// `.uncertain()`.
+type Grant = (String, String, String, bool);
+
+/// How the statements and the names of a field are compared (docs/permission-questions.md, Decision 2).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Marks {
+    /// The declaration has no `marked: true`: a file from before the marks, or a hand-written one. The state is
+    /// read as it was then ([`State`]'s `unmarked`), and a mark of the model is left out.
+    None,
+    /// Every mark is the state's.
+    Written,
+    /// An `override X { ... }` writes the field: what the state only assumes may be there, marked or not, or be
+    /// left out.
+    Claimed,
+}
+
+impl Marks {
+    /// Whether the statements of `found` are those of the state.
+    fn same(self, found: &BTreeSet<Grant>, state: &BTreeSet<Grant>, deny: bool) -> bool {
+        match self {
+            Marks::Written => found == state,
+            Marks::None => {
+                let mut widest = found.clone();
+                widest.retain(|g| !(deny && g.3));
+                let widest: BTreeSet<Grant> =
+                    widest.into_iter().map(|g| (g.0, g.1, g.2, false)).collect();
+                &widest == state
+            }
+            Marks::Claimed => {
+                let covers = |by: &Grant, g: &Grant| {
+                    (by.0 == g.0 || by.0 == Deed::Any.word())
+                        && (by.1 == g.1 || by.1 == "\"*\"")
+                        && (by.2.is_empty() || by.2 == g.2)
+                };
+                let there = |g: &Grant| found.iter().any(|f| !(deny && f.3) && covers(f, g));
+                state.iter().filter(|g| !g.3).all(there)
+                    && found.iter().all(|f| state.iter().any(|g| covers(g, f)))
+            }
+        }
+    }
+
+    /// The same for names, each with whether it is marked.
+    fn same_names(self, found: &BTreeMap<String, bool>, state: &BTreeMap<String, bool>) -> bool {
+        match self {
+            Marks::Written => found == state,
+            Marks::None => found.keys().eq(state.keys()),
+            Marks::Claimed => {
+                state.iter().all(|(k, open)| *open || found.contains_key(k))
+                    && found.keys().all(|k| state.contains_key(k))
+            }
+        }
+    }
+}
 
 /// What is compared of a permission set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -198,7 +257,7 @@ struct SetView {
     allow: BTreeSet<Grant>,
     deny: BTreeSet<Grant>,
     /// `None`: left out. The sets and the accounts it names.
-    trusts: Option<BTreeSet<String>>,
+    trusts: Option<BTreeMap<String, bool>>,
     /// The account it lives in, by label (docs/grant-scope.md, Scope).
     account: Option<String>,
     /// The `Policy` declarations attached to it, by key.
@@ -323,7 +382,7 @@ impl View {
             set.allow.retain(named);
             set.deny.retain(named);
             if let Some(trusts) = &mut set.trusts {
-                keep(trusts);
+                trusts.retain(|k, _| !apart.contains(&Address::new(k)));
             }
         }
         self.routes.retain(|key, _| match key {
@@ -534,13 +593,19 @@ impl View {
                 ("allow", &found.allow, &expected.allow),
                 ("deny", &found.deny, &expected.deny),
             ] {
-                if f != e {
+                if !self.marks(field).same(f, e, field == "deny") {
                     out.push(format!("{field}: model {}, state {}", grants(f), grants(e)));
                 }
             }
-            if found.trusts != expected.trusts {
-                let text =
-                    |t: &Option<BTreeSet<String>>| t.as_ref().map_or("left out".to_string(), list);
+            let marks = self.marks("trusts");
+            let same = match (&found.trusts, &expected.trusts) {
+                (Some(f), Some(e)) => marks.same_names(f, e),
+                (f, e) => f == e,
+            };
+            if !same {
+                let text = |t: &Option<BTreeMap<String, bool>>| {
+                    t.as_ref().map_or("left out".to_string(), marked_list)
+                };
                 out.push(format!(
                     "trusts: model {}, state {}",
                     text(&found.trusts),
@@ -566,14 +631,18 @@ impl View {
         }
         if let Some(expected) = &state.guard {
             let found = self.guard.clone().unwrap_or_default();
-            if found.deny != expected.deny {
+            if !self.marks("deny").same(&found.deny, &expected.deny, true) {
                 out.push(format!(
                     "deny: model {}, state {}",
                     grants(&found.deny),
                     grants(&expected.deny)
                 ));
             }
-            if found.allow != expected.allow {
+            let same = match (&found.allow, &expected.allow) {
+                (Some(f), Some(e)) => self.marks("allow").same(f, e, false),
+                (f, e) => f == e,
+            };
+            if !same {
                 let text =
                     |a: &Option<BTreeSet<Grant>>| a.as_ref().map_or("none".to_string(), grants);
                 out.push(format!(
@@ -605,7 +674,11 @@ impl View {
         }
         if let Some(expected) = &state.admits {
             let found = self.admits.clone().unwrap_or_default();
-            if &found != expected {
+            let same = match (&found, expected) {
+                (Some(f), Some(e)) => self.marks("admits").same(f, e, false),
+                (f, e) => f == e,
+            };
+            if !same {
                 let text =
                     |a: &Option<BTreeSet<Grant>>| a.as_ref().map_or("left out".to_string(), grants);
                 out.push(format!(
@@ -618,17 +691,22 @@ impl View {
         if let Some(expected) = &state.keys {
             let found = self.keys.clone().unwrap_or_default();
             // `caller(K)` where the state does not prove it is the model's claim (Decision 7).
+            let written = self.marks("encryptedWith") == Marks::Written;
             let same = found.len() == expected.len()
-                && expected
-                    .iter()
-                    .all(|(k, caller)| found.get(k).is_some_and(|c| *c || !caller));
+                && expected.iter().all(|(k, need)| match (found.get(k), need) {
+                    (None, _) => false,
+                    (Some(f), KeyNeed::Caller) => *f == KeyNeed::Caller,
+                    (Some(f), KeyNeed::Maybe) => !written || *f != KeyNeed::No,
+                    (Some(_), KeyNeed::No) => true,
+                });
             if !same {
-                let text = |keys: &BTreeMap<String, bool>| {
+                let text = |keys: &BTreeMap<String, KeyNeed>| {
                     let keys: Vec<String> = keys
                         .iter()
-                        .map(|(k, caller)| match caller {
-                            true => format!("caller({})", quoted(k)),
-                            false => quoted(k),
+                        .map(|(k, need)| match need {
+                            KeyNeed::Caller => format!("caller({})", quoted(k)),
+                            KeyNeed::Maybe => format!("uncertain(caller({}))", quoted(k)),
+                            KeyNeed::No => quoted(k),
                         })
                         .collect();
                     format!("[{}]", keys.join(", "))
@@ -653,12 +731,16 @@ impl View {
                 .iter()
                 .any(|(k, proven)| *proven && !found.contains(k));
             let more = |k: &&String| state.logins.contains(*k) && !expected.contains_key(*k);
-            if lost || found.iter().any(|k| more(&k)) {
-                let proven: BTreeSet<String> = expected.keys().cloned().collect();
+            let state_marks = expected.iter().map(|(k, proven)| (k, !proven));
+            if lost
+                || found.iter().any(|k| more(&k))
+                || self.unmarks("unlocks", &found, state_marks)
+            {
+                let expected = expected.iter().map(|(k, proven)| (k.clone(), !proven));
                 out.push(format!(
                     "unlocks: model {}, state {}",
-                    list(&found),
-                    list(&proven)
+                    self.names_text("unlocks", &found),
+                    marked_list(&expected.collect())
                 ));
             }
         }
@@ -671,12 +753,17 @@ impl View {
             let more = |(k, resource): (&String, &bool)| {
                 state.runs && *resource && !expected.contains_key(k)
             };
-            if expected.iter().any(lost) || found.iter().any(more) {
-                let keys = |m: &BTreeMap<String, bool>| list(&m.keys().cloned().collect());
+            let state_marks = expected.iter().map(|(k, proven)| (k, !proven));
+            let names: BTreeSet<String> = found.keys().cloned().collect();
+            if expected.iter().any(lost)
+                || found.iter().any(more)
+                || self.unmarks("codeFrom", &names, state_marks)
+            {
+                let expected = expected.iter().map(|(k, proven)| (k.clone(), !proven));
                 out.push(format!(
                     "codeFrom: model {}, state {}",
-                    keys(&found),
-                    keys(expected)
+                    self.names_text("codeFrom", &names),
+                    marked_list(&expected.collect())
                 ));
             }
         }
@@ -684,15 +771,46 @@ impl View {
             let found = self.runs_as.clone().unwrap_or_default();
             let lost = expected.difference(&found);
             let lost = lost.filter(|k| !state.may_run_as.contains(*k)).count();
-            if lost > 0 || !found.is_subset(expected) {
+            let open = |k: &String| state.may_run_as.contains(k);
+            let state_marks = expected.iter().map(|k| (k, open(k)));
+            if lost > 0 || !found.is_subset(expected) || self.unmarks("runsAs", &found, state_marks)
+            {
+                let expected = expected.iter().map(|k| (k.clone(), open(k)));
                 out.push(format!(
                     "runsAs: model {}, state {}",
-                    list(&found),
-                    list(expected)
+                    self.names_text("runsAs", &found),
+                    marked_list(&expected.collect())
                 ));
             }
         }
         out
+    }
+
+    /// How the marks of a field of this declaration of the model are compared.
+    fn marks(&self, field: &str) -> Marks {
+        match self.claimed.contains(field) {
+            _ if !self.marked => Marks::None,
+            true => Marks::Claimed,
+            false => Marks::Written,
+        }
+    }
+
+    /// Whether a name of `found` is marked where the state's is not, or the other way round.
+    fn unmarks<'s>(
+        &self,
+        field: &'static str,
+        found: &BTreeSet<String>,
+        mut state: impl Iterator<Item = (&'s String, bool)>,
+    ) -> bool {
+        self.marks(field) == Marks::Written
+            && state.any(|(k, open)| {
+                found.contains(k) && self.uncertain.contains(&(field, k.clone())) != open
+            })
+    }
+
+    fn names_text(&self, field: &'static str, found: &BTreeSet<String>) -> String {
+        let marked = |k: &String| self.marked && self.uncertain.contains(&(field, k.clone()));
+        marked_list(&found.iter().map(|k| (k.clone(), marked(k))).collect())
     }
 
     /// Leaves the permissions out: a model with no `cannot` is not compared on them.
@@ -875,13 +993,14 @@ fn attached(addresses: &BTreeSet<Address>, internet: bool) -> String {
 fn grants(items: &BTreeSet<Grant>) -> String {
     let items: Vec<String> = items
         .iter()
-        .map(|(deed, target, conditions)| {
+        .map(|(deed, target, conditions, marked)| {
             let target = if target.starts_with('"') {
                 target.clone()
             } else {
                 quoted(target)
             };
-            format!("{deed}({target}){conditions}")
+            let mark = if *marked { ".uncertain()" } else { "" };
+            format!("{deed}({target}){conditions}{mark}")
         })
         .collect();
     format!("[{}]", items.join(", "))
@@ -966,10 +1085,23 @@ fn state_grants(skeleton: &Skeleton, statements: &[super::skeleton::Statement]) 
                     Grantee::Decl(i) => state_key(skeleton, i),
                     Grantee::Pattern(_) => grantee_key(t),
                 };
-                (st.deed.word().to_string(), key, conditions.clone())
+                let marked = !st.proof.is_proven();
+                (st.deed.word().to_string(), key, conditions.clone(), marked)
             })
         })
         .collect()
+}
+
+/// The same with `uncertain(X)` for each that is marked.
+fn marked_list(items: &BTreeMap<String, bool>) -> String {
+    let items: Vec<String> = items
+        .iter()
+        .map(|(k, marked)| match marked {
+            true => format!("uncertain({})", quoted(k)),
+            false => quoted(k),
+        })
+        .collect();
+    format!("[{}]", items.join(", "))
 }
 
 fn list<T: std::fmt::Display>(items: &BTreeSet<T>) -> String {
@@ -1243,7 +1375,12 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
     let permissions = decl.permissions().map(|(allow, deny, trusts)| SetView {
         allow: state_grants(skeleton, allow),
         deny: state_grants(skeleton, deny),
-        trusts: trusts.map(|t| t.iter().map(|i| state_key(skeleton, i)).collect()),
+        trusts: trusts.map(|t| {
+            let names = t.iter();
+            names
+                .map(|(i, proof)| (state_key(skeleton, i), !proof.is_proven()))
+                .collect()
+        }),
         account: decl.fields.iter().find_map(|f| match f {
             Field::Account(a) => Some(state_key(skeleton, a)),
             _ => None,
@@ -1317,7 +1454,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
                 _ => None,
             })
             .flatten()
-            .map(|(k, caller)| (state_key(skeleton, k), *caller))
+            .map(|(k, need)| (state_key(skeleton, k), *need))
             .collect()
     });
     let runs = kind.is_some_and(given::is_given);
@@ -1362,6 +1499,10 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         runs,
         code,
         logins,
+        // The state's marks stand in each view beside what they are of.
+        uncertain: BTreeSet::new(),
+        marked: false,
+        claimed: BTreeSet::new(),
         allows,
         channel,
         guarded,
@@ -1626,9 +1767,19 @@ impl ModelView<'_> {
             .map_or_else(|| s.label.clone(), |t| t.address.clone())
     }
 
-    fn grants(&self, statements: &[crate::model::Statement]) -> BTreeSet<Grant> {
+    /// The fields that an `override X { ... }` writes of the declaration whose name is at `span`.
+    fn claimed(&self, span: Span) -> BTreeSet<String> {
+        let overrides = self.model.field_overrides.get(&span).into_iter();
+        let clauses = overrides.flat_map(|o| &o.clauses);
+        clauses.flat_map(|c| c.fields.iter().cloned()).collect()
+    }
+
+    fn grants<'s>(
+        &self,
+        statements: impl IntoIterator<Item = &'s crate::model::Statement>,
+    ) -> BTreeSet<Grant> {
         statements
-            .iter()
+            .into_iter()
             .flat_map(|st| {
                 let conditions = condition_text(st.conditions.iter().map(|c| match c {
                     ModelCondition::From(n) => {
@@ -1643,6 +1794,7 @@ impl ModelView<'_> {
                         st.action.word().to_string(),
                         self.grantee_key(t),
                         conditions.clone(),
+                        st.uncertain,
                     )
                 })
             })
@@ -1666,10 +1818,13 @@ impl ModelView<'_> {
 
     /// A `Guardrail`: its statements, `bounds`, `over` and `managedFrom` (Decision 15).
     fn guardrail(&self, id: GuardrailId) -> View {
-        let g = self.model.guardrail(id);
+        self.guardrail_view(self.model.guardrail(id))
+    }
+
+    fn guardrail_view(&self, g: &crate::model::Guardrail) -> View {
         View {
             guard: Some(GuardView {
-                deny: self.grants(&g.deny),
+                deny: self.grants(g.deny.iter().chain(&g.maybe_deny)),
                 allow: g.ceiling.as_ref().map(|c| self.grants(c)),
                 bounds: g.bounds.iter().map(|b| self.grantee_key(b)).collect(),
                 over: g
@@ -1684,6 +1839,8 @@ impl ModelView<'_> {
                     .map(|a| self.account_key(*a))
                     .collect(),
             }),
+            marked: g.marked,
+            claimed: self.claimed(g.span),
             ..View::default()
         }
     }
@@ -1707,16 +1864,21 @@ impl ModelView<'_> {
         View {
             permissions: Some(SetView {
                 allow: self.grants(&s.allow),
-                deny: self.grants(&s.deny),
+                deny: self.grants(s.deny.iter().chain(&s.maybe_deny)),
                 trusts: s.trusts.as_ref().map(|t| {
-                    t.iter()
-                        .map(|x| self.set_key(*x))
-                        .chain(s.trust_accounts.iter().map(|a| self.account_key(*a)))
-                        .collect()
+                    let sets = t.iter();
+                    let sets = sets.map(|x| (self.set_key(*x), s.uncertain_trusts.contains(x)));
+                    let accounts = s.trust_accounts.iter().map(|a| {
+                        let open = s.uncertain_trust_accounts.contains(a);
+                        (self.account_key(*a), open)
+                    });
+                    sets.chain(accounts).collect()
                 }),
                 account: s.account.map(|a| self.account_key(a)),
                 policies: s.policies.iter().map(|p| self.policy_key(*p)).collect(),
             }),
+            marked: s.marked,
+            claimed: self.claimed(s.span),
             ..View::default()
         }
     }
@@ -1727,18 +1889,32 @@ impl ModelView<'_> {
         View {
             permissions: Some(SetView {
                 allow: self.grants(&x.allow),
-                deny: self.grants(&x.deny),
+                deny: self.grants(x.deny.iter().chain(&x.maybe_deny)),
                 trusts: None,
                 account: x.account.map(|a| self.account_key(a)),
                 policies: BTreeSet::new(),
             }),
+            marked: x.marked,
+            claimed: self.claimed(x.span),
             ..View::default()
         }
     }
 
     fn component(&self, id: ComponentId) -> View {
         let c = self.model.component(id);
+        let open = &c.uncertain;
+        let sets = |field, sets: &[PermissionSetId]| -> Vec<(&'static str, String)> {
+            sets.iter().map(|s| (field, self.set_key(*s))).collect()
+        };
+        let mut uncertain: BTreeSet<(&'static str, String)> = BTreeSet::new();
+        uncertain.extend(sets("runsAs", &open.runs_as));
+        uncertain.extend(sets("unlocks", &open.unlocks));
+        let code = open.code_from.iter();
+        uncertain.extend(code.map(|k| ("codeFrom", self.component_key(*k))));
         View {
+            marked: c.marked,
+            claimed: self.claimed(c.span),
+            uncertain,
             runs_as: Some(c.runs_as.iter().map(|s| self.set_key(*s)).collect()),
             shared: Some((c.shareable, c.account.map(|a| self.account_key(a)))),
             admits: Some(c.admits.as_deref().map(|a| self.grants(a))),
@@ -1755,7 +1931,14 @@ impl ModelView<'_> {
             keys: Some(
                 c.encrypted_with
                     .iter()
-                    .map(|k| (self.component_key(k.key), k.caller))
+                    .map(|k| {
+                        let need = match (k.caller, k.caller_uncertain) {
+                            (true, _) => KeyNeed::Caller,
+                            (false, true) => KeyNeed::Maybe,
+                            (false, false) => KeyNeed::No,
+                        };
+                        (self.component_key(k.key), need)
+                    })
                     .collect(),
             ),
             channel: Some(self.channel(id)),
@@ -2137,14 +2320,102 @@ fn paired<'s>(skeleton: &'s Skeleton, t: &Tracked) -> Option<&'s Decl> {
         .or_else(|| all.first().copied())
 }
 
+/// Whether the model asks what a right lets somebody do, so that its permissions are compared with the state.
+fn asks_of_permissions(model: &Model) -> bool {
+    !model.cannot.is_empty()
+}
+
+/// The declarations of the model that take marks, each with whether it says that they are written, and whether
+/// it names a resource.
+fn taking_marks(model: &Model) -> impl Iterator<Item = (bool, bool)> + '_ {
+    let components = model.components.iter();
+    let sets = model.permission_sets.iter();
+    let policies = model.policies.iter();
+    let guardrails = model.guardrails.iter();
+    components
+        .map(|c| (c.marked, c.terraform.is_some()))
+        .chain(sets.map(|s| (s.marked, s.terraform.is_some())))
+        .chain(policies.map(|x| (x.marked, x.terraform.is_some())))
+        .chain(guardrails.map(|g| (g.marked, g.terraform.is_some())))
+}
+
+/// Every declaration that takes marks says that they are written.
+fn is_marked(model: &Model) -> bool {
+    taking_marks(model).all(|(marked, _)| marked)
+}
+
+fn written_with_marks(model: &Model) -> bool {
+    taking_marks(model).any(|(marked, _)| marked)
+}
+
+/// How many declarations of resources have no `marked: true`, of a model whose permissions are compared: those of a
+/// file that `import terraform` wrote before it wrote marks, and hand-written ones. Their marks are not compared.
+pub fn without_marks(model: &Model) -> usize {
+    match asks_of_permissions(model) {
+        true => taking_marks(model)
+            .filter(|(marked, resource)| *resource && !marked)
+            .count(),
+        false => 0,
+    }
+}
+
+/// The guardrails that no state shows, by label: one that the model lacks would leave a check without a doubt that
+/// the state calls for. One that the state settles only keeps a check from being decided.
+fn unread_differences(model: &Model, skeleton: &Skeleton) -> Vec<Finding> {
+    let views = ModelView {
+        model,
+        internet: None,
+    };
+    let mut out = Vec::new();
+    for decl in skeleton.decls.iter().filter(|d| d.is_unread()) {
+        let mut all = model.unread_guardrails.iter();
+        let Some(g) = all.find(|g| g.label == decl.label) else {
+            out.push(Finding {
+                code: Code::DriftUnmodeled,
+                span: None,
+                message: format!(
+                    "the state does not show {}, and no guardrail has that label",
+                    quoted(&decl.label)
+                ),
+            });
+            continue;
+        };
+        let differences = views
+            .guardrail_view(g)
+            .permission_differences(&state_view(skeleton, decl));
+        if !differences.is_empty() {
+            out.push(Finding {
+                code: Code::DriftMismatch,
+                span: Some(g.span),
+                message: format!(
+                    "`{}` differs from what the state leaves out: {}",
+                    g.name,
+                    differences.join("; ")
+                ),
+            });
+        }
+    }
+    out
+}
+
 /// The differences between `model` and `state`, in the order of the declarations of the model,
 /// then the resources of the state the model does not declare.
 pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
-    let skeleton = build(state)?;
     // The security is compared only for a model that checks it.
     let security = !model.compromise.is_empty();
     // The permissions are compared only for a model that asks about them (Decision D-existing).
-    let permissions = !model.cannot.is_empty();
+    let permissions = asks_of_permissions(model);
+    let written = build(state)?;
+    // What a declaration without `marked: true` is compared with.
+    let before = match permissions && !is_marked(model) {
+        true => Some(build(&state.without_marks())?),
+        false => None,
+    };
+    let read_for = |found: &View| match &before {
+        Some(before) if !found.marked => before,
+        _ => &written,
+    };
+    let skeleton = &written;
     let compared = |d: &&Decl| security || d.ty != Ty::Firewall;
     let in_state: BTreeSet<&Address> = state.resources.iter().map(|r| &r.address).collect();
     let tracked = tracked(model, security, permissions);
@@ -2240,7 +2511,8 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         // A resource of a type no mapping declares is in the state, but there is nothing to
         // compare it with. A DNS record and a load balancer are the exceptions: the role of one
         // the state makes none for says traffic goes through Cloudflare when it no longer does.
-        let Some(decl) = paired(&skeleton, t).filter(compared) else {
+        let skeleton = read_for(&t.view);
+        let Some(decl) = paired(skeleton, t).filter(compared) else {
             if no_firewall.contains(&t.address) {
                 findings.push(Finding {
                     code: Code::DriftKind,
@@ -2289,11 +2561,11 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             });
             continue;
         }
-        if let Some(finding) = group_finding(t, &skeleton, decl, &at) {
+        if let Some(finding) = group_finding(t, skeleton, decl, &at) {
             findings.push(finding);
             continue;
         }
-        let mut expected = state_view(&skeleton, decl).without(&unwritten);
+        let mut expected = state_view(skeleton, decl).without(&unwritten);
         if !security {
             expected = expected.without_security();
         }
@@ -2302,15 +2574,15 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
         }
         let mut found = t.view.clone().without(&apart);
         if let Some(roles) = &mut found.roles {
-            roles.retain(|role| fulfilled_by_resources(&skeleton, role));
+            roles.retain(|role| fulfilled_by_resources(skeleton, role));
         }
         if let (Some(expected), Some(found)) = (&mut expected.channel, &found.channel) {
-            expected.leave_out(found, &skeleton, &t.address, |part| {
+            expected.leave_out(found, skeleton, &t.address, |part| {
                 let own = tracked.iter().find(|x| &x.address == part)?;
                 own.view.runs_as.as_ref()
             });
         }
-        expected.narrow(&found, &skeleton, &t.address);
+        expected.narrow(&found, skeleton, &t.address);
         let differences = found.differences(&expected);
         if !differences.is_empty() {
             findings.push(Finding {
@@ -2337,13 +2609,14 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
                 continue;
             }
             let identity = Identity::Credential(s.label.clone());
-            let Some(decl) = skeleton.decls.iter().find(|d| d.identity == identity) else {
-                continue;
-            };
-            let expected = state_view(&skeleton, decl).without(&unwritten);
             let found = views
                 .permission_set(PermissionSetId(i as u32))
                 .without(&apart);
+            let skeleton = read_for(&found);
+            let Some(decl) = skeleton.decls.iter().find(|d| d.identity == identity) else {
+                continue;
+            };
+            let expected = state_view(skeleton, decl).without(&unwritten);
             let differences = found.permission_differences(&expected);
             if !differences.is_empty() {
                 findings.push(Finding {
@@ -2383,8 +2656,11 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
             });
             continue;
         };
-        let expected = state_view(&skeleton, decl).without(&unwritten);
         let found = views.component(ComponentId(i as u32)).without(&apart);
+        let skeleton = read_for(&found);
+        let same = |d: &&Decl| d.identity == decl.identity;
+        let decl = skeleton.decls.iter().find(same).unwrap_or(decl);
+        let expected = state_view(skeleton, decl).without(&unwritten);
         let differences = found.permission_differences(&expected);
         if !differences.is_empty() {
             findings.push(Finding {
@@ -2398,6 +2674,10 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
                 ),
             });
         }
+    }
+
+    if permissions && written_with_marks(model) {
+        findings.extend(unread_differences(model, skeleton));
     }
 
     // The zone copies of a Transit Gateway table or attachment, and the default table under its

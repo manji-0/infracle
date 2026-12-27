@@ -196,7 +196,8 @@ fn read(to: &mut Reading<'_>, r: &Resource) {
             let secrets = logins.iter().map(|b| secret(Some(b), "secret_arn"));
             let secrets = secrets.chain([secret(properties, "SECRET_ID")]);
             for from in secrets.flatten().filter(|s| !s.is_empty()) {
-                to.named.push((login.clone(), Named::AwsSecret(from)));
+                to.named
+                    .push((login.clone(), Named::AwsSecret(from), to.sure));
             }
             to.inside = false;
         }
@@ -306,7 +307,8 @@ fn specification(to: &mut Reading<'_>, text: &str, what: &str) {
             let named = env.and_then(|e| e.get(key)).and_then(Value::as_object);
             for (name, from) in named.into_iter().flatten() {
                 if let Some(from) = from.as_str() {
-                    to.named.push((name.clone(), make(from.to_string())));
+                    to.named
+                        .push((name.clone(), make(from.to_string()), to.sure));
                 }
             }
         }
@@ -330,7 +332,7 @@ fn specification(to: &mut Reading<'_>, text: &str, what: &str) {
         let value = value.trim_matches(['"', '\'']);
         if let Some((_, make)) = within {
             let name = key.trim_matches(['"', '\'']).to_string();
-            to.named.push((name, make(value.to_string())));
+            to.named.push((name, make(value.to_string()), to.sure));
         } else if let Some((_, make)) = KINDS.iter().find(|(k, _)| *k == key) {
             within = Some((depth(line), *make));
             if !value.is_empty() {
@@ -359,11 +361,11 @@ fn find<'a>(
     this: Option<&'a Resource>,
     sources: &Sources<'a>,
 ) -> Given<'a> {
-    let mut secrets: BTreeSet<&'a Address> = BTreeSet::new();
+    let mut secrets: BTreeMap<&'a Address, bool> = BTreeMap::new();
     let mut parameters = Map::new();
     let mut notes: Vec<String> = Vec::new();
     let near = |r: &Resource| this.map_or(Near::Maybe, |t| name_is_near(t, r));
-    for (name, named) in std::mem::take(&mut reading.named) {
+    for (name, named, own) in std::mem::take(&mut reading.named) {
         let (is_secret, text) = match &named {
             Named::Aws(t) if t.starts_with("arn:") => (t.contains(":secretsmanager:"), t.as_str()),
             Named::Aws(t) | Named::AwsParameter(t) => match t.split_once(BY_PARAMETER) {
@@ -383,9 +385,11 @@ fn find<'a>(
             continue;
         }
         let ty = if is_secret { SECRET } else { PARAMETER };
+        // A key of its JSON is a part of it, and a version may be an old one.
+        let all_of_it = !is_secret || whole(text) == text;
         let text = if is_secret { whole(text) } else { text };
         let mut sure = false;
-        let mut found: Vec<&'a Resource> = Vec::new();
+        let mut found: Vec<(&'a Resource, bool)> = Vec::new();
         for r in ids.of_type(ty).iter().copied() {
             let is = match text.starts_with("arn:") {
                 true => by_arn(r, text, is_secret),
@@ -394,12 +398,12 @@ fn find<'a>(
             };
             sure |= is == Near::Yes;
             if is != Near::No {
-                found.push(r);
+                found.push((r, own && all_of_it && is == Near::Yes));
             }
         }
         if !sure {
             let kind = if is_secret { "secret" } else { "parameter" };
-            let maybe: Vec<String> = found.iter().map(|r| r.address.to_string()).collect();
+            let maybe: Vec<String> = found.iter().map(|(r, _)| r.address.to_string()).collect();
             notes.push(match maybe.is_empty() {
                 true => format!(
                     "it is given the {kind} {text}, which is not in the state; what that holds is not read"
@@ -411,9 +415,9 @@ fn find<'a>(
                 ),
             });
         }
-        for r in found {
+        for (r, proven) in found {
             if is_secret {
-                secrets.insert(&r.address);
+                *secrets.entry(&r.address).or_default() |= proven;
                 continue;
             }
             let value = ["value", "insecure_value"];
@@ -435,7 +439,9 @@ fn find<'a>(
     if reading.any_secret {
         let all = ids.of_type(SECRET).iter().copied();
         let all: Vec<&'a Resource> = all.filter(|r| near(r) != Near::No).collect();
-        secrets.extend(all.iter().map(|r| &r.address));
+        for r in &all {
+            secrets.entry(&r.address).or_default();
+        }
         notes.push(match all.is_empty() {
             true => NO_SECRET.to_string(),
             false => EVERY_SECRET.to_string(),

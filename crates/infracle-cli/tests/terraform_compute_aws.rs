@@ -3,6 +3,7 @@
 //! `prototype/permissions/compute/hosts.py` checks the same over random states.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -172,7 +173,9 @@ fn capacity() -> Vec<Value> {
 struct Import {
     _dir: tempfile::TempDir,
     state: String,
+    /// Without the marks, and with them.
     out: String,
+    marked: String,
 }
 
 fn import(parts: Vec<Vec<Value>>) -> Import {
@@ -186,8 +189,9 @@ fn import(parts: Vec<Vec<Value>>) -> Import {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     Import {
         _dir: dir,
+        out: unmarked(&path, &run.stdout),
+        marked: run.stdout,
         state: path,
-        out: run.stdout,
     }
 }
 
@@ -243,9 +247,12 @@ impl Import {
 
     /// `drift` and `--check` find nothing between the state and its own import.
     fn is_followed(&self) {
-        let (_dir, path) = fixture(&self.out);
-        let run = infracle(&["drift", &path, &self.state]);
-        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        for text in [&self.out, &self.marked] {
+            let (_dir, path) = fixture(text);
+            let run = infracle(&["drift", &path, &self.state]);
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        }
+        let (_dir, path) = fixture(&self.marked);
         let run = infracle(&["import", "terraform", &self.state, "-o", &path, "--check"]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     }

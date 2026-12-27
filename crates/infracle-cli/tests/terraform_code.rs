@@ -3,6 +3,7 @@
 //! `prototype/permissions/compute/code_from.py` checks the same over random states.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -55,6 +56,7 @@ fn storage(name: &str) -> Value {
 }
 
 struct Import {
+    /// Without the marks.
     out: String,
     dir: tempfile::TempDir,
 }
@@ -68,7 +70,7 @@ fn import(resources: Vec<Value>) -> Import {
     let run = infracle(&["import", "terraform", state.to_str().unwrap()]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     Import {
-        out: run.stdout,
+        out: unmarked(state.to_str().unwrap(), &run.stdout),
         dir,
     }
 }

@@ -8,6 +8,7 @@ use super::super::build::base_name;
 use super::super::channels::{for_services, is_session_of};
 use super::super::iam_actions::{Row, Target};
 use super::super::images;
+use super::super::messaging::Dropped;
 use super::super::stores::is_for_bucket;
 use super::*;
 
@@ -346,7 +347,7 @@ pub(super) struct Derived<'a> {
     /// The one principal it is for, by ARN; none when the state does not say.
     grantee: Option<String>,
     allow: Vec<Item>,
-    callers: BTreeSet<Identity>,
+    callers: BTreeMap<Identity, Proof>,
 }
 
 impl<'a> Derived<'a> {
@@ -363,7 +364,15 @@ impl<'a> Derived<'a> {
     }
 
     pub(super) fn trusted(&mut self, callers: Vec<Identity>) {
-        self.callers.extend(callers);
+        // Nobody has given them the right yet.
+        for c in callers {
+            self.trusts(c, Proof::Assumed);
+        }
+    }
+
+    fn trusts(&mut self, caller: Identity, proof: Proof) {
+        let at = self.callers.entry(caller).or_insert(proof);
+        *at = at.or(proof);
     }
 }
 
@@ -451,12 +460,15 @@ impl<'p, 'a> Reading<'p, 'a> {
             if !policy.known && target != Target::Function {
                 self.unknown_policy.insert(address);
                 // A key says so with whom it lets in ([`Reading::find_admissions`]).
-                if target.is_store() && target != Target::Key {
-                    self.notes.add(
+                let dropped = if target.is_store() && target != Target::Key {
+                    self.notes.denies(
                         address,
                         "its resource policy is not in the state; who else it lets in is not read",
-                    );
-                }
+                    )
+                } else {
+                    Dropped::without_note("a policy that is not in the state may hold a Deny")
+                };
+                self.doubt_policy(dropped, address);
             }
             self.resource_policies.insert(address, policy);
         }
@@ -592,7 +604,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             .map(|(_, what)| *what)
             .collect();
             if !missing.is_empty() {
-                self.notes.add(
+                // Nothing that a grant gives is proven ([`Self::is_grant`]).
+                self.notes.gave(
                     &g.address,
                     format!(
                         "the state does not give its {}; it is read as any",
@@ -601,7 +614,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 );
             }
             if !g.attrs.blocks("constraints").is_empty() {
-                self.notes.add(
+                self.notes.gave(
                     &g.address,
                     "its constraints on the encryption context are not read; the grant is read \
                      without them",
@@ -679,7 +692,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             named.extend(ids.into_iter().map(|i| (&b.address, i)));
         }
         for (at, id) in named {
-            self.notes.add(
+            self.notes.less(
                 at,
                 format!("its list names the account of the canonical id {id}, which is not read"),
             );
@@ -754,11 +767,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                 blocks.push((*r, Made::Block));
             }
         }
+        let mut hidden: Option<Dropped> = None;
         if blocks.is_empty() && (open_lists || !public.policy.is_empty()) {
-            self.notes.add(
+            hidden = Some(self.notes.denies(
                 bucket,
                 "the state holds no aws_s3_bucket_public_access_block for it; read as off",
-            );
+            ));
+        }
+        if self
+            .ids
+            .of_type("aws_s3_account_public_access_block")
+            .is_empty()
+            || (blocks.is_empty() && !public.others.is_empty())
+        {
+            hidden = Some(Dropped::without_note("a block that another state may hold"));
         }
         for r in self.ids.of_type("aws_s3_account_public_access_block") {
             blocks.push((*r, Made::AccountBlock));
@@ -768,14 +790,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             let on = |k: &str| r.attrs.flag(k) == Some(true);
             let (restrict, ignore) = (on("restrict_public_buckets"), on("ignore_public_acls"));
             if restrict && !public.surely && !public.policy.is_empty() {
-                self.notes.add(
+                hidden = Some(self.notes.denies(
                     &r.address,
                     format!(
                         "every Allow for anyone in the policy of {bucket} has a condition, and \
                          whether AWS calls that policy public is not read; restrict_public_buckets \
                          is read as leaving it open"
                     ),
-                );
+                ));
             }
             closed_lists |= ignore && made == Made::Block;
             let restrict = restrict && public.surely;
@@ -812,10 +834,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                     ("AccountPublicAccessBlock", vec![self.account(a)])
                 }
                 (Made::AccountBlock, _) => {
-                    self.notes.add(
+                    hidden = Some(self.notes.denies(
                         &r.address,
                         "the state does not name its account; it is not read",
-                    );
+                    ));
                     continue;
                 }
                 _ => ("PublicAccessBlock", Vec::new()),
@@ -834,7 +856,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 label: format!("{what} on {bucket}"),
                 deny: closed
                     .into_iter()
-                    .map(|d| Item::on(d, Identity::Resource(bucket.clone())))
+                    .map(|d| Item::on(d, Identity::Resource(bucket.clone()), Proof::Proven))
                     .collect(),
                 allow: None,
                 bounds,
@@ -844,14 +866,54 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             self.push_guard(bucket, made, draft, account);
         }
+        if let Some(hidden) = hidden {
+            self.doubt_block(hidden, bucket, &given, &public);
+        }
         if open_lists && !closed_lists {
-            self.notes.add(
+            // What a list gives is marked ([`Self::list_deeds`]).
+            self.notes.gave(
                 bucket,
                 "nothing in the state says that its access control lists are off or that public ones \
                  are ignored, so its objects are read as open to anyone; an \
                  aws_s3_bucket_ownership_controls with BucketOwnerEnforced settles it",
             );
         }
+    }
+
+    /// A public access block that the import does not read may close what is given to the anonymous caller and to other
+    /// accounts.
+    fn doubt_block(
+        &mut self,
+        dropped: Dropped,
+        bucket: &'a Address,
+        given: &BTreeSet<Deed>,
+        public: &Public,
+    ) {
+        let deeds: Vec<Deed> = given
+            .iter()
+            .chain(&public.lists)
+            .copied()
+            .filter(|d| [Deed::Read, Deed::Write, Deed::Delete].contains(d))
+            .collect();
+        if deeds.is_empty() {
+            return;
+        }
+        let anyone = self.outside.get("*", || "IdentityAnyone".to_string());
+        let mut bounds = vec![Grantee::Decl(anyone.identity.clone())];
+        for a in &public.outside {
+            bounds.push(Grantee::Decl(self.outside_account(a)));
+        }
+        let target = Grantee::Decl(Identity::Resource(bucket.clone()));
+        self.outside.doubt(Unread {
+            base: format!("UnreadAccessBlockOf{}", base_name(self.resource(bucket))),
+            label: format!("a public access block of {bucket} that is not read"),
+            deny: deeds
+                .into_iter()
+                .map(|d| dropped.on(d, target.clone()))
+                .collect(),
+            bounds,
+            over: Vec::new(),
+        });
     }
 
     fn push_guard(
@@ -891,11 +953,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter(|(_, st)| st.effect == Effect::Deny)
             .collect();
         for (i, (owner, st)) in denies.iter().enumerate() {
+            let everyone = || vec![Grantee::Pattern("*".to_string())];
             if st.not_principal {
-                self.notes.add(
+                let dropped = self.notes.denies(
                     owner,
                     "a Deny with NotPrincipal is not read; it could only remove damage",
                 );
+                self.doubt_denies(dropped, address, std::slice::from_ref(st), everyone());
                 continue;
             }
             if !self.kept_deny(st) {
@@ -906,7 +970,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                         self.conditions(st).1.join(", ")
                     ),
                 };
-                self.notes.add(owner, why);
+                let dropped = self.notes.denies(owner, why);
+                let bounds = self.may_bind(st);
+                self.doubt_denies(dropped, address, std::slice::from_ref(st), bounds);
                 continue;
             }
             for p in principals_of(st) {
@@ -922,13 +988,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                     } => Bind::Outside(self.outside_account(&account)),
                     Named::Service(_) => continue,
                     _ => {
-                        self.notes.add(
+                        let dropped = self.notes.denies(
                             owner,
                             format!(
                                 "a Deny on {p}, which is no set of the state, is not read; it could \
                                  only remove damage"
                             ),
                         );
+                        let bounds = self.may_be(&p);
+                        self.doubt_denies(dropped, address, std::slice::from_ref(st), bounds);
                         continue;
                     }
                 };
@@ -963,6 +1031,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             let statements: Vec<Statement> = at.iter().map(|i| denies[*i].1.clone()).collect();
             let owner = denies[at[0]].0.clone();
             let mut items = self.doc_denies(&statements, &owner, Who::Set(address), Some(address));
+            let own = binds[bind].iter().map(|i| denies[*i].1.clone());
+            let own: Vec<Statement> = own.collect();
+            let who = vec![self.bound(bind.clone())];
+            let dropped = Dropped::without_note("what `doc_denies` leaves out of them");
+            self.doubt_denies(dropped, address, &own, who);
             let flat = Statements(
                 statements
                     .iter()
@@ -1026,17 +1099,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             let mut deny = items;
             if policy {
-                deny.extend(own.iter().map(|g| Item::on(Deed::Revoke, g.clone())));
+                deny.extend(
+                    own.iter()
+                        .map(|g| Item::on(Deed::Revoke, g.clone(), Proof::Proven)),
+                );
             }
-            let bounds = binds
-                .into_iter()
-                .map(|b| match b {
-                    Bind::Everyone => Grantee::Pattern("*".to_string()),
-                    Bind::Account(a) => Grantee::Decl(self.account(&a)),
-                    Bind::Outside(i) => Grantee::Decl(i),
-                    Bind::Set(s) => Grantee::Decl(Identity::Resource(s)),
-                })
-                .collect();
+            let bounds = binds.into_iter().map(|b| self.bound(b)).collect();
             let draft = GuardDraft {
                 base: format!("{}Deny", base_name(r)),
                 label: label.clone(),
@@ -1053,6 +1121,112 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.block_kept.push(self.guards.len() - 1);
             }
         }
+    }
+
+    fn bound(&mut self, bind: Bind) -> Grantee {
+        match bind {
+            Bind::Everyone => Grantee::Pattern("*".to_string()),
+            Bind::Account(a) => Grantee::Decl(self.account(&a)),
+            Bind::Outside(i) => Grantee::Decl(i),
+            Bind::Set(s) => Grantee::Decl(Identity::Resource(s)),
+        }
+    }
+
+    /// Whom a Deny on the principal `p` may bind, where `p` is no set of its own: the role of a session, the account of
+    /// a principal the state lacks, and anybody for an id that may be of a principal it holds.
+    fn may_be(&mut self, p: &str) -> Vec<Grantee> {
+        let set = |r: &Resource| Grantee::Decl(Identity::Resource(r.address.clone()));
+        match self.named(p) {
+            Named::Anyone => vec![Grantee::Pattern("*".to_string())],
+            Named::Account(a) => vec![Grantee::Decl(self.account(&a))],
+            Named::Principal { of, .. } => vec![set(of)],
+            Named::Outside { account, .. } => {
+                vec![Grantee::Decl(self.outside_account(&account))]
+            }
+            Named::Service(_) => Vec::new(),
+            Named::Unknown(p) if p.starts_with("arn:") => {
+                let account = Self::arn_account(&p).map(str::to_string);
+                match account {
+                    Some(a) if self.own.contains(a.as_str()) => {
+                        vec![Grantee::Decl(self.account(&a))]
+                    }
+                    _ => vec![Grantee::Pattern("*".to_string())],
+                }
+            }
+            Named::Unknown(p) => {
+                let by_id = |r: &&&'a Resource| r.attrs.text("unique_id") == Some(p.as_str());
+                match self.principals.iter().find(by_id) {
+                    Some(r) => vec![set(r)],
+                    None => vec![Grantee::Pattern("*".to_string())],
+                }
+            }
+        }
+    }
+
+    /// Whom a statement of a resource policy may bind.
+    fn may_bind(&mut self, st: &Statement) -> Vec<Grantee> {
+        let named = principals_of(st);
+        let mut out: Vec<Grantee> = named.iter().flat_map(|p| self.may_be(p)).collect();
+        if let Principal::Object {
+            federated,
+            canonical,
+            ..
+        } = &st.principal
+        {
+            if !federated.is_empty() || !canonical.is_empty() {
+                out.push(Grantee::Pattern("*".to_string()));
+            }
+        }
+        out
+    }
+
+    /// What the Denies of statements of the policy of `address` surely deny, with no note.
+    fn doc_denies_quietly(&mut self, statements: &[Statement], address: &'a Address) -> Vec<Item> {
+        let notes = std::mem::take(&mut *self.notes);
+        let out = self.doc_denies(statements, "", Who::Set(address), Some(address));
+        *self.notes = notes;
+        out
+    }
+
+    /// What the Denies of the policy of `address` may deny `bounds` beside what is read of them.
+    fn doubt_denies(
+        &mut self,
+        dropped: Dropped,
+        address: &'a Address,
+        statements: &[Statement],
+        bounds: Vec<Grantee>,
+    ) {
+        let read = self.doc_denies_quietly(statements, address);
+        let is = |a: &Item, b: &Item| a.deed == b.deed && a.target == b.target;
+        let deny: Vec<Item> = statements
+            .iter()
+            .flat_map(|st| self.may_deny(dropped, st, Who::Set(address), Some(address)))
+            .filter(|i| {
+                let same = |r: &&Item| {
+                    is(r, i) && (r.conditions.is_empty() || r.conditions == i.conditions)
+                };
+                !read.iter().any(|r| same(&r))
+            })
+            .collect();
+        let whom: Vec<String> = bounds
+            .iter()
+            .map(|b| match b {
+                Grantee::Pattern(_) => "everyone".to_string(),
+                Grantee::Decl(Identity::Scope(a)) => a.replace("aws:", "account "),
+                Grantee::Decl(Identity::Credential(l)) => l.clone(),
+                Grantee::Decl(i) => i.terraform().map_or_else(String::new, |a| a.to_string()),
+            })
+            .collect();
+        self.outside.doubt(Unread {
+            base: format!("UnreadDeniesOf{}", base_name(self.resource(address))),
+            label: format!(
+                "what the policy of {address} may deny {} and is not read",
+                whom.join(", ")
+            ),
+            deny,
+            bounds,
+            over: Vec::new(),
+        });
     }
 
     /// The guardrails of the components `by` lifts (an allow: through any way) or keeps in place (a
@@ -1127,6 +1301,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 deed: Deed::Revoke,
                 target: Grantee::Decl(g.draft.identity.clone()),
                 conditions: Vec::new(),
+                proof: Proof::Proven,
             })
             .collect()
     }
@@ -1181,7 +1356,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             let g = &mut self.guards[i];
             for (of, block) in &blocks {
                 if *of == g.of {
-                    g.draft.deny.push(Item::on(Deed::Revoke, block.clone()));
+                    let revoke = Item::on(Deed::Revoke, block.clone(), Proof::Proven);
+                    g.draft.deny.push(revoke);
                 }
             }
         }
@@ -1245,8 +1421,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     key: Some(address),
                     account: Self::arn_account(arn),
                     grantee: None,
-                    allow: vec![Item::on(Deed::Read, Identity::Resource(address.clone()))],
-                    callers: BTreeSet::new(),
+                    // Which operations a grant that somebody makes holds is not known.
+                    allow: vec![Item::on(
+                        Deed::Read,
+                        Identity::Resource(address.clone()),
+                        Proof::Assumed,
+                    )],
+                    callers: BTreeMap::new(),
                 });
             }
         }
@@ -1285,7 +1466,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     account: Some(account),
                     grantee,
                     allow,
-                    callers: BTreeSet::new(),
+                    callers: BTreeMap::new(),
                 });
             }
         }
@@ -1317,7 +1498,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     ]
                     .into_iter()
                     .filter(|&(_, given)| given)
-                    .map(|(d, _)| Item::on(d, Identity::Resource((*b).clone())))
+                    // The role of the grants' location acts, and what it may do is not read.
+                    .map(|(d, _)| Item::on(d, Identity::Resource((*b).clone()), Proof::Assumed))
                 })
                 .collect()
         };
@@ -1329,7 +1511,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .copied()
             .collect();
         if grants.is_empty() {
-            self.notes.add(
+            self.notes.gave(
                 format!("s3:GetDataAccess in {account}"),
                 "no aws_s3control_access_grant is in the state; every bucket is read as granted to \
                  whoever may call it",
@@ -1345,7 +1527,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .filter(|a| iam && self.by_arn.contains_key(a))
                 .map(str::to_string);
             if grantee.is_none() {
-                self.notes.add(
+                self.notes.gave(
                     &g.address,
                     "its grantee is no role or user of the state; read as whoever may call \
                      s3:GetDataAccess",
@@ -1416,6 +1598,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                 continue;
             }
             let target = Grantee::Decl(self.derived[i].identity.clone());
+            // A grant of the state that names the caller is the one fact that proves it: a grant on a key, or
+            // one that the state lacks, somebody has to make first.
+            let named = d.key.is_none() && d.grantee.is_some() && caller.is_some();
+            let every = Statements(vec![st]).covers_every(d.action, &Template(&d.resource));
+            let proof = Proof::when(named && every && self.is_read(st));
             for more in lets {
                 let mut both = conditions.to_vec();
                 both.extend(more);
@@ -1425,12 +1612,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     deed: Deed::Assume,
                     target: target.clone(),
                     conditions: both,
+                    proof,
                 });
             }
             if let Some(c) = caller {
-                self.derived[i]
-                    .callers
-                    .insert(Identity::Resource(c.clone()));
+                self.derived[i].trusts(Identity::Resource(c.clone()), proof);
             }
         }
         out
@@ -1446,6 +1632,22 @@ impl<'p, 'a> Reading<'p, 'a> {
             .iter()
             .filter(|d| only.is_none() || d.key == only)
             .filter(|d| by.covers_every(d.action, &Template(&d.resource)))
+            .map(|d| (Deed::Assume, Grantee::Decl(d.identity.clone())))
+            .collect()
+    }
+
+    /// The assumes of the derived sets that a Deny may touch.
+    pub(super) fn derived_touched(
+        &self,
+        action: &Match,
+        on: Option<&Match>,
+        only: Option<&Address>,
+    ) -> Vec<(Deed, Grantee)> {
+        self.derived
+            .iter()
+            .filter(|d| only.is_none() || d.key == only)
+            .filter(|d| d.key.is_none() && action.covers(d.action, false))
+            .filter(|d| on.is_none_or(|m| m.covers_some(&Template(&d.resource), true)))
             .map(|d| (Deed::Assume, Grantee::Decl(d.identity.clone())))
             .collect()
     }
@@ -1473,7 +1675,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 d.identity.clone(),
                 d.base.clone(),
                 d.label.clone(),
-                Some(d.callers.iter().cloned().collect()),
+                Some(d.callers.iter().map(|(i, p)| (i.clone(), *p)).collect()),
             );
             draft.allow = d.allow.clone();
             draft.allow.extend(beside);
@@ -1500,11 +1702,10 @@ impl<'p, 'a> Reading<'p, 'a> {
     pub(super) fn record_callers(&mut self, identity: &Identity, items: &[Item]) {
         for d in &mut self.derived {
             let target = Grantee::Decl(d.identity.clone());
-            if items
-                .iter()
-                .any(|i| i.deed == Deed::Assume && i.target == target)
-            {
-                d.callers.insert(identity.clone());
+            for i in items {
+                if i.deed == Deed::Assume && i.target == target {
+                    d.trusts(identity.clone(), i.proof);
+                }
             }
         }
     }
@@ -1540,14 +1741,15 @@ impl<'p, 'a> Reading<'p, 'a> {
             if !lists.is_empty() {
                 let items: Vec<Item> = lists
                     .into_iter()
-                    .map(|d| Item::on(d, Identity::Resource(address.clone())))
+                    // What the lists of the objects say is in no state.
+                    .map(|d| Item::on(d, Identity::Resource(address.clone()), Proof::Assumed))
                     .collect();
                 self.give_anyone_items(&items);
             }
         }
     }
 
-    fn is_grant(&self, owner: &str) -> bool {
+    pub(super) fn is_grant(&self, owner: &str) -> bool {
         self.ids
             .of_type("aws_kms_grant")
             .iter()
@@ -1581,7 +1783,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         } = &st.principal
         {
             for s in service.iter().chain(federated) {
-                self.notes.add(
+                self.notes.less(
                     owner,
                     format!("it lets {s} act on {address}; that is not modeled"),
                 );
@@ -1594,19 +1796,24 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .get(&label, || format!("IdentityCanonicalUser{}", camel(&short)))
                     .identity
                     .clone();
-                self.notes.add(
+                let proof = self.notes.gives(
                     owner,
                     format!(
                         "the canonical user {id} is read as an account outside the state; the state \
                          does not say whose it is"
                     ),
                 );
-                self.give_outside(&identity, items);
+                let items: Vec<Item> = items.iter().cloned().map(|i| i.but(proof)).collect();
+                self.give_outside(&identity, &items);
             }
         }
+        // `NotPrincipal` spares whom it names.
+        let named = Proof::when(!st.not_principal);
+        let items: Vec<Item> = items.iter().cloned().map(|i| i.but(named)).collect();
+        let items = items.as_slice();
         for p in principals_of(st) {
             match self.named(&p) {
-                Named::Anyone if for_services(st) => self.notes.add(
+                Named::Anyone if for_services(st) => self.notes.less(
                     owner,
                     format!(
                         "its condition on {} lets only an AWS service act on {address}; that is not \
@@ -1631,6 +1838,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                         // would if the permissions came from a key policy, IAM policy": of another
                         // account it needs no policy of its own.
                         if self.is_grant(owner) {
+                            // Which operations it holds, and whether it is retired, the state may not say.
+                            let items: Vec<Item> = items
+                                .iter()
+                                .cloned()
+                                .map(|i| i.but(Proof::Assumed))
+                                .collect();
+                            let items = items.as_slice();
                             self.pass_boundary(of, session, items);
                             drafts[i].allow.extend(items.iter().cloned());
                             let set = Identity::Resource(of.address.clone());
@@ -1642,15 +1856,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 Named::Outside { account, .. } => {
                     let identity = self.outside_account(&account);
-                    self.give_outside(&identity, items);
+                    // The policies of the other account are in no state.
+                    let items: Vec<Item> = items
+                        .iter()
+                        .cloned()
+                        .map(|i| i.but(Proof::Assumed))
+                        .collect();
+                    self.give_outside(&identity, &items);
                 }
-                Named::Service(s) => self.notes.add(
+                Named::Service(s) => self.notes.less(
                     owner,
                     format!("it lets {s} act on {address}; that is not modeled"),
                 ),
                 Named::Unknown(p) => self
                     .notes
-                    .add(owner, format!("it names {p}, which is not in the state")),
+                    .less(owner, format!("it names {p}, which is not in the state")),
             }
         }
     }

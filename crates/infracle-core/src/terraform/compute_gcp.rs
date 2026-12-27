@@ -436,7 +436,7 @@ impl<'a> Computes<'a> {
 
     pub(super) fn note(&self, notes: &mut Notes) {
         for (of, text) in &self.notes {
-            notes.add(of, text);
+            notes.gave(of, text);
         }
     }
 }

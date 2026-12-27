@@ -7,7 +7,7 @@ use Source::{Inference, Page};
 
 /// `(permission, one of which the same member needs beside it on the cluster, source)`: what puts code into a
 /// cluster, or into a pod that is in it.
-type Way = (&'static str, &'static [&'static str], Source);
+type Way = (&'static str, &'static [&'static str], Source, Proves);
 
 const NONE: &[&str] = &[];
 /// "allowing users to create bindings to roles with rights they do not already have" takes `bind`.
@@ -18,96 +18,124 @@ const ESCALATE_CLUSTER: &[&str] = &["container.clusterRoles.escalate"];
 const REQUEST: &[&str] = &["container.certificateSigningRequests.create"];
 
 pub(super) const WRITES: [Way; 45] = [
-    ("container.pods.create", NONE, Page),
-    ("container.deployments.create", NONE, Page),
-    ("container.deployments.update", NONE, Inference),
-    ("container.daemonSets.create", NONE, Page),
-    ("container.statefulSets.create", NONE, Page),
-    ("container.jobs.create", NONE, Page),
-    ("container.cronJobs.create", NONE, Page),
-    ("container.pods.exec", NONE, Inference),
-    ("container.replicaSets.create", NONE, Page),
-    ("container.replicationControllers.create", NONE, Page),
-    ("container.petSets.create", NONE, Inference),
-    ("container.scheduledJobs.create", NONE, Inference),
-    ("container.daemonSets.update", NONE, Inference),
-    ("container.statefulSets.update", NONE, Inference),
-    ("container.cronJobs.update", NONE, Inference),
-    ("container.replicaSets.update", NONE, Inference),
-    ("container.replicationControllers.update", NONE, Inference),
-    ("container.petSets.update", NONE, Inference),
-    ("container.scheduledJobs.update", NONE, Inference),
-    ("container.pods.update", NONE, Page),
-    ("container.nodes.proxy", NONE, Page),
-    ("container.pods.attach", NONE, Inference),
-    ("container.clusters.impersonate", NONE, Inference),
-    ("container.serviceAccounts.createToken", NONE, Inference),
-    ("container.clusterRoleBindings.create", BIND, Page),
-    ("container.clusterRoleBindings.update", BIND, Page),
-    ("container.roleBindings.create", BIND_ANY, Page),
-    ("container.roleBindings.update", BIND_ANY, Page),
-    ("container.clusterRoles.update", ESCALATE_CLUSTER, Inference),
-    ("container.roles.update", ESCALATE, Inference),
-    ("container.mutatingWebhookConfigurations.create", NONE, Page),
-    ("container.mutatingWebhookConfigurations.update", NONE, Page),
+    ("container.pods.create", NONE, Page, No),
+    ("container.deployments.create", NONE, Page, No),
+    ("container.deployments.update", NONE, Inference, No),
+    ("container.daemonSets.create", NONE, Page, No),
+    ("container.statefulSets.create", NONE, Page, No),
+    ("container.jobs.create", NONE, Page, No),
+    ("container.cronJobs.create", NONE, Page, No),
+    ("container.pods.exec", NONE, Inference, No),
+    ("container.replicaSets.create", NONE, Page, No),
+    ("container.replicationControllers.create", NONE, Page, No),
+    ("container.petSets.create", NONE, Inference, No),
+    ("container.scheduledJobs.create", NONE, Inference, No),
+    ("container.daemonSets.update", NONE, Inference, No),
+    ("container.statefulSets.update", NONE, Inference, No),
+    ("container.cronJobs.update", NONE, Inference, No),
+    ("container.replicaSets.update", NONE, Inference, No),
+    (
+        "container.replicationControllers.update",
+        NONE,
+        Inference,
+        No,
+    ),
+    ("container.petSets.update", NONE, Inference, No),
+    ("container.scheduledJobs.update", NONE, Inference, No),
+    ("container.pods.update", NONE, Page, No),
+    ("container.nodes.proxy", NONE, Page, No),
+    ("container.pods.attach", NONE, Inference, No),
+    ("container.clusters.impersonate", NONE, Inference, No),
+    ("container.serviceAccounts.createToken", NONE, Inference, No),
+    ("container.clusterRoleBindings.create", BIND, Page, No),
+    ("container.clusterRoleBindings.update", BIND, Page, No),
+    ("container.roleBindings.create", BIND_ANY, Page, No),
+    ("container.roleBindings.update", BIND_ANY, Page, No),
+    (
+        "container.clusterRoles.update",
+        ESCALATE_CLUSTER,
+        Inference,
+        No,
+    ),
+    ("container.roles.update", ESCALATE, Inference, No),
+    (
+        "container.mutatingWebhookConfigurations.create",
+        NONE,
+        Page,
+        No,
+    ),
+    (
+        "container.mutatingWebhookConfigurations.update",
+        NONE,
+        Page,
+        No,
+    ),
     (
         "container.initializerConfigurations.create",
         NONE,
         Inference,
+        No,
     ),
     (
         "container.initializerConfigurations.update",
         NONE,
         Inference,
+        No,
     ),
-    ("container.podPresets.create", NONE, Inference),
-    ("container.podPresets.update", NONE, Inference),
+    ("container.podPresets.create", NONE, Inference, No),
+    ("container.podPresets.update", NONE, Inference, No),
     (
         "container.certificateSigningRequests.approve",
         REQUEST,
         Page,
+        No,
     ),
-    ("container.apiServices.create", NONE, Inference),
-    ("container.apiServices.update", NONE, Inference),
-    ("container.configMaps.update", NONE, Inference),
-    ("container.secrets.update", NONE, Inference),
-    ("container.thirdPartyObjects.create", NONE, Inference),
-    ("container.thirdPartyObjects.update", NONE, Inference),
-    ("container.clusters.update", NONE, Page),
-    ("container.clusters.getCredentials", NONE, Inference),
+    ("container.apiServices.create", NONE, Inference, No),
+    ("container.apiServices.update", NONE, Inference, No),
+    ("container.configMaps.update", NONE, Inference, No),
+    ("container.secrets.update", NONE, Inference, No),
+    ("container.thirdPartyObjects.create", NONE, Inference, No),
+    ("container.thirdPartyObjects.update", NONE, Inference, No),
+    ("container.clusters.update", NONE, Page, No),
+    ("container.clusters.getCredentials", NONE, Inference, No),
 ];
 
 /// What stops a part of what runs in a cluster (docs/data-policies.md, Decision 2 reads a part of a store so).
-pub(super) const DELETES: [(&str, Source); 20] = [
-    ("container.clusters.delete", Inference),
-    ("container.namespaces.delete", Inference),
-    ("container.deployments.delete", Inference),
-    ("container.statefulSets.delete", Inference),
-    ("container.daemonSets.delete", Inference),
-    ("container.replicaSets.delete", Inference),
-    ("container.replicationControllers.delete", Inference),
-    ("container.petSets.delete", Inference),
-    ("container.cronJobs.delete", Inference),
-    ("container.scheduledJobs.delete", Inference),
-    ("container.jobs.delete", Inference),
-    ("container.persistentVolumeClaims.delete", Inference),
-    ("container.persistentVolumes.delete", Inference),
-    ("container.thirdPartyObjects.delete", Inference),
-    ("container.thirdPartyResources.delete", Inference),
-    ("container.customResourceDefinitions.delete", Inference),
-    ("container.deployments.updateScale", Inference),
-    ("container.statefulSets.updateScale", Inference),
-    ("container.replicaSets.updateScale", Inference),
-    ("container.replicationControllers.updateScale", Inference),
+pub(super) const DELETES: [(&str, Source, Proves); 20] = [
+    ("container.clusters.delete", Inference, Alone),
+    ("container.namespaces.delete", Inference, No),
+    ("container.deployments.delete", Inference, No),
+    ("container.statefulSets.delete", Inference, No),
+    ("container.daemonSets.delete", Inference, No),
+    ("container.replicaSets.delete", Inference, No),
+    ("container.replicationControllers.delete", Inference, No),
+    ("container.petSets.delete", Inference, No),
+    ("container.cronJobs.delete", Inference, No),
+    ("container.scheduledJobs.delete", Inference, No),
+    ("container.jobs.delete", Inference, No),
+    ("container.persistentVolumeClaims.delete", Inference, No),
+    ("container.persistentVolumes.delete", Inference, No),
+    ("container.thirdPartyObjects.delete", Inference, No),
+    ("container.thirdPartyResources.delete", Inference, No),
+    ("container.customResourceDefinitions.delete", Inference, No),
+    ("container.deployments.updateScale", Inference, No),
+    ("container.statefulSets.updateScale", Inference, No),
+    ("container.replicaSets.updateScale", Inference, No),
+    (
+        "container.replicationControllers.updateScale",
+        Inference,
+        No,
+    ),
 ];
 
 /// The rows on the workload pools, on a node pool and on its machines.
-pub(super) const OTHERS: [(&str, Deed, Kind, Source); 11] = [
+pub(super) const OTHERS: [(&str, Deed, Kind, Source, Proves); 11] = [
     (
         "container.clusters.create",
         Deed::Assume,
         Kind::Pools,
         Inference,
+        No,
     ),
     // It may turn Workload Identity Federation on for a cluster, whose pods are then of the pool.
     (
@@ -115,6 +143,7 @@ pub(super) const OTHERS: [(&str, Deed, Kind, Source); 11] = [
         Deed::Assume,
         Kind::PoolsOfClusters,
         Inference,
+        No,
     ),
     // `nodePools.delete` and `nodePools.setSize`: "Authorization requires the following IAM permission on the
     // specified resource name: container.clusters.update".
@@ -123,18 +152,21 @@ pub(super) const OTHERS: [(&str, Deed, Kind, Source); 11] = [
         Deed::Delete,
         Kind::Cluster,
         Page,
+        No,
     ),
     (
         "container.clusters.update",
         Deed::Delete,
         Kind::NodePool,
         Page,
+        Alone,
     ),
     (
         "container.clusters.delete",
         Deed::Delete,
         Kind::NodePool,
         Inference,
+        Alone,
     ),
     // The nodes are machines of managed instance groups of the project, and read as those of [`Kind::Group`].
     (
@@ -142,54 +174,60 @@ pub(super) const OTHERS: [(&str, Deed, Kind, Source); 11] = [
         Deed::Write,
         Kind::Nodes,
         Inference,
+        No,
     ),
     (
         "compute.instanceGroupManagers.update",
         Deed::Delete,
         Kind::Nodes,
         Inference,
+        No,
     ),
     (
         "compute.instanceGroupManagers.delete",
         Deed::Delete,
         Kind::Nodes,
         Inference,
+        No,
     ),
     (
         "compute.instances.setMetadata",
         Deed::Write,
         Kind::Nodes,
         Page,
+        No,
     ),
     (
         "compute.instances.setServiceAccount",
         Deed::Write,
         Kind::Nodes,
         Inference,
+        No,
     ),
     (
         "compute.projects.setCommonInstanceMetadata",
         Deed::Write,
         Kind::Nodes,
         Page,
+        No,
     ),
 ];
 
-pub(super) fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
+pub(super) fn rows() -> impl Iterator<Item = RowOf> {
     let writes = WRITES
         .iter()
-        .map(|(p, _, _)| (*p, Deed::Write, Kind::Kubernetes, false));
+        .map(|(p, _, _, x)| (*p, Deed::Write, Kind::Kubernetes, false, *x));
     let deletes = DELETES
         .iter()
-        .map(|(p, _)| (*p, Deed::Delete, Kind::Cluster, false));
-    let others = OTHERS.iter().map(|(p, d, k, _)| (*p, *d, *k, false));
+        .map(|(p, _, x)| (*p, Deed::Delete, Kind::Cluster, false, *x));
+    let others = OTHERS.iter().map(|(p, d, k, _, x)| (*p, *d, *k, false, *x));
     writes.chain(deletes).chain(others)
 }
 
 /// What the same member needs beside a permission that writes a cluster.
 pub(super) fn beside(permission: &str) -> Need {
-    let way = WRITES.iter().find(|(p, _, _)| *p == permission);
-    match way.map_or(NONE, |(_, beside, _)| beside) {
+    let way = WRITES.iter().find(|(p, _, _, _)| *p == permission);
+    match way.map_or(NONE, |(_, beside, _, _)| beside) {
         [] => Need::Nothing,
         some => Need::Beside(some),
     }
@@ -199,7 +237,7 @@ pub(super) fn beside(permission: &str) -> Need {
 pub(super) fn seconds() -> impl Iterator<Item = &'static str> {
     WRITES
         .iter()
-        .flat_map(|(_, beside, _)| beside.iter().copied())
+        .flat_map(|(_, beside, _, _)| beside.iter().copied())
 }
 
 impl<'p, 'a> Reading<'p, 'a> {

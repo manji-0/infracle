@@ -7,9 +7,9 @@
 
 use super::build::{BuildError, Ids, Pass};
 use super::gcp_names::{self, Same};
-use super::messaging::Notes;
+use super::messaging::{Dropped, Notes};
 use super::secrets::MADE_FOR;
-use super::skeleton::{Field, Ty};
+use super::skeleton::{Field, KeyNeed, Ty};
 use super::state::{Attrs, Resource};
 
 /// An S3 bucket, a DynamoDB table, a Secrets Manager secret, a KMS key or a repository of images, in the region its
@@ -144,18 +144,32 @@ pub(super) fn is_for_bucket(r: &Resource, bucket: &Resource) -> bool {
     named.is_some() && [bucket.attrs.text("bucket"), bucket.id()].contains(&named)
 }
 
-/// Who uses the key of a store when its data is read (docs/data-policies.md, Decision 7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Use {
-    /// The service, or the caller where the state does not prove it.
-    Service,
-    /// The caller: a reader needs the key itself.
-    Caller,
-}
-
 /// A key AWS manages (`alias/aws/s3`): nobody else can delete it or change who may use it.
 fn customer(key: &&str) -> bool {
     !key.is_empty() && !key.contains("alias/aws/")
+}
+
+/// Whether whoever writes `r` or describes it may need a key of the customer's, which no row and no
+/// `encryptedWith` asks for.
+pub(super) fn has_customer_key(r: &Resource, ids: &Ids<'_>) -> bool {
+    let more = match r.tf_type.as_str() {
+        "aws_sns_topic" => vec![r.attrs.text("kms_master_key_id")],
+        "aws_lambda_function" => vec![r.attrs.text("kms_key_arn")],
+        "aws_sfn_state_machine" => {
+            let blocks = r.attrs.blocks("encryption_configuration");
+            blocks.iter().map(|b| b.text("kms_key_id")).collect()
+        }
+        _ => Vec::new(),
+    };
+    more.iter().flatten().any(customer) || !named_keys(r, ids).is_empty()
+}
+
+/// Whether the state shows what `r` is encrypted with. That of a bucket is in a resource of its own, which another
+/// state may hold; after a refresh the bucket shows it too.
+pub(super) fn keys_shown(r: &Resource, ids: &Ids<'_>) -> bool {
+    let named = "server_side_encryption_configuration";
+    let own = ids.of_type("aws_s3_bucket_server_side_encryption_configuration");
+    r.tf_type != "aws_s3_bucket" || r.attrs.has(named) || own.iter().any(|c| is_for_bucket(c, r))
 }
 
 /// The customer keys an AWS resource names as the ones that encrypt its data, as the state writes
@@ -274,14 +288,19 @@ fn managed_by<'a>(secret: &Resource, ids: &Ids<'a>) -> Option<(&'a Resource, Opt
         })
 }
 
+/// The keys the data of an AWS component is under.
+#[derive(Default)]
+pub(super) struct Keys<'a> {
+    /// Those the state declares, and whether a reader needs each.
+    pub declared: Vec<(&'a Resource, KeyNeed)>,
+    /// A reader may need one the state lacks.
+    pub lacking: Option<Dropped>,
+}
+
 /// The declared keys the data of an AWS component is under, each with who uses it when the data is
 /// read (Decision 7's table), and the notes that say what is not read of them.
-pub(super) fn keys_of<'a>(
-    r: &'a Resource,
-    ids: &Ids<'a>,
-    notes: &mut Notes,
-) -> Vec<(&'a Resource, Use)> {
-    let mut out: Vec<(&'a Resource, Use)> = Vec::new();
+pub(super) fn keys_of<'a>(r: &'a Resource, ids: &Ids<'a>, notes: &mut Notes) -> Keys<'a> {
+    let mut out: Vec<(&'a Resource, KeyNeed)> = Vec::new();
     let mut named = named_keys(r, ids);
     let managed = (r.tf_type == "aws_secretsmanager_secret")
         .then(|| managed_by(r, ids))
@@ -291,11 +310,10 @@ pub(super) fn keys_of<'a>(
             named.push(key);
         }
     }
-    let mut lacking = false;
+    let mut lacking = None;
     for key in named {
         let found = keys_named(key, ids);
         if found.is_empty() {
-            lacking = true;
             // Where the service uses the key, its reader needs none.
             let by_service = matches!(
                 r.tf_type.as_str(),
@@ -305,27 +323,30 @@ pub(super) fn keys_of<'a>(
                     | "aws_elasticache_replication_group"
                     | "aws_instance"
             );
-            let reader = if by_service {
-                " is"
-            } else {
-                ", and that a reader may need the key, are"
-            };
-            notes.add(
-                &r.address,
+            let text = |reader: &str| {
                 format!(
                     "it is encrypted with the key {key}, which is no aws_kms_key of the state; that \
                      whoever deletes the key deletes the data{reader} not read"
-                ),
-            );
+                )
+            };
+            if by_service {
+                notes.less(&r.address, text(" is"));
+            } else {
+                let reader = ", and that a reader may need the key, are";
+                lacking = Some(notes.denies(&r.address, text(reader)));
+            }
         }
         for k in found {
             if !out.iter().any(|(x, _)| x.address == k.address) {
-                out.push((k, Use::Service));
+                out.push((k, KeyNeed::No));
             }
         }
     }
     if out.is_empty() {
-        return out;
+        return Keys {
+            declared: out,
+            lacking,
+        };
     }
     let keys = out
         .iter()
@@ -336,14 +357,17 @@ pub(super) fn keys_of<'a>(
     // needs `kms:Decrypt`. The two resources must name one key.
     // A replica in another Region is under a key of that Region, and a key whose ARN the state does not
     // give is named by no statement the import reads.
-    let one = !lacking
+    let one = lacking.is_none()
         && managed.is_some_and(|(_, key)| key.is_some())
         && r.attrs.blocks("replica").is_empty()
         && out.len() == 1
         && out[0].0.arn().is_some();
     if one {
-        out[0].1 = Use::Caller;
-        return out;
+        out[0].1 = KeyNeed::Caller;
+        return Keys {
+            declared: out,
+            lacking,
+        };
     }
     let why = match r.tf_type.as_str() {
         "aws_secretsmanager_secret" if managed.is_some() => {
@@ -363,16 +387,27 @@ pub(super) fn keys_of<'a>(
             "its reader needs the key too, but messages from before the setting do not follow it"
         }
         // The service uses the key; its reader needs none.
-        _ => return out,
+        _ => {
+            return Keys {
+                declared: out,
+                lacking,
+            }
+        }
     };
-    notes.add(
+    let need = notes.key(
         &r.address,
         format!(
             "it is encrypted with {keys}: {why}, so a set that reads it is read as needing no key; \
              if it does, write `caller(...)` in an `override` of `encryptedWith`"
         ),
     );
-    out
+    for (_, by) in &mut out {
+        *by = need;
+    }
+    Keys {
+        declared: out,
+        lacking,
+    }
 }
 
 /// The path of a Compute Engine link, from its project on.
@@ -463,7 +498,7 @@ pub(super) fn google_keys_of<'a>(
         for k in ids.of_type(gcp_names::CRYPTO_KEY) {
             match gcp_names::same(ids, &name, &gcp_names::names_of(k)) {
                 Same::No => continue,
-                Same::Maybe => notes.add(
+                Same::Maybe => notes.beside(
                     &r.address,
                     format!(
                         "the key {named} it is encrypted with may be {}, which the state does not \
@@ -479,7 +514,7 @@ pub(super) fn google_keys_of<'a>(
             }
         }
         if !some {
-            notes.add(
+            notes.less(
                 &r.address,
                 format!(
                     "it is encrypted with the key {named}, which is no {} of the state; that whoever \
@@ -511,7 +546,7 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
                     let arn = s.text("secret_arn");
                     let secrets = ids.of_type("aws_secretsmanager_secret");
                     if arn.is_some() && !secrets.iter().any(|x| x.arn() == arn) {
-                        notes.add(
+                        notes.less(
                             &r.address,
                             format!(
                                 "its master password is in the secret {}, and the state has no \
@@ -523,39 +558,39 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
                 }
             }
             "aws_kms_key" => {
-                notes.add(
+                notes.less(
                     &r.address,
                     NO_WRITE,
                 );
-                notes.add(
+                notes.less(
                     &r.address,
                     "the grants AWS services create on it, and an account it is shared with by AWS \
                      RAM, are not in a state; who reaches it only through them is not read",
                 );
             }
             gcp_names::CRYPTO_KEY => {
-                notes.add(
+                notes.less(
                     &r.address,
                     NO_WRITE,
                 );
-                notes.add(
+                notes.less(
                     &r.address,
                     "Google does not document what cloudkms.cryptoKeyVersions.trustedImportExport \
                      exports, so who holds it is not read",
                 );
                 if matches!(r.attrs.text("purpose"), Some("ASYMMETRIC_SIGN" | "MAC")) {
-                    notes.add(
+                    notes.less(
                         &r.address,
                         "it signs, and who may sign with it is not read",
                     );
                 }
                 match protection(r) {
-                    Some("HSM_SINGLE_TENANT") => notes.add(
+                    Some("HSM_SINGLE_TENANT") => notes.less(
                         &r.address,
                         "whoever has its single-tenant HSM instance deleted deletes it; that takes a \
                          quorum of approvals, which is not read",
                     ),
-                    Some(p) if p.starts_with("EXTERNAL") => notes.add(
+                    Some(p) if p.starts_with("EXTERNAL") => notes.less(
                         &r.address,
                         "its key material is outside Google Cloud, and who may use or delete it there \
                          is not read",
@@ -565,10 +600,10 @@ pub(super) fn note_unread(ids: &Ids<'_>, prefix: &str, notes: &mut Notes) {
             }
             super::images::ECR | super::images::DOCKER => {
                 if let Some(note) = super::images::note_of(ids, r) {
-                    notes.add(&r.address, note);
+                    notes.less(&r.address, note);
                 }
             }
-            "aws_s3_bucket" => notes.add(
+            "aws_s3_bucket" => notes.place(
                 &r.address,
                 "its ARN names no account, so it is read as in every account, and a guardrail over \
                  an account does not protect it; give it one with `override`",

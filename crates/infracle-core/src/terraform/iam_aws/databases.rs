@@ -78,7 +78,7 @@ impl<'a> DbCopy<'a> {
 /// Whether an RDS instance may hold tenant databases: an RDS for Oracle CDB whose state does not say
 /// it is in the single-tenant configuration, or an engine the state does not name. To convert a
 /// single-tenant one takes `rds:ModifyDBInstance`, which gives the database on its own.
-pub(super) fn may_have_tenants(r: &Resource) -> bool {
+pub(in crate::terraform) fn may_have_tenants(r: &Resource) -> bool {
     let cdb = |e: &str| e.starts_with("oracle") && e.ends_with("-cdb");
     r.tf_type == "aws_db_instance"
         && r.attrs.flag("multi_tenant") != Some(false)
@@ -228,6 +228,8 @@ impl<'a> Reading<'_, 'a> {
                 deed: Deed::Assume,
                 target: Grantee::Decl(c.identity.clone()),
                 conditions: conditions.to_vec(),
+                // Somebody has to restore it first.
+                proof: Proof::Assumed,
             });
         }
         out
@@ -302,7 +304,7 @@ impl<'a> Reading<'_, 'a> {
                 }
                 continue;
             }
-            self.notes.add(
+            let proof = self.notes.gives(
                 &c.of.address,
                 if c.managed_at_restore {
                     "who may restore a copy of it is known, and whether a copy exists is not: a set \
@@ -318,11 +320,12 @@ impl<'a> Reading<'_, 'a> {
                 c.identity,
                 c.base,
                 c.label,
-                Some(c.callers.into_iter().collect()),
+                Some(c.callers.into_iter().map(|i| (i, proof)).collect()),
             );
             draft.allow = vec![Item::on(
                 Deed::Read,
                 Identity::Resource(c.of.address.clone()),
+                proof,
             )];
             draft.created_by = c.creators.into_iter().collect();
             draft.account = Some(self.outside.derived_home());
@@ -388,8 +391,9 @@ impl<'a> Reading<'_, 'a> {
                                 && (st.effect == Effect::Deny
                                     || st.condition.iter().flatten().next().is_some())
                         });
+                    // No call of the Data API proves a deed: which login it has is not known.
                     if calls && limited {
-                        self.notes.add(
+                        self.notes.gave(
                             &p.address,
                             format!(
                                 "a Deny, a condition or a permissions boundary on {GET} is not read for \
@@ -398,7 +402,7 @@ impl<'a> Reading<'_, 'a> {
                         );
                     }
                     if only_outside && calls {
-                        self.notes.add(
+                        self.notes.gave(
                             &p.address,
                             format!(
                                 "it may read a secret that is not in the state, which may hold a \

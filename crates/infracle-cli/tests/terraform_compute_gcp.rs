@@ -4,6 +4,7 @@
 //! same over random states.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -155,6 +156,7 @@ fn topic(project: &str) -> Value {
 struct Import {
     _dir: tempfile::TempDir,
     state: String,
+    /// Without the marks.
     out: String,
 }
 
@@ -175,8 +177,8 @@ fn import_of(resources: Vec<Value>) -> Import {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     Import {
         _dir: dir,
+        out: unmarked(&path, &run.stdout),
         state: path,
-        out: run.stdout,
     }
 }
 

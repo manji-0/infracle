@@ -3,6 +3,7 @@
 //! must still reach the secret, the key or what they hold.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -54,7 +55,7 @@ fn import(resources: &[Value]) -> String {
     let (_dir, model) = fixture(&run.stdout);
     let check = infracle(&["check", &model]);
     assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
-    run.stdout
+    unmarked(&path, &run.stdout)
 }
 
 fn email(name: &str) -> String {
@@ -2037,6 +2038,7 @@ fn no_value_of_a_secret_is_printed() {
         // The metadata of the machine is planted too (docs/compute-roles.md, P51e).
         .map(|l| match l.contains("runsAs: [") {
             true => l
+                .replace("uncertain(SqlDatabaseInstanceOrdersLogin)", "")
                 .replace("SqlDatabaseInstanceOrdersLogin", "")
                 .replace("[, ", "[")
                 .replace(", ]", "]"),

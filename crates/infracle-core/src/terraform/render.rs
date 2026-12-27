@@ -1,7 +1,8 @@
 //! A [`Skeleton`] as the text of a `.infra` file.
 
 use super::skeleton::{
-    Decl, Field, Fulfil, Grantee, Identity, Place, Skeleton, Statement, Target, Wrap, MODULES,
+    Decl, Field, Fulfil, Grantee, Identity, KeyNeed, Place, Proof, Skeleton, Statement, Target,
+    Wrap, MODULES,
 };
 use super::state::Address;
 use infracle_syntax::escape;
@@ -54,6 +55,8 @@ pub fn render(skeleton: &Skeleton, source: &str) -> String {
 struct Names {
     by_identity: BTreeMap<Identity, String>,
     internet: Option<String>,
+    /// Whether what the state does not prove is marked.
+    marked: bool,
 }
 
 impl Names {
@@ -61,6 +64,7 @@ impl Names {
         let mut names = Names {
             by_identity: BTreeMap::new(),
             internet: None,
+            marked: skeleton.marked,
         };
         for d in &skeleton.decls {
             let name = d.name.as_str().to_string();
@@ -125,6 +129,9 @@ impl Names {
 fn decl_line(decl: &Decl, names: &Names) -> String {
     let mut fields = vec![format!("label: \"{}\"", escape(&decl.label))];
     fields.extend(decl.fields.iter().filter_map(|f| field(f, names)));
+    if names.marked && decl.takes_marks() {
+        fields.push("marked: true".to_string());
+    }
     if let Some(address) = decl.terraform() {
         fields.push(format!("terraform: \"{}\"", escape(address.as_str())));
     }
@@ -257,45 +264,38 @@ fn field(field: &Field, names: &Names) -> Option<String> {
         Field::Allow(statements) => format!("allow: [{}]", statements_text(statements, names)),
         Field::Deny(statements) if statements.is_empty() => return None,
         Field::Deny(statements) => format!("deny: [{}]", statements_text(statements, names)),
-        Field::Trusts(sets) => format!("trusts: [{}]", identities_text(sets, names)),
-        Field::RunsAs(sets) => format!(
-            "runsAs: [{}]",
-            sets.iter()
-                .map(|(set, _)| names.of_identity(set.clone()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        Field::Trusts(sets) => {
+            let sets = sets.iter().map(|(set, proof)| (set, proof.is_proven()));
+            format!("trusts: [{}]", marked_names(sets, names))
+        }
+        Field::RunsAs(sets) => {
+            let sets = sets.iter().map(|(set, proved)| (set, *proved));
+            format!("runsAs: [{}]", marked_names(sets, names))
+        }
         Field::Shareable => "shareable: true".to_string(),
         Field::Admits(entries) => format!("admits: [{}]", statements_text(entries, names)),
         Field::EncryptedWith(keys) => format!(
             "encryptedWith: [{}]",
             keys.iter()
-                .map(|(key, caller)| {
+                .map(|(key, need)| {
                     let name = names.of_identity(key.clone());
-                    if *caller {
-                        format!("caller({name})")
-                    } else {
-                        name.to_string()
+                    match need {
+                        KeyNeed::No => name.to_string(),
+                        KeyNeed::Maybe => format!("uncertain(caller({name}))"),
+                        KeyNeed::Caller => format!("caller({name})"),
                     }
                 })
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        Field::Unlocks(sets) => format!(
-            "unlocks: [{}]",
-            sets.iter()
-                .map(|(set, _)| names.of_identity(set.clone()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        Field::CodeFrom(sources) => format!(
-            "codeFrom: [{}]",
-            sources
-                .iter()
-                .map(|(source, _)| names.of_identity(source.clone()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        Field::Unlocks(sets) => {
+            let sets = sets.iter().map(|(set, proved)| (set, *proved));
+            format!("unlocks: [{}]", marked_names(sets, names))
+        }
+        Field::CodeFrom(sources) => {
+            let sources = sources.iter().map(|(source, proved)| (source, *proved));
+            format!("codeFrom: [{}]", marked_names(sources, names))
+        }
         Field::Policies(docs) => format!("policies: [{}]", identities_text(docs, names)),
         Field::Account(a) => format!("account: {}", names.of_identity(a.clone())),
         Field::Within(a) => format!("partOf: {}", names.of_identity(a.clone())),
@@ -320,6 +320,20 @@ fn field(field: &Field, names: &Names) -> Option<String> {
     Some(text)
 }
 
+/// The names, each that the state does not prove as `uncertain(X)`.
+fn marked_names<'a>(list: impl Iterator<Item = (&'a Identity, bool)>, names: &Names) -> String {
+    list.map(|(identity, proved)| {
+        let name = names.of_identity(identity.clone());
+        match proved {
+            true => name.to_string(),
+            false if names.marked => format!("uncertain({name})"),
+            _ => name.to_string(),
+        }
+    })
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
 fn identities_text(identities: &[Identity], names: &Names) -> String {
     identities
         .iter()
@@ -328,7 +342,7 @@ fn identities_text(identities: &[Identity], names: &Names) -> String {
         .join(", ")
 }
 
-/// `read(A, B).from(N), write("*")`.
+/// `read(A, B).from(N), write("*").uncertain()`.
 fn statements_text(statements: &[Statement], names: &Names) -> String {
     statements
         .iter()
@@ -352,7 +366,15 @@ fn statements_text(statements: &[Statement], names: &Names) -> String {
                     )
                 })
                 .collect();
-            format!("{}({}){conditions}", st.deed.word(), targets.join(", "))
+            let mark = match st.proof {
+                Proof::Proven => "",
+                Proof::Assumed => ".uncertain()",
+            };
+            format!(
+                "{}({}){conditions}{mark}",
+                st.deed.word(),
+                targets.join(", ")
+            )
         })
         .collect::<Vec<_>>()
         .join(", ")

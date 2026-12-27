@@ -6,58 +6,70 @@ use super::*;
 use crate::terraform::state::Attrs;
 use Source::{Inference, Page};
 
-pub(super) const READS: [(&str, Kind, Source); 41] = [
-    ("run.services.get", Kind::Run, Inference),
-    ("run.services.list", Kind::Run, Inference),
-    ("run.revisions.get", Kind::Run, Inference),
-    ("run.revisions.list", Kind::Run, Inference),
-    ("cloudfunctions.functions.get", Kind::Function, Inference),
-    ("cloudfunctions.functions.list", Kind::Function, Inference),
+pub(super) const READS: [(&str, Kind, Source, Proves); 41] = [
+    ("run.services.get", Kind::Run, Inference, Alone),
+    ("run.services.list", Kind::Run, Inference, Alone),
+    ("run.revisions.get", Kind::Run, Inference, No),
+    ("run.revisions.list", Kind::Run, Inference, No),
+    (
+        "cloudfunctions.functions.get",
+        Kind::Function,
+        Inference,
+        No,
+    ),
+    (
+        "cloudfunctions.functions.list",
+        Kind::Function,
+        Inference,
+        No,
+    ),
     // A function is a service of Cloud Run, with the environment of the function.
-    ("run.services.get", Kind::Function, Inference),
-    ("run.services.list", Kind::Function, Inference),
-    ("run.revisions.get", Kind::Function, Inference),
-    ("run.revisions.list", Kind::Function, Inference),
-    ("run.jobs.get", Kind::Job, Inference),
-    ("run.jobs.list", Kind::Job, Inference),
-    ("run.executions.get", Kind::Job, Inference),
-    ("run.executions.list", Kind::Job, Inference),
-    ("run.tasks.get", Kind::Job, Inference),
-    ("run.tasks.list", Kind::Job, Inference),
-    ("compute.instances.get", Kind::Instance, Inference),
-    ("compute.instances.list", Kind::Instance, Inference),
-    ("compute.instances.get", Kind::Machines, Inference),
-    ("compute.instances.list", Kind::Machines, Inference),
-    ("compute.instanceTemplates.get", Kind::Group, Inference),
-    ("compute.instanceTemplates.list", Kind::Group, Inference),
-    ("composer.environments.get", Kind::Composer, Inference),
-    ("composer.environments.list", Kind::Composer, Inference),
-    ("container.secrets.get", Kind::Cluster, Page),
-    ("container.secrets.list", Kind::Cluster, Page),
+    ("run.services.get", Kind::Function, Inference, No),
+    ("run.services.list", Kind::Function, Inference, No),
+    ("run.revisions.get", Kind::Function, Inference, No),
+    ("run.revisions.list", Kind::Function, Inference, No),
+    ("run.jobs.get", Kind::Job, Inference, Alone),
+    ("run.jobs.list", Kind::Job, Inference, Alone),
+    ("run.executions.get", Kind::Job, Inference, No),
+    ("run.executions.list", Kind::Job, Inference, No),
+    ("run.tasks.get", Kind::Job, Inference, No),
+    ("run.tasks.list", Kind::Job, Inference, No),
+    ("compute.instances.get", Kind::Instance, Inference, No),
+    ("compute.instances.list", Kind::Instance, Inference, No),
+    ("compute.instances.get", Kind::Machines, Inference, No),
+    ("compute.instances.list", Kind::Machines, Inference, No),
+    ("compute.instanceTemplates.get", Kind::Group, Inference, No),
+    ("compute.instanceTemplates.list", Kind::Group, Inference, No),
+    ("composer.environments.get", Kind::Composer, Inference, No),
+    ("composer.environments.list", Kind::Composer, Inference, No),
+    ("container.secrets.get", Kind::Cluster, Page, No),
+    ("container.secrets.list", Kind::Cluster, Page, No),
     (
         "container.validatingWebhookConfigurations.create",
         Kind::Cluster,
         Page,
+        No,
     ),
     (
         "container.validatingWebhookConfigurations.update",
         Kind::Cluster,
         Page,
+        No,
     ),
     // Those below give their deed only where the state shows something that they show: see [`shows`].
-    ("container.clusters.get", Kind::Kubernetes, Inference),
-    ("container.clusters.list", Kind::Kubernetes, Inference),
-    ("compute.instances.get", Kind::Nodes, Inference),
-    ("compute.instances.list", Kind::Nodes, Inference),
-    ("compute.instanceTemplates.get", Kind::Nodes, Inference),
-    ("compute.instanceTemplates.list", Kind::Nodes, Inference),
-    ("container.configMaps.get", Kind::Cluster, Page),
-    ("container.configMaps.list", Kind::Cluster, Page),
-    ("container.pods.get", Kind::Cluster, Inference),
-    ("container.pods.list", Kind::Cluster, Inference),
-    ("compute.projects.get", Kind::Instance, Page),
-    ("compute.projects.get", Kind::Machines, Page),
-    ("compute.projects.get", Kind::Nodes, Page),
+    ("container.clusters.get", Kind::Kubernetes, Inference, No),
+    ("container.clusters.list", Kind::Kubernetes, Inference, No),
+    ("compute.instances.get", Kind::Nodes, Inference, No),
+    ("compute.instances.list", Kind::Nodes, Inference, No),
+    ("compute.instanceTemplates.get", Kind::Nodes, Inference, No),
+    ("compute.instanceTemplates.list", Kind::Nodes, Inference, No),
+    ("container.configMaps.get", Kind::Cluster, Page, No),
+    ("container.configMaps.list", Kind::Cluster, Page, No),
+    ("container.pods.get", Kind::Cluster, Inference, No),
+    ("container.pods.list", Kind::Cluster, Inference, No),
+    ("compute.projects.get", Kind::Instance, Page, No),
+    ("compute.projects.get", Kind::Machines, Page, No),
+    ("compute.projects.get", Kind::Nodes, Page, No),
 ];
 
 /// Whether a permission of a row that asks for it shows something of what `r` is given: the metadata of its
@@ -109,6 +121,8 @@ pub(super) const LISTS: [&str; 6] = [
     "composer.environments.list",
 ];
 
-pub(super) fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
-    READS.iter().map(|(p, k, _)| (*p, Deed::Read, *k, false))
+pub(super) fn rows() -> impl Iterator<Item = RowOf> {
+    READS
+        .iter()
+        .map(|(p, k, _, x)| (*p, Deed::Read, *k, false, *x))
 }

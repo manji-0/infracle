@@ -15,14 +15,16 @@ use super::gcp_roles;
 use super::iam_sets::{identity_base, Draft, Item, Outside};
 use super::images;
 use super::messaging::Notes;
+use super::proves::{Fact::*, Proves, Proves::*};
 use super::pubsub::{first, full_name, google_managed, policy_bindings};
-use super::skeleton::{Deed, Grantee, Identity};
+use super::skeleton::{Deed, Grantee, Identity, KeyNeed, Proof};
 use super::state::{Address, Resource};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod deny;
 mod gke;
+mod marks;
 mod reads;
 mod repositories;
 mod storage;
@@ -169,13 +171,14 @@ const EMPTY_BUCKET: [&str; 2] = ["storage.objects.delete", "storage.buckets.upda
 /// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
 /// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
 /// rows table); every permission is in the generated role data.
-const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
+const ROWS: [(&str, Deed, Kind, bool, Source, Proves); 69] = [
     (
         "iam.serviceAccounts.actAs",
         Deed::Pass,
         Kind::Account,
         false,
         Source::Page,
+        NoStep,
     ),
     (
         "iam.serviceAccounts.getAccessToken",
@@ -183,6 +186,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Account,
         false,
         Source::Page,
+        Alone,
     ),
     (
         "iam.serviceAccounts.implicitDelegation",
@@ -190,6 +194,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Account,
         false,
         Source::Page,
+        No,
     ),
     (
         "iam.serviceAccounts.signBlob",
@@ -197,6 +202,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Account,
         false,
         Source::Page,
+        No,
     ),
     (
         "iam.serviceAccounts.signJwt",
@@ -204,6 +210,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Account,
         false,
         Source::Page,
+        No,
     ),
     (
         "iam.serviceAccountKeys.create",
@@ -211,6 +218,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Account,
         false,
         Source::Page,
+        No,
     ),
     (
         "iam.serviceAccounts.setIamPolicy",
@@ -218,6 +226,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Account,
         true,
         Source::Inference,
+        No,
     ),
     (
         "resourcemanager.projects.setIamPolicy",
@@ -225,6 +234,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Policy,
         false,
         Source::Page,
+        NoStep,
     ),
     (
         "resourcemanager.folders.setIamPolicy",
@@ -232,6 +242,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::FolderPolicy,
         false,
         Source::Page,
+        NoStep,
     ),
     (
         "resourcemanager.organizations.setIamPolicy",
@@ -239,6 +250,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::OrganizationPolicy,
         false,
         Source::Page,
+        NoStep,
     ),
     (
         "pubsub.topics.publish",
@@ -246,6 +258,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Topic,
         false,
         Source::Page,
+        Alone,
     ),
     (
         "pubsub.subscriptions.consume",
@@ -253,6 +266,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Topic,
         false,
         Source::Page,
+        When(Subscription),
     ),
     (
         "pubsub.topics.delete",
@@ -260,6 +274,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Topic,
         false,
         Source::Page,
+        Alone,
     ),
     (
         "run.services.update",
@@ -267,6 +282,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Run,
         false,
         Source::Page,
+        No,
     ),
     (
         "run.services.delete",
@@ -274,6 +290,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Run,
         false,
         Source::Page,
+        Alone,
     ),
     (
         "cloudfunctions.functions.update",
@@ -281,6 +298,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Function,
         false,
         Source::Page,
+        No,
     ),
     (
         "cloudfunctions.functions.sourceCodeSet",
@@ -288,6 +306,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Function,
         false,
         Source::Inference,
+        No,
     ),
     (
         "cloudfunctions.functions.delete",
@@ -295,6 +314,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Function,
         false,
         Source::Page,
+        Alone,
     ),
     (
         "compute.instances.setMetadata",
@@ -302,6 +322,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Instance,
         false,
         Source::Page,
+        No,
     ),
     (
         "compute.instances.setServiceAccount",
@@ -309,6 +330,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Instance,
         false,
         Source::Inference,
+        No,
     ),
     (
         "compute.projects.setCommonInstanceMetadata",
@@ -316,6 +338,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::ProjectInstances,
         false,
         Source::Page,
+        No,
     ),
     (
         "compute.instances.delete",
@@ -323,6 +346,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Instance,
         false,
         Source::Inference,
+        Alone,
     ),
     (
         "cloudsql.instances.export",
@@ -330,6 +354,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Sql,
         false,
         Source::Page,
+        No,
     ),
     (
         "cloudsql.instances.import",
@@ -337,6 +362,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Sql,
         false,
         Source::Page,
+        No,
     ),
     (
         "cloudsql.users.create",
@@ -344,6 +370,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Sql,
         false,
         Source::Inference,
+        No,
     ),
     (
         "cloudsql.users.update",
@@ -351,6 +378,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Sql,
         false,
         Source::Inference,
+        No,
     ),
     (
         "cloudsql.instances.delete",
@@ -358,6 +386,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Sql,
         false,
         Source::Inference,
+        When(NoSqlReplica),
     ),
     (
         "iam.roles.update",
@@ -365,6 +394,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::RoleMembers,
         false,
         Source::Page,
+        NoStep,
     ),
     (
         "iam.roles.undelete",
@@ -372,6 +402,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::DeletedRoleMembers,
         false,
         Source::Inference,
+        NoStep,
     ),
     (
         "cloudbuild.builds.create",
@@ -379,6 +410,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::BuildAgent,
         false,
         Source::Page,
+        No,
     ),
     (
         "deploymentmanager.deployments.create",
@@ -386,6 +418,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::ApisAgent,
         false,
         Source::Page,
+        No,
     ),
     (
         "deploymentmanager.deployments.update",
@@ -393,6 +426,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::ApisAgent,
         false,
         Source::Page,
+        No,
     ),
     (
         "cloudsql.instances.login",
@@ -400,6 +434,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Sql,
         false,
         Source::Inference,
+        No,
     ),
     (
         "storage.objects.get",
@@ -407,6 +442,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Bucket,
         false,
         Source::Page,
+        Alone,
     ),
     (
         "storage.objects.create",
@@ -414,6 +450,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Bucket,
         false,
         Source::Page,
+        No,
     ),
     (
         "storage.objects.delete",
@@ -421,6 +458,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Bucket,
         false,
         Source::Page,
+        Items(Some(NeverVersioned)),
     ),
     // The lifecycle rules, which may delete every object, are bucket metadata.
     (
@@ -429,6 +467,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Bucket,
         false,
         Source::Inference,
+        No,
     ),
     // Of a bucket that holds code, with what empties it (bucket_names.rs).
     (
@@ -437,6 +476,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Bucket,
         false,
         Source::Inference,
+        No,
     ),
     (
         "storage.buckets.setIamPolicy",
@@ -444,6 +484,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Bucket,
         false,
         Source::Page,
+        NoStep,
     ),
     (
         "storage.managedFolders.setIamPolicy",
@@ -451,6 +492,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Bucket,
         false,
         Source::Page,
+        NoStep,
     ),
     // Only where lists are on ([`Reading::under`]).
     (
@@ -459,6 +501,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Bucket,
         false,
         Source::Page,
+        NoStep,
     ),
     (
         "storage.hmacKeys.create",
@@ -466,6 +509,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Signing,
         false,
         Source::Inference,
+        No,
     ),
     // Secret Manager and Cloud KMS (docs/data-policies.md, Decision 12).
     (
@@ -474,6 +518,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Page,
+        Alone,
     ),
     (
         "secretmanager.versions.add",
@@ -481,6 +526,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Page,
+        Alone,
     ),
     (
         "secretmanager.secrets.delete",
@@ -488,6 +534,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Page,
+        Alone,
     ),
     (
         "secretmanager.versions.destroy",
@@ -495,6 +542,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Inference,
+        Items(None),
     ),
     (
         "secretmanager.secrets.setIamPolicy",
@@ -502,6 +550,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Inference,
+        NoStep,
     ),
     (
         "cloudkms.cryptoKeyVersions.useToDecrypt",
@@ -509,6 +558,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Key,
         false,
         Source::Page,
+        When(Decrypts),
     ),
     (
         "cloudkms.cryptoKeyVersions.destroy",
@@ -516,6 +566,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Key,
         false,
         Source::Page,
+        Items(None),
     ),
     (
         "cloudkms.cryptoKeys.setIamPolicy",
@@ -523,6 +574,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Key,
         false,
         Source::Inference,
+        NoStep,
     ),
     // Not from a grant on the key alone ([`Reading::under`]).
     (
@@ -531,6 +583,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Key,
         false,
         Source::Inference,
+        NoStep,
     ),
     // An expiry deletes the secret; an alias, which the update may move, says which version its readers
     // get (Implemented (P50e)).
@@ -540,6 +593,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Inference,
+        No,
     ),
     // As RotateSecret of AWS: a rotation writes a version.
     (
@@ -548,6 +602,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Inference,
+        No,
     ),
     // A backup holds every version, and a restore writes them to a secret of its own, perhaps in another
     // project. Each half is read as enough (Implemented (P50e)).
@@ -557,6 +612,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Inference,
+        No,
     ),
     (
         "secretmanager.backups.restore",
@@ -564,6 +620,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Inference,
+        No,
     ),
     // No deny policy can name it, so none closes the read of a key.
     (
@@ -572,6 +629,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Key,
         false,
         Source::Inference,
+        No,
     ),
     // Only where the key may be for it ([`applies`]), as the next one.
     (
@@ -580,6 +638,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Key,
         false,
         Source::Inference,
+        When(Decapsulates),
     ),
     (
         "cloudkms.singleTenantHsmInstanceProposals.execute",
@@ -587,6 +646,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Key,
         false,
         Source::Inference,
+        No,
     ),
     // It adds a version with a new password of a Cloud SQL user.
     (
@@ -595,6 +655,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Secret,
         false,
         Source::Inference,
+        No,
     ),
     // Managed instance groups, Cloud Run jobs and Composer (docs/compute-roles.md, Decision 4). Which of them
     // needs a second permission says [`Need::of`].
@@ -604,6 +665,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Group,
         false,
         Source::Inference,
+        No,
     ),
     (
         "compute.instanceGroupManagers.delete",
@@ -611,6 +673,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Group,
         false,
         Source::Inference,
+        No,
     ),
     (
         "run.jobs.runWithOverrides",
@@ -618,6 +681,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Job,
         false,
         Source::Page,
+        No,
     ),
     (
         "run.jobs.update",
@@ -625,6 +689,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Job,
         false,
         Source::Page,
+        No,
     ),
     (
         "run.jobs.delete",
@@ -632,6 +697,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Job,
         false,
         Source::Page,
+        Alone,
     ),
     // The caller gives itself the rows above.
     (
@@ -640,6 +706,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Job,
         false,
         Source::Inference,
+        No,
     ),
     (
         "run.services.setIamPolicy",
@@ -647,6 +714,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Run,
         false,
         Source::Inference,
+        No,
     ),
     (
         "composer.environments.executeAirflowCommand",
@@ -654,6 +722,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Composer,
         false,
         Source::Page,
+        No,
     ),
     (
         "composer.environments.update",
@@ -661,6 +730,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Composer,
         false,
         Source::Inference,
+        No,
     ),
     (
         "composer.environments.delete",
@@ -668,6 +738,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source); 69] = [
         Kind::Composer,
         false,
         Source::Inference,
+        Alone,
     ),
 ];
 
@@ -710,21 +781,31 @@ const LOGIN: &str = "cloudsql.instances.login";
 /// Created principals).
 const CREATE: &str = "iam.serviceAccounts.create";
 
+/// A row: the permission, its deed, the kind, whether it is indirect, and what it proves.
+type RowOf = (&'static str, Deed, Kind, bool, Proves);
+
 /// A new database password reads and writes the instance: `cloudsql.users.create` and `.update`
 /// each give both; an IAM database login reads and writes what its user may, as `rds-db:connect`
 /// does (docs/managed-templates.md, Decision 13).
-fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
-    let own = ROWS.iter().map(|(p, d, k, i, _)| (*p, *d, *k, *i));
+fn rows() -> impl Iterator<Item = RowOf> {
+    let own = ROWS.iter().map(|(p, d, k, i, _, x)| (*p, *d, *k, *i, *x));
     let more = gke::rows().chain(reads::rows()).chain(repositories::rows());
     own.chain(more).chain([
-        ("cloudsql.users.create", Deed::Write, Kind::Sql, false),
-        ("cloudsql.users.update", Deed::Read, Kind::Sql, false),
-        ("cloudsql.instances.login", Deed::Write, Kind::Sql, false),
+        ("cloudsql.users.create", Deed::Write, Kind::Sql, false, No),
+        ("cloudsql.users.update", Deed::Read, Kind::Sql, false, No),
+        (
+            "cloudsql.instances.login",
+            Deed::Write,
+            Kind::Sql,
+            false,
+            No,
+        ),
         (
             "secretmanager.secrets.update",
             Deed::Write,
             Kind::Secret,
             false,
+            No,
         ),
         // To no machine at all: "The number of running instances that the managed instance group should
         // maintain" (instanceGroupManagers.resize, which asks for `update`).
@@ -733,12 +814,14 @@ fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
             Deed::Delete,
             Kind::Group,
             false,
+            No,
         ),
         (
             "compute.instanceGroupManagers.update",
             Deed::Pass,
             Kind::Attached,
             false,
+            NoStep,
         ),
         // What writes an instance writes the machines of a group. One that is deleted is made again.
         (
@@ -746,28 +829,37 @@ fn rows() -> impl Iterator<Item = (&'static str, Deed, Kind, bool)> {
             Deed::Write,
             Kind::Machines,
             false,
+            No,
         ),
         (
             "compute.instances.setServiceAccount",
             Deed::Write,
             Kind::Machines,
             false,
+            No,
         ),
         (
             "compute.projects.setCommonInstanceMetadata",
             Deed::Write,
             Kind::ProjectMachines,
             false,
+            No,
         ),
-        ("run.jobs.setIamPolicy", Deed::Delete, Kind::Job, false),
-        ("run.services.setIamPolicy", Deed::Write, Kind::Run, false),
+        ("run.jobs.setIamPolicy", Deed::Delete, Kind::Job, false, No),
+        (
+            "run.services.setIamPolicy",
+            Deed::Write,
+            Kind::Run,
+            false,
+            No,
+        ),
     ])
 }
 
 /// Whether a row reads the permission on a kind of compute, by the key it has in
 /// `compute_actions.tsv`. A new kind has to say which it is.
 pub(super) fn reads(permission: &str, compute: &str) -> bool {
-    rows().any(|(p, _, kind, _)| {
+    rows().any(|(p, _, kind, _, _)| {
         let key = match kind {
             Kind::Run => Some("run"),
             Kind::Function => Some("cloud-function"),
@@ -808,7 +900,7 @@ const OPEN_ID_TOKEN: &str = "iam.serviceAccounts.getOpenIdToken";
 /// The permissions the import reads of a role: those of the rows, the create, the one known to
 /// give nothing, and the deny admin's (`deny.rs`). The projection of the role data holds these.
 pub(super) fn read_permissions() -> Vec<&'static str> {
-    let mut out: Vec<&'static str> = rows().map(|(p, _, _, _)| p).collect();
+    let mut out: Vec<&'static str> = rows().map(|(p, _, _, _, _)| p).collect();
     out.extend([CREATE, OPEN_ID_TOKEN]);
     out.extend(TEMPLATES);
     out.extend(gke::seconds());
@@ -1036,6 +1128,8 @@ struct Grant<'a> {
     /// The resource the grant comes from, whose notes name it; an agent's default grant has
     /// none, and its notes name the agent.
     owner: Cow<'a, Address>,
+    /// Whether the state proves that it is there, on all of what `scope` names.
+    proof: Proof,
 }
 
 /// What one grant lets its member do: the item, the permission, and what else the member needs.
@@ -1320,7 +1414,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 if self.assumed.insert((top, above.clone())) {
                     let note = format!("{what}; {word} is read as above it");
-                    self.notes.add(&g.owner, note);
+                    // What such a grant reaches is marked ([`Self::proof`]).
+                    self.notes.gave(&g.owner, note);
                 }
             }
         }
@@ -1339,6 +1434,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 None,
             );
             d.account = project_of_resource(r).map(|p| self.project(p));
+            d.deny = self.doubt_account(r);
             drafts.push(d);
         }
         let grants: Vec<Grant<'a>> = self
@@ -1400,7 +1496,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             let (items, none) = self.items(g, &holder);
             if let Some(title) = &g.condition {
-                self.notes.add(
+                // Each item of it is marked ([`Self::proof`]).
+                self.notes.gave(
                     &g.owner,
                     format!(
                         "the condition {title} is not read; read as granting {} to {}",
@@ -1426,7 +1523,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .insert(g.role.clone());
             }
             if gcp_roles::LEGACY_BASIC.contains(&g.role.as_str()) {
-                self.notes.add(
+                self.notes.less(
                     &key,
                     format!(
                         "{} is a legacy basic role: its members also get what BigQuery special \
@@ -1535,7 +1632,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         for ((member, component), (permissions, missing)) in lacking {
             let names: Vec<String> = missing.iter().map(|i| self.name_of(i)).collect();
-            self.notes.add(
+            self.notes.less(
                 &component,
                 format!(
                     "{member} holds {} but not iam.serviceAccounts.actAs on {}; read as not \
@@ -1546,11 +1643,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             );
         }
         for (on, text) in halves {
-            self.notes.add(&on, text);
+            self.notes.less(&on, text);
         }
         for (owner, roles) in silent {
             let roles: Vec<String> = roles.into_iter().collect();
-            self.notes.add(
+            self.notes.less(
                 owner,
                 format!(
                     "{} {} no permission of the action table; read as giving nothing",
@@ -1587,6 +1684,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .push(Identity::Resource((*a).clone()));
         }
         self.read_deny_policies(&grants, &mut drafts);
+        self.doubt_guardrails();
         self.place();
         drafts
     }
@@ -1696,7 +1794,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     RoleContent::Inactive(_) => Vec::new(),
                     RoleContent::Unknown(_) => read_permissions(),
                 };
-                for (permission, _, kind, _) in rows() {
+                for (permission, _, kind, _, _) in rows() {
                     let Some(k) = AGENT_KINDS.iter().position(|a| a.0 == kind) else {
                         continue;
                     };
@@ -1740,7 +1838,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                         ),
                     }
                 };
-                self.notes.add(
+                // The default role of an agent is marked ([`Self::agent_grants`]).
+                self.notes.gave(
                     label,
                     format!(
                         "its email needs the number of {p}, which no google_project of the state \
@@ -1749,7 +1848,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 );
             }
             if agent.kind == Kind::ApisAgent && !self.default_removed(&agent) {
-                self.notes.add(
+                self.notes.gave(
                     label,
                     format!(
                         "Google grants it {} where the project was created before April 2026 or has the \
@@ -1847,6 +1946,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 role: agent.default_role().to_string(),
                 member: agent.member(),
                 condition: None,
+                proof: Proof::Assumed,
                 owner: Cow::Owned(Address::new(label.clone())),
             });
         }
@@ -2062,7 +2162,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         stores.extend(SECRETS);
         for r in self.ids.of_types(&stores) {
             if own_project(self.ids, r).is_none() {
-                self.notes.add(
+                // A grant on a project does not surely reach it, and a component with no `account` is marked by that.
+                self.notes.place(
                     &r.address,
                     "the state does not give its project, so it is read as in every project",
                 );
@@ -2088,7 +2189,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             if !keys.is_empty() {
                 let keys = keys
                     .iter()
-                    .map(|k| (Identity::Resource(k.address.clone()), false));
+                    .map(|k| (Identity::Resource(k.address.clone()), KeyNeed::No));
                 self.outside.encrypted.push((identity, keys.collect()));
             }
         }
@@ -2240,7 +2341,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             }),
             Member::Managed => None,
             Member::Unread => {
-                self.notes.add(owner, format!("the member {m} is not read"));
+                self.notes
+                    .less(owner, format!("the member {m} is not read"));
                 None
             }
         }
@@ -2253,14 +2355,15 @@ impl<'p, 'a> Reading<'p, 'a> {
         match role_content(self.ids, role) {
             RoleContent::Held(held) => (held, true),
             RoleContent::Inactive(why) => {
-                self.notes.add(
+                self.notes.less(
                     owner,
                     format!("{role} is {why}: its bindings have no effect; read as giving nothing"),
                 );
                 (Vec::new(), false)
             }
             RoleContent::Unknown(note) => {
-                self.notes.add(owner, note);
+                // What it gives is marked ([`Self::proof`]).
+                self.notes.gave(owner, note);
                 (read_permissions(), true)
             }
         }
@@ -2274,7 +2377,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     fn items(&mut self, g: &Grant<'a>, holder: &Identity) -> (Vec<Gave>, bool) {
         let (held, active) = self.permissions_of(&g.role, &g.owner);
         let mut items = Vec::new();
-        for (permission, deed, kind, indirect) in rows() {
+        for (permission, deed, kind, indirect, proves) in rows() {
             if !held.contains(&permission) {
                 continue;
             }
@@ -2286,8 +2389,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                         }
                     }
                 }
+                let mut proof = self.proof(g, proves, &target);
                 if indirect {
-                    self.notes.add(
+                    proof = self.notes.gives(
                         &g.owner,
                         format!(
                             "{permission} on {} is read as {}",
@@ -2313,6 +2417,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         deed,
                         target: Grantee::Decl(target),
                         conditions: Vec::new(),
+                        proof,
                     },
                     permission,
                     need,
@@ -2331,6 +2436,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                                     "serviceAccount:{p}"
                                 ))),
                                 conditions: Vec::new(),
+                                // Nobody at work goes through an account that is made on the way.
+                                proof: Proof::Proven,
                             },
                             permission,
                             Need::Nothing,
@@ -2542,12 +2649,13 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The projects a project grant's `project` names, with the note of P46.
-    fn projects_of_grant(&mut self, project: &str, owner: &Address) -> Vec<String> {
+    fn projects_of_grant(&mut self, project: &str, owner: &Address) -> (Vec<String>, Proof) {
         let (projects, note) = projects_named(self.ids, project);
-        if let Some(note) = note {
-            self.notes.add(owner, note);
-        }
-        projects
+        let proof = match note {
+            Some(note) => self.notes.gives(owner, note),
+            None => Proof::Proven,
+        };
+        (projects, proof)
     }
 
     /// The grants of one resource, one per member.
@@ -2555,8 +2663,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         let a = &r.attrs;
         let project = a.text("project");
         let t = r.tf_type.as_str();
+        // A managed folder is a part of its bucket.
+        let mut proof = Proof::when(!t.starts_with("google_storage_managed_folder_"));
         let scope = if t.starts_with("google_project_iam_") {
-            project.map(|p| Scope::Projects(self.projects_of_grant(p, &r.address)))
+            project.map(|p| {
+                let (projects, sure) = self.projects_of_grant(p, &r.address);
+                proof = sure;
+                Scope::Projects(projects)
+            })
         } else if t.starts_with("google_folder_iam_") {
             a.text("folder").map(|f| {
                 let id = bare_id(f).to_string();
@@ -2585,7 +2699,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Some(Scope::Outside(format!("serviceAccount:{email}")))
                 }
                 None => {
-                    self.notes.add(
+                    self.notes.less(
                         &r.address,
                         format!("the service account {id} is not in the state"),
                     );
@@ -2621,7 +2735,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 })
                 .map(Scope::Subscription)
         } else if let Some(thing) = Thing::of(t) {
-            self.scope_of_thing(r, thing)
+            self.scope_of_thing(r, thing).map(|(scope, sure)| {
+                proof = sure;
+                scope
+            })
         } else if t.starts_with("google_storage_") {
             let name = bucket_name(a.text("bucket").unwrap_or_default());
             let found = self
@@ -2630,7 +2747,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .iter()
                 .find(|b| b.attrs.text("name") == Some(name) || b.id() == Some(name));
             if found.is_none() {
-                self.notes.add(
+                self.notes.less(
                     &r.address,
                     format!("the bucket {name} is not in the state; the grant is not read"),
                 );
@@ -2647,6 +2764,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             role: role.to_string(),
             member: member.to_string(),
             condition,
+            proof,
             owner: Cow::Borrowed(&r.address),
         };
         if t.ends_with("_iam_policy") {
@@ -2677,7 +2795,8 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// The secret, the key, the keys of the ring, the service, the function or the instance that a grant is on. One whose name the state
     /// gives in part, or not at all, may be on each that it does not rule out (toward reachable),
     /// with a note.
-    fn scope_of_thing(&mut self, r: &'a Resource, thing: Thing) -> Option<Scope<'a>> {
+    fn scope_of_thing(&mut self, r: &'a Resource, thing: Thing) -> Option<(Scope<'a>, Proof)> {
+        let mut proof = Proof::Proven;
         let names = gcp_names::names_of(r);
         let types: &[&str] = match thing {
             Thing::Secret => &SECRETS[..1],
@@ -2709,13 +2828,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         let named = r.attrs.text(thing.named_by()).unwrap_or_default();
         if names.is_empty() {
-            self.notes.add(
+            proof = self.notes.gives(
                 &r.address,
                 "the state does not name what it is on; read as on every one of the state",
             );
         } else if !maybe.is_empty() {
             let list = maybe.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-            self.notes.add(
+            proof = self.notes.gives(
                 &r.address,
                 format!(
                     "{named} may be {}, which the state does not settle; read as on each",
@@ -2723,7 +2842,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 ),
             );
         } else if sure.is_empty() {
-            self.notes.add(
+            self.notes.less(
                 &r.address,
                 match thing {
                     Thing::Ring => {
@@ -2747,11 +2866,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             return None;
         }
         sure.extend(maybe);
-        Some(match (thing, &sure[..]) {
+        let scope = match (thing, &sure[..]) {
             (Thing::Ring, _) => Scope::Ring(sure),
             (_, [one]) => Scope::Resource(one),
             _ => Scope::Each(sure),
-        })
+        };
+        Some((scope, proof))
     }
 
     /// The declared topic of a full name.
@@ -2790,7 +2910,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     let known = self.runtime.iter().find(|x| x.label == *label);
                     if known.is_some_and(|x| !x.written) {
                         let email = label.strip_prefix("serviceAccount:").unwrap_or(label);
-                        self.notes.add(
+                        self.notes.less(
                             &r.address,
                             format!(
                                 "it runs as {email}, which is not in the state; what that account may \
@@ -2855,7 +2975,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         continue;
                     }
                     Runs::Default(of) => {
-                        self.notes.add(
+                        self.notes.other(
                             &r.address,
                             match [CLUSTER, NODES].contains(&r.tf_type.as_str()) {
                                 true => {
@@ -2872,7 +2992,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     }
                     Runs::Unknown { of, .. } => {
                         if !of_p51 {
-                            self.notes.add(
+                            // Each is marked ([`Self::runs_as`]).
+                            self.notes.gave(
                                 &r.address,
                                 "the state does not give what it runs as; it is read as running as \
                                  each service account of its project",
@@ -2934,7 +3055,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut projects = BTreeSet::new();
         for g in grants.iter().filter(|g| !g.scope.is_on_resource()) {
             let held = self.permissions(&g.role, &g.owner);
-            if rows().any(|(p, _, k, _)| {
+            if rows().any(|(p, _, k, _, _)| {
                 matches!(k, Kind::Account | Kind::Attached) && held.contains(&p)
             }) {
                 projects.extend(self.projects_under(&g.scope));
@@ -3061,7 +3182,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         for x in self.runtime.clone().iter().filter(|x| x.is_default()) {
             for p in &x.projects {
                 if self.editor_removed(p, &x.label) {
-                    self.notes.add(
+                    self.notes.less(
                         &x.label,
                         format!(
                             "an authoritative binding of {EDITOR} on {p} leaves it out, so it is not \
@@ -3075,7 +3196,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     false => ", which may be its project",
                 };
                 if x.sure && !self.shows_machines(p) {
-                    self.notes.add(
+                    // The Editor below is marked.
+                    self.notes.gave(
                         &x.label,
                         format!(
                             "the state shows nothing of Compute Engine in {p}; a project has this \
@@ -3083,7 +3205,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         ),
                     );
                 }
-                self.notes.add(
+                let proof = self.notes.gives(
                     &x.label,
                     format!(
                         "it is read with {EDITOR} on {p}{may_be}: Google grants it by default, unless an \
@@ -3097,6 +3219,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     role: EDITOR.to_string(),
                     member: x.label.clone(),
                     condition: None,
+                    proof,
                     owner: Cow::Owned(Address::new(x.label.clone())),
                 });
             }
@@ -3467,7 +3590,7 @@ mod tests {
             "composer.environments.update",
             "composer.environments.delete",
         ];
-        for (permission, _, _, _, source) in super::ROWS {
+        for (permission, _, _, _, source, _) in super::ROWS {
             let want = if inference.contains(&permission) {
                 Inference
             } else {
@@ -3480,10 +3603,10 @@ mod tests {
         let memo = include_str!("../../../../prototype/permissions/compute/data/gcp-rows.tsv");
         let writes = gke::WRITES
             .iter()
-            .map(|(p, beside, s)| (*p, "write", beside.join(" or "), *s));
+            .map(|(p, beside, s, _)| (*p, "write", beside.join(" or "), *s));
         let deletes = gke::DELETES
             .iter()
-            .map(|(p, s)| (*p, "delete", String::new(), *s));
+            .map(|(p, s, _)| (*p, "delete", String::new(), *s));
         let ours: Vec<_> = writes.chain(deletes).collect();
         let mut theirs = 0;
         for line in memo.lines().filter(|l| l.starts_with("container.")) {

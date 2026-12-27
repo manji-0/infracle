@@ -3,6 +3,7 @@
 //! the declarations and the notes.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -34,7 +35,7 @@ fn import(resources: Vec<Value>) -> String {
     std::fs::write(&model, &run.stdout).unwrap();
     let check = infracle(&["check", &model.display().to_string()]);
     assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
-    run.stdout
+    unmarked(&path.display().to_string(), &run.stdout)
 }
 
 fn doc(statements: Value) -> String {

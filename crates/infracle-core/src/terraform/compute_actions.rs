@@ -394,7 +394,7 @@ impl<'a> Held<'a> {
                 })
                 .collect();
             let by: Vec<String> = by.into_iter().map(String::from).collect();
-            notes.add(
+            notes.less(
                 set,
                 format!(
                     "{} also {} {} that {} not read, on {}",
@@ -443,7 +443,7 @@ impl<'a> Held<'a> {
                     may.join("; ")
                 ));
             }
-            notes.add(
+            notes.less(
                 set,
                 format!("not read of its {s} actions: {}", texts.join("; ")),
             );

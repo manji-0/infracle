@@ -139,6 +139,11 @@ pub struct Ids<'a> {
     all: &'a [Resource],
     by_id: HashMap<&'a str, &'a Resource>,
     by_type: HashMap<&'a str, Vec<&'a Resource>>,
+    /// The states with its guardrails are read beside it.
+    pub(super) guardrails: bool,
+    /// The same, and none of them holds a limit of Google Cloud that is not read.
+    pub(super) google_guardrails: bool,
+    pub(super) unmarked: bool,
 }
 
 /// The resources whose declarations get an entry when they forward somewhere.
@@ -166,6 +171,9 @@ impl<'a> Ids<'a> {
             all: &state.resources,
             by_id: HashMap::new(),
             by_type: HashMap::new(),
+            guardrails: state.guardrails,
+            google_guardrails: state.guardrails && !state.google_limits,
+            unmarked: state.unmarked,
         };
         for r in &state.resources {
             // A Google Cloud resource is named by its id or by its `self_link`.
@@ -1296,6 +1304,7 @@ impl<'a> Pass<'a> {
             .collect();
         notes.extend(sets);
         Skeleton {
+            marked: !state.unmarked,
             decls: head,
             notes,
             not_modeled,

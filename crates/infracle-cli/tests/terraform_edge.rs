@@ -3,6 +3,7 @@
 //! states built here.
 
 mod common;
+use common::unmarked::{plain, unmarked};
 use common::*;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -31,7 +32,7 @@ fn import_of(state: &Value) -> String {
     let (_dir, path) = state_file(state);
     let run = infracle(&["import", "terraform", &path]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    run.stdout
+    unmarked(&path, &run.stdout)
 }
 
 fn decl_line<'a>(out: &'a str, name: &str) -> &'a str {
@@ -168,7 +169,8 @@ fn import_of_the_edge_state_is_the_expected_file_and_the_generated_half_of_the_s
     // The prototypes predate P47's accounts: the components' `account` and the `Account`
     // declarations are left out of that comparison (docs/grant-scope.md, Implemented), and so are the
     // managed group and what the machines are given (docs/compute-roles.md, P51e).
-    let lines = run.stdout.split_inclusive('\n');
+    let text = plain(&run.stdout);
+    let lines = text.split_inclusive('\n');
     let old: String = lines
         .filter(|l| !l.contains("the state gives null for"))
         .collect();

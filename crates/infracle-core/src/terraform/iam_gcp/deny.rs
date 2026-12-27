@@ -5,9 +5,13 @@
 
 use super::super::iam;
 use super::super::iam_sets::{give_anyone, Draft, GuardDraft, Item};
-use super::super::skeleton::{Deed, Grantee, Identity};
+use super::super::messaging::Dropped;
+use super::super::skeleton::{Deed, Grantee, Identity, Proof};
 use super::super::state::Resource;
-use super::{bare_id, camel, projects_named, rows, Grant, Kind, Reading, Scope, DEFAULT_ACCOUNT};
+use super::{
+    bare_id, camel, projects_named, rows, state_projects, Grant, Kind, Reading, Scope,
+    DEFAULT_ACCOUNT,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -37,10 +41,32 @@ fn table_permissions(v2: &str) -> Option<BTreeSet<&'static str>> {
     let v1 = supported().get(v2)?;
     Some(
         rows()
-            .map(|(p, _, _, _)| p)
+            .map(|(p, _, _, _, _)| p)
             .filter(|p| iam::glob(v1, p, true))
             .collect(),
     )
+}
+
+/// The permissions of the action table that a rule may deny: a name that the table of deny policies does not hold
+/// may be newer than it.
+pub(super) fn may_be_denied(dr: &super::super::state::Attrs) -> BTreeSet<&'static str> {
+    let named = |p: &str| {
+        table_permissions(p).unwrap_or_else(|| {
+            let (service, rest) = p.split_once('/').unwrap_or(("", p));
+            let service = service.split('.').next().unwrap_or_default();
+            let v1 = format!("{service}.{rest}");
+            let all = rows().map(|(p, _, _, _, _)| p);
+            all.filter(|p| iam::glob(&v1, p, true)).collect()
+        })
+    };
+    let denied = dr.texts("denied_permissions").into_iter();
+    let mut out: BTreeSet<&'static str> = denied.flat_map(named).collect();
+    for p in dr.texts("exception_permissions") {
+        for f in table_permissions(p).into_iter().flatten() {
+            out.remove(f);
+        }
+    }
+    out
 }
 
 /// A deed on a target, which some rows give.
@@ -112,7 +138,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let label = format!("whom the policy of {} is opened to", a.label);
             let base = format!("Opened{}", a.base);
             let set = self.outside.get(&label, || base);
-            let item = Item::on(Deed::Grant, account.clone());
+            let item = Item::on(Deed::Grant, account.clone(), Proof::Proven);
             set.account = Some(account);
             set.trusts = None;
             if !set.allow.contains(&item) {
@@ -127,7 +153,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             let mut all = drafts.iter_mut().chain(&mut self.outside.drafts);
             if let Some(d) = all.find(|d| d.identity == holder) {
-                d.allow.push(Item::on(Deed::Assume, set));
+                // It sets a policy first.
+                d.allow.push(Item::on(Deed::Assume, set, Proof::Assumed));
             }
         }
     }
@@ -151,13 +178,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         let (scope, over) = if let Some(p) = parent.strip_prefix("projects/") {
             let (projects, note) = projects_named(self.ids, p);
             if note.is_some() || projects.len() != 1 {
-                self.notes.add(
+                let dropped = self.notes.denies(
                     &r.address,
                     format!(
                         "the project {p} is named by a number no google_project of the state has; \
                          the deny policy is not read"
                     ),
                 );
+                self.doubt_rule(dropped, r, None, projects, None, &[]);
                 return;
             }
             let over = self.project(&projects[0]);
@@ -169,38 +197,44 @@ impl<'p, 'a> Reading<'p, 'a> {
             let id = bare_id(o).to_string();
             (Scope::Organization(id.clone()), self.organization(&id))
         } else {
-            self.notes.add(
+            let dropped = self.notes.denies(
                 &r.address,
                 format!("the parent {parent} is not read; the deny policy is not read"),
             );
+            let every = state_projects(self.ids).into_iter();
+            let every = every.map(str::to_string).collect();
+            self.doubt_rule(dropped, r, None, every, None, &[]);
             return;
         };
         let managed_from = self.organizations_above(&over);
         if managed_from.is_empty() {
-            self.notes.add(
+            self.notes.less(
                 &r.address,
                 "the organization above the parent is not in the state, so nothing the state \
                  grants may change the deny policy",
             );
         }
         for p in self.unplaced(&over) {
-            self.notes.add(
+            let dropped = self.notes.denies(
                 &r.address,
                 format!(
                     "the state does not give whether the project {p} lies in {parent}; the deny \
                      policy is read as closing nothing in it"
                 ),
             );
+            self.doubt_rule(dropped, r, None, vec![p.clone()], None, &[]);
         }
         for (i, rule) in r.attrs.blocks("rules").into_iter().enumerate() {
             let Some(dr) = rule.blocks("deny_rule").into_iter().next() else {
                 continue;
             };
             let label = format!("{} rule {}", r.address, i + 1);
+            let one = Some((i + 1, dr));
+            let projects = self.projects_under(&scope);
             if dr.blocks("denial_condition").iter().any(|c| !c.is_empty())
                 || dr.block("denial_condition").is_some_and(|c| !c.is_empty())
             {
-                self.notes.add(
+                let dropped = self.notes.denies(
                     &r.address,
                     format!(
                         "rule {} has a denial condition, which the import cannot evaluate; the rule \
@@ -208,12 +242,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                         i + 1
                     ),
                 );
+                self.doubt_rule(dropped, r, one, projects, None, &[]);
                 continue;
             }
             // The exceptions: a modeled set leaves `bounds`; one whose members are unknown may
             // hold any set, and drops the rule (Decision 11).
             let mut excepted: Vec<Identity> = Vec::new();
             let mut unknown = Vec::new();
+            // Whether each principal it names is one set, so that nobody else is bound or spared.
+            let one_each = |p: &str| p.starts_with("principal://") && !p.ends_with(DEFAULT_ACCOUNT);
+            let all = "principalSet://goog/public:all";
+            let mut clear = dr.texts("exception_principals").into_iter().all(one_each)
+                && dr
+                    .texts("denied_principals")
+                    .into_iter()
+                    .all(|p| p == all || one_each(p));
             for e in dr.texts("exception_principals") {
                 match self.deny_principal(r, e, drafts, true) {
                     Principal::Sets(sets) => excepted.extend(sets),
@@ -221,7 +264,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
             if !unknown.is_empty() {
-                self.notes.add(
+                let dropped = self.notes.denies(
                     &r.address,
                     format!(
                         "rule {} excepts {}, whose members the state does not give; the rule is not \
@@ -230,6 +273,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         unknown.join(", ")
                     ),
                 );
+                self.doubt_rule(dropped, r, one, projects, None, &[]);
                 continue;
             }
             let mut everyone = false;
@@ -237,19 +281,29 @@ impl<'p, 'a> Reading<'p, 'a> {
             for d in dr.texts("denied_principals") {
                 match self.deny_principal(r, d, drafts, false) {
                     Principal::Everyone => everyone = true,
-                    Principal::Sets(sets) if sets.is_empty() => self.notes.add(
-                        &r.address,
-                        format!("rule {} denies {d}, for which no set stands", i + 1),
-                    ),
+                    Principal::Sets(sets) if sets.is_empty() => {
+                        let dropped = self.notes.denies(
+                            &r.address,
+                            format!("rule {} denies {d}, for which no set stands", i + 1),
+                        );
+                        match one_each(d) {
+                            true => dropped.binds_nobody("one principal that the model lacks"),
+                            false => clear = false,
+                        }
+                    }
                     Principal::Sets(sets) => bound.extend(sets),
-                    Principal::Unknown => self.notes.add(
-                        &r.address,
-                        format!(
+                    Principal::Unknown => {
+                        clear = false;
+                        let dropped = self.notes.denies(
+                            &r.address,
+                            format!(
                             "rule {} denies {d}, whose members the state does not give; it binds \
                              only the set that stands for it, if any",
                             i + 1
                         ),
-                    ),
+                        );
+                        dropped.is_read_in("the marked denies of the rule, below");
+                    }
                 }
             }
             let bounds: Vec<Grantee> = if everyone && excepted.is_empty() {
@@ -269,6 +323,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .map(Grantee::Decl)
                     .collect()
             };
+            if !clear {
+                let dropped = Dropped::without_note("whom a principal of the rule stands for");
+                self.doubt_rule(dropped, r, one, projects.clone(), None, &[]);
+            }
             if bounds.is_empty() {
                 continue;
             }
@@ -276,6 +334,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             let assumed = std::mem::take(&mut self.assumed);
             let deny = self.denied_by_rule(r, i + 1, dr, &scope);
             self.assumed = assumed;
+            let dropped = Dropped::without_note("what `denied_by_rule` leaves out of it");
+            let whom = Some(bounds.clone());
+            self.doubt_rule(dropped, r, one, projects.clone(), whom, &deny);
             if deny.is_empty() {
                 continue;
             }
@@ -292,8 +353,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .collect();
                 let before = bounds.len();
                 bounds.retain(|b| !open.contains(b));
+                let dropped = Dropped::without_note("who holds what everybody does is bound");
+                self.doubt_rule(dropped, r, one, projects.clone(), Some(open), &[]);
                 if bounds.len() < before {
-                    self.notes.add(
+                    self.notes.less(
                         &r.address,
                         format!(
                             "rule {} leaves somebody out, and the state lets somebody set the policy \
@@ -459,7 +522,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         if let (true, Some(above)) = (exception, self.account_of(&scope)) {
             let may_be = self.unplaced(&above);
             if !may_be.is_empty() {
-                self.notes.add(
+                // The rule is one of which the import cannot tell whom it spares.
+                let dropped = self.notes.denies(
                     &rule.address,
                     format!(
                         "the state does not give whether {} lies in {node}; the service accounts there \
@@ -467,6 +531,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         may_be.join(", ")
                     ),
                 );
+                dropped.is_read_in("the marked denies of the rule");
             }
             projects.extend(may_be);
         }
@@ -536,7 +601,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         if !unsupported.is_empty() {
-            self.notes.add(
+            let dropped = self.notes.denies(
                 &r.address,
                 format!(
                     "rule {n}: {} not in the table of permissions deny policies support; read as \
@@ -544,6 +609,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     unsupported.join(", ")
                 ),
             );
+            dropped.is_read_in("may_be_denied");
         }
         // (deed, target) -> the permissions that give it, and whether each is denied.
         let mut given: Vec<(Given, BTreeMap<&'static str, bool>)> = Vec::new();
@@ -552,7 +618,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .into_iter()
             .filter(|p| self.creates.values().any(|ps| ps.contains(p)))
             .collect();
-        for (permission, deed, kind, _) in rows() {
+        for (permission, deed, kind, _, _) in rows() {
             let mut targets = self.under(scope, kind, permission);
             if kind == Kind::Account {
                 targets.extend(
@@ -580,7 +646,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 continue;
             }
             if perms.values().all(|d| *d) {
-                out.push(Item::on(deed, target));
+                out.push(Item::on(deed, target, Proof::Proven));
             } else if perms.values().any(|d| *d) {
                 let left: Vec<&str> = perms
                     .iter()
@@ -588,7 +654,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .map(|(p, _)| *p)
                     .collect();
                 let name = self.name_of(&target);
-                self.notes.add(
+                let dropped = self.notes.denies(
                     &r.address,
                     format!(
                         "rule {n} denies no {} on {name}: {} also give it, and the rule does not \
@@ -597,6 +663,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         left.join(", ")
                     ),
                 );
+                dropped.is_read_in("doubt_rule");
             }
         }
         out
@@ -639,7 +706,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             let items: Vec<Item> = revoked
                 .into_iter()
-                .map(|i| Item::on(Deed::Revoke, i))
+                .map(|i| Item::on(Deed::Revoke, i, Proof::Proven))
                 .collect();
             match &holder {
                 Identity::Resource(_) => {

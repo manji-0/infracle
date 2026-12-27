@@ -4,6 +4,7 @@
 //! the set still reaches the key and that a note says so; beside it stands the case it proves.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -33,7 +34,7 @@ fn import(resources: &[Value]) -> String {
     let (_dir, model) = fixture(&run.stdout);
     let check = infracle(&["check", &model]);
     assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
-    run.stdout
+    unmarked(&path, &run.stdout)
 }
 
 fn fixture_named(name: &str, text: &str) -> (tempfile::TempDir, String) {

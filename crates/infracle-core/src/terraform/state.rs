@@ -294,6 +294,14 @@ impl Resource {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub resources: Vec<Resource>,
+    /// The states with the guardrails of this one were added ([`State::add_guardrails`]).
+    pub guardrails: bool,
+    /// Such a state holds a limit on Google Cloud that the import does not read.
+    pub google_limits: bool,
+    /// What the state does not prove is read as the widest world has it, and no mark is written: as the import
+    /// wrote it before the marks (docs/permission-questions.md, Decision 2). [`super::drift`] compares a
+    /// declaration without `marked: true` with that.
+    pub unmarked: bool,
 }
 
 /// The types read from a state given with `--guardrails` as guardrails (docs/guardrail-import.md,
@@ -310,6 +318,17 @@ pub const GUARDRAIL_TYPES: &[&str] = &[
     "google_iam_deny_policy",
     "google_folder",
     "google_project",
+];
+
+/// What limits a principal or a project of Google Cloud beside a deny policy, and is not read.
+const GOOGLE_LIMITS: &[&str] = &[
+    "google_iam_principal_access_boundary_policy",
+    "google_iam_organizations_policy_binding",
+    "google_iam_folders_policy_binding",
+    "google_iam_projects_policy_binding",
+    "google_access_context_manager_service_perimeter",
+    "google_access_context_manager_service_perimeters",
+    "google_access_context_manager_service_perimeter_resource",
 ];
 
 /// Whether a resource of a state given with `--guardrails` is read: a guardrail type, or the IAM
@@ -358,6 +377,14 @@ impl Resource {
 }
 
 impl State {
+    /// This state, read as the import did before the marks ([`State::unmarked`]).
+    pub fn without_marks(&self) -> State {
+        State {
+            unmarked: true,
+            ..self.clone()
+        }
+    }
+
     pub fn get(&self, address: &Address) -> Option<&Resource> {
         self.resources.iter().find(|r| &r.address == address)
     }
@@ -369,6 +396,9 @@ impl State {
     /// references of `other`'s IAM to it too.
     pub fn add_guardrails(&mut self, other: State, module: &str) -> Merged {
         let mut merged = Merged::default();
+        self.guardrails = true;
+        let limits = |r: &Resource| GOOGLE_LIMITS.contains(&r.tf_type.as_str());
+        self.google_limits |= other.resources.iter().any(limits);
         let taken: BTreeSet<(&str, &str)> = self
             .resources
             .iter()

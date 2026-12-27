@@ -7,6 +7,7 @@
 //! the state.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -63,6 +64,7 @@ fn remove(state: &mut Value, address: &str) {
 /// `sample`, as in the sample's own directory.
 struct Generated {
     dir: tempfile::TempDir,
+    /// Without its marks.
     text: String,
 }
 
@@ -86,7 +88,7 @@ impl Generated {
         .unwrap();
         Generated {
             dir,
-            text: run.stdout,
+            text: unmarked(&path.display().to_string(), &run.stdout),
         }
     }
 

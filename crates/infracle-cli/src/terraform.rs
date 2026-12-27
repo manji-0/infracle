@@ -239,6 +239,15 @@ pub fn drift(model_path: &Path, state_path: &Path, guardrails: &[PathBuf]) -> Ex
     if findings.is_empty() {
         out.push_str("\nok\n");
     }
+    let before = terraform::without_marks(&model);
+    if before > 0 {
+        out.push_str(&format!(
+            "\nnote: {before} {} of a resource without `marked: true`: what the state does not prove of {} is not \
+             compared. `infracle import terraform <state> -o <file>` writes a generated file again with its marks\n",
+            if before == 1 { "declaration" } else { "declarations" },
+            if before == 1 { "it" } else { "them" },
+        ));
+    }
     print!("{out}");
     ExitCode::from(u8::from(!findings.is_empty()))
 }

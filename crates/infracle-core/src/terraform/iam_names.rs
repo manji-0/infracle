@@ -288,7 +288,7 @@ impl<'a> Names<'a> {
     pub(super) fn note_roles_run_by(&self, r: &Resource, roles: &[&Resource], notes: &mut Notes) {
         let accounts: Vec<Option<&str>> = roles.iter().map(|r| account_in(r.arn())).collect();
         if !is_one(&accounts) {
-            notes.add(
+            notes.gave(
                 &r.address,
                 format!(
                     "the state does not show whether it runs as {}; it is read as running as each",
@@ -671,7 +671,7 @@ impl<'a> Names<'a> {
             for r in self.ids.of_type(ty).iter().copied() {
                 for name in values(r, key) {
                     if let Some(whom) = self.candidates(r, principal, name) {
-                        notes.add(
+                        notes.gave(
                             &r.address,
                             format!("the state does not show whether it is on {whom}; {READ}"),
                         );
@@ -689,7 +689,7 @@ impl<'a> Names<'a> {
         for role in self.ids.of_type(ROLE).iter().copied() {
             for p in self.inline(role) {
                 if p.what.by.is_none() && !p.sure {
-                    notes.add(
+                    notes.gave(
                         &role.address,
                         format!(
                             "a policy of the name of its inline policy {}, with another document, may \
@@ -706,7 +706,7 @@ impl<'a> Names<'a> {
                  they deny";
             for name in ["user", "users"].iter().flat_map(|k| values(r, k)) {
                 if let Some(whom) = self.candidates(r, USER, name) {
-                    notes.add(
+                    notes.gave(
                         &r.address,
                         format!("the state does not show whether it is of {whom}; {READ}"),
                     );
@@ -719,7 +719,7 @@ impl<'a> Names<'a> {
                     .map(|g| g.what)
                     .collect();
                 if !of.is_empty() {
-                    notes.add(
+                    notes.gave(
                         &r.address,
                         format!(
                             "the state does not show whether {} is in {}; {READ}",
@@ -734,7 +734,7 @@ impl<'a> Names<'a> {
             for r in self.ids.of_type(ty).iter().copied() {
                 let whom = r.attrs.text("user");
                 if let Some(whom) = whom.and_then(|n| self.candidates(r, USER, n)) {
-                    notes.add(
+                    notes.gave(
                         &r.address,
                         format!(
                             "the state does not show whether it is of {whom}; whoever has it is read \
@@ -780,7 +780,7 @@ impl<'a> Names<'a> {
         }
         for ((on, name), of) in twins {
             if of.len() > 1 {
-                notes.add(
+                notes.gave(
                     &of[0].address,
                     format!(
                         "{} have one name, {name}, for one {key}, {on}, so they are of several \

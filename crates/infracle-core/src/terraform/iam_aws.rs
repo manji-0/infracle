@@ -12,17 +12,18 @@ use super::compute_aws::{own_arn, some_of, Caller, Way, Ways};
 use super::iam::{self, Effect, Match, Principal, Statement, Template};
 use super::iam_actions::{self, Reading as RowReading, Target, ROWS};
 use super::iam_names::{account_in, may_share_account, Group, Names, On};
-use super::iam_sets::{identity_base, Doc, Draft, GuardDraft, Item, Outside};
+use super::iam_sets::{identity_base, Doc, Draft, GuardDraft, Item, Outside, Unread};
 use super::images;
 use super::logins;
-use super::messaging::Notes;
+use super::messaging::{Dropped, Notes};
 use super::secrets::Unlocks;
-use super::skeleton::{Condition, Deed, Grantee, Identity};
+use super::skeleton::{Condition, Deed, Grantee, Identity, KeyNeed, Proof};
 use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-mod databases;
+pub(super) mod databases;
 mod keys;
+mod marks;
 mod org;
 pub(super) mod resource;
 
@@ -339,7 +340,7 @@ impl Statements<'_> {
         if left.is_empty() {
             return true;
         }
-        notes.add(
+        let dropped = notes.denies(
             owner,
             format!(
                 "a Deny denies no {}: {} also give it, and no Deny of the document covers them there",
@@ -347,6 +348,7 @@ impl Statements<'_> {
                 left.into_iter().collect::<Vec<_>>().join(", ")
             ),
         );
+        dropped.is_read_in("Reading::may_deny");
         false
     }
 }
@@ -397,7 +399,7 @@ fn writes_through(st: &Statement, kind: &str) -> bool {
 #[derive(Default)]
 struct Trust {
     /// `None`: left out (anyone).
-    trusts: Option<Vec<Identity>>,
+    trusts: Option<Vec<(Identity, Proof)>>,
     /// Some service may run as it: `iam:PassRole` on it is a `pass`.
     service: bool,
     /// The services it names, for `iam:PassedToService`.
@@ -429,6 +431,12 @@ struct Policy {
     /// and a group's documents copied to its users.
     terraform: Option<Address>,
     statements: Vec<Statement>,
+    /// Whether the state proves that the set has it.
+    attachment: Proof,
+    /// The Denies of one that the set may not have.
+    doubted: Vec<Statement>,
+    /// Its document is not read, so it may hold a Deny.
+    lost: Option<Dropped>,
     /// An AWS managed policy whose document the import read, from the state or the table.
     known_managed: bool,
 }
@@ -436,11 +444,17 @@ struct Policy {
 impl Policy {
     /// The policy as it is read when the state shows that the set has it, or does not.
     fn on(mut self, sure: bool) -> Policy {
-        let allows = |st: &Statement| st.effect == Effect::Allow;
-        self.statements.retain(|st| sure || allows(st));
+        self.attachment = self.attachment.and(Proof::when(sure));
+        if !sure {
+            let all = std::mem::take(&mut self.statements).into_iter();
+            (self.doubted, self.statements) = all.partition(|st| st.effect == Effect::Deny);
+        }
         self
     }
 }
+
+/// The statements of a document, and what it is where it is not read.
+type Parsed = (Vec<Statement>, Option<Dropped>);
 
 /// A `Policy` declaration: a document of a set that holds a `Deny`, one per attachment
 /// (Decision 2).
@@ -478,6 +492,8 @@ struct Bound<'a> {
     doc: String,
     owner: String,
     statements: Vec<Statement>,
+    /// The document is not read whole.
+    lost: Option<Dropped>,
     guard: Identity,
 }
 
@@ -606,6 +622,8 @@ struct Admission {
     conditions: Vec<Condition>,
     /// The keys of its conditions the import does not read.
     unread: Vec<String>,
+    /// Whether it surely lets the principal do that.
+    proof: Proof,
     /// The resource it comes from.
     owner: String,
 }
@@ -839,14 +857,16 @@ impl<'p, 'a> Reading<'p, 'a> {
         // A same-account trust that names a set is enough on its own (Decision 6): the import no
         // longer writes the assume P45's D-trust needed.
         let mut policies: Vec<Vec<Policy>> = Vec::new();
-        for r in &principals {
+        for (i, r) in principals.iter().enumerate() {
+            let hidden = self.doubt_attachments(&r.address);
+            drafts[i].deny.extend(hidden);
             if let Some(boundary) = r
                 .attrs
                 .text("permissions_boundary")
                 .filter(|b| !b.is_empty())
             {
                 match self.boundary_document(boundary, &r.address) {
-                    Some((owner, statements)) => {
+                    Some((owner, (statements, lost))) => {
                         self.bounds.push(Bound {
                             set: &r.address,
                             role: r.tf_type == "aws_iam_role",
@@ -854,6 +874,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             doc: boundary.to_string(),
                             owner,
                             statements,
+                            lost,
                             guard: Identity::Guardrail {
                                 key: format!("boundary:{}", r.address),
                                 label: format!("the permissions boundary of {}", r.address),
@@ -861,13 +882,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                             },
                         });
                     }
-                    None => self.notes.add(
-                        &r.address,
-                        format!(
-                            "the permissions boundary {boundary} is not in the state or in the table \
-                             of managed policies; no ceiling is written for it"
-                        ),
-                    ),
+                    None => {
+                        let dropped = self.notes.denies(
+                            &r.address,
+                            format!(
+                                "the permissions boundary {boundary} is not in the state or in the \
+                                 table of managed policies; no ceiling is written for it"
+                            ),
+                        );
+                        let any = self.may_deny_all(dropped, Who::Set(&r.address));
+                        drafts[i].deny.extend(any);
+                    }
                 }
             }
             policies.push(self.policies(r));
@@ -923,12 +948,22 @@ impl<'p, 'a> Reading<'p, 'a> {
                         &mut deny,
                     );
                 }
+                for item in &mut allow {
+                    item.proof = item.proof.and(policy.attachment);
+                }
                 deny.extend(self.doc_denies(
                     &policy.statements,
                     &policy.owner,
                     Who::Set(&r.address),
                     None,
                 ));
+                for st in &policy.doubted {
+                    let dropped = Dropped::without_note("the state does not show whose it is");
+                    deny.extend(self.may_deny(dropped, st, Who::Set(&r.address), None));
+                }
+                if let Some(lost) = policy.lost {
+                    deny.extend(self.may_deny_all(lost, Who::Set(&r.address)));
+                }
                 if is_doc {
                     drafts[i].docs.push(Doc {
                         identity: doc,
@@ -959,7 +994,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         }
                 });
                 if written == 0 && names_more && policy.known_managed {
-                    self.notes.add(
+                    self.notes.less(
                         &r.address,
                         format!(
                             "{} gives no deed of the action table; read as giving nothing",
@@ -969,6 +1004,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
+        self.doubt_unshown_policies();
         let grantable = self.read_resource_policies(&mut drafts);
         self.admit(&mut drafts);
         self.write_boundaries();
@@ -1011,7 +1047,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             // The creator writes a new role's trust policy, so it may name itself; a user is held
             // through its keys.
-            let trusts = if c.role { creators.clone() } else { Vec::new() };
+            // Nothing at work goes through it ([`Proves::NoStep`](super::proves::Proves::NoStep)).
+            let trusts = match c.role {
+                true => creators
+                    .iter()
+                    .map(|i| (i.clone(), Proof::Proven))
+                    .collect(),
+                false => Vec::new(),
+            };
             let (suffix, with) = match &c.boundary {
                 Some((doc, _)) => {
                     let short = doc.rsplit('/').next().unwrap_or(doc);
@@ -1034,6 +1077,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.write_guards(&mut drafts);
         self.write_admissions(&drafts);
         self.write_org_guards(&mut drafts);
+        let homes: Vec<Option<Identity>> = {
+            let sets = drafts.iter().chain(&self.outside.drafts);
+            sets.map(|d| d.account.clone()).collect()
+        };
+        self.doubt_guardrails(&homes);
         self.write_derived(&mut drafts);
         self.write_copies(&mut drafts);
         let unlocks = std::mem::take(&mut self.unlocks);
@@ -1107,15 +1155,18 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The owner and the statements of a boundary document: a customer policy of the state, or
     /// one of the table of managed policies (Decision 8). `None`: the import cannot read it.
-    fn boundary_document(&mut self, arn: &str, on: &Address) -> Option<(String, Vec<Statement>)> {
+    fn boundary_document(&mut self, arn: &str, on: &Address) -> Option<(String, Parsed)> {
         if let Some(c) = self.customer.get(arn).copied() {
             let owner = c.address.to_string();
-            let statements = self.parse(&owner, c.attrs.text("policy"));
-            return Some((owner, statements));
+            let read = self.parse(&owner, c.attrs.text("policy"));
+            return Some((owner, read));
         }
         match managed_doc(self.ids, arn) {
             ManagedDoc::Unknown(_) => None,
-            doc => Some((arn.to_string(), doc.read(arn, on, self.notes).0)),
+            doc => {
+                let (statements, read) = doc.read(arn, on, self.notes);
+                Some((arn.to_string(), (statements, read.err())))
+            }
         }
     }
 
@@ -1127,21 +1178,38 @@ impl<'p, 'a> Reading<'p, 'a> {
         &mut self,
         owner: &str,
         statements: &[Statement],
+        lost: Option<Dropped>,
         set: &'a Address,
     ) -> (Option<Vec<Item>>, Vec<Item>) {
-        let mut allow = Vec::new();
+        let (mut allow, mut deny) = (Vec::new(), Vec::new());
         self.in_ceiling = true;
         for st in statements {
-            self.read_statement(st, owner, Who::Set(set), None, &mut allow, &mut Vec::new());
+            self.read_statement(st, owner, Who::Set(set), None, &mut allow, &mut deny);
         }
         self.in_ceiling = false;
-        let deny = self.doc_denies(statements, owner, Who::Set(set), None);
+        let allow = self.prove_ceiling(allow, statements);
+        deny.extend(self.doc_denies(statements, owner, Who::Set(set), None));
+        if let Some(lost) = lost {
+            deny.extend(self.may_deny_all(lost, Who::Set(set)));
+        }
         let star = Grantee::Pattern("*".to_string());
+        let mut proof = Proof::Proven;
         let everything = Deed::SEVEN.iter().all(|d| {
-            allow
+            let mut stars = allow
                 .iter()
-                .any(|i| i.deed == *d && i.target == star && i.conditions.is_empty())
+                .filter(|i| i.deed == *d && i.target == star && i.conditions.is_empty())
+                .peekable();
+            let some = stars.peek().is_some();
+            let steps = [Deed::Read, Deed::Write, Deed::Delete, Deed::Assume].contains(d);
+            if steps && !stars.any(|i| i.proof.is_proven()) {
+                proof = Proof::Assumed;
+            }
+            some
         });
+        if everything && !proof.is_proven() {
+            let dropped = Dropped::without_note("a ceiling that may allow less than everything");
+            deny.extend(self.may_deny_all(dropped, Who::Set(set)));
+        }
         ((!everything).then_some(allow), deny)
     }
 
@@ -1150,11 +1218,11 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// passes the boundary ([`Self::pass_boundary`]).
     fn write_boundaries(&mut self) {
         for i in 0..self.bounds.len() {
-            let (set, owner, statements) = {
+            let (set, owner, statements, lost) = {
                 let b = &self.bounds[i];
-                (b.set, b.owner.clone(), b.statements.clone())
+                (b.set, b.owner.clone(), b.statements.clone(), b.lost)
             };
-            let (mut allow, deny) = self.read_boundary(&owner, &statements, set);
+            let (mut allow, deny) = self.read_boundary(&owner, &statements, lost, set);
             if let Some(allow) = allow.as_mut() {
                 allow.extend(self.past_boundary.get(set).into_iter().flatten().cloned());
             }
@@ -1194,10 +1262,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             let Some(&(creator, _)) = self.created[i].creators.first() else {
                 continue;
             };
-            let Some((owner, statements)) = self.boundary_document(&doc, &creator.clone()) else {
+            let Some((owner, (statements, lost))) = self.boundary_document(&doc, &creator.clone())
+            else {
                 continue;
             };
-            let (allow, deny) = self.read_boundary(&owner, &statements, creator);
+            let (allow, deny) = self.read_boundary(&owner, &statements, lost, creator);
             let created = |i: &Item| matches!(&i.target, Grantee::Decl(Identity::Created(_)));
             let allow = allow.map(|a| a.into_iter().filter(|i| !created(i)).collect());
             let deny = deny.into_iter().filter(|i| !created(i)).collect();
@@ -1320,7 +1389,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             }
                             let forced = self.forced_boundaries(st);
                             if forced.is_none() {
-                                self.notes.add(
+                                self.notes.beside(
                                     &policy.owner,
                                     format!(
                                         "the condition on iam:PermissionsBoundary of {action} is \
@@ -1425,20 +1494,23 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// The trust policy of a role (docs/iam-import.md, Trust policies).
     fn read_trust(&mut self, role: &'a Resource) -> Trust {
         let mut trust = Trust::default();
-        let mut named: Vec<Identity> = Vec::new();
-        let mut open = false;
+        let mut named: Vec<(Identity, Proof)> = Vec::new();
+        // Whether it lets anyone in, and whether the state proves it.
+        let mut open: Option<Proof> = None;
         let text = role.attrs.text("assume_role_policy");
         let all = text.map(iam::statements);
         if let Some(Err(_)) = all {
-            self.notes.add(
+            self.notes.less(
                 &role.address,
                 "the trust policy is not JSON; it is not read",
             );
         }
         let all = all.and_then(Result::ok).unwrap_or_default();
         if all.iter().any(|st| st.effect == Effect::Deny) {
-            self.notes
-                .add(&role.address, "a Deny of the trust policy is not read");
+            let dropped = self
+                .notes
+                .denies(&role.address, "a Deny of the trust policy is not read");
+            self.doubt_trust(dropped, &role.address);
         }
         let target = Identity::Resource(role.address.clone());
         for st in trust_statements(role) {
@@ -1446,8 +1518,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                 keys.retain(|k| !self.p.compute.any_pod(k));
                 keys
             });
+            // An identity of a provider holds a token of it only as the condition of the trust asks, and a role is
+            // assumed with keys by one action alone.
+            let mut proof = Proof::when(
+                st.condition.iter().flatten().next().is_none()
+                    && st.action.covers("sts:AssumeRole", false),
+            );
             if let Some(keys) = keys.filter(|k| !k.is_empty()) {
-                self.notes.add(
+                proof = self.notes.gives(
                     &role.address,
                     format!(
                         "the condition on {} of the trust policy is not read",
@@ -1474,7 +1552,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             for s in &service {
                 if !MODELED_SERVICES.contains(&s.as_str()) && !self.p.compute.runs(&role.address, s)
                 {
-                    self.notes.add(
+                    self.notes.less(
                         &role.address,
                         format!("{s} may run code as the role; that is not modeled"),
                     );
@@ -1484,15 +1562,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let base = federated_base(&provider);
                 let account = self.provider_account(&provider);
                 let d = self.outside.get(&provider, || base);
-                d.allow.push(Item::on(Deed::Assume, target.clone()));
+                // It takes a token of the provider.
+                let assume = Item::on(Deed::Assume, target.clone(), Proof::Assumed);
+                d.allow.push(assume);
                 d.account = Some(account);
-                named.push(d.identity.clone());
+                named.push((d.identity.clone(), Proof::Assumed));
             }
             for principal in aws {
                 if principal == "*" {
-                    open = true;
+                    open = Some(open.map_or(proof, |p| p.or(proof)));
                     let d = self.outside.get("*", || "IdentityAnyone".to_string());
-                    d.allow.push(Item::on(Deed::Assume, target.clone()));
+                    d.allow.push(Item::on(Deed::Assume, target.clone(), proof));
                     continue;
                 }
                 let account = account_of(&principal);
@@ -1501,19 +1581,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                     if root {
                         // The account itself: any set of it whose own allow permits the assume
                         // (Decision 4: an account in `trusts`).
-                        named.push(self.account(account));
+                        named.push((self.account(account), proof));
                     } else if let resource::Named::Principal { of, session } =
                         self.named(&principal)
                     {
-                        named.push(Identity::Resource(of.address.clone()));
+                        // One session of a role is not every one.
+                        let proof = proof.and(Proof::when(!session));
+                        named.push((Identity::Resource(of.address.clone()), proof));
                         if of.arn().and_then(Self::arn_account)
                             == role.arn().and_then(Self::arn_account)
                         {
-                            let assume = Item::on(Deed::Assume, target.clone());
+                            let assume = Item::on(Deed::Assume, target.clone(), proof);
                             self.pass_boundary(of, session, &[assume]);
                         }
                     } else {
-                        self.notes.add(
+                        self.notes.less(
                             &role.address,
                             format!("the trust names {principal}, which is not in the state"),
                         );
@@ -1527,11 +1609,18 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .iter_mut()
                     .find(|d| d.identity == identity)
                     .expect("made by outside_account");
-                d.allow.push(Item::on(Deed::Assume, target.clone()));
-                named.push(identity);
+                // Its own policies are in no state, and the trust may name one principal of the account.
+                let assume = Item::on(Deed::Assume, target.clone(), Proof::Assumed);
+                d.allow.push(assume);
+                named.push((identity, proof.and(Proof::when(root))));
             }
         }
-        trust.trusts = (!open).then_some(named);
+        if open == Some(Proof::Assumed) {
+            // A role with no `trusts` lets anyone in, which has no name to mark.
+            let dropped = Dropped::without_note("the trust that lets anyone in has a condition");
+            self.doubt_trust(dropped, &role.address);
+        }
+        trust.trusts = open.is_none().then_some(named);
         trust
     }
 
@@ -1585,8 +1674,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Some(by) if !sure => by.address.to_string(),
                 _ => format!("{} ({})", r.address, p.name),
             };
+            let (statements, lost) = self.parse(&owner, p.text);
             let policy = Policy {
-                statements: self.parse(&owner, p.text),
+                statements,
+                lost,
+                attachment: Proof::Proven,
+                doubted: Vec::new(),
                 owner,
                 base: match p.by {
                     Some(by) => super::build::base_name(by),
@@ -1631,8 +1724,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                     true => format!("{group} ({})", p.name),
                     false => by.address.to_string(),
                 };
+                let (statements, lost) = self.parse(&owner, p.text);
                 let policy = Policy {
-                    statements: self.parse(&owner, p.text),
+                    statements,
+                    lost,
+                    attachment: Proof::Proven,
+                    doubted: Vec::new(),
                     owner,
                     base: format!("{}On{set_base}", super::build::base_name(by)),
                     attached: Attached::GroupInline(group_arn.clone()),
@@ -1663,23 +1760,27 @@ impl<'p, 'a> Reading<'p, 'a> {
                 continue;
             }
             let mut known_managed = false;
-            let (owner, statements, doc_base) = if let Some(c) = self.customer.get(arn).copied() {
-                let owner = c.address.to_string();
-                let statements = self.parse(&owner, c.attrs.text("policy"));
-                (owner, statements, super::build::base_name(c))
-            } else {
-                let (statements, read) =
-                    managed_doc(self.ids, arn).read(arn, &r.address, self.notes);
-                known_managed = read;
-                let short = arn.rsplit('/').next().unwrap_or(arn);
-                (arn.to_string(), statements, camel(short))
-            };
+            let (owner, (statements, lost), doc_base) =
+                if let Some(c) = self.customer.get(arn).copied() {
+                    let owner = c.address.to_string();
+                    let read = self.parse(&owner, c.attrs.text("policy"));
+                    (owner, read, super::build::base_name(c))
+                } else {
+                    let (statements, read) =
+                        managed_doc(self.ids, arn).read(arn, &r.address, self.notes);
+                    known_managed = read.is_ok();
+                    let short = arn.rsplit('/').next().unwrap_or(arn);
+                    (arn.to_string(), (statements, read.err()), camel(short))
+                };
             let policy = Policy {
                 base: format!("{doc_base}On{set_base}"),
                 owner,
                 attached: how,
                 terraform,
                 statements,
+                attachment: Proof::when(lost.is_none()),
+                doubted: Vec::new(),
+                lost,
                 known_managed,
             };
             out.push(policy.on(sure));
@@ -1687,15 +1788,20 @@ impl<'p, 'a> Reading<'p, 'a> {
         out
     }
 
-    fn parse(&mut self, owner: &str, text: Option<&str>) -> Vec<Statement> {
+    fn parse(&mut self, owner: &str, text: Option<&str>) -> Parsed {
         let Some(text) = text else {
-            return Vec::new();
+            let lost = Dropped::without_note("the state holds no document of the policy");
+            return (Vec::new(), Some(lost));
         };
-        iam::statements(text).unwrap_or_else(|_| {
-            self.notes
-                .add(owner, "the policy is not JSON; it is not read");
-            Vec::new()
-        })
+        match iam::statements(text) {
+            Ok(all) => (all, None),
+            Err(_) => {
+                let lost = self
+                    .notes
+                    .denies(owner, "the policy is not JSON; it is not read");
+                (Vec::new(), Some(lost))
+            }
+        }
     }
 
     /// The conditions of a statement the import reads, and the keys it does not, in lower case
@@ -1795,18 +1901,22 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         let allow = st.effect == Effect::Allow;
         let (conditions, unread) = self.conditions(st);
-        if !allow && !unread.is_empty() {
-            self.notes.add(
-                owner,
-                format!(
-                    "a Deny whose condition on {} is not read is dropped",
-                    unread.join(", ")
-                ),
-            );
-            return 0;
-        }
-        if !allow && matches!(st.resource, Some(Match::Not(_))) {
-            self.notes.add(owner, "a Deny with NotResource is dropped");
+        if !allow {
+            let dropped = if !unread.is_empty() {
+                self.notes.denies(
+                    owner,
+                    format!(
+                        "a Deny whose condition on {} is not read is dropped",
+                        unread.join(", ")
+                    ),
+                )
+            } else if matches!(st.resource, Some(Match::Not(_))) {
+                self.notes
+                    .denies(owner, "a Deny with NotResource is dropped")
+            } else {
+                Dropped::without_note("one that does not cover every row of a deed denies no deed")
+            };
+            deny_to.extend(self.may_deny(dropped, st, who, only));
             return 0;
         }
         let everything = only.is_none()
@@ -1849,6 +1959,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 deed: *d,
                 target: Grantee::Pattern("*".to_string()),
                 conditions: conditions.clone(),
+                proof: self.pattern_proof(st, *d),
             })
             .collect();
         // A `Deny` is read with the other statements of its document (`doc_denies`); here only its
@@ -1869,7 +1980,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                     _ => false,
                 };
             for r in rows.iter().copied() {
+                let mut proof = self.proof(st, r, x);
                 if patterns.contains(&r.deed) && !elsewhere {
+                    // Beside the pattern, what the action surely does.
+                    if proof.is_proven() && r.proves.ever() {
+                        let target = Identity::Resource(x.address.clone());
+                        items.push(Item {
+                            conditions: conditions.clone(),
+                            ..Item::on(r.deed, target, proof)
+                        });
+                    }
                     continue;
                 }
                 // What the statement that allows the second action of the row asks, for each that does.
@@ -1878,8 +1998,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     _ if matches!(r.reading, RowReading::Way(_)) => {
                         let notes;
                         (second, notes) = self.way_in(st, x, r, who);
+                        // No row that needs a second action does its deed alone.
                         for note in notes {
-                            self.notes.add(owner, note);
+                            self.notes.gave(owner, note);
                         }
                         !second.is_empty()
                     }
@@ -1902,7 +2023,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             let t = Template(template);
                             let some = st.resource.as_ref().is_none_or(|m| m.covers_some(&t, true));
                             if some && !known {
-                                self.notes.add(
+                                proof = self.notes.gives(
                                     owner,
                                     format!(
                                         "the resource id of {} is not in the state; rds-db:connect is matched against any id",
@@ -1910,7 +2031,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                     ),
                                 );
                             } else if !some && covers(x.arn) {
-                                self.notes.add(
+                                self.notes.less(
                                     owner,
                                     format!(
                                         "rds-db:connect on {} names its ARN, not one of its database users \
@@ -1932,7 +2053,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 && r.action == "ec2:CreateSnapshot"
                                 && copies.iter().any(|(_, known)| !known)
                             {
-                                self.notes.add(
+                                proof = self.notes.gives(
                                     owner,
                                     format!(
                                         "the volumes of {} are not in the state; {} is matched \
@@ -1975,7 +2096,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     continue;
                 }
                 if r.action == RESUME && own_sessions(st) {
-                    self.notes.add(
+                    self.notes.less(
                         owner,
                         format!(
                             "{RESUME} only on the sessions the caller started reaches no more than \
@@ -1988,7 +2109,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     (r.action, who, self.in_ceiling)
                 {
                     if !self.data_api.contains(&(set, x.address)) {
-                        self.notes.add(
+                        self.notes.less(
                             owner,
                             format!(
                                 "{} on {} needs {} on a secret that may hold one of its logins, which \
@@ -2018,7 +2139,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     && !self.trust.get(x.address).is_some_and(|t| t.service)
                 {
                     if allow {
-                        self.notes.add(
+                        self.notes.less(
                             owner,
                             format!(
                                 "iam:PassRole on {}, whose trust names no service; read as passing nothing",
@@ -2029,7 +2150,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     continue;
                 }
                 if r.reading == RowReading::Indirect && allow {
-                    self.notes.add(
+                    self.notes.beside(
                         owner,
                         format!("{} on {} is read as {}", r.action, x.address, r.deed.word()),
                     );
@@ -2050,7 +2171,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 && self.sealed.contains_key(x.address)
                                 && !self.unknown_policy.contains(x.address) =>
                         {
-                            self.notes.add(
+                            proof = self.notes.gives(
                                 owner,
                                 format!(
                                     "{} on {} of another account is read as allowed by its \
@@ -2064,7 +2185,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             && t != Target::Function
                             && self.unknown_policy.contains(x.address) =>
                         {
-                            self.notes.add(
+                            proof = self.notes.gives(
                                 owner,
                                 format!(
                                     "the resource policy of {} is not in the state; {} from \
@@ -2074,6 +2195,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                             );
                         }
                         t if t.has_policy() && t != Target::Function => {
+                            if !self.is_open_abroad(x) {
+                                proof = Proof::Assumed;
+                            }
                             for extra in self
                                 .cross
                                 .get(&(
@@ -2084,8 +2208,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 .into_iter()
                                 .flatten()
                             {
+                                let mut proof = proof.and(extra.proof);
                                 if !extra.unread.is_empty() {
-                                    self.notes.add(
+                                    proof = self.notes.gives(
                                         &extra.owner,
                                         format!(
                                             "the condition on {} is not read; the Allow is read \
@@ -2102,6 +2227,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                     deed: r.deed,
                                     target: target.clone(),
                                     conditions: both,
+                                    proof,
                                 });
                             }
                             continue;
@@ -2109,7 +2235,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         Target::Function | Target::Project
                             if RESOURCE_POLICY.contains(&r.action) =>
                         {
-                            self.notes.add(
+                            proof = self.notes.gives(
                                 owner,
                                 format!(
                                     "the resource policy of {} is not in the state; {} from \
@@ -2121,7 +2247,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         // A statement on everything names no component of another account.
                         _ if patterns.contains(&r.deed) => continue,
                         _ => {
-                            self.notes.add(
+                            self.notes.less(
                                 owner,
                                 format!(
                                     "{} on {} of another account gives nothing: no resource-based \
@@ -2159,6 +2285,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         deed: r.deed,
                         target: target.clone(),
                         conditions: both,
+                        proof,
                     });
                 }
             }
@@ -2171,6 +2298,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     deed,
                     target,
                     conditions: Vec::new(),
+                    proof: Proof::when(self.is_read(st)),
                 }));
             }
             if allow {
@@ -2189,7 +2317,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         if allow && !unread.is_empty() && !items.is_empty() {
-            self.notes.add(
+            // Each of the items is marked: see `is_read`.
+            self.notes.gave(
                 owner,
                 format!(
                     "the condition on {} is not read; the Allow is read without it",
@@ -2198,14 +2327,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             );
         }
         if allow && matches!(st.resource, Some(Match::Not(_))) && only.is_none() {
-            self.notes.add(
+            self.notes.less(
                 owner,
                 "NotResource is read over the generated declarations; a hand-written one is not covered",
             );
         }
-        let to = if allow { allow_to } else { deny_to };
-        let written = if allow { items.len() } else { 0 };
-        to.extend(items);
+        let written = items.len();
+        allow_to.extend(items);
         written
     }
 
@@ -2264,6 +2392,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     deed,
                     target,
                     conditions: conditions.clone(),
+                    proof: Proof::Proven,
                 });
             }
         }
@@ -2341,7 +2470,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 let t = Template(template);
                                 let every = by.covers_every(r.action, &t);
                                 if !every && by.covers_some(r.action, &t) {
-                                    self.notes.add(
+                                    let dropped = self.notes.denies(
                                         owner,
                                         format!(
                                             "a Deny of rds-db:connect that covers some database users of {} is \
@@ -2349,6 +2478,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                             x.address
                                         ),
                                     );
+                                    dropped.is_read_in("Reading::may_deny");
                                 }
                                 every
                             }
@@ -2379,7 +2509,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }) {
                     out.push((d, Grantee::Decl(Identity::Resource(x.address.clone()))));
                 } else if partly && !rows.iter().any(|(_, c)| *c) {
-                    self.notes.add(
+                    let dropped = self.notes.denies(
                         owner,
                         format!(
                             "a Deny of {} on part of {} is dropped; the rest of it stays reachable",
@@ -2387,6 +2517,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             x.address
                         ),
                     );
+                    dropped.is_read_in("Reading::may_deny");
                 }
             }
         }
@@ -2538,6 +2669,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         deed: Deed::Revoke,
                         target: Grantee::Decl(guard.clone()),
                         conditions: conditions.to_vec(),
+                        proof: Proof::when(self.is_read(st)),
                     });
                 }
             }
@@ -2546,6 +2678,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     deed,
                     target: Grantee::Decl(c.identity.clone()),
                     conditions: conditions.to_vec(),
+                    proof: Proof::when(self.is_read(st)),
                 });
             }
         }
@@ -2726,7 +2859,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     fn write_gathered_notes(&mut self) {
         for (set, actions) in std::mem::take(&mut self.unknown) {
             let list: Vec<String> = actions.into_iter().collect();
-            self.notes.add(
+            self.notes.less(
                 set,
                 format!(
                     "{} map to no deed of the action table; read as giving nothing",
@@ -2737,7 +2870,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         for ((set, _), (actions, patterns)) in std::mem::take(&mut self.unmodeled) {
             let actions: Vec<String> = actions.into_iter().collect();
             let patterns: Vec<String> = patterns.into_iter().collect();
-            self.notes.add(
+            self.notes.less(
                 set,
                 format!(
                     "{} on {} names nothing the import declares",
@@ -2749,7 +2882,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         for ((set, store), (actions, patterns)) in std::mem::take(&mut self.partly) {
             let actions: Vec<String> = actions.into_iter().collect();
             let patterns: Vec<String> = patterns.into_iter().collect();
-            self.notes.add(
+            self.notes.gave(
                 set,
                 format!(
                     "{} on {} is read as on the whole of {store}",
@@ -2762,7 +2895,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             let many = actions.len() > 1;
             let actions: Vec<&str> = actions.into_iter().collect();
             let instances: Vec<&str> = instances.iter().map(|a| a.as_str()).collect();
-            self.notes.add(
+            self.notes.gave(
                 set,
                 format!(
                     "{} {} on a maintenance window or a session, which names no instance; read as \
@@ -2785,7 +2918,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     "the actions of {list} have no row in the action table; read as giving nothing"
                 )
             };
-            self.notes.add(set, text);
+            self.notes.less(set, text);
         }
     }
 
@@ -2889,12 +3022,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                     };
                     for row in ROWS.iter().filter(|row| row.target == target) {
                         if st.applies(row.action, channel_arn) {
+                            let bare = matches!(how, Admits::Named)
+                                || st.condition.iter().flatten().next().is_none();
+                            let whole = Proof::when(bare && !st.not_principal);
+                            let proof = whole.and(self.proof(&st, row, self.declared_at(address)));
                             self.cross
                                 .entry((&r.address, address, row.action))
                                 .or_default()
                                 .push(Admission {
                                     conditions: conditions.clone(),
                                     unread: unread.clone(),
+                                    proof,
                                     owner: owner.clone(),
                                 });
                         }
@@ -2946,6 +3084,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                             &mut allow,
                             &mut Vec::new(),
                         );
+                        let bare = st.condition.iter().flatten().next().is_none();
+                        let allow = allow.into_iter().map(|i| i.but(Proof::when(bare)));
                         self.outside
                             .get("*", || "IdentityAnyone".to_string())
                             .allow
@@ -2971,7 +3111,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                             .find(|d| d.identity == identity)
                             .expect("made by outside_account")
                             .allow
-                            .extend(allow.iter().cloned());
+                            // The policies of the other account are in no state.
+                            .extend(allow.iter().cloned().map(|i| i.but(Proof::Assumed)));
                     }
                     let resource::Named::Principal { of: r, session } = self.named(&principal)
                     else {
@@ -3003,11 +3144,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             .filter(|r| self.p.is_declared(&r.address))
         {
             let anyone = self.outside.get("*", || "IdentityAnyone".to_string());
-            anyone.allow.push(Item {
-                deed: Deed::Read,
-                target: Grantee::Decl(Identity::Resource(r.address.clone())),
-                conditions: Vec::new(),
-            });
+            // No page has been read for what a pull asks beside it.
+            let on = Identity::Resource(r.address.clone());
+            anyone.allow.push(Item::on(Deed::Read, on, Proof::Assumed));
         }
         self.give_other_accounts();
         grantable
@@ -3021,7 +3160,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             self.past_boundary
                 .entry(&r.address)
                 .or_default()
-                .extend(items.iter().cloned());
+                // The pages do not settle it for each kind of principal.
+                .extend(items.iter().cloned().map(|i| i.but(Proof::Assumed)));
         }
     }
 
@@ -3030,7 +3170,12 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// ([`Self::denied`]).
     fn admit(&mut self, drafts: &mut [Draft]) {
         for a in &self.p.compute.admitted {
-            let write = Item::on(Deed::Write, Identity::Resource(a.to.clone()));
+            // It acts at the API of the cluster, as far as the policy or the group of the entry goes.
+            let write = Item::on(
+                Deed::Write,
+                Identity::Resource(a.to.clone()),
+                Proof::Assumed,
+            );
             match &a.who {
                 Caller::Set(set) => {
                     let identity = Identity::Resource((*set).clone());
@@ -3044,7 +3189,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                         let identity = self.outside_account(&account);
                         self.give_outside(&identity, &[write]);
                     }
-                    _ => self.notes.add(
+                    _ => self.notes.less(
                         a.by,
                         format!("it lets {arn} into {}, which is not in the state", a.to),
                     ),
@@ -3086,7 +3231,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             // In the same account (or one the state does not name: a bucket's) the resource policy is
             // enough on its own.
             self.pass_boundary(r, session, &items);
-            d.allow.extend(items);
+            let one = Proof::when(!session);
+            d.allow.extend(items.into_iter().map(|i| i.but(one)));
             return;
         }
         // In another account the principal's own policies must allow it too, so the item goes into
@@ -3099,6 +3245,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         // the deny. The granted `any("*")` stays in the principal's own account and never reaches the
         // component, so the item stays in its own `allow`, its own denies still binding it, whatever
         // its documents allow now.
+        // Whether its documents allow it now is not asked here: what they surely do is read from them
+        // (`cross`).
+        let items = items.into_iter().map(|i| i.but(Proof::Assumed));
         if grantable.contains(&r.address) {
             d.allow.extend(items);
             return;
@@ -3457,13 +3606,14 @@ impl ManagedDoc<'_> {
     }
 
     /// The statements the import reads for `arn`, the notes on `on` that say where they come
-    /// from, and whether the document was read (not taken as `any("*")`).
+    /// from, and whether the document was read. One that was not is taken as `any("*")`, and may hold a
+    /// Deny.
     pub(super) fn read(
         &self,
         arn: &str,
         on: &Address,
         notes: &mut Notes,
-    ) -> (Vec<Statement>, bool) {
+    ) -> (Vec<Statement>, Result<(), Dropped>) {
         match self {
             ManagedDoc::State(data, table) => {
                 if table.is_some() {
@@ -3478,7 +3628,7 @@ impl ManagedDoc<'_> {
                                 .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
                                 == serde_json::from_str::<serde_json::Value>(entry.document).ok();
                             if !same {
-                                notes.add(
+                                notes.other(
                                     on,
                                     format!(
                                         "{} gives a document of {arn} other than {} of the table \
@@ -3491,23 +3641,23 @@ impl ManagedDoc<'_> {
                                 );
                             }
                         }
-                        (statements, true)
+                        (statements, Ok(()))
                     }
                     _ => {
-                        notes.add(
+                        let lost = notes.denies(
                             on,
                             format!(
                                 "the document of {arn} in {} is not JSON; read as any(\"*\")",
                                 data.address
                             ),
                         );
-                        (vec![iam::allow_everything()], false)
+                        (vec![iam::allow_everything()], Err(lost))
                     }
                 }
             }
             ManagedDoc::Table(entry) => {
                 iam::read_table(iam::Table::AwsManagedPolicies);
-                notes.add(
+                notes.other(
                     on,
                     format!(
                         "{arn} is read as {} (edited {}) of the table of managed policies fetched {}",
@@ -3516,17 +3666,17 @@ impl ManagedDoc<'_> {
                         iam::managed_fetched()
                     ),
                 );
-                (entry.statements(), true)
+                (entry.statements(), Ok(()))
             }
             ManagedDoc::Unknown(reason) => {
-                notes.add(
+                let lost = notes.denies(
                     on,
                     format!(
                         "the content of {arn} is not in the state or in the table of managed \
                          policies{reason}; read as any(\"*\")"
                     ),
                 );
-                (vec![iam::allow_everything()], false)
+                (vec![iam::allow_everything()], Err(lost))
             }
         }
     }
@@ -3629,7 +3779,7 @@ fn passed_to(
         _ => iam::glob(v, s, true),
     };
     if !matches!(c.operator.as_str(), "StringEquals" | "StringLike") {
-        notes.add(
+        notes.less(
             owner,
             format!(
                 "iam:PassRole on {role}: iam:PassedToService under {} is not read; read as \
@@ -3646,7 +3796,7 @@ fn passed_to(
         return true;
     }
     if !services.is_empty() {
-        notes.add(
+        notes.less(
             owner,
             format!(
                 "iam:PassRole on {role}: iam:PassedToService allows only {}, and the trust \

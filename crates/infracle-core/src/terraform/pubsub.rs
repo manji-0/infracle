@@ -182,7 +182,7 @@ impl<'a> Iam<'a> {
                 } else {
                     format!("the content of {role} is not in the state")
                 };
-                notes.add(owner, format!("{source}; read as allowing {}", what.name()));
+                notes.beside(owner, format!("{source}; read as allowing {}", what.name()));
                 true
             }
         }
@@ -202,7 +202,7 @@ impl<'a> Iam<'a> {
                 continue;
             }
             if let Some(title) = &g.condition {
-                notes.add(
+                notes.beside(
                     g.owner,
                     format!(
                         "the condition {title} is not read; read as granting {} to {}",
@@ -472,7 +472,7 @@ impl<'a> Reading<'a> {
         let topic_name = a.text("topic").unwrap_or_default();
         let Some(topic) = self.topic(&full_name(topic_name, project, "topics")) else {
             let rest = format!("the topic {topic_name} is not in the state");
-            self.notes.add(&sub.address, rest);
+            self.notes.other(&sub.address, rest);
             return;
         };
         let mut got = self.delivery(sub);
@@ -480,7 +480,7 @@ impl<'a> Reading<'a> {
         if let Some(dead) = dead {
             match self.topic(&full_name(dead, project, "topics")) {
                 Some(d) => got.push(&self.topics[d].resource.address),
-                None => self.notes.add(
+                None => self.notes.other(
                     &sub.address,
                     format!("forwards to the dead-letter topic {dead}, outside the state"),
                 ),
@@ -502,7 +502,7 @@ impl<'a> Reading<'a> {
             let found = self.service_at(push);
             if found.is_none() {
                 let rest = format!("pushes to {push}, outside the state");
-                self.notes.add(&sub.address, rest);
+                self.notes.other(&sub.address, rest);
             }
             return found.into_iter().collect();
         }
@@ -514,7 +514,7 @@ impl<'a> Reading<'a> {
             if let Some(c) = first(a, config) {
                 let to = c.text(attr).unwrap_or_default();
                 let rest = format!("delivers to {what} {to}, outside the state");
-                self.notes.add(&sub.address, rest);
+                self.notes.other(&sub.address, rest);
                 return Vec::new();
             }
         }
@@ -542,7 +542,7 @@ impl<'a> Reading<'a> {
             found.extend(parts.into_iter().flatten());
         }
         if found.is_empty() {
-            self.notes.add(
+            self.notes.other(
                 &sub.address,
                 "a pull subscription; a reader that pulls it is not in the state",
             );
@@ -566,7 +566,7 @@ impl<'a> Reading<'a> {
                             self.topics[t].readers.push(&f.address);
                         }
                     }
-                    None => self.notes.add(
+                    None => self.notes.other(
                         &f.address,
                         format!("triggered by {name}, outside the state"),
                     ),
@@ -595,7 +595,7 @@ impl<'a> Reading<'a> {
         t.senders = senders;
         t.assumed = assumed;
         if t.readers.is_empty() {
-            self.notes.add(
+            self.notes.other(
                 &t.resource.address,
                 "no subscription in the state delivers the topic",
             );
@@ -676,7 +676,7 @@ impl<'a> Reading<'a> {
         }
         if !by.is_empty() {
             let by: Vec<&str> = by.iter().map(|a| a.as_str()).collect();
-            self.notes.add(
+            self.notes.other(
                 &sub.address,
                 format!(
                     "{} may pull it, and fulfils no role that the topic delivers to: what a message does to \
@@ -721,7 +721,7 @@ impl<'a> Reading<'a> {
                     .outside
                     .insert(Identity::Principal(member.to_string()));
             }
-            Member::Unread => self.notes.add(
+            Member::Unread => self.notes.other(
                 owner,
                 format!("the member {member} is not read for who may publish"),
             ),
@@ -771,7 +771,7 @@ impl<'a> Reading<'a> {
                 _ => first(&r.attrs, "service_config").and_then(|c| c.text("ingress_settings")),
             };
             if let Some(ingress @ ("INGRESS_TRAFFIC_ALL" | "ALLOW_ALL")) = ingress {
-                self.notes.add(
+                self.notes.other(
                     &r.address,
                     format!(
                         "ingress {ingress} lets the Internet call the service; that path is not modeled"
@@ -809,7 +809,7 @@ impl<'a> Reading<'a> {
                 .collect();
             reached.sort_unstable();
             reached.dedup();
-            self.notes.add(
+            self.notes.other(
                 name.as_str(),
                 format!(
                     "{member} may publish to {}; read as a part an attacker may take over",
@@ -827,7 +827,7 @@ impl<'a> Reading<'a> {
             let mut topics: Vec<&str> = u.topics.iter().map(|a| a.as_str()).collect();
             topics.sort_unstable();
             topics.dedup();
-            self.notes.add(
+            self.notes.other(
                 &u.owner,
                 format!(
                     "may publish to {}; no part of the state {} as {}",

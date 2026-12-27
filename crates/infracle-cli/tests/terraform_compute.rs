@@ -3,6 +3,7 @@
 //! and one on the actions on compute a set holds. No declaration comes of either.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -58,7 +59,7 @@ fn import_of(resources: Vec<Value>) -> String {
     std::fs::write(&path, state.to_string()).unwrap();
     let run = infracle(&["import", "terraform", &path.display().to_string()]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    run.stdout
+    unmarked(&path.display().to_string(), &run.stdout)
 }
 
 /// The notes of `owner`, without their front.

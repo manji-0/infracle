@@ -99,8 +99,8 @@ pub(super) struct Plain {
     /// The logins that whoever may describe it reads, and those that whoever is inside it has.
     pub shown: Held,
     pub inside: Held,
-    /// The secrets injected into it.
-    pub secrets: Vec<Address>,
+    /// The secrets injected into it, each with whether the state proves it.
+    pub secrets: Vec<(Address, bool)>,
     /// The components whoever is inside it gets to.
     pub beside: Vec<Address>,
     pub notes: Vec<String>,
@@ -1483,7 +1483,7 @@ pub(super) fn unlocks(ids: &Ids<'_>, given: Vec<Given<'_>>) -> Unlocks {
             of: g.of.clone(),
             shown,
             inside,
-            secrets: g.secrets.into_iter().cloned().collect(),
+            secrets: g.secrets.into_iter().map(|(s, p)| (s.clone(), p)).collect(),
             beside: g.beside.into_iter().cloned().collect(),
             notes,
         });

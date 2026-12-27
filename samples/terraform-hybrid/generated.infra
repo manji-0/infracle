@@ -27,8 +27,8 @@ const DxConnectionTy2: DirectConnect = { label: "aws_dx_connection.ty2", in: DxL
 const VpcPeeringConnectionData: Link = { label: "aws_vpc_peering_connection.data", type: "peering", in: ApNortheast1, between: [VpcApp, VpcData], terraform: "aws_vpc_peering_connection.data" }
 const PeerVpcVpc0partner: Network = { label: "vpc-0partner" }
 const VpcPeeringConnectionPartner: Link = { label: "aws_vpc_peering_connection.partner", type: "peering", in: ApNortheast1, between: [VpcApp, PeerVpcVpc0partner], terraform: "aws_vpc_peering_connection.partner" }
-const Ec2TransitGatewayHub: TransitGateway = { label: "aws_ec2_transit_gateway.hub", in: ApNortheast1, attaches: [SubnetAppA, SubnetAppC, SubnetShared], terraform: "aws_ec2_transit_gateway.hub" }
-const InstanceApp: Ec2Instance = { label: "aws_instance.app", in: ApNortheast1a, attaches: [SubnetAppA], terraform: "aws_instance.app" }
+const Ec2TransitGatewayHub: TransitGateway = { label: "aws_ec2_transit_gateway.hub", in: ApNortheast1, attaches: [SubnetAppA, SubnetAppC, SubnetShared], marked: true, terraform: "aws_ec2_transit_gateway.hub" }
+const InstanceApp: Ec2Instance = { label: "aws_instance.app", in: ApNortheast1a, attaches: [SubnetAppA], marked: true, terraform: "aws_instance.app" }
 
 // note: aws_vpn_connection.tgw: ends on a Transit Gateway, not on a VPC; not modeled yet
 // note: aws_dx_connection.os1: no private virtual interface reaches a VPC; no link is written

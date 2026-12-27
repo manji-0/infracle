@@ -4,6 +4,7 @@
 //! listener rules, `keepsSource`, the order of the file, and every row of the drift table.
 
 mod common;
+use common::unmarked::{plain, unmarked};
 use common::*;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -34,7 +35,7 @@ fn import_of(state: &Value) -> String {
     let (_dir, path) = state_file(state);
     let run = infracle(&["import", "terraform", &path]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    run.stdout
+    unmarked(&path, &run.stdout)
 }
 
 fn decl_line<'a>(out: &'a str, name: &str) -> &'a str {
@@ -1113,12 +1114,12 @@ fn without_resists_compromise_only_a_removed_resource_or_a_required_target_is_fo
 
 #[test]
 fn a_model_that_writes_the_wrong_security_is_a_mismatch() {
-    let generated = read(
+    let generated = plain(&read(
         repo_root()
             .join("samples")
             .join(SAMPLE)
             .join("generated.infra"),
-    );
+    ));
     for (from, to, name, difference) in [
         // A source the state does not have.
         (
@@ -1266,7 +1267,7 @@ fn a_network_with_no_address_is_compared_by_its_cidr_not_its_label() {
 
 #[test]
 fn a_firewall_on_another_resource_is_only_looked_for_without_resists_compromise() {
-    let generated = read(repo_root().join("samples").join(SAMPLE).join("generated.infra")).edit(
+    let generated = plain(&read(repo_root().join("samples").join(SAMPLE).join("generated.infra"))).edit(
         r#"const InstanceMetrics: Ec2Instance = { label: "aws_instance.metrics", in: ApNortheast1a, attaches: [SubnetPrivateA], terraform: "aws_instance.metrics" }"#,
         r#"const InstanceMetrics: Firewall = { label: "metrics", terraform: "aws_instance.metrics" }"#,
     );
@@ -1284,7 +1285,7 @@ fn a_firewall_on_another_resource_is_only_looked_for_without_resists_compromise(
 fn a_member_with_its_own_address_is_not_a_part_of_the_database() {
     // The reports instance fulfils the database's role too: its guardedBy is compared on its
     // own declaration, not as a part of the role's.
-    let generated = read(repo_root().join("samples").join(SAMPLE).join("generated.infra")).edit(
+    let generated = plain(&read(repo_root().join("samples").join(SAMPLE).join("generated.infra"))).edit(
         r#"guardedBy: [SecurityGroupReports], terraform: "aws_instance.reports" }"#,
         r#"guardedBy: [SecurityGroupReports], fulfils: [DbInstanceOrders], terraform: "aws_instance.reports" }"#,
     );

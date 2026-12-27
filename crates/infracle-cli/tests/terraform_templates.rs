@@ -4,6 +4,7 @@
 //! verdicts; these give the declarations and notes.
 
 mod common;
+use common::unmarked::unmarked;
 use common::*;
 use serde_json::{json, Value};
 
@@ -23,7 +24,7 @@ fn import_of(state: &Value) -> String {
     std::fs::write(&path, serde_json::to_string_pretty(state).unwrap()).unwrap();
     let run = infracle(&["import", "terraform", &path.display().to_string()]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    run.stdout
+    unmarked(&path.display().to_string(), &run.stdout)
 }
 
 fn resources(state: &mut Value) -> &mut Vec<Value> {

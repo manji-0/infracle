@@ -6,6 +6,10 @@
 //! compares it with a loaded model. Both go through the one table, so they cannot disagree on
 //! what a state says.
 
+// A note that says that the state denies more than the import reads returns what has to be marked: to drop it would
+// make a right that may be denied look proven (docs/permission-questions.md, Decision 2).
+#![deny(unused_must_use, clippy::let_underscore_must_use)]
+
 mod bucket_names;
 mod build;
 mod channels;
@@ -34,6 +38,7 @@ mod images;
 mod logins;
 mod messaging;
 mod position;
+mod proves;
 mod pubsub;
 mod registry;
 mod render;
@@ -48,7 +53,7 @@ mod takers;
 mod tgw;
 
 pub use build::{build, build_after, BuildError, Previous};
-pub use drift::{drift, Finding};
+pub use drift::{drift, without_marks, Finding};
 pub use render::render;
 pub use skeleton::Skeleton;
 pub use state::State;

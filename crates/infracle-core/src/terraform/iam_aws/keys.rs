@@ -37,6 +37,8 @@ pub(super) struct Entry {
     whom: Whom,
     what: What,
     conditions: Vec<Condition>,
+    /// Whether the policy surely lets each of them.
+    proof: Proof,
 }
 
 /// The statements of a key policy, or `None` when some part of it is of no form this import knows:
@@ -95,17 +97,24 @@ pub(super) fn key_statements(text: &str) -> Option<Vec<Statement>> {
 impl<'a> Reading<'_, 'a> {
     /// Whom the statement lets use the key at `key`. Whoever it names in a form the import does not
     /// know is read as the account that holds them, whose sets' own policies then count.
-    fn whom(&mut self, st: &Statement, owner: &str, key: &'a Address) -> Vec<Whom> {
+    fn whom(&mut self, st: &Statement, owner: &str, key: &'a Address) -> Vec<(Whom, Proof)> {
         let home = Self::arn_account(self.declared_at(key).arn).unwrap_or_default();
         let mut out = Vec::new();
         let mut unsure: Vec<(String, String)> = Vec::new();
         for p in principals_of(st) {
             match self.named(&p) {
                 Named::Anyone if for_services(st) => {}
-                Named::Anyone => out.push(Whom::Everyone),
-                Named::Account(account) => out.push(Whom::Account(account)),
-                Named::Principal { of, .. } => out.push(Whom::Set(of.address.clone())),
-                Named::Outside { account, .. } => out.push(Whom::Account(account)),
+                Named::Anyone => {
+                    out.push((Whom::Everyone, Proof::when(!st.not_principal)));
+                }
+                Named::Account(account) => out.push((Whom::Account(account), Proof::Proven)),
+                Named::Principal { of, session } => {
+                    let sure = Proof::when(!session);
+                    out.push((Whom::Set(of.address.clone()), sure));
+                }
+                Named::Outside { account, whole } => {
+                    out.push((Whom::Account(account), Proof::when(whole)));
+                }
                 Named::Service(_) => {}
                 Named::Unknown(p) => {
                     let by_id = self
@@ -113,7 +122,7 @@ impl<'a> Reading<'_, 'a> {
                         .iter()
                         .find(|r| r.attrs.text("unique_id") == Some(p.as_str()));
                     if let Some(r) = by_id {
-                        out.push(Whom::Set(r.address.clone()));
+                        out.push((Whom::Set(r.address.clone()), Proof::Proven));
                         continue;
                     }
                     let named = account_of(&p);
@@ -126,7 +135,7 @@ impl<'a> Reading<'_, 'a> {
                                 .iter()
                                 .filter(|r| r.tf_type == "aws_iam_user")
                                 .filter(|r| r.arn().and_then(Self::arn_account) == Some(&account))
-                                .map(|r| Whom::Set(r.address.clone())),
+                                .map(|r| (Whom::Set(r.address.clone()), Proof::Assumed)),
                         );
                     }
                     unsure.push((p, account));
@@ -137,14 +146,14 @@ impl<'a> Reading<'_, 'a> {
             unsure.extend(federated.iter().map(|f| (f.clone(), home.to_string())));
         }
         for (p, account) in unsure {
-            self.notes.add(
+            let proof = self.notes.gives(
                 owner,
                 format!(
                     "the key policy names {p}, which is not in the state; it is read as naming \
                      account {account}, whose sets then reach {key} through their own policies"
                 ),
             );
-            out.push(Whom::Account(account));
+            out.push((Whom::Account(account), proof));
         }
         out
     }
@@ -161,21 +170,23 @@ impl<'a> Reading<'_, 'a> {
         for key in keys {
             if self.resource(key).attrs.flag("multi_region") == Some(true) {
                 self.unknown_policy.insert(key);
-                self.notes.add(
+                let dropped = self.notes.denies(
                     key,
                     "it is a multi-Region key, and each replica has a key policy of its own; who \
                      they let in is not proved, so every set whose own policies allow the key is \
                      read as reaching it",
                 );
+                self.doubt_policy(dropped, key);
                 continue;
             }
             if self.unknown_policy.contains(key) {
-                self.notes.add(
+                let dropped = self.notes.denies(
                     key,
                     "its key policy is not in the state in a form this import reads, so every set \
                      whose own policies allow the key is read as reaching it, whether or not the \
                      key policy lets the account's policies count",
                 );
+                self.doubt_policy(dropped, key);
                 continue;
             }
             let mut entries = Vec::new();
@@ -185,27 +196,30 @@ impl<'a> Reading<'_, 'a> {
                 }
                 let conditions = self.conditions(&st).0;
                 let arn = self.declared_at(key).arn;
-                let what: Vec<What> = self
+                let what: Vec<(What, Proof)> = self
                     .given(&st, &owner, key)
                     .iter()
                     .filter(|i| i.deed != Deed::Assume)
-                    .map(|i| What::Deed(i.deed))
+                    .map(|i| (What::Deed(i.deed), i.proof))
                     .chain(
                         self.derived
                             .iter()
                             .filter(|d| d.key() == Some(key))
                             .map(|d| d.action())
                             .filter(|a| st.applies(a, arn))
-                            .map(What::Grantee),
+                            .map(|a| (What::Grantee(a), Proof::Assumed)),
                     )
                     .collect();
                 if what.is_empty() {
                     continue;
                 }
-                for whom in self.whom(&st, &owner, key) {
-                    entries.extend(what.iter().map(|&what| Entry {
+                // The constraints of a grant are not read, and the state may not give what it holds.
+                let kept = Proof::when(!self.is_grant(&owner));
+                for (whom, sure) in self.whom(&st, &owner, key) {
+                    entries.extend(what.iter().map(|&(what, proof)| Entry {
                         whom: whom.clone(),
                         what,
+                        proof: proof.and(sure).and(kept),
                         conditions: conditions.clone(),
                     }));
                 }
@@ -362,7 +376,11 @@ impl<'a> Reading<'_, 'a> {
                 if here.is_none_or(|h| h == account) {
                     continue;
                 }
-                let on = |deed: Deed| Item::on(deed, Identity::Resource(address.clone()));
+                // Nobody has given it the policy.
+                let on = |deed: Deed| {
+                    let target = Identity::Resource(address.clone());
+                    Item::on(deed, target, Proof::Assumed)
+                };
                 let mut items = Vec::new();
                 if target == Target::Key || self.sealed.contains_key(address) {
                     items.push(on(Deed::Read));
@@ -374,16 +392,21 @@ impl<'a> Reading<'_, 'a> {
                 } else if target != Target::Key {
                     for (owner, st) in self.policy_statements(address) {
                         if st.effect == Effect::Allow && self.names_granted(&st, set, account) {
-                            items.extend(self.given(&st, &owner, address));
+                            let given = self.given(&st, &owner, address);
+                            items.extend(given.into_iter().map(|i| i.but(Proof::Assumed)));
                         }
                     }
                 }
-                items.retain(|i| !d.allow.contains(i));
+                let is = |a: &Item, b: &Item| {
+                    (a.deed, &a.target, &a.conditions) == (b.deed, &b.target, &b.conditions)
+                };
+                items.retain(|i| !d.allow.iter().any(|x| is(x, i)));
                 if items.is_empty() {
                     continue;
                 }
                 d.allow.extend(items);
-                self.notes.add(
+                // Each is marked above.
+                self.notes.gave(
                     address,
                     format!(
                         "{} may be given a policy that allows it to use this, which is of another \
@@ -425,7 +448,8 @@ impl<'a> Reading<'_, 'a> {
             for set in &homeless {
                 if entries.iter().any(|e| matches!(e.whom, Whom::Account(_))) {
                     if let Identity::Resource(a) = set {
-                        self.notes.add(
+                        // A set in no account of the model has no `can` ([Decision 2]).
+                        self.notes.gave(
                             a,
                             format!(
                                 "the state does not give its account; an entry of the key policy of \
@@ -440,11 +464,12 @@ impl<'a> Reading<'_, 'a> {
                     continue;
                 };
                 let mut targets: Vec<Identity> = Vec::new();
+                let mut unplaced: Vec<Identity> = Vec::new();
                 match &e.whom {
                     Whom::Set(s) => targets.push(Identity::Resource(s.clone())),
                     Whom::Account(a) => {
                         targets.push(self.account(a));
-                        targets.extend(homeless.iter().cloned());
+                        unplaced.extend(homeless.iter().cloned());
                     }
                     Whom::Everyone => {
                         targets.extend(
@@ -470,15 +495,19 @@ impl<'a> Reading<'_, 'a> {
                         targets.push(anyone);
                     }
                 }
-                out.extend(targets.into_iter().map(|t| Item {
+                let targets = targets.into_iter().map(|t| (t, e.proof));
+                let unplaced = unplaced.into_iter().map(|t| (t, Proof::Assumed));
+                out.extend(targets.chain(unplaced).map(|(t, proof)| Item {
                     deed,
                     target: Grantee::Decl(t),
                     conditions: e.conditions.clone(),
+                    proof,
                 }));
             }
             // Who holds a grant uses the key by the grant alone.
             for d in self.derived.iter().filter(|d| d.key() == Some(key)) {
-                out.push(Item::on(Deed::Read, d.identity().clone()));
+                let grantee = d.identity().clone();
+                out.push(Item::on(Deed::Read, grantee, Proof::Assumed));
             }
             self.outside
                 .admits
@@ -487,7 +516,7 @@ impl<'a> Reading<'_, 'a> {
     }
 
     /// Gives what a policy gives `"*"` to each identity on its own, on a key and on a store whose
-    /// reader needs one ([`stores::Use::Caller`]): one identity must hold both the data and the key,
+    /// reader needs one ([`KeyNeed::Caller`]): one identity must hold both the data and the key,
     /// and the anonymous caller's set is not the one that holds the other.
     pub(super) fn give_everyone(&mut self, address: &'a Address, items: &[Item]) {
         let key = self.declared_at(address).target == Target::Key;
@@ -542,8 +571,12 @@ impl<'a> Reading<'_, 'a> {
                 continue;
             }
             let keys = stores::keys_of(r, self.ids, self.notes);
+            if let Some(lacking) = keys.lacking {
+                self.doubt_key(lacking, &r.address);
+            }
+            let keys = keys.declared;
             for (key, by) in &keys {
-                if *by == stores::Use::Caller {
+                if *by == KeyNeed::Caller {
                     self.sealed
                         .entry(&r.address)
                         .or_default()
@@ -553,10 +586,7 @@ impl<'a> Reading<'_, 'a> {
             if !keys.is_empty() {
                 let list = keys
                     .into_iter()
-                    .map(|(k, by)| {
-                        let caller = by == stores::Use::Caller;
-                        (Identity::Resource(k.address.clone()), caller)
-                    })
+                    .map(|(k, by)| (Identity::Resource(k.address.clone()), by))
                     .collect();
                 self.outside.encrypted.push((identity, list));
             }
@@ -587,14 +617,15 @@ impl<'a> Reading<'_, 'a> {
             .collect();
         let mut out = Vec::new();
         for store in stores {
-            self.notes.add(
+            let proof = self.notes.gives(
                 key,
                 format!(
                     "whoever may create a grant on it is read as reading {store}: a grant to a \
                      principal that reads {store} opens it"
                 ),
             );
-            out.push(Item::on(Deed::Read, Identity::Resource(store.clone())));
+            let store = Identity::Resource(store.clone());
+            out.push(Item::on(Deed::Read, store, proof));
         }
         out
     }

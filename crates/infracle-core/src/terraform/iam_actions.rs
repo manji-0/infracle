@@ -3,6 +3,7 @@
 //! says whether a page states it ([`Source::Page`]) or it is a reading of this table
 //! ([`Source::Inference`]). The GCP rows are in `iam_gcp.rs`, next to the role table they read.
 
+use super::proves::{Fact, Proves};
 use super::skeleton::Deed;
 
 /// The kinds of declaration an AWS row applies to.
@@ -220,15 +221,24 @@ pub(super) struct Row {
     #[cfg_attr(not(test), allow(dead_code))]
     pub source: Source,
     pub reading: Reading,
+    /// Whether the action does the deed by itself.
+    pub proves: Proves,
 }
 
-const fn row(action: &'static str, deed: Deed, target: Target, source: Source) -> Row {
+const fn row(
+    action: &'static str,
+    deed: Deed,
+    target: Target,
+    source: Source,
+    proves: Proves,
+) -> Row {
     Row {
         action,
         deed,
         target,
         source,
         reading: Reading::Plain,
+        proves,
     }
 }
 
@@ -238,6 +248,7 @@ const fn way(
     target: Target,
     types: &'static [&'static str],
     source: Source,
+    proves: Proves,
 ) -> Row {
     Row {
         action,
@@ -245,6 +256,7 @@ const fn way(
         target,
         source,
         reading: Reading::Way(types),
+        proves,
     }
 }
 
@@ -255,114 +267,206 @@ const fn indirect(action: &'static str, deed: Deed, target: Target) -> Row {
         target,
         source: Source::Inference,
         reading: Reading::Indirect,
+        proves: NoStep,
     }
 }
 
 use Deed::{Assume, Delete, Grant, Pass, Read, Revoke, Write};
+use Fact::*;
+use Proves::*;
 use Source::{Inference, Page};
 use Target::*;
 
 pub(super) const ROWS: &[Row] = &[
     // ---- on permission sets ----
-    row("sts:AssumeRole", Assume, Role, Page),
+    row("sts:AssumeRole", Assume, Role, Page, Alone),
     Row {
         action: "iam:PassRole",
         deed: Pass,
         target: Role,
         source: Page,
         reading: Reading::PassRole,
+        proves: NoStep,
     },
     // An add is a grant, a removal a revoke of the documents it removes (docs/grant-scope.md,
     // Adds and removes: PutRolePolicy "Adds or updates", DetachRolePolicy "Removes the
     // specified managed policy", the boundaries page's delegation example).
-    row("iam:PutRolePolicy", Grant, Role, Page),
-    row("iam:PutRolePolicy", Revoke, RoleInline, Page),
-    row("iam:AttachRolePolicy", Grant, Role, Page),
-    row("iam:DeleteRolePolicy", Revoke, RoleInline, Page),
-    row("iam:DetachRolePolicy", Revoke, RoleAttached, Page),
-    row("iam:PutRolePermissionsBoundary", Revoke, RoleBoundary, Page),
+    row("iam:PutRolePolicy", Grant, Role, Page, NoStep),
+    row("iam:PutRolePolicy", Revoke, RoleInline, Page, NoStep),
+    row("iam:AttachRolePolicy", Grant, Role, Page, NoStep),
+    row("iam:DeleteRolePolicy", Revoke, RoleInline, Page, NoStep),
+    row("iam:DetachRolePolicy", Revoke, RoleAttached, Page, NoStep),
+    row(
+        "iam:PutRolePermissionsBoundary",
+        Revoke,
+        RoleBoundary,
+        Page,
+        NoStep,
+    ),
     row(
         "iam:DeleteRolePermissionsBoundary",
         Revoke,
         RoleBoundary,
         Page,
+        NoStep,
     ),
-    row("iam:PutUserPolicy", Grant, User, Page),
-    row("iam:PutUserPolicy", Revoke, UserInline, Page),
-    row("iam:AttachUserPolicy", Grant, User, Page),
-    row("iam:DeleteUserPolicy", Revoke, UserInline, Page),
-    row("iam:DetachUserPolicy", Revoke, UserAttached, Page),
-    row("iam:PutUserPermissionsBoundary", Revoke, UserBoundary, Page),
+    row("iam:PutUserPolicy", Grant, User, Page, NoStep),
+    row("iam:PutUserPolicy", Revoke, UserInline, Page, NoStep),
+    row("iam:AttachUserPolicy", Grant, User, Page, NoStep),
+    row("iam:DeleteUserPolicy", Revoke, UserInline, Page, NoStep),
+    row("iam:DetachUserPolicy", Revoke, UserAttached, Page, NoStep),
+    row(
+        "iam:PutUserPermissionsBoundary",
+        Revoke,
+        UserBoundary,
+        Page,
+        NoStep,
+    ),
     row(
         "iam:DeleteUserPermissionsBoundary",
         Revoke,
         UserBoundary,
         Page,
+        NoStep,
     ),
-    row("iam:PutGroupPolicy", Grant, GroupMembers, Page),
-    row("iam:PutGroupPolicy", Revoke, GroupInline, Page),
-    row("iam:AttachGroupPolicy", Grant, GroupMembers, Page),
-    row("iam:DeleteGroupPolicy", Revoke, GroupInline, Page),
-    row("iam:DetachGroupPolicy", Revoke, GroupAttached, Page),
-    row("iam:RemoveUserFromGroup", Revoke, GroupCopies, Page),
-    row("iam:CreatePolicyVersion", Grant, PolicyHolders, Page),
-    row("iam:CreatePolicyVersion", Revoke, PolicyCopies, Page),
-    row("iam:SetDefaultPolicyVersion", Grant, PolicyHolders, Page),
-    row("iam:SetDefaultPolicyVersion", Revoke, PolicyCopies, Page),
+    row("iam:PutGroupPolicy", Grant, GroupMembers, Page, NoStep),
+    row("iam:PutGroupPolicy", Revoke, GroupInline, Page, NoStep),
+    row("iam:AttachGroupPolicy", Grant, GroupMembers, Page, NoStep),
+    row("iam:DeleteGroupPolicy", Revoke, GroupInline, Page, NoStep),
+    row("iam:DetachGroupPolicy", Revoke, GroupAttached, Page, NoStep),
+    row("iam:RemoveUserFromGroup", Revoke, GroupCopies, Page, NoStep),
+    row(
+        "iam:CreatePolicyVersion",
+        Grant,
+        PolicyHolders,
+        Page,
+        NoStep,
+    ),
+    row(
+        "iam:CreatePolicyVersion",
+        Revoke,
+        PolicyCopies,
+        Page,
+        NoStep,
+    ),
+    row(
+        "iam:SetDefaultPolicyVersion",
+        Grant,
+        PolicyHolders,
+        Page,
+        NoStep,
+    ),
+    row(
+        "iam:SetDefaultPolicyVersion",
+        Revoke,
+        PolicyCopies,
+        Page,
+        NoStep,
+    ),
     indirect("iam:UpdateAssumeRolePolicy", Pass, Role),
     indirect("iam:CreateAccessKey", Pass, User),
     indirect("iam:CreateLoginProfile", Pass, User),
     indirect("iam:UpdateLoginProfile", Pass, User),
     indirect("iam:AddUserToGroup", Grant, EveryUser),
     // ---- queues and topics: the SQS and SNS API references (docs/managed-templates.md, O6) ----
-    row("sqs:ReceiveMessage", Read, Queue, Page),
-    row("sqs:SendMessage", Write, Queue, Page),
-    row("sqs:DeleteMessage", Delete, Queue, Page),
-    row("sqs:PurgeQueue", Delete, Queue, Page),
-    row("sqs:DeleteQueue", Delete, Queue, Page),
+    row("sqs:ReceiveMessage", Read, Queue, Page, Alone),
+    row("sqs:SendMessage", Write, Queue, Page, When(NoCustomerKey)),
+    row("sqs:DeleteMessage", Delete, Queue, Page, No),
+    row("sqs:PurgeQueue", Delete, Queue, Page, Alone),
+    row("sqs:DeleteQueue", Delete, Queue, Page, Alone),
     // Rewriting the resource policy is a `grant` on the channel (docs/data-policies.md, Decision
     // 5). AddPermission only adds a statement; RemovePermission removes one by its label.
-    row("sqs:SetQueueAttributes", Grant, Queue, Inference),
-    row("sqs:SetQueueAttributes", Revoke, QueuePolicy, Inference),
-    row("sqs:AddPermission", Grant, Queue, Inference),
-    row("sqs:RemovePermission", Revoke, QueuePolicy, Inference),
-    row("sns:Subscribe", Read, Topic, Page),
-    row("sns:Publish", Write, Topic, Page),
-    row("sns:DeleteTopic", Delete, Topic, Page),
-    row("sns:SetTopicAttributes", Grant, Topic, Inference),
-    row("sns:SetTopicAttributes", Revoke, TopicPolicy, Inference),
-    row("sns:AddPermission", Grant, Topic, Inference),
-    row("sns:RemovePermission", Revoke, TopicPolicy, Inference),
+    row("sqs:SetQueueAttributes", Grant, Queue, Inference, NoStep),
+    row(
+        "sqs:SetQueueAttributes",
+        Revoke,
+        QueuePolicy,
+        Inference,
+        NoStep,
+    ),
+    row("sqs:AddPermission", Grant, Queue, Inference, NoStep),
+    row(
+        "sqs:RemovePermission",
+        Revoke,
+        QueuePolicy,
+        Inference,
+        NoStep,
+    ),
+    row("sns:Subscribe", Read, Topic, Page, No),
+    row("sns:Publish", Write, Topic, Page, When(NoCustomerKey)),
+    row("sns:DeleteTopic", Delete, Topic, Page, Alone),
+    row("sns:SetTopicAttributes", Grant, Topic, Inference, NoStep),
+    row(
+        "sns:SetTopicAttributes",
+        Revoke,
+        TopicPolicy,
+        Inference,
+        NoStep,
+    ),
+    row("sns:AddPermission", Grant, Topic, Inference, NoStep),
+    row(
+        "sns:RemovePermission",
+        Revoke,
+        TopicPolicy,
+        Inference,
+        NoStep,
+    ),
     // ---- functions: the Lambda page's levels; a code change is a takeover (P44). The settings
     // of UpdateFunctionConfiguration take it over through a layer, a reading (O6) ----
-    row("lambda:GetFunction", Read, Function, Page),
+    row(
+        "lambda:GetFunction",
+        Read,
+        Function,
+        Page,
+        When(NoCustomerKey),
+    ),
     // The other calls that return its settings, and in them its environment (docs/compute-roles.md,
     // Decision 6). `ListFunctions` has no resource type.
-    row("lambda:GetFunctionConfiguration", Read, Function, Inference),
-    row("lambda:ListVersionsByFunction", Read, Function, Inference),
-    way("lambda:ListFunctions", Read, Function, &[""], Inference),
-    row("lambda:UpdateFunctionCode", Write, Function, Page),
+    row(
+        "lambda:GetFunctionConfiguration",
+        Read,
+        Function,
+        Inference,
+        No,
+    ),
+    row(
+        "lambda:ListVersionsByFunction",
+        Read,
+        Function,
+        Inference,
+        No,
+    ),
+    way("lambda:ListFunctions", Read, Function, &[""], Inference, No),
+    row(
+        "lambda:UpdateFunctionCode",
+        Write,
+        Function,
+        Page,
+        When(NoCustomerKey),
+    ),
     row(
         "lambda:UpdateFunctionConfiguration",
         Write,
         Function,
         Inference,
+        No,
     ),
-    row("lambda:DeleteFunction", Delete, Function, Page),
+    row("lambda:DeleteFunction", Delete, Function, Page, Alone),
     // PutResourcePolicy has no row: on a function it also needs AddPermission and
     // RemovePermission, so AddPermission decides.
-    row("lambda:AddPermission", Grant, Function, Inference),
+    row("lambda:AddPermission", Grant, Function, Inference, NoStep),
     // ---- instances: the SSM page's levels and the API references; the rest an inference ----
-    row("ssm:SendCommand", Write, Instance, Page),
-    row("ssm:StartSession", Write, Instance, Page),
+    row("ssm:SendCommand", Write, Instance, Page, No),
+    row("ssm:StartSession", Write, Instance, Page, No),
     // A State Manager association installs what its document says on its targets (Decision 11).
-    row("ssm:CreateAssociation", Write, Instance, Page),
-    row("ssm:UpdateAssociation", Write, Instance, Inference),
+    row("ssm:CreateAssociation", Write, Instance, Page, No),
+    row("ssm:UpdateAssociation", Write, Instance, Inference, No),
     row(
         "ec2-instance-connect:SendSSHPublicKey",
         Write,
         Instance,
         Page,
+        No,
     ),
     // The serial console's login needs a password or GRUB set up, which the state does not show.
     row(
@@ -370,12 +474,19 @@ pub(super) const ROWS: &[Row] = &[
         Write,
         Instance,
         Inference,
+        No,
     ),
-    row("ec2:ModifyInstanceAttribute", Write, Instance, Inference),
+    row(
+        "ec2:ModifyInstanceAttribute",
+        Write,
+        Instance,
+        Inference,
+        No,
+    ),
     // A root volume from an image of the caller's ("The ID of the AMI to use to restore the root
     // volume"), and CreateAssociation many times over (docs/compute-roles.md, Decision 4).
-    row("ec2:CreateReplaceRootVolumeTask", Write, Instance, Page),
-    row("ssm:CreateAssociationBatch", Write, Instance, Page),
+    row("ec2:CreateReplaceRootVolumeTask", Write, Instance, Page, No),
+    row("ssm:CreateAssociationBatch", Write, Instance, Page, No),
     // The resource of these is a maintenance window, a task of one or a session, and not the
     // instance it reaches. Read as copies are: an Allow of some window gives the deed, and a Deny on
     // the instance's ARN does not bind the call (docs/compute-roles.md, Implemented (P51a)).
@@ -385,6 +496,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Instance,
         source: Inference,
         reading: Reading::Copies(&["maintenancewindow"]),
+        proves: No,
     },
     Row {
         action: "ssm:UpdateMaintenanceWindowTask",
@@ -392,6 +504,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Instance,
         source: Inference,
         reading: Reading::Copies(&["maintenancewindow", "windowtask"]),
+        proves: No,
     },
     Row {
         action: "ssm:ResumeSession",
@@ -399,8 +512,9 @@ pub(super) const ROWS: &[Row] = &[
         target: Instance,
         source: Inference,
         reading: Reading::Copies(&["session"]),
+        proves: No,
     },
-    row("ec2:TerminateInstances", Delete, Instance, Page),
+    row("ec2:TerminateInstances", Delete, Instance, Page, Alone),
     // A snapshot of a volume holds the instance's data; sharing one hands it to another account.
     Row {
         action: "ec2:CreateSnapshot",
@@ -408,6 +522,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Instance,
         source: Inference,
         reading: Reading::Copies(&["volume"]),
+        proves: No,
     },
     Row {
         action: "ec2:ModifySnapshotAttribute",
@@ -415,20 +530,28 @@ pub(super) const ROWS: &[Row] = &[
         target: Instance,
         source: Inference,
         reading: Reading::Copies(&["snapshot"]),
+        proves: No,
     },
     // Its user data.
-    row("ec2:DescribeInstanceAttribute", Read, Instance, Inference),
-    row("ec2:GetLaunchTemplateData", Read, Instance, Inference),
+    row(
+        "ec2:DescribeInstanceAttribute",
+        Read,
+        Instance,
+        Inference,
+        No,
+    ),
+    row("ec2:GetLaunchTemplateData", Read, Instance, Inference, No),
     // ---- compute that runs as a role (docs/compute-roles.md, Decision 4): data/rows.tsv of the
     // prototype has the page and the sentence of each, and `compute_aws.rs` the conditions ----
-    way("ecs:ExecuteCommand", Write, Ecs, &["task"], Page),
-    way("ssm:StartSession", Write, Ecs, &["task"], Page),
+    way("ecs:ExecuteCommand", Write, Ecs, &["task"], Page, No),
+    way("ssm:StartSession", Write, Ecs, &["task"], Page, No),
     way(
         "ecs:RegisterContainerInstance",
         Write,
         Ecs,
         &["cluster"],
         Inference,
+        No,
     ),
     way(
         "ecs:UpdateExpressGatewayService",
@@ -436,17 +559,33 @@ pub(super) const ROWS: &[Row] = &[
         Ecs,
         &["service"],
         Inference,
+        No,
     ),
-    way("ecs:UpdateService", Delete, Ecs, &["service"], Inference),
-    way("ecs:DeleteService", Delete, Ecs, &["service"], Page),
-    way("ecs:UpdateTaskSet", Delete, Ecs, &["task-set"], Inference),
-    way("ecs:DeleteTaskSet", Delete, Ecs, &["task-set"], Page),
+    way(
+        "ecs:UpdateService",
+        Delete,
+        Ecs,
+        &["service"],
+        Inference,
+        No,
+    ),
+    way("ecs:DeleteService", Delete, Ecs, &["service"], Page, Alone),
+    way(
+        "ecs:UpdateTaskSet",
+        Delete,
+        Ecs,
+        &["task-set"],
+        Inference,
+        No,
+    ),
+    way("ecs:DeleteTaskSet", Delete, Ecs, &["task-set"], Page, No),
     way(
         "ecs:RunTask",
         Write,
         EcsHost,
         &["task-definition"],
         Inference,
+        No,
     ),
     way(
         "ecs:StartTask",
@@ -454,28 +593,66 @@ pub(super) const ROWS: &[Row] = &[
         EcsHost,
         &["task-definition"],
         Inference,
+        No,
     ),
-    way("ecs:UpdateService", Write, EcsHost, &["service"], Inference),
-    way("ecs:CreateService", Write, EcsHost, &["service"], Inference),
+    way(
+        "ecs:UpdateService",
+        Write,
+        EcsHost,
+        &["service"],
+        Inference,
+        No,
+    ),
+    way(
+        "ecs:CreateService",
+        Write,
+        EcsHost,
+        &["service"],
+        Inference,
+        No,
+    ),
     way(
         "ecs:CreateTaskSet",
         Write,
         EcsHost,
         &["task-set"],
         Inference,
+        No,
     ),
-    way("ecs:CreateDaemon", Write, EcsHost, &["daemon"], Inference),
-    way("ecs:UpdateDaemon", Write, EcsHost, &["daemon"], Inference),
+    way(
+        "ecs:CreateDaemon",
+        Write,
+        EcsHost,
+        &["daemon"],
+        Inference,
+        No,
+    ),
+    way(
+        "ecs:UpdateDaemon",
+        Write,
+        EcsHost,
+        &["daemon"],
+        Inference,
+        No,
+    ),
     // What writes an instance writes the instances of a group.
-    way("ssm:SendCommand", Write, Group, &["instance"], Page),
-    way("ssm:StartSession", Write, Group, &["instance"], Page),
-    way("ssm:CreateAssociation", Write, Group, &["instance"], Page),
+    way("ssm:SendCommand", Write, Group, &["instance"], Page, No),
+    way("ssm:StartSession", Write, Group, &["instance"], Page, No),
+    way(
+        "ssm:CreateAssociation",
+        Write,
+        Group,
+        &["instance"],
+        Page,
+        No,
+    ),
     way(
         "ssm:UpdateAssociation",
         Write,
         Group,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ssm:CreateAssociationBatch",
@@ -483,6 +660,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ec2-instance-connect:SendSSHPublicKey",
@@ -490,6 +668,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ec2-instance-connect:SendSerialConsoleSSHPublicKey",
@@ -497,6 +676,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ec2:ModifyInstanceAttribute",
@@ -504,6 +684,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ec2:CreateReplaceRootVolumeTask",
@@ -511,6 +692,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ssm:RegisterTaskWithMaintenanceWindow",
@@ -518,6 +700,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["maintenancewindow"],
         Inference,
+        No,
     ),
     way(
         "ssm:UpdateMaintenanceWindowTask",
@@ -525,8 +708,16 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["maintenancewindow", "windowtask"],
         Inference,
+        No,
     ),
-    way("ssm:ResumeSession", Write, Group, &["session"], Inference),
+    way(
+        "ssm:ResumeSession",
+        Write,
+        Group,
+        &["session"],
+        Inference,
+        No,
+    ),
     // A version of the launch template carries an image and an instance profile of the caller's, "even
     // if they don't have the iam:PassRole permission".
     way(
@@ -535,6 +726,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["launch-template"],
         Page,
+        No,
     ),
     way(
         "ec2:ModifyLaunchTemplate",
@@ -542,6 +734,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["launch-template"],
         Page,
+        No,
     ),
     way(
         "ec2:CreateLaunchTemplateVersion",
@@ -549,6 +742,7 @@ pub(super) const ROWS: &[Row] = &[
         Role,
         &["launch-template"],
         Page,
+        NoStep,
     ),
     way(
         "ec2:ModifyLaunchTemplate",
@@ -556,6 +750,7 @@ pub(super) const ROWS: &[Row] = &[
         Role,
         &["launch-template"],
         Page,
+        NoStep,
     ),
     way(
         "autoscaling:UpdateAutoScalingGroup",
@@ -563,6 +758,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["autoScalingGroup"],
         Page,
+        No,
     ),
     way(
         "autoscaling:DeleteAutoScalingGroup",
@@ -570,6 +766,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["autoScalingGroup"],
         Page,
+        Alone,
     ),
     way(
         "autoscaling:SetDesiredCapacity",
@@ -577,6 +774,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["autoScalingGroup"],
         Inference,
+        No,
     ),
     way(
         "autoscaling:PutScheduledUpdateGroupAction",
@@ -584,6 +782,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["autoScalingGroup"],
         Inference,
+        No,
     ),
     way(
         "autoscaling:BatchPutScheduledUpdateGroupAction",
@@ -591,6 +790,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["autoScalingGroup"],
         Inference,
+        No,
     ),
     // EKS (P51d). A node group runs as its cluster does, so what writes the cluster writes it.
     way(
@@ -599,14 +799,23 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["access-entry"],
         Page,
+        No,
     ),
-    way("eks:CreateAccessEntry", Write, Eks, &["cluster"], Inference),
+    way(
+        "eks:CreateAccessEntry",
+        Write,
+        Eks,
+        &["cluster"],
+        Inference,
+        No,
+    ),
     way(
         "eks:UpdateAccessEntry",
         Write,
         Eks,
         &["access-entry"],
         Inference,
+        No,
     ),
     way(
         "eks:AssociateIdentityProviderConfig",
@@ -614,6 +823,7 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["cluster"],
         Inference,
+        No,
     ),
     way(
         "eks:UpdateCapability",
@@ -621,16 +831,18 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["capability"],
         Inference,
+        No,
     ),
-    way("eks:CreateAddon", Write, Eks, &["cluster"], Inference),
-    way("eks:UpdateAddon", Write, Eks, &["addon"], Inference),
-    way("eks:DescribeAddon", Read, Eks, &["addon"], Inference),
+    way("eks:CreateAddon", Write, Eks, &["cluster"], Inference, No),
+    way("eks:UpdateAddon", Write, Eks, &["addon"], Inference, No),
+    way("eks:DescribeAddon", Read, Eks, &["addon"], Inference, No),
     way(
         "eks:UpdateNodegroupVersion",
         Write,
         Eks,
         &["nodegroup"],
         Inference,
+        No,
     ),
     way(
         "eks:AssociateAccessPolicy",
@@ -638,6 +850,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["access-entry"],
         Page,
+        No,
     ),
     way(
         "eks:CreateAccessEntry",
@@ -645,6 +858,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["cluster"],
         Inference,
+        No,
     ),
     way(
         "eks:UpdateAccessEntry",
@@ -652,6 +866,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["access-entry"],
         Inference,
+        No,
     ),
     way(
         "eks:AssociateIdentityProviderConfig",
@@ -659,6 +874,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["cluster"],
         Inference,
+        No,
     ),
     way(
         "eks:UpdateCapability",
@@ -666,23 +882,40 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["capability"],
         Inference,
+        No,
     ),
-    way("eks:CreateAddon", Write, Nodegroup, &["cluster"], Inference),
-    way("eks:UpdateAddon", Write, Nodegroup, &["addon"], Inference),
+    way(
+        "eks:CreateAddon",
+        Write,
+        Nodegroup,
+        &["cluster"],
+        Inference,
+        No,
+    ),
+    way(
+        "eks:UpdateAddon",
+        Write,
+        Nodegroup,
+        &["addon"],
+        Inference,
+        No,
+    ),
     way(
         "eks:UpdateNodegroupVersion",
         Write,
         Nodegroup,
         &["nodegroup"],
         Inference,
+        No,
     ),
-    way("eks:DeleteCluster", Delete, Eks, &["cluster"], Page),
+    way("eks:DeleteCluster", Delete, Eks, &["cluster"], Page, No),
     way(
         "eks:DeleteFargateProfile",
         Delete,
         Eks,
         &["fargateprofile"],
         Page,
+        No,
     ),
     way(
         "eks:DeleteNodegroup",
@@ -690,6 +923,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["nodegroup"],
         Page,
+        Alone,
     ),
     way(
         "eks:UpdateNodegroupConfig",
@@ -697,17 +931,19 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["nodegroup"],
         Inference,
+        No,
     ),
     // Its nodes are machines. Those of no component are the cluster's.
-    way("ssm:SendCommand", Write, Eks, &["instance"], Page),
-    way("ssm:StartSession", Write, Eks, &["instance"], Page),
-    way("ssm:CreateAssociation", Write, Eks, &["instance"], Page),
+    way("ssm:SendCommand", Write, Eks, &["instance"], Page, No),
+    way("ssm:StartSession", Write, Eks, &["instance"], Page, No),
+    way("ssm:CreateAssociation", Write, Eks, &["instance"], Page, No),
     way(
         "ssm:UpdateAssociation",
         Write,
         Eks,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ssm:CreateAssociationBatch",
@@ -715,6 +951,7 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ec2-instance-connect:SendSSHPublicKey",
@@ -722,6 +959,7 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ec2-instance-connect:SendSerialConsoleSSHPublicKey",
@@ -729,6 +967,7 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ec2:ModifyInstanceAttribute",
@@ -736,6 +975,7 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ec2:CreateReplaceRootVolumeTask",
@@ -743,6 +983,7 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ssm:RegisterTaskWithMaintenanceWindow",
@@ -750,6 +991,7 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["maintenancewindow"],
         Inference,
+        No,
     ),
     way(
         "ssm:UpdateMaintenanceWindowTask",
@@ -757,16 +999,25 @@ pub(super) const ROWS: &[Row] = &[
         Eks,
         &["maintenancewindow", "windowtask"],
         Inference,
+        No,
     ),
-    way("ssm:ResumeSession", Write, Eks, &["session"], Inference),
-    way("ssm:SendCommand", Write, Nodegroup, &["instance"], Page),
-    way("ssm:StartSession", Write, Nodegroup, &["instance"], Page),
+    way("ssm:ResumeSession", Write, Eks, &["session"], Inference, No),
+    way("ssm:SendCommand", Write, Nodegroup, &["instance"], Page, No),
+    way(
+        "ssm:StartSession",
+        Write,
+        Nodegroup,
+        &["instance"],
+        Page,
+        No,
+    ),
     way(
         "ssm:CreateAssociation",
         Write,
         Nodegroup,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ssm:UpdateAssociation",
@@ -774,6 +1025,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ssm:CreateAssociationBatch",
@@ -781,6 +1033,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ec2-instance-connect:SendSSHPublicKey",
@@ -788,6 +1041,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ec2-instance-connect:SendSerialConsoleSSHPublicKey",
@@ -795,6 +1049,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ec2:ModifyInstanceAttribute",
@@ -802,6 +1057,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ec2:CreateReplaceRootVolumeTask",
@@ -809,6 +1065,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["instance"],
         Page,
+        No,
     ),
     way(
         "ssm:RegisterTaskWithMaintenanceWindow",
@@ -816,6 +1073,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["maintenancewindow"],
         Inference,
+        No,
     ),
     way(
         "ssm:UpdateMaintenanceWindowTask",
@@ -823,6 +1081,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["maintenancewindow", "windowtask"],
         Inference,
+        No,
     ),
     way(
         "ssm:ResumeSession",
@@ -830,6 +1089,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["session"],
         Inference,
+        No,
     ),
     way(
         "autoscaling:UpdateAutoScalingGroup",
@@ -837,6 +1097,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["autoScalingGroup"],
         Page,
+        No,
     ),
     way(
         "autoscaling:DeleteAutoScalingGroup",
@@ -844,6 +1105,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["autoScalingGroup"],
         Page,
+        No,
     ),
     way(
         "autoscaling:SetDesiredCapacity",
@@ -851,6 +1113,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["autoScalingGroup"],
         Inference,
+        No,
     ),
     way(
         "autoscaling:PutScheduledUpdateGroupAction",
@@ -858,6 +1121,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["autoScalingGroup"],
         Inference,
+        No,
     ),
     way(
         "autoscaling:BatchPutScheduledUpdateGroupAction",
@@ -865,16 +1129,25 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["autoScalingGroup"],
         Inference,
+        No,
     ),
     // Who may describe it reads what it is given (Decision 6). An action with no resource type is
     // named on "*" alone.
-    way("ecs:DescribeTaskDefinition", Read, Ecs, &[""], Inference),
+    way(
+        "ecs:DescribeTaskDefinition",
+        Read,
+        Ecs,
+        &[""],
+        Inference,
+        No,
+    ),
     way(
         "ecs:DescribeExpressGatewayService",
         Read,
         Ecs,
         &["service"],
         Inference,
+        No,
     ),
     way(
         "ec2:DescribeLaunchTemplateVersions",
@@ -882,6 +1155,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &[""],
         Inference,
+        No,
     ),
     way(
         "autoscaling:DescribeLaunchConfigurations",
@@ -889,6 +1163,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &[""],
         Inference,
+        No,
     ),
     way(
         "ec2:DescribeInstanceAttribute",
@@ -896,6 +1171,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ec2:GetLaunchTemplateData",
@@ -903,6 +1179,7 @@ pub(super) const ROWS: &[Row] = &[
         Group,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ec2:DescribeLaunchTemplateVersions",
@@ -910,6 +1187,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &[""],
         Inference,
+        No,
     ),
     way(
         "ec2:DescribeInstanceAttribute",
@@ -917,6 +1195,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "ec2:GetLaunchTemplateData",
@@ -924,6 +1203,7 @@ pub(super) const ROWS: &[Row] = &[
         Nodegroup,
         &["instance"],
         Inference,
+        No,
     ),
     way(
         "codebuild:BatchGetProjects",
@@ -931,6 +1211,7 @@ pub(super) const ROWS: &[Row] = &[
         Project,
         &["project"],
         Inference,
+        Alone,
     ),
     way(
         "codebuild:BatchGetBuilds",
@@ -938,6 +1219,7 @@ pub(super) const ROWS: &[Row] = &[
         Project,
         &["project"],
         Inference,
+        No,
     ),
     way(
         "codebuild:BatchGetBuildBatches",
@@ -945,6 +1227,7 @@ pub(super) const ROWS: &[Row] = &[
         Project,
         &["project"],
         Inference,
+        No,
     ),
     way(
         "codebuild:BatchGetSandboxes",
@@ -952,6 +1235,7 @@ pub(super) const ROWS: &[Row] = &[
         Project,
         &["project"],
         Inference,
+        No,
     ),
     way(
         "cloudformation:DescribeStacks",
@@ -959,6 +1243,7 @@ pub(super) const ROWS: &[Row] = &[
         Stack,
         &["stack"],
         Inference,
+        No,
     ),
     way(
         "cloudformation:GetTemplate",
@@ -966,6 +1251,7 @@ pub(super) const ROWS: &[Row] = &[
         Stack,
         &["stack"],
         Inference,
+        No,
     ),
     way(
         "cloudformation:GetTemplateSummary",
@@ -973,6 +1259,7 @@ pub(super) const ROWS: &[Row] = &[
         Stack,
         &["stack"],
         Inference,
+        No,
     ),
     way(
         "cloudformation:DescribeChangeSet",
@@ -980,24 +1267,27 @@ pub(super) const ROWS: &[Row] = &[
         Stack,
         &["stack"],
         Inference,
+        No,
     ),
-    way("glue:GetJob", Read, GlueJob, &["job"], Inference),
-    way("glue:BatchGetJobs", Read, GlueJob, &["job"], Inference),
-    way("glue:GetJobs", Read, GlueJob, &[""], Inference),
+    way("glue:GetJob", Read, GlueJob, &["job"], Inference, No),
+    way("glue:BatchGetJobs", Read, GlueJob, &["job"], Inference, No),
+    way("glue:GetJobs", Read, GlueJob, &[""], Inference, No),
     way(
         "batch:DescribeJobDefinitions",
         Read,
         BatchJob,
         &[""],
         Inference,
+        Alone,
     ),
-    way("batch:DescribeJobs", Read, BatchJob, &[""], Inference),
+    way("batch:DescribeJobs", Read, BatchJob, &[""], Inference, No),
     way(
         "states:DescribeStateMachine",
         Read,
         StateMachine,
         &["statemachine"],
         Inference,
+        When(NoCustomerKey),
     ),
     way(
         "states:DescribeStateMachineForExecution",
@@ -1005,14 +1295,23 @@ pub(super) const ROWS: &[Row] = &[
         StateMachine,
         &["execution"],
         Inference,
+        No,
     ),
-    way("codebuild:StartBuild", Write, Project, &["project"], Page),
+    way(
+        "codebuild:StartBuild",
+        Write,
+        Project,
+        &["project"],
+        Page,
+        No,
+    ),
     way(
         "codebuild:StartBuildBatch",
         Write,
         Project,
         &["project"],
         Page,
+        No,
     ),
     way(
         "codebuild:StartSandbox",
@@ -1020,6 +1319,7 @@ pub(super) const ROWS: &[Row] = &[
         Project,
         &["project"],
         Inference,
+        No,
     ),
     way(
         "codebuild:StartCommandExecution",
@@ -1027,6 +1327,7 @@ pub(super) const ROWS: &[Row] = &[
         Project,
         &["sandbox"],
         Page,
+        No,
     ),
     way(
         "codebuild:StartSandboxConnection",
@@ -1034,6 +1335,7 @@ pub(super) const ROWS: &[Row] = &[
         Project,
         &["sandbox"],
         Inference,
+        No,
     ),
     way(
         "codebuild:UpdateProject",
@@ -1041,6 +1343,7 @@ pub(super) const ROWS: &[Row] = &[
         Project,
         &["project"],
         Inference,
+        No,
     ),
     way(
         "codebuild:DeleteProject",
@@ -1048,14 +1351,23 @@ pub(super) const ROWS: &[Row] = &[
         Project,
         &["project"],
         Page,
+        Alone,
     ),
-    way("cloudformation:UpdateStack", Write, Stack, &["stack"], Page),
+    way(
+        "cloudformation:UpdateStack",
+        Write,
+        Stack,
+        &["stack"],
+        Page,
+        No,
+    ),
     way(
         "cloudformation:ExecuteChangeSet",
         Write,
         Stack,
         &["stack"],
         Page,
+        No,
     ),
     way(
         "cloudformation:DeleteStack",
@@ -1063,25 +1375,28 @@ pub(super) const ROWS: &[Row] = &[
         Stack,
         &["stack"],
         Page,
+        No,
     ),
-    way("glue:StartJobRun", Write, GlueJob, &["job"], Page),
-    way("glue:UpdateJob", Write, GlueJob, &["job"], Inference),
+    way("glue:StartJobRun", Write, GlueJob, &["job"], Page, No),
+    way("glue:UpdateJob", Write, GlueJob, &["job"], Inference, No),
     way(
         "glue:UpdateJobFromSourceControl",
         Write,
         GlueJob,
         &["job"],
         Page,
+        No,
     ),
-    way("glue:CreateTrigger", Write, GlueJob, &["trigger"], Page),
-    way("glue:UpdateTrigger", Write, GlueJob, &["trigger"], Page),
-    way("glue:DeleteJob", Delete, GlueJob, &["job"], Page),
+    way("glue:CreateTrigger", Write, GlueJob, &["trigger"], Page, No),
+    way("glue:UpdateTrigger", Write, GlueJob, &["trigger"], Page, No),
+    way("glue:DeleteJob", Delete, GlueJob, &["job"], Page, Alone),
     way(
         "batch:SubmitJob",
         Write,
         BatchJob,
         &["job-definition", "job-definition-revision"],
         Page,
+        No,
     ),
     way(
         "batch:DeregisterJobDefinition",
@@ -1089,6 +1404,7 @@ pub(super) const ROWS: &[Row] = &[
         BatchJob,
         &["job-definition-revision"],
         Page,
+        Alone,
     ),
     way(
         "states:UpdateStateMachine",
@@ -1096,6 +1412,7 @@ pub(super) const ROWS: &[Row] = &[
         StateMachine,
         &["statemachine"],
         Inference,
+        No,
     ),
     way(
         "states:DeleteStateMachine",
@@ -1103,6 +1420,7 @@ pub(super) const ROWS: &[Row] = &[
         StateMachine,
         &["statemachine"],
         Page,
+        Alone,
     ),
     // ---- RDS, Aurora, ElastiCache ----
     // Logging in as a database user reads and writes what that user may (an inference). The
@@ -1113,6 +1431,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Database,
         source: Inference,
         reading: Reading::DbUser,
+        proves: No,
     },
     Row {
         action: "rds-db:connect",
@@ -1120,21 +1439,28 @@ pub(super) const ROWS: &[Row] = &[
         target: Database,
         source: Inference,
         reading: Reading::DbUser,
+        proves: No,
     },
     // A new master password.
-    row("rds:ModifyDBInstance", Read, Database, Page),
-    row("rds:ModifyDBInstance", Write, Database, Page),
-    row("rds:ModifyDBCluster", Read, Database, Inference),
-    row("rds:ModifyDBCluster", Write, Database, Inference),
+    row("rds:ModifyDBInstance", Read, Database, Page, No),
+    row("rds:ModifyDBInstance", Write, Database, Page, No),
+    row("rds:ModifyDBCluster", Read, Database, Inference, No),
+    row("rds:ModifyDBCluster", Write, Database, Inference, No),
     // A new master password of a tenant database, which holds data of the instance.
-    row("rds:ModifyTenantDatabase", Read, Database, Inference),
-    row("rds:ModifyTenantDatabase", Write, Database, Inference),
-    row("rds:CreateDBSnapshot", Read, Database, Inference),
-    row("rds:StartExportTask", Read, Database, Page),
-    row("rds:DeleteDBInstance", Delete, Database, Page),
-    row("rds:DeleteDBCluster", Delete, Database, Page),
+    row("rds:ModifyTenantDatabase", Read, Database, Inference, No),
+    row("rds:ModifyTenantDatabase", Write, Database, Inference, No),
+    row("rds:CreateDBSnapshot", Read, Database, Inference, No),
+    row("rds:StartExportTask", Read, Database, Page, No),
+    row(
+        "rds:DeleteDBInstance",
+        Delete,
+        Database,
+        Page,
+        When(NoTenants),
+    ),
+    row("rds:DeleteDBCluster", Delete, Database, Page, No),
     // The data of one tenant of the instance.
-    row("rds:DeleteTenantDatabase", Delete, Database, Inference),
+    row("rds:DeleteTenantDatabase", Delete, Database, Inference, No),
     // A restored copy holds the data and keeps the logins, so a restore creates the set of who logs in
     // to it, and gives nothing on its own (docs/data-policies.md, Decision 10).
     Row {
@@ -1143,6 +1469,7 @@ pub(super) const ROWS: &[Row] = &[
         target: DatabaseCopy,
         source: Inference,
         reading: Reading::Copies(&["snapshot", "cluster-snapshot"]),
+        proves: No,
     },
     Row {
         action: "rds:RestoreDBInstanceToPointInTime",
@@ -1150,6 +1477,7 @@ pub(super) const ROWS: &[Row] = &[
         target: DatabaseCopy,
         source: Inference,
         reading: Reading::Copies(&["auto-backup", "db"]),
+        proves: No,
     },
     Row {
         action: "rds:RestoreDBClusterFromSnapshot",
@@ -1157,6 +1485,7 @@ pub(super) const ROWS: &[Row] = &[
         target: DatabaseCopy,
         source: Inference,
         reading: Reading::Copies(&["cluster-snapshot", "snapshot"]),
+        proves: No,
     },
     Row {
         action: "rds:RestoreDBClusterToPointInTime",
@@ -1164,6 +1493,7 @@ pub(super) const ROWS: &[Row] = &[
         target: DatabaseCopy,
         source: Inference,
         reading: Reading::Copies(&["cluster-auto-backup", "cluster"]),
+        proves: No,
     },
     // Sharing or copying a snapshot hands the data on (docs/managed-templates.md, Decision 11).
     Row {
@@ -1172,6 +1502,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Database,
         source: Inference,
         reading: Reading::Copies(&["snapshot"]),
+        proves: No,
     },
     Row {
         action: "rds:ModifyDBClusterSnapshotAttribute",
@@ -1179,6 +1510,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Database,
         source: Inference,
         reading: Reading::Copies(&["cluster-snapshot"]),
+        proves: No,
     },
     Row {
         action: "rds:CopyDBSnapshot",
@@ -1186,21 +1518,35 @@ pub(super) const ROWS: &[Row] = &[
         target: Database,
         source: Inference,
         reading: Reading::Copies(&["snapshot"]),
+        proves: No,
     },
     // The Data API runs SQL on an Aurora cluster with a login its caller reads from Secrets Manager:
     // the row gives a set nothing unless it reads one (docs/data-policies.md, Decision 10).
-    row("rds-data:ExecuteStatement", Read, Database, Inference),
-    row("rds-data:ExecuteStatement", Write, Database, Inference),
-    row("elasticache:Connect", Read, Cache, Inference),
-    row("elasticache:Connect", Write, Cache, Inference),
-    row("elasticache:ModifyReplicationGroup", Read, Cache, Inference),
+    row("rds-data:ExecuteStatement", Read, Database, Inference, No),
+    row("rds-data:ExecuteStatement", Write, Database, Inference, No),
+    row("elasticache:Connect", Read, Cache, Inference, No),
+    row("elasticache:Connect", Write, Cache, Inference, No),
+    row(
+        "elasticache:ModifyReplicationGroup",
+        Read,
+        Cache,
+        Inference,
+        No,
+    ),
     row(
         "elasticache:ModifyReplicationGroup",
         Write,
         Cache,
         Inference,
+        No,
     ),
-    row("elasticache:DeleteReplicationGroup", Delete, Cache, Page),
+    row(
+        "elasticache:DeleteReplicationGroup",
+        Delete,
+        Cache,
+        Page,
+        When(NoGlobalDatastore),
+    ),
     // ---- data stores (docs/data-policies.md, Decision 3): data/rows.tsv of the prototype has the
     // page and the sentence of each. An object, an index, a stream or a backup is its store's: an
     // Allow of some gives the deed, a Deny takes it only when it covers every one (Decision 2) ----
@@ -1210,6 +1556,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Bucket,
         source: Page,
         reading: Reading::Copies(&["object"]),
+        proves: When(KeysShown),
     },
     Row {
         action: "s3:GetObjectVersion",
@@ -1217,6 +1564,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Bucket,
         source: Inference,
         reading: Reading::Copies(&["object"]),
+        proves: No,
     },
     Row {
         action: "s3:PutObject",
@@ -1224,6 +1572,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Bucket,
         source: Page,
         reading: Reading::Copies(&["object"]),
+        proves: When(NoCustomerKey),
     },
     Row {
         action: "s3:DeleteObject",
@@ -1231,6 +1580,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Bucket,
         source: Page,
         reading: Reading::Copies(&["object"]),
+        proves: Items(Some(NeverVersioned)),
     },
     Row {
         action: "s3:DeleteObjectVersion",
@@ -1238,29 +1588,38 @@ pub(super) const ROWS: &[Row] = &[
         target: Bucket,
         source: Inference,
         reading: Reading::Copies(&["object"]),
+        proves: No,
     },
     // A rule that expires every object; a key that is deleted later.
     // Of a bucket that holds code, with what empties it (bucket_names.rs).
-    way("s3:DeleteBucket", Write, Bucket, &["bucket"], Inference),
-    row("s3:PutLifecycleConfiguration", Delete, Bucket, Inference),
+    way("s3:DeleteBucket", Write, Bucket, &["bucket"], Inference, No),
+    row(
+        "s3:PutLifecycleConfiguration",
+        Delete,
+        Bucket,
+        Inference,
+        No,
+    ),
     Row {
         action: "s3:UpdateObjectEncryption",
         deed: Delete,
         target: Bucket,
         source: Inference,
         reading: Reading::Copies(&["object"]),
+        proves: No,
     },
     // Who rewrites the policy or a list names a principal of its own (Decision 5). The lists give
     // nothing where the state proves them off ([`needs_lists`]), the access points only where the
     // bucket's policy delegates to them (`iam_aws/resource.rs`, `delegates`).
-    row("s3:PutBucketPolicy", Grant, Bucket, Page),
-    row("s3:PutBucketAcl", Grant, Bucket, Inference),
+    row("s3:PutBucketPolicy", Grant, Bucket, Page, NoStep),
+    row("s3:PutBucketAcl", Grant, Bucket, Inference, NoStep),
     Row {
         action: "s3:PutObjectAcl",
         deed: Grant,
         target: Bucket,
         source: Inference,
         reading: Reading::Copies(&["object"]),
+        proves: NoStep,
     },
     Row {
         action: "s3:PutObjectVersionAcl",
@@ -1268,6 +1627,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Bucket,
         source: Inference,
         reading: Reading::Copies(&["object"]),
+        proves: NoStep,
     },
     Row {
         action: "s3:PutAccessPointPolicy",
@@ -1275,6 +1635,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Bucket,
         source: Inference,
         reading: Reading::Copies(&["accesspoint"]),
+        proves: NoStep,
     },
     Row {
         action: "s3:CreateAccessPoint",
@@ -1282,42 +1643,82 @@ pub(super) const ROWS: &[Row] = &[
         target: Bucket,
         source: Inference,
         reading: Reading::Copies(&["accesspoint"]),
+        proves: NoStep,
     },
-    row("s3:PutBucketPolicy", Revoke, BucketPolicy, Page),
-    row("s3:DeleteBucketPolicy", Revoke, BucketPolicy, Page),
-    row("s3:PutBucketPublicAccessBlock", Revoke, BucketBlock, Page),
-    row("s3:PutAccountPublicAccessBlock", Revoke, AccountBlock, Page),
-    row("s3:GetDataAccess", Assume, AccessGrants, Inference),
-    row("dynamodb:PutResourcePolicy", Grant, Table, Page),
-    row("dynamodb:PutResourcePolicy", Revoke, TablePolicy, Page),
-    row("dynamodb:DeleteResourcePolicy", Revoke, TablePolicy, Page),
-    row("secretsmanager:PutResourcePolicy", Grant, Secret, Page),
+    row("s3:PutBucketPolicy", Revoke, BucketPolicy, Page, NoStep),
+    row("s3:DeleteBucketPolicy", Revoke, BucketPolicy, Page, NoStep),
+    row(
+        "s3:PutBucketPublicAccessBlock",
+        Revoke,
+        BucketBlock,
+        Page,
+        NoStep,
+    ),
+    row(
+        "s3:PutAccountPublicAccessBlock",
+        Revoke,
+        AccountBlock,
+        Page,
+        NoStep,
+    ),
+    row(
+        "s3:GetDataAccess",
+        Assume,
+        AccessGrants,
+        Inference,
+        When(NamedGrant),
+    ),
+    row("dynamodb:PutResourcePolicy", Grant, Table, Page, NoStep),
+    row(
+        "dynamodb:PutResourcePolicy",
+        Revoke,
+        TablePolicy,
+        Page,
+        NoStep,
+    ),
+    row(
+        "dynamodb:DeleteResourcePolicy",
+        Revoke,
+        TablePolicy,
+        Page,
+        NoStep,
+    ),
+    row(
+        "secretsmanager:PutResourcePolicy",
+        Grant,
+        Secret,
+        Page,
+        NoStep,
+    ),
     row(
         "secretsmanager:PutResourcePolicy",
         Revoke,
         SecretPolicy,
         Page,
+        NoStep,
     ),
     row(
         "secretsmanager:DeleteResourcePolicy",
         Revoke,
         SecretPolicy,
         Page,
+        NoStep,
     ),
-    row("kms:PutKeyPolicy", Grant, Key, Page),
+    row("kms:PutKeyPolicy", Grant, Key, Page, NoStep),
     // On a multi-Region key only ([`replicates`]): the caller writes the key policy of the replica,
     // which holds the same key material.
-    row("kms:ReplicateKey", Grant, Key, Page),
-    row("kms:PutKeyPolicy", Revoke, KeyPolicy, Page),
-    row("kms:CreateGrant", Assume, KeyGrantee, Page),
-    row("dynamodb:GetItem", Read, Table, Page),
-    row("dynamodb:BatchGetItem", Read, Table, Page),
+    row("kms:ReplicateKey", Grant, Key, Page, NoStep),
+    row("kms:PutKeyPolicy", Revoke, KeyPolicy, Page, NoStep),
+    row("kms:CreateGrant", Assume, KeyGrantee, Page, No),
+    row("dynamodb:GetItem", Read, Table, Page, Alone),
+    row("dynamodb:BatchGetItem", Read, Table, Page, Alone),
     Row {
         action: "dynamodb:Query",
         deed: Read,
         target: Table,
         source: Page,
         reading: Reading::Copies(&["table", "index"]),
+        proves: Alone,
     },
     Row {
         action: "dynamodb:Scan",
@@ -1325,6 +1726,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Table,
         source: Page,
         reading: Reading::Copies(&["table", "index"]),
+        proves: Alone,
     },
     Row {
         action: "dynamodb:PartiQLSelect",
@@ -1332,6 +1734,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Table,
         source: Page,
         reading: Reading::Copies(&["table", "index"]),
+        proves: Alone,
     },
     Row {
         action: "dynamodb:GetRecords",
@@ -1339,13 +1742,21 @@ pub(super) const ROWS: &[Row] = &[
         target: Table,
         source: Page,
         reading: Reading::Copies(&["stream"]),
+        proves: No,
     },
-    row("dynamodb:ExportTableToPointInTime", Read, Table, Inference),
+    row(
+        "dynamodb:ExportTableToPointInTime",
+        Read,
+        Table,
+        Inference,
+        No,
+    ),
     row(
         "dynamodb:EnableKinesisStreamingDestination",
         Read,
         Table,
         Inference,
+        No,
     ),
     Row {
         action: "dynamodb:RestoreTableFromBackup",
@@ -1353,43 +1764,100 @@ pub(super) const ROWS: &[Row] = &[
         target: Table,
         source: Inference,
         reading: Reading::Copies(&["backup", "table"]),
+        proves: No,
     },
-    row("dynamodb:RestoreTableToPointInTime", Read, Table, Inference),
-    row("dynamodb:PutItem", Write, Table, Page),
-    row("dynamodb:UpdateItem", Write, Table, Page),
-    row("dynamodb:BatchWriteItem", Write, Table, Page),
-    row("dynamodb:PartiQLInsert", Write, Table, Page),
-    row("dynamodb:PartiQLUpdate", Write, Table, Page),
-    row("dynamodb:DeleteItem", Delete, Table, Page),
-    row("dynamodb:BatchWriteItem", Delete, Table, Page),
-    row("dynamodb:PartiQLDelete", Delete, Table, Inference),
-    row("dynamodb:DeleteTable", Delete, Table, Page),
-    row("dynamodb:UpdateTimeToLive", Delete, Table, Inference),
-    row("secretsmanager:GetSecretValue", Read, Secret, Page),
-    row("secretsmanager:PutSecretValue", Write, Secret, Page),
-    row("secretsmanager:UpdateSecret", Write, Secret, Page),
+    row(
+        "dynamodb:RestoreTableToPointInTime",
+        Read,
+        Table,
+        Inference,
+        No,
+    ),
+    row("dynamodb:PutItem", Write, Table, Page, When(NoCustomerKey)),
+    row(
+        "dynamodb:UpdateItem",
+        Write,
+        Table,
+        Page,
+        When(NoCustomerKey),
+    ),
+    row(
+        "dynamodb:BatchWriteItem",
+        Write,
+        Table,
+        Page,
+        When(NoCustomerKey),
+    ),
+    row("dynamodb:PartiQLInsert", Write, Table, Page, No),
+    row(
+        "dynamodb:PartiQLUpdate",
+        Write,
+        Table,
+        Page,
+        When(NoCustomerKey),
+    ),
+    row("dynamodb:DeleteItem", Delete, Table, Page, Items(None)),
+    row("dynamodb:BatchWriteItem", Delete, Table, Page, Items(None)),
+    row(
+        "dynamodb:PartiQLDelete",
+        Delete,
+        Table,
+        Inference,
+        Items(None),
+    ),
+    row("dynamodb:DeleteTable", Delete, Table, Page, Alone),
+    row("dynamodb:UpdateTimeToLive", Delete, Table, Inference, No),
+    row("secretsmanager:GetSecretValue", Read, Secret, Page, Alone),
+    row(
+        "secretsmanager:PutSecretValue",
+        Write,
+        Secret,
+        Page,
+        When(NoCustomerKey),
+    ),
+    row(
+        "secretsmanager:UpdateSecret",
+        Write,
+        Secret,
+        Page,
+        When(NoCustomerKey),
+    ),
     row(
         "secretsmanager:UpdateSecretVersionStage",
         Write,
         Secret,
         Inference,
+        No,
     ),
-    row("secretsmanager:RotateSecret", Write, Secret, Inference),
-    row("secretsmanager:DeleteSecret", Delete, Secret, Page),
+    row("secretsmanager:RotateSecret", Write, Secret, Inference, No),
+    row(
+        "secretsmanager:DeleteSecret",
+        Delete,
+        Secret,
+        Page,
+        When(NoSecretReplica),
+    ),
     // `read` of a key is using it to decrypt. No action gives `write` on one.
-    row("kms:Decrypt", Read, Key, Page),
-    row("kms:ReEncryptFrom", Read, Key, Inference),
-    row("kms:ScheduleKeyDeletion", Delete, Key, Page),
-    row("kms:DeleteImportedKeyMaterial", Delete, Key, Inference),
+    row("kms:Decrypt", Read, Key, Page, When(Decrypts)),
+    row("kms:ReEncryptFrom", Read, Key, Inference, No),
+    row(
+        "kms:ScheduleKeyDeletion",
+        Delete,
+        Key,
+        Page,
+        When(OneRegion),
+    ),
+    row("kms:DeleteImportedKeyMaterial", Delete, Key, Inference, No),
     // ---- repositories of images (docs/compute-roles.md, Implemented (P51g)): `images.rs` says which second action a
     // push needs where the tags are immutable. A push that names layers which are there needs no other action ----
-    way("ecr:PutImage", Write, Repository, &["repository"], Page),
+    way("ecr:PutImage", Write, Repository, &["repository"], Page, No),
     way(
         "ecr:ReplicateImage",
         Write,
         Repository,
         &["repository"],
         Page,
+        No,
     ),
     // The caller's own upstream for the images of a prefix.
     way(
@@ -1398,6 +1866,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &[""],
         Inference,
+        No,
     ),
     way(
         "ecr:UpdatePullThroughCacheRule",
@@ -1405,6 +1874,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &[""],
         Inference,
+        No,
     ),
     way(
         "ecr:GetDownloadUrlForLayer",
@@ -1412,6 +1882,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
+        No,
     ),
     // Each push goes to a registry of the caller's.
     way(
@@ -1420,6 +1891,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &[""],
         Inference,
+        No,
     ),
     way(
         "ecr:BatchDeleteImage",
@@ -1427,6 +1899,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
+        Items(None),
     ),
     way(
         "ecr:DeleteRepository",
@@ -1434,6 +1907,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
+        Alone,
     ),
     way(
         "ecr:PutLifecyclePolicy",
@@ -1441,6 +1915,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Inference,
+        No,
     ),
     way(
         "ecr:ReplicateImageDelete",
@@ -1448,6 +1923,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
+        No,
     ),
     way(
         "ecr:SetRepositoryPolicy",
@@ -1455,16 +1931,43 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
+        NoStep,
     ),
-    way("ecr:PutRegistryPolicy", Grant, Repository, &[""], Inference),
-    row("ecr:SetRepositoryPolicy", Revoke, RepositoryPolicy, Page),
-    row("ecr:DeleteRepositoryPolicy", Revoke, RepositoryPolicy, Page),
-    row("ecr:PutRegistryPolicy", Revoke, RepositoryPolicy, Inference),
+    way(
+        "ecr:PutRegistryPolicy",
+        Grant,
+        Repository,
+        &[""],
+        Inference,
+        NoStep,
+    ),
+    row(
+        "ecr:SetRepositoryPolicy",
+        Revoke,
+        RepositoryPolicy,
+        Page,
+        NoStep,
+    ),
+    row(
+        "ecr:DeleteRepositoryPolicy",
+        Revoke,
+        RepositoryPolicy,
+        Page,
+        NoStep,
+    ),
+    row(
+        "ecr:PutRegistryPolicy",
+        Revoke,
+        RepositoryPolicy,
+        Inference,
+        NoStep,
+    ),
     row(
         "ecr:DeleteRegistryPolicy",
         Revoke,
         RepositoryPolicy,
         Inference,
+        NoStep,
     ),
     way(
         "ecr-public:PutImage",
@@ -1472,6 +1975,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
+        No,
     ),
     way(
         "ecr-public:BatchDeleteImage",
@@ -1479,6 +1983,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
+        Items(None),
     ),
     way(
         "ecr-public:DeleteRepository",
@@ -1486,6 +1991,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
+        Alone,
     ),
     way(
         "ecr-public:SetRepositoryPolicy",
@@ -1493,18 +1999,21 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
+        NoStep,
     ),
     row(
         "ecr-public:SetRepositoryPolicy",
         Revoke,
         RepositoryPolicy,
         Page,
+        NoStep,
     ),
     row(
         "ecr-public:DeleteRepositoryPolicy",
         Revoke,
         RepositoryPolicy,
         Page,
+        NoStep,
     ),
 ];
 
