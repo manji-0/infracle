@@ -1,0 +1,902 @@
+//! The marks that the import writes on what a state does not prove, and what `drift` says of them
+//! (docs/permission-questions.md, Decisions 2 and 11). Each state holds one thing that is not proven, beside one that
+//! is: a widening without its mark becomes a false `met` of `can`.
+
+mod common;
+use common::*;
+use serde_json::{json, Value};
+
+const A: &str = "111111111111";
+const R: &str = "ap-northeast-1";
+const P: &str = "shop-prod";
+const DB: &str = "DbInstanceOrders";
+const SQL: &str = "SqlDatabaseInstanceOrders";
+
+fn res(address: &str, mut values: Value) -> Value {
+    let (tf_type, name) = address.split_once('.').unwrap();
+    let v = values.as_object_mut().unwrap();
+    v.entry("id").or_insert(json!(name));
+    json!({"address": address, "mode": "managed", "type": tf_type, "name": name, "schema_version": 0, "values": values})
+}
+
+fn with(mut r: Value, more: Value) -> Value {
+    for (k, v) in more.as_object().unwrap() {
+        r["values"][k] = v.clone();
+    }
+    r
+}
+
+fn arn(service: &str, rest: &str) -> String {
+    format!("arn:aws:{service}:{R}:{A}:{rest}")
+}
+
+fn doc(statements: Value) -> String {
+    json!({"Version": "2012-10-17", "Statement": statements}).to_string()
+}
+
+fn allow(action: &str, on: &str) -> Value {
+    json!({"Effect": "Allow", "Action": action, "Resource": on})
+}
+
+fn deny(action: &str, on: &str) -> Value {
+    json!({"Effect": "Deny", "Action": action, "Resource": on})
+}
+
+fn when(mut statement: Value) -> Value {
+    statement["Condition"] = json!({"Bool": {"aws:MultiFactorAuthPresent": "true"}});
+    statement
+}
+
+/// The role `atk` as a refresh writes it, with one policy.
+fn atk(statements: Value) -> Vec<Value> {
+    role("atk", statements, json!({"Service": "ec2.amazonaws.com"}))
+}
+
+fn role(name: &str, statements: Value, trusts: Value) -> Vec<Value> {
+    let trust = json!([{"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": trusts}]);
+    let policy = doc(statements);
+    vec![
+        res(
+            &format!("aws_iam_role.{name}"),
+            json!({"name": name, "arn": format!("arn:aws:iam::{A}:role/{name}"), "assume_role_policy": doc(trust),
+                   "permissions_boundary": "", "managed_policy_arns": [],
+                   "inline_policy": [{"name": "p", "policy": policy}]}),
+        ),
+        res(
+            &format!("aws_iam_role_policy.{name}"),
+            json!({"name": "p", "role": name, "policy": policy}),
+        ),
+    ]
+}
+
+fn db() -> Value {
+    res(
+        "aws_db_instance.orders",
+        json!({"identifier": "orders", "arn": arn("rds", "db:orders"), "engine": "postgres", "region": R,
+               "availability_zone": format!("{R}a"), "multi_az": false, "kms_key_id": "", "master_user_secret": []}),
+    )
+}
+
+fn queue(policy: &str) -> Value {
+    let url = format!("https://sqs.{R}.amazonaws.com/{A}/jobs");
+    res(
+        "aws_sqs_queue.jobs",
+        json!({"id": url, "url": url, "name": "jobs", "arn": arn("sqs", "jobs"), "region": R, "policy": policy}),
+    )
+}
+
+fn secret() -> Value {
+    let id = arn("secretsmanager", "secret:login-AbCdEf");
+    res(
+        "aws_secretsmanager_secret.login",
+        json!({"id": id, "arn": id, "name": "login", "region": R, "policy": "", "kms_key_id": "", "replica": []}),
+    )
+}
+
+fn key(statements: Value) -> Value {
+    res(
+        "aws_kms_key.main",
+        json!({"id": "k-1", "key_id": "k-1", "arn": arn("kms", "key/k-1"), "region": R, "multi_region": false,
+               "key_usage": "ENCRYPT_DECRYPT", "is_enabled": true, "policy": doc(statements)}),
+    )
+}
+
+fn everything_to_the_account() -> Value {
+    json!({"Effect": "Allow", "Principal": {"AWS": format!("arn:aws:iam::{A}:root")}, "Action": "kms:*", "Resource": "*"})
+}
+
+fn function() -> Value {
+    res(
+        "aws_lambda_function.worker",
+        json!({"function_name": "worker", "arn": arn("lambda", "function:worker"), "region": R, "runtime": "python3.13",
+               "role": format!("arn:aws:iam::{A}:role/atk"), "environment": [], "vpc_config": []}),
+    )
+}
+
+fn sql() -> Value {
+    res(
+        "google_sql_database_instance.orders",
+        json!({"name": "orders", "project": P, "region": "asia-northeast1", "database_version": "POSTGRES_16",
+               "replica_names": [], "settings": [{"availability_type": "ZONAL", "ip_configuration": []}]}),
+    )
+}
+
+fn account(more: Value) -> Value {
+    let email = format!("atk@{P}.iam.gserviceaccount.com");
+    let id = format!("projects/{P}/serviceAccounts/{email}");
+    let one = res(
+        "google_service_account.atk",
+        json!({"id": id, "name": id, "account_id": "atk", "email": email, "project": P, "disabled": false,
+               "member": format!("serviceAccount:{email}")}),
+    );
+    with(one, more)
+}
+
+fn member(role: &str, more: Value) -> Value {
+    let one = res(
+        "google_project_iam_member.atk",
+        json!({"project": P, "role": role, "condition": [], "member": format!("serviceAccount:atk@{P}.iam.gserviceaccount.com")}),
+    );
+    with(one, more)
+}
+
+fn denied(rule: Value) -> Value {
+    let parent = format!("cloudresourcemanager.googleapis.com%2Fprojects%2F{P}");
+    let base = json!({"denied_principals": ["principalSet://goog/public:all"], "exception_principals": [],
+                      "denied_permissions": ["cloudsql.googleapis.com/instances.delete"], "exception_permissions": [],
+                      "denial_condition": []});
+    let mut all = base;
+    for (k, v) in rule.as_object().unwrap() {
+        all[k] = v.clone();
+    }
+    res(
+        "google_iam_deny_policy.d",
+        json!({"id": format!("{parent}/d"), "name": "d", "parent": parent, "rules": [{"deny_rule": [all]}]}),
+    )
+}
+
+const ADMIN: &str = "roles/cloudsql.admin";
+
+/// A directory with the state, and the import of it.
+struct Import {
+    dir: tempfile::TempDir,
+    state: String,
+    text: String,
+}
+
+fn state(resources: &[Value]) -> String {
+    json!({"format_version": "1.0", "terraform_version": "1.9.0", "values": {"root_module": {"resources": resources}}})
+        .to_string()
+}
+
+fn import_with(resources: &[Value], guardrails: Option<&[Value]>) -> Import {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).display().to_string();
+    std::fs::write(path("state.json"), state(resources)).unwrap();
+    let mut args = vec![
+        "import".to_string(),
+        "terraform".to_string(),
+        path("state.json"),
+    ];
+    if let Some(g) = guardrails {
+        std::fs::write(path("org.json"), state(g)).unwrap();
+        args.extend(["--guardrails".to_string(), path("org.json")]);
+    }
+    let r = infracle(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    std::fs::write(path("generated.infra"), &r.stdout).unwrap();
+    let checked = infracle(&["check", &path("generated.infra")]);
+    assert_eq!(checked.code, 0, "{}\n{}", checked.stdout, r.stdout);
+    Import {
+        state: path("state.json"),
+        dir,
+        text: r.stdout,
+    }
+}
+
+fn import(resources: Vec<Value>) -> Import {
+    import_with(&resources, None)
+}
+
+impl Import {
+    /// The items of a field of a declaration, `None` where it has none.
+    fn field(&self, name: &str, field: &str) -> Option<Vec<String>> {
+        let start = format!("const {name}: ");
+        let line = self.text.lines().find(|l| l.starts_with(&start));
+        let line = line.unwrap_or_else(|| panic!("no {name} in\n{}", self.text));
+        let (_, rest) = line.split_once(&format!(" {field}: ["))?;
+        let (mut depth, mut items, mut one) = (0, Vec::new(), String::new());
+        for c in rest.chars() {
+            match c {
+                ']' if depth == 0 => break,
+                ',' if depth == 0 => items.push(std::mem::take(&mut one)),
+                _ => {
+                    depth += i32::from(c == '(') - i32::from(c == ')');
+                    one.push(c);
+                }
+            }
+        }
+        items.push(one);
+        Some(
+            items
+                .iter()
+                .map(|i| i.trim().to_string())
+                .filter(|i| !i.is_empty())
+                .collect(),
+        )
+    }
+
+    fn is(&self, name: &str, field: &str, items: &[&str]) {
+        let got = self.field(name, field).unwrap_or_default();
+        assert_eq!(got, items, "{name}.{field} of\n{}", self.text);
+    }
+
+    fn has(&self, name: &str, field: &str, item: &str) {
+        let got = self.field(name, field).unwrap_or_default();
+        assert!(
+            got.iter().any(|i| i == item),
+            "{item} is not in {name}.{field}, {got:?}, of\n{}",
+            self.text
+        );
+    }
+
+    fn declares(&self, name: &str) -> bool {
+        self.text
+            .lines()
+            .any(|l| l.starts_with(&format!("const {name}: ")))
+    }
+
+    /// The exit code of `drift` and what it prints, for a model that extends the import, `edited`, by `rest`.
+    fn drift(&self, edited: impl Fn(&str) -> String, rest: &str) -> (i32, String) {
+        let path = |name: &str| self.dir.path().join(name).display().to_string();
+        std::fs::write(path("base.infra"), edited(&self.text)).unwrap();
+        let model = format!("extends \"./base.infra\"\n{rest}\n");
+        std::fs::write(path("model.infra"), model).unwrap();
+        let r = infracle(&["drift", &path("model.infra"), &self.state]);
+        (r.code, r.stdout + &r.stderr)
+    }
+}
+
+// ---- a right -------------------------------------------------------------------------------------
+
+#[test]
+fn an_allow_under_a_condition_is_marked() {
+    let delete = || allow("rds:DeleteDBInstance", &arn("rds", "db:orders"));
+    let sure = import([vec![db()], atk(json!([delete()]))].concat());
+    sure.is("IamRoleAtk", "allow", &["delete(DbInstanceOrders)"]);
+    let may = import([vec![db()], atk(json!([when(delete())]))].concat());
+    may.is(
+        "IamRoleAtk",
+        "allow",
+        &["delete(DbInstanceOrders).uncertain()"],
+    );
+    // One statement that proves it is enough, whatever the other says.
+    for both in [
+        json!([when(delete()), delete()]),
+        json!([delete(), when(delete())]),
+    ] {
+        let both = import([vec![db()], atk(both)].concat());
+        both.is("IamRoleAtk", "allow", &["delete(DbInstanceOrders)"]);
+    }
+}
+
+#[test]
+fn an_action_that_does_something_else_is_marked() {
+    let on = arn("rds", "db:orders");
+    for (action, items) in [
+        (
+            "rds:CreateDBSnapshot",
+            vec!["read(DbInstanceOrders).uncertain()"],
+        ),
+        ("rds:DeleteDBInstance", vec!["delete(DbInstanceOrders)"]),
+    ] {
+        let got = import([vec![db()], atk(json!([allow(action, &on)]))].concat());
+        for item in items {
+            got.has("IamRoleAtk", "allow", item);
+        }
+    }
+}
+
+#[test]
+fn a_part_of_a_component_is_marked() {
+    let bucket = res(
+        "aws_s3_bucket.data",
+        json!({"bucket": "data", "arn": "arn:aws:s3:::data", "region": R, "policy": "",
+               "server_side_encryption_configuration": [], "replication_configuration": []}),
+    );
+    let table = res(
+        "aws_dynamodb_table.carts",
+        json!({"name": "carts", "arn": arn("dynamodb", "table/carts"), "region": R, "server_side_encryption": [], "replica": []}),
+    );
+    for (of, action, on, item) in [
+        (
+            &bucket,
+            "s3:GetObject",
+            "arn:aws:s3:::data/*",
+            "read(S3BucketData)",
+        ),
+        (
+            &bucket,
+            "s3:GetObject",
+            "arn:aws:s3:::data/public/*",
+            "read(S3BucketData).uncertain()",
+        ),
+        (
+            &bucket,
+            "s3:GetObject",
+            "arn:aws:s3:::data/${aws:username}/*",
+            "read(S3BucketData).uncertain()",
+        ),
+        (
+            &table,
+            "dynamodb:Query",
+            "arn:aws:dynamodb:*:*:table/carts",
+            "read(DynamodbTableCarts)",
+        ),
+        (
+            &table,
+            "dynamodb:Query",
+            "arn:aws:dynamodb:*:*:table/carts/index/*",
+            "read(DynamodbTableCarts).uncertain()",
+        ),
+    ] {
+        let got = import([vec![of.clone()], atk(json!([allow(action, on)]))].concat());
+        got.is("IamRoleAtk", "allow", &[item]);
+    }
+}
+
+/// What an action does may rest on the component.
+#[test]
+fn a_fact_that_the_state_does_not_show_is_no_proof() {
+    let signs = with(
+        key(json!([everything_to_the_account()])),
+        json!({"key_usage": "SIGN_VERIFY"}),
+    );
+    let wide = with(
+        key(json!([everything_to_the_account()])),
+        json!({"multi_region": true}),
+    );
+    let copied = with(secret(), json!({"replica": [{"region": "eu-west-1"}]}));
+    let mut unshown = secret();
+    unshown["values"].as_object_mut().unwrap().remove("replica");
+    let (k, s) = (
+        arn("kms", "key/k-1"),
+        arn("secretsmanager", "secret:login-AbCdEf"),
+    );
+    for (of, action, on, item) in [
+        (
+            key(json!([everything_to_the_account()])),
+            "kms:Decrypt",
+            &k,
+            "read(KmsKeyMain)",
+        ),
+        (signs, "kms:Decrypt", &k, "read(KmsKeyMain).uncertain()"),
+        (
+            key(json!([everything_to_the_account()])),
+            "kms:ScheduleKeyDeletion",
+            &k,
+            "delete(KmsKeyMain)",
+        ),
+        (
+            wide,
+            "kms:ScheduleKeyDeletion",
+            &k,
+            "delete(KmsKeyMain).uncertain()",
+        ),
+        (
+            secret(),
+            "secretsmanager:DeleteSecret",
+            &s,
+            "delete(SecretsmanagerSecretLogin)",
+        ),
+        (
+            copied,
+            "secretsmanager:DeleteSecret",
+            &s,
+            "delete(SecretsmanagerSecretLogin).uncertain()",
+        ),
+        (
+            unshown,
+            "secretsmanager:DeleteSecret",
+            &s,
+            "delete(SecretsmanagerSecretLogin).uncertain()",
+        ),
+    ] {
+        let got = import([vec![of], atk(json!([allow(action, on)]))].concat());
+        got.is("IamRoleAtk", "allow", &[item]);
+    }
+}
+
+#[test]
+fn a_trust_under_a_condition_is_marked() {
+    let caller = || json!({"AWS": format!("arn:aws:iam::{A}:role/atk")});
+    let two = |trust: Value| {
+        let mut mid = role(
+            "mid",
+            json!([allow("rds:DeleteDBInstance", "*")]),
+            json!({}),
+        );
+        mid[0]["values"]["assume_role_policy"] = json!(doc(trust));
+        import([vec![db()], atk(json!([])), mid].concat())
+    };
+    let one = || json!({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": caller()});
+    two(json!([one()])).is("IamRoleMid", "trusts", &["IamRoleAtk"]);
+    let may = two(json!([when(one())]));
+    may.is("IamRoleMid", "trusts", &["uncertain(IamRoleAtk)"]);
+    two(json!([when(one()), one()])).is("IamRoleMid", "trusts", &["IamRoleAtk"]);
+    let shut = json!({"Effect": "Deny", "Action": "sts:AssumeRole", "Principal": "*"});
+    let shut = two(json!([one(), when(shut)]));
+    shut.is("UnreadTrusts", "deny", &["assume(IamRoleMid).uncertain()"]);
+    // Anyone comes with the credentials of an account, which a Deny on the set that asks may stop.
+    let open = json!({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": "*"});
+    let open = two(json!([open]));
+    open.is(
+        "IdentityAnyone",
+        "allow",
+        &["assume(IamRoleMid).uncertain()"],
+    );
+}
+
+// ---- a deny --------------------------------------------------------------------------------------
+
+#[test]
+fn a_deny_that_is_not_read_is_a_marked_deny() {
+    let any = || allow("rds:DeleteDBInstance", "*");
+    let narrow =
+        json!({"Effect": "Deny", "Action": "rds:*", "NotResource": arn("rds", "db:other")});
+    for left_out in [when(deny("rds:DeleteDBInstance", "*")), narrow] {
+        let got = import([vec![db(), queue("")], atk(json!([any(), left_out]))].concat());
+        got.has("IamRoleAtk", "deny", "delete(DbInstanceOrders).uncertain()");
+        let deny = got.field("IamRoleAtk", "deny").unwrap();
+        assert!(!deny.iter().any(|d| d.contains("SqsQueueJobs")), "{deny:?}");
+    }
+    // One that is read is no mark, and one that takes some of the actions of the deed is.
+    let read = import(
+        [
+            vec![db()],
+            atk(json!([any(), deny("rds:DeleteDBInstance", "*")])),
+        ]
+        .concat(),
+    );
+    assert!(
+        !read
+            .text
+            .contains("deny: [delete(DbInstanceOrders).uncertain()]"),
+        "{}",
+        read.text
+    );
+    let on = arn("sqs", "jobs");
+    let part = json!([allow("sqs:*", &on), deny("sqs:PurgeQueue", &on)]);
+    let part = import([vec![queue("")], atk(part)].concat());
+    part.has(
+        "IamRolePolicyAtk",
+        "deny",
+        "delete(SqsQueueJobs).uncertain()",
+    );
+}
+
+/// A Deny that the state shows is told from the policies that it does not show, so that an `override` can leave out
+/// the second and keep the first.
+#[test]
+fn a_user_may_have_a_policy_that_the_state_does_not_show() {
+    let policy = json!([
+        allow("rds:DeleteDBInstance", "*"),
+        when(deny("rds:DeleteDBInstance", "*"))
+    ]);
+    let user = vec![
+        res(
+            "aws_iam_user.usr",
+            json!({"name": "usr", "arn": format!("arn:aws:iam::{A}:user/usr"), "permissions_boundary": ""}),
+        ),
+        res(
+            "aws_iam_user_policy.usr",
+            json!({"name": "p", "user": "usr", "policy": doc(policy)}),
+        ),
+    ];
+    let got = import([vec![db()], user].concat());
+    got.is(
+        "IamUserUsr",
+        "deny",
+        &[
+            "delete(DbInstanceOrders).uncertain()",
+            "any(\"*\").uncertain()",
+        ],
+    );
+    // A refresh writes every policy of a role into its resource. Without them it may have any.
+    let mut role = atk(json!([allow("rds:DeleteDBInstance", "*")]));
+    assert!(import([vec![db()], role.clone()].concat())
+        .field("IamRoleAtk", "deny")
+        .is_none());
+    role[0]["values"]
+        .as_object_mut()
+        .unwrap()
+        .remove("managed_policy_arns");
+    let got = import([vec![db()], role].concat());
+    got.is("IamRoleAtk", "deny", &["any(\"*\").uncertain()"]);
+}
+
+#[test]
+fn a_boundary_that_is_not_in_the_state_is_a_marked_deny() {
+    let limit = format!("arn:aws:iam::{A}:policy/limit");
+    let mut role = atk(json!([allow("rds:DeleteDBInstance", "*")]));
+    role[0]["values"]["permissions_boundary"] = json!(limit);
+    let got = import([vec![db()], role.clone()].concat());
+    got.is("IamRoleAtk", "deny", &["any(\"*\").uncertain()"]);
+    let policy = |st: Value| {
+        res(
+            "aws_iam_policy.limit",
+            json!({"id": limit, "arn": limit, "name": "limit", "policy": doc(json!([st]))}),
+        )
+    };
+    let read = import([vec![db(), policy(allow("rds:*", "*"))], role.clone()].concat());
+    read.has("BoundaryAtk", "allow", "delete(DbInstanceOrders)");
+    let may = import([vec![db(), policy(when(allow("rds:*", "*")))], role].concat());
+    may.has(
+        "BoundaryAtk",
+        "allow",
+        "delete(DbInstanceOrders).uncertain()",
+    );
+}
+
+#[test]
+fn a_deny_of_a_resource_policy_is_marked_for_whom_it_may_bind() {
+    let arn = arn("sqs", "jobs");
+    let policy = |who: &str, principal: Value| {
+        let mut st = deny("sqs:*", &arn);
+        st[who] = principal;
+        doc(json!([st]))
+    };
+    let mid = json!({"AWS": format!("arn:aws:iam::{A}:role/mid")});
+    let sets = || {
+        [
+            atk(json!([allow("sqs:*", &arn)])),
+            role("mid", json!([]), json!({"Service": "ec2.amazonaws.com"})),
+        ]
+        .concat()
+    };
+    let spares = import([vec![queue(&policy("NotPrincipal", mid.clone()))], sets()].concat());
+    spares.is("UnreadDeniesOfSqsQueueJobs", "bounds", &["\"*\""]);
+    spares.has(
+        "UnreadDeniesOfSqsQueueJobs",
+        "deny",
+        "read(SqsQueueJobs).uncertain()",
+    );
+    spares.has(
+        "UnreadDeniesOfSqsQueueJobs",
+        "deny",
+        "delete(SqsQueueJobs).uncertain()",
+    );
+    let read = import([vec![queue(&policy("Principal", mid))], sets()].concat());
+    assert!(
+        !read.declares("UnreadDeniesOfSqsQueueJobs"),
+        "{}",
+        read.text
+    );
+}
+
+#[test]
+fn the_policy_of_a_function_is_in_no_state() {
+    let got = import(
+        [
+            vec![function(), queue("")],
+            atk(json!([allow("lambda:*", "*")])),
+        ]
+        .concat(),
+    );
+    got.is(
+        "UnreadPolicies",
+        "deny",
+        &[
+            "read(LambdaFunctionWorker).uncertain()",
+            "write(LambdaFunctionWorker).uncertain()",
+            "delete(LambdaFunctionWorker).uncertain()",
+        ],
+    );
+}
+
+#[test]
+fn a_reader_may_need_the_key_that_the_state_does_not_prove() {
+    let k = arn("kms", "key/k-1");
+    let secret = with(secret(), json!({"kms_key_id": k}));
+    let got = import(
+        [
+            vec![secret, key(json!([everything_to_the_account()]))],
+            atk(json!([allow("secretsmanager:GetSecretValue", "*")])),
+        ]
+        .concat(),
+    );
+    got.is(
+        "SecretsmanagerSecretLogin",
+        "encryptedWith",
+        &["uncertain(caller(KmsKeyMain))"],
+    );
+    let under = import(vec![key(json!([when(everything_to_the_account())]))]);
+    under.has(
+        "KmsKeyMain",
+        "admits",
+        "read(AwsAccount111111111111, KmsKeyMainGrantee).uncertain()",
+    );
+}
+
+// ---- the organization ----------------------------------------------------------------------------
+
+fn organization(listed: bool) -> Vec<Value> {
+    let (org, root) = ("o-exampleorg", "r-ex12");
+    let account = json!({"id": A, "name": "prod", "email": "a@example.com", "status": "ACTIVE",
+                         "arn": format!("arn:aws:organizations::999999999999:account/{org}/{A}")});
+    let mut out = vec![
+        res(
+            "aws_organizations_organization.org",
+            json!({"id": org, "arn": format!("arn:aws:organizations::999999999999:organization/{org}"),
+                   "master_account_id": "999999999999", "accounts": [account], "feature_set": "ALL",
+                   "enabled_policy_types": ["SERVICE_CONTROL_POLICY"],
+                   "roots": [{"id": root, "name": "Root", "arn": format!("arn:aws:organizations::999999999999:root/{org}/{root}"),
+                              "policy_types": [{"type": "SERVICE_CONTROL_POLICY", "status": "ENABLED"}]}]}),
+        ),
+        res(
+            "aws_organizations_account.prod",
+            json!({"id": A, "name": "prod", "email": "a@example.com", "parent_id": root,
+                   "arn": format!("arn:aws:organizations::999999999999:account/{org}/{A}")}),
+        ),
+    ];
+    if listed {
+        let at = [("root", root), ("prod", A)];
+        let kinds = [
+            ("SERVICE_CONTROL_POLICY", "p-FullAWSAccess"),
+            ("RESOURCE_CONTROL_POLICY", "p-RCPFullAWSAccess"),
+        ];
+        for ((name, at), (kind, full)) in at.iter().flat_map(|a| kinds.map(|k| (a, k))) {
+            let name = format!("{name}_{}", kind.to_lowercase());
+            out.push(json!({"address": format!("data.aws_organizations_policies_for_target.{name}"), "mode": "data",
+                "type": "aws_organizations_policies_for_target", "name": name, "schema_version": 0,
+                "values": {"id": at, "target_id": at, "filter": kind, "ids": [full]}}));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_guardrails_of_an_organization_that_no_state_shows_are_one_marked_deny() {
+    let role = || [vec![db()], atk(json!([allow("rds:DeleteDBInstance", "*")]))].concat();
+    let alone = import(role());
+    alone.is("UnreadGuardrails", "deny", &["any(\"*\").uncertain()"]);
+    alone.is("UnreadGuardrails", "bounds", &["AwsAccount111111111111"]);
+    // The user says with `--guardrails` that these states hold it.
+    let given = import_with(&role(), Some(&organization(true)));
+    assert!(!given.declares("UnreadGuardrails"), "{}", given.text);
+    // In the state itself, only the listing of each level shows that nothing is attached by another state.
+    let whole = import([role(), organization(true)].concat());
+    assert!(!whole.declares("UnreadGuardrails"), "{}", whole.text);
+    let part = import([role(), organization(false)].concat());
+    assert!(part.declares("UnreadGuardrails"), "{}", part.text);
+}
+
+/// It is a target of nothing, so the marks change no verdict and no text of today's commands.
+#[test]
+fn what_no_state_shows_is_a_target_of_nothing() {
+    let got = import([vec![db()], atk(json!([allow("*", "*")]))].concat());
+    let path = |name: &str| got.dir.path().join(name).display().to_string();
+    let less: Vec<&str> = got
+        .text
+        .lines()
+        .map(|l| {
+            if l.starts_with("const UnreadGuardrails") {
+                ""
+            } else {
+                l
+            }
+        })
+        .collect();
+    let less = less.join("\n") + "\n";
+    assert_ne!(less, got.text);
+    // One that revokes whatever there is, and one that everything is asked of.
+    let asked = "\nconst Lifts: PermissionSet = { label: \"lifts\", allow: [revoke(\"*\"), any(\"Unread*\")] }\n\
+                 cannot(Lifts, \"any\", \"*\")\ncannot(\"*\", \"any\", \"*\")\ncannot(IamRoleAtk, \"hold\", \"*\")\n";
+    std::fs::write(path("with.infra"), got.text.clone() + asked).unwrap();
+    std::fs::write(path("less.infra"), less + asked).unwrap();
+    for command in ["verify", "compromise", "diagram"] {
+        let one = |name: &str| {
+            let r = infracle(&[command, &path(name)]);
+            assert!(!r.stdout.contains("error["), "{}", r.stdout);
+            r.stdout.replace(name, "x.infra")
+        };
+        assert_eq!(one("with.infra"), one("less.infra"), "{command}");
+    }
+}
+
+// ---- Google Cloud --------------------------------------------------------------------------------
+
+#[test]
+fn a_grant_of_google_cloud_is_marked_where_it_may_not_hold() {
+    let set = |more: Vec<Value>| import([vec![sql()], more].concat());
+    let delete = format!("delete({SQL})");
+    set(vec![account(json!({})), member(ADMIN, json!({}))]).has(
+        "ServiceAccountAtk",
+        "allow",
+        &delete,
+    );
+    let ended = json!({"condition": [{"title": "t", "expression": "request.time < timestamp(\"2020-01-01T00:00:00Z\")"}]});
+    let marked = format!("{delete}.uncertain()");
+    set(vec![account(json!({})), member(ADMIN, ended)]).has("ServiceAccountAtk", "allow", &marked);
+    // The instance has a replica, which has to go first.
+    let replica = json!({"replica_names": ["copy"]});
+    import(vec![
+        with(sql(), replica),
+        account(json!({})),
+        member(ADMIN, json!({})),
+    ])
+    .has("ServiceAccountAtk", "allow", &marked);
+    for disabled in [json!(null), json!(true)] {
+        let off = set(vec![
+            account(json!({"disabled": disabled})),
+            member(ADMIN, json!({})),
+        ]);
+        off.has("ServiceAccountAtk", "deny", "any(\"*\").uncertain()");
+    }
+}
+
+#[test]
+fn a_deny_policy_that_is_read_in_part_is_marked() {
+    let own = || vec![sql(), account(json!({})), member(ADMIN, json!({}))];
+    let marked = format!("delete({SQL}).uncertain()");
+    let group = json!(["principalSet://goog/group/devs@example.com"]);
+    for rule in [
+        json!({"denial_condition": [{"title": "t", "expression": "resource.matchTag(\"1/env\", \"prod\")"}]}),
+        json!({"denied_principals": group}),
+        json!({"exception_principals": group}),
+    ] {
+        let got = import([own(), vec![denied(rule)]].concat());
+        got.is("UnreadDenyD", "deny", &[&marked]);
+    }
+    let read = import([own(), vec![denied(json!({}))]].concat());
+    assert!(!read.declares("UnreadDenyD"), "{}", read.text);
+}
+
+#[test]
+fn what_is_above_a_project_is_settled_by_the_states_of_the_organization_alone() {
+    let project = res(
+        "google_project.p",
+        json!({"id": format!("projects/{P}"), "project_id": P, "name": P, "number": "123456789012", "org_id": "999", "folder_id": ""}),
+    );
+    let own = || {
+        vec![
+            project.clone(),
+            sql(),
+            account(json!({})),
+            member(ADMIN, json!({})),
+        ]
+    };
+    let alone = import(own());
+    alone.is("UnreadGuardrails", "deny", &["any(\"*\").uncertain()"]);
+    alone.is("UnreadGuardrails", "bounds", &["\"*\""]);
+    let given = import_with(&own(), Some(&[]));
+    assert!(!given.declares("UnreadGuardrails"), "{}", given.text);
+    // The import does not read a perimeter, so the states of the organization settle nothing.
+    let perimeter = res(
+        "google_access_context_manager_service_perimeter.x",
+        json!({"name": "x"}),
+    );
+    let limited = import_with(&own(), Some(&[perimeter]));
+    assert!(limited.declares("UnreadGuardrails"), "{}", limited.text);
+    // Nor does a project whose place no state gives.
+    let nowhere = import_with(&own()[1..], Some(&[]));
+    assert!(nowhere.declares("UnreadGuardrails"), "{}", nowhere.text);
+}
+
+// ---- `drift` -------------------------------------------------------------------------------------
+
+const ASKS: &str = "cannot(IamRoleAtk, \"write\", DbInstanceOrders)";
+
+fn drifting() -> Import {
+    let role = atk(json!([
+        allow("sqs:SendMessage", "*"),
+        when(allow("rds:DeleteDBInstance", "*"))
+    ]));
+    let got = import([vec![db(), queue("")], role].concat());
+    got.has("IamRoleAtk", "allow", &format!("delete({DB}).uncertain()"));
+    got.has("IamRoleAtk", "allow", "write(SqsQueueJobs)");
+    got
+}
+
+#[test]
+fn drift_compares_the_marks() {
+    let got = drifting();
+    let (code, out) = got.drift(str::to_string, ASKS);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("note:"), "{out}");
+    let marked = format!("delete({DB}).uncertain()");
+    let (code, out) = got.drift(|t| t.edit(&marked, &format!("delete({DB})")), ASKS);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("[DriftMismatch]") && out.contains(".uncertain()"),
+        "{out}"
+    );
+    let (code, out) = got.drift(
+        |t| t.edit("write(SqsQueueJobs)", "write(SqsQueueJobs).uncertain()"),
+        ASKS,
+    );
+    assert_eq!(code, 1, "{out}");
+    // Nothing asks for a permission, so none is compared.
+    let (code, out) = got.drift(|t| t.edit(&marked, &format!("delete({DB})")), "");
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn drift_lets_an_override_settle_what_the_state_does_not_prove() {
+    let got = drifting();
+    let settle = |allow: &str| {
+        let rest = format!("override UnreadGuardrails {{ deny: [] }}\noverride IamRoleAtk {{ allow: [{allow}] }}\n{ASKS}");
+        got.drift(str::to_string, &rest)
+    };
+    for good in [
+        format!("write(SqsQueueJobs), delete({DB})"),
+        format!("write(SqsQueueJobs), delete({DB}).uncertain()"),
+        "write(SqsQueueJobs)".to_string(),
+    ] {
+        let (code, out) = settle(&good);
+        assert_eq!(code, 0, "{good}: {out}");
+    }
+    // What the state proves, and what it does not have, is no question.
+    for bad in [
+        format!("delete({DB})"),
+        format!("write(SqsQueueJobs, {DB})"),
+    ] {
+        let (code, out) = settle(&bad);
+        assert_eq!(code, 1, "{bad}: {out}");
+    }
+}
+
+#[test]
+fn drift_misses_the_guardrails_that_no_state_shows() {
+    let got = drifting();
+    let without = |t: &str| -> String {
+        let kept = t
+            .split_inclusive('\n')
+            .filter(|l| !l.starts_with("const UnreadGuardrails"));
+        kept.collect()
+    };
+    let (code, out) = got.drift(without, ASKS);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("no guardrail has that label"), "{out}");
+}
+
+/// A file from before the marks is read as it was, and the user hears how to get them.
+#[test]
+fn a_file_from_before_the_marks_does_not_drift() {
+    let got = drifting();
+    let old = unmarked::unmarked(&got.state, &got.text);
+    assert!(
+        !old.contains("uncertain") && !old.contains("marked"),
+        "{old}"
+    );
+    let (code, out) = got.drift(|_| old.clone(), ASKS);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("without `marked: true`"), "{out}");
+    assert!(
+        out.contains("infracle import terraform <state> -o <file>"),
+        "{out}"
+    );
+    let (code, out) = got.drift(|_| old.clone(), "");
+    assert_eq!((code, out.contains("note:")), (0, false), "{out}");
+    // It still hears of a right that is gone.
+    let (code, out) = got.drift(
+        |_| old.edit("write(SqsQueueJobs)", "read(SqsQueueJobs)"),
+        ASKS,
+    );
+    assert_eq!(code, 1, "{out}");
+
+    let path = got.dir.path().join("old.infra").display().to_string();
+    std::fs::write(&path, &old).unwrap();
+    let check = infracle(&["import", "terraform", &got.state, "-o", &path, "--check"]);
+    assert_eq!(check.code, 1);
+    assert!(
+        check.stderr.contains("write it again with"),
+        "{}",
+        check.stderr
+    );
+    assert!(
+        check.stderr.contains("before the import marked"),
+        "{}",
+        check.stderr
+    );
+}

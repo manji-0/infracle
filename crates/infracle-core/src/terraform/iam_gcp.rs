@@ -784,6 +784,13 @@ const CREATE: &str = "iam.serviceAccounts.create";
 /// A row: the permission, its deed, the kind, whether it is indirect, and what it proves.
 type RowOf = (&'static str, Deed, Kind, bool, Proves);
 
+/// The rows as `proves.tsv` writes them.
+#[cfg(test)]
+pub(super) fn rows_written() -> impl Iterator<Item = (String, Proves)> {
+    rows()
+        .map(|(p, deed, kind, _, proves)| (format!("gcp\t{p}\t{}\t{kind:?}", deed.word()), proves))
+}
+
 /// A new database password reads and writes the instance: `cloudsql.users.create` and `.update`
 /// each give both; an IAM database login reads and writes what its user may, as `rds-db:connect`
 /// does (docs/managed-templates.md, Decision 13).

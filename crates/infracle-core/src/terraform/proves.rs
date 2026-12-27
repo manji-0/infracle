@@ -142,3 +142,51 @@ impl Fact {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::iam_actions::ROWS;
+    use super::super::iam_gcp;
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// A row that does its deed has the page and the sentence that say so in `proves.tsv`, and no line there is
+    /// of a row that does not.
+    #[test]
+    fn each_row_that_proves_has_its_page() {
+        let aws = ROWS.iter().map(|r| {
+            let row = format!("aws\t{}\t{}\t{:?}", r.action, r.deed.word(), r.target);
+            (row, r.proves)
+        });
+        let rows: BTreeSet<String> = aws
+            .chain(iam_gcp::rows_written())
+            .filter(|(_, p)| !matches!(p, Proves::No | Proves::NoStep))
+            .map(|(row, _)| row)
+            .collect();
+        let mut pages: BTreeMap<String, usize> = BTreeMap::new();
+        for line in include_str!("proves.tsv").lines() {
+            if line.starts_with('#') {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [provider, action, deed, target, page, quote] = fields[..] else {
+                panic!("not six fields: {line}");
+            };
+            assert!(page.starts_with("https://docs."), "no page: {line}");
+            assert!(quote.len() > 10, "no sentence: {line}");
+            *pages
+                .entry([provider, action, deed, target].join("\t"))
+                .or_default() += 1;
+        }
+        let twice: Vec<&String> = pages.iter().filter(|(_, n)| **n > 1).map(|p| p.0).collect();
+        assert!(twice.is_empty(), "twice in proves.tsv: {twice:?}");
+        let written: BTreeSet<String> = pages.into_keys().collect();
+        let without: Vec<&String> = rows.difference(&written).collect();
+        assert!(without.is_empty(), "rows without a page: {without:?}");
+        let extra: Vec<&String> = written.difference(&rows).collect();
+        assert!(
+            extra.is_empty(),
+            "pages of rows that do not prove: {extra:?}"
+        );
+    }
+}

@@ -815,10 +815,12 @@ fn statements(
             if seven.iter().any(|p| p.is_none()) {
                 continue;
             }
-            let any = seven
+            let folded = seven
                 .into_iter()
                 .flatten()
                 .fold(Proof::Proven, |a, b| a.and(*b));
+            let whole = items.get(&(Deed::Any, conditions.clone(), star.clone()));
+            let any = whole.map_or(folded, |p| p.or(folded));
             items.retain(|(_, c, target), proof| {
                 any > *proof || !((*c == conditions || conditions.is_empty()) && matched(target))
             });
@@ -858,4 +860,125 @@ fn statements(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEEDS: [Deed; 8] = [
+        Deed::Read,
+        Deed::Write,
+        Deed::Delete,
+        Deed::Assume,
+        Deed::Pass,
+        Deed::Grant,
+        Deed::Revoke,
+        Deed::Any,
+    ];
+
+    fn named(name: &str) -> Grantee {
+        Grantee::Decl(Identity::Credential(name.to_string()))
+    }
+
+    /// Whether a right on `deed` of `on`, under `context`, is among `all` with a proof that `counts`. A pattern
+    /// covers `near` and not `far`.
+    fn holds<'a>(
+        all: impl IntoIterator<Item = (Deed, &'a Grantee, &'a [Condition], Proof)>,
+        counts: impl Fn(Proof) -> bool,
+        (deed, on, context): (Deed, &Grantee, &[Condition]),
+    ) -> bool {
+        all.into_iter().any(|(d, target, conditions, proof)| {
+            counts(proof)
+                && (d == deed || d == Deed::Any)
+                && (target == on || (matches!(target, Grantee::Pattern(_)) && *on == named("near")))
+                && conditions.iter().all(|c| context.contains(c))
+        })
+    }
+
+    /// Whatever the order and the overlap of the items, the statements say of each deed whether it is there and
+    /// whether that is proven just as the items do.
+    #[test]
+    fn merging_keeps_what_is_there_and_what_is_proven() {
+        let desk = Condition {
+            negated: false,
+            networks: vec![Identity::Credential("desk".to_string())],
+        };
+        let targets = [
+            Grantee::Pattern("*".to_string()),
+            named("near"),
+            named("far"),
+        ];
+        let mut seed: u64 = 7;
+        let mut draw = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let mut folded = 0;
+        for round in 0..20_000 {
+            let item = |deed: Deed, draw: &mut dyn FnMut(usize) -> usize| Item {
+                deed,
+                target: targets[draw(3)].clone(),
+                conditions: [vec![], vec![desk.clone()]][draw(4) / 3].clone(),
+                proof: Proof::when(draw(2) == 0),
+            };
+            let mut items: Vec<Item> = Vec::new();
+            for _ in 0..draw(7) {
+                let deed = DEEDS[draw(8)];
+                items.push(item(deed, &mut draw));
+            }
+            if round % 3 == 0 {
+                // Every deed on the pattern, some of them assumed.
+                let odds = [1, 2, 9][draw(3)];
+                items.extend(Deed::SEVEN.map(|deed| Item {
+                    deed,
+                    target: targets[0].clone(),
+                    conditions: Vec::new(),
+                    proof: Proof::when(draw(odds) != 1),
+                }));
+            }
+            let name = |i: &Identity| format!("{i:?}");
+            let near = |i: &Identity| named("near") == Grantee::Decl(i.clone());
+            for allow in [true, false] {
+                let made = statements(items.clone(), allow, &name, &near);
+                folded += made.iter().filter(|s| allow && s.deed == Deed::Any).count();
+                let of_items = || {
+                    let all = items.iter();
+                    all.map(|i| (i.deed, &i.target, i.conditions.as_slice(), i.proof))
+                };
+                let written = || {
+                    made.iter().flat_map(|s| {
+                        let on = s.targets.iter();
+                        on.map(|t| (s.deed, t, s.conditions.as_slice(), s.proof))
+                    })
+                };
+                for deed in Deed::SEVEN {
+                    for on in &targets[1..] {
+                        for context in [&[][..], std::slice::from_ref(&desk)] {
+                            let at = (deed, on, context);
+                            for counts in [Proof::is_proven, |_| true] {
+                                assert_eq!(
+                                    holds(of_items(), counts, at),
+                                    holds(written(), counts, at),
+                                    "{at:?} of {items:#?}\nas {made:#?}"
+                                );
+                            }
+                        }
+                    }
+                }
+                // A marked `any("*")` stands for what no state shows: beside it, a deny that the state shows and
+                // the import does not read stays, so an `override` that leaves the first out keeps the second.
+                let unread = |i: &&Item| !allow && i.deed != Deed::Any && !i.proof.is_proven();
+                for i in items.iter().filter(unread) {
+                    let but = written().filter(|w| w.0 != Deed::Any || w.3.is_proven());
+                    let on = if i.target == targets[2] { 2 } else { 1 };
+                    let at = (i.deed, &targets[on], i.conditions.as_slice());
+                    assert!(holds(but, |_| true, at), "{i:?} is gone: {made:#?}");
+                }
+            }
+        }
+        assert!(folded > 100, "any(\"*\") was made {folded} times");
+    }
 }
