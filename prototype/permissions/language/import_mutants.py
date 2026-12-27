@@ -39,6 +39,8 @@ MORE = {
 FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
 # The mistakes that nothing sees, each with why it is none.
 UNSEEN = {
+    "proves.rs holds: Fact::NeverVersioned => {":
+        "only rows that delete one item at a time ask for it, and none of them proves while ITEMS_ARE_A_DELETE is false",
     "iam_gcp/marks.rs row_proves: r.map_or(Proof::Assumed, |r| proves.on(r, self.ids))":
         "each target of a row is a resource of the state, so it is always found",
     "iam_aws/keys.rs find_admissions: .map(|a| (What::Grantee(a), Proof::Assumed)),":

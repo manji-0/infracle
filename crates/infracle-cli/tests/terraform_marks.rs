@@ -1414,6 +1414,76 @@ fn a_grant_on_a_folder_of_a_bucket_is_marked() {
     );
 }
 
+/// A group of a global datastore has to leave it before it is deleted.
+#[test]
+fn a_cache_of_a_global_datastore_is_marked() {
+    let deletes = |global: Value| {
+        let cache = res(
+            "aws_elasticache_replication_group.cache",
+            json!({"id": "cache", "replication_group_id": "cache", "arn": arn("elasticache", "replicationgroup:cache"),
+                   "region": R, "engine": "redis", "global_replication_group_id": global, "num_cache_clusters": 1,
+                   "preferred_cache_cluster_azs": [format!("{R}a")], "automatic_failover_enabled": false,
+                   "multi_az_enabled": false, "cluster_mode": "disabled", "member_clusters": ["cache-001"]}),
+        );
+        let got = import(
+            [
+                vec![cache],
+                atk(json!([allow("elasticache:DeleteReplicationGroup", "*")])),
+            ]
+            .concat(),
+        );
+        got.field("IamRoleAtk", "allow").unwrap()
+    };
+    let (alone, member) = (deletes(json!("")), deletes(json!("ldgnf-shop")));
+    assert!(
+        alone[0].starts_with("delete(") && !alone[0].contains("uncertain"),
+        "{alone:?}"
+    );
+    assert_eq!(member, [format!("{}.uncertain()", alone[0])]);
+}
+
+/// The replicas of an instance go first, and what a subscription pushes goes to nobody who pulls.
+#[test]
+fn a_fact_of_google_cloud_that_does_not_hold_is_no_proof() {
+    let deletes = |replicas: Value| {
+        import(vec![
+            with(sql(), json!({"replica_names": replicas})),
+            account(json!({})),
+            member(ADMIN, json!({})),
+        ])
+    };
+    deletes(json!([])).has("ServiceAccountAtk", "allow", &format!("delete({SQL})"));
+    deletes(json!(["orders-2"])).has(
+        "ServiceAccountAtk",
+        "allow",
+        &format!("delete({SQL}).uncertain()"),
+    );
+    let reads = |push: Value| {
+        let topic = res(
+            "google_pubsub_topic.jobs",
+            json!({"id": format!("projects/{P}/topics/jobs"), "name": "jobs", "project": P}),
+        );
+        let all = res(
+            "google_pubsub_subscription.jobs",
+            json!({"id": format!("projects/{P}/subscriptions/jobs"), "name": "jobs", "project": P,
+                   "topic": format!("projects/{P}/topics/jobs"), "push_config": push, "filter": ""}),
+        );
+        import(vec![
+            topic,
+            all,
+            account(json!({})),
+            member("roles/pubsub.subscriber", json!({})),
+        ])
+    };
+    reads(json!([])).has("ServiceAccountAtk", "allow", "read(PubsubTopicJobs)");
+    let pushed = reads(json!([{"push_endpoint": "https://example.com/"}]));
+    pushed.has(
+        "ServiceAccountAtk",
+        "allow",
+        "read(PubsubTopicJobs).uncertain()",
+    );
+}
+
 /// Only a key of that purpose decapsulates, and the state may not say what a key is for.
 #[test]
 fn a_right_to_decapsulate_is_marked_where_the_purpose_is_not_shown() {
