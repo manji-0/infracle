@@ -1,0 +1,35 @@
+// expect: can(Operator, "delete", Db) from Office met; can(Operator, "delete", Db) unmet; can(Operator, "write", Db) unmet; can(Dba, "read", Db) from Office met; can(Dba, "write", Db) not decided; can(Auditor, "read", Db) from Office not decided; cannot("*", "delete", Db) except Glass, Operator met
+// Does the break-glass role work when it is needed? `cannot` asks what an attacker comes to do by any
+// escalation. `can` asks whether whoever is meant to do it is given the right (docs/permission-questions.md,
+// Decisions 1 to 4).
+module demo.permissions.breakglass
+
+const Tokyo: Region = { label: "東京" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+
+const Office: Network = { label: "本社", routes: { Private: DbVpn } }
+const Private: Network = { label: "DB subnet", in: Az1, routes: { Office: DbVpn } }
+const DbVpn: Link = { label: "本社 VPN", type: "vpn", between: [Office, Private], estimate: 99.9 }
+
+const DbSg: Firewall = { label: "DB rules", allows: [Office] }
+const Data: Role = { label: "data", needs: 1 }
+const Db: Component = { label: "orders", type: "rdbms", in: Az1, attaches: Private, guardedBy: DbSg, fulfils: [Data], estimate: 99.95 }
+const Login: Component = { label: "DB login", type: "secret", unlocks: [DbLogin] }
+const DbLogin: PermissionSet = { label: "login of the database", allow: [read(Db), write(Db)], trusts: [] }
+
+// The operator enters the break-glass role from the office alone. That he may give himself anything there is no
+// right to write the data.
+const Operator: PermissionSet = { label: "operator", allow: [assume(Glass).from(Office)], trusts: [] }
+const Glass: PermissionSet = { label: "break glass", allow: [delete(Db), grant(Glass)] }
+// The administrator reads the secret, and the login reaches the database by the routes.
+const Dba: PermissionSet = { label: "database administrator", allow: [read(Login)], trusts: [] }
+// Assumed: the policy asks for a second factor, which the model does not read.
+const Auditor: PermissionSet = { label: "auditor", allow: [read(Db).uncertain()], trusts: [] }
+
+can(Operator, "delete", Db).from(Office)
+can(Operator, "delete", Db)
+can(Operator, "write", Db)
+can(Dba, "read", Db).from(Office)
+can(Dba, "write", Db)
+can(Auditor, "read", Db).from(Office)
+cannot("*", "delete", Db).except(Glass, Operator)

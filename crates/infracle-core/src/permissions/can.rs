@@ -987,10 +987,12 @@ impl<'m> Ask<'m> {
         let others = self.doubts.iter().map(|&(d, _)| d);
         let others = others.filter(|d| !matches!(d, Doubt::Account(_)));
         let all: Vec<Doubt> = others.chain(accounts).collect();
-        let kept = self.least(all, best, &[])?;
-        // What an account claims comes last: it is settled already.
+        // What an account claims is settled already: it is kept while the open ones are chosen, so that the claim
+        // gives the same list as an `override` of each.
         let (taken, open): (Vec<Doubt>, Vec<Doubt>) =
-            kept.into_iter().partition(|d| matches!(d, Doubt::Taken(_)));
+            all.iter().partition(|d| matches!(d, Doubt::Taken(_)));
+        let open = self.least(open, &taken, &all, best, &[])?;
+        let taken = self.least(taken, &open, &all, best, &[])?;
         let text = |d: &Doubt| {
             let text = d.text(self.m, &self.groups, &self.entered);
             match d {
@@ -1001,17 +1003,19 @@ impl<'m> Ask<'m> {
         Ok(open.iter().chain(&taken).map(text).collect())
     }
 
-    /// Those of `all` that are enough for `met` where `given` holds, none of which can be left out, when all of
-    /// them are enough.
+    /// Those of `some` that are enough for `met` beside `settled` where `given` holds, none of which can be left
+    /// out, when all of them are enough. The others of `all` go against the subject.
     fn least(
         &mut self,
-        all: Vec<Doubt>,
+        some: Vec<Doubt>,
+        settled: &[Doubt],
+        all: &[Doubt],
         best: &[(ComponentId, Home)],
         given: &[Lit],
     ) -> Result<Vec<Doubt>, Stopped> {
-        let mut kept = all.clone();
+        let mut kept = some.clone();
         // Whole stretches go at once: most of the doubts of a large state decide nothing.
-        let mut stretches = vec![(0, all.len())];
+        let mut stretches = vec![(0, some.len())];
         while let Some((from, to)) = stretches.pop() {
             if from == to {
                 continue;
@@ -1019,9 +1023,9 @@ impl<'m> Ask<'m> {
             let rest: Vec<Doubt> = kept
                 .iter()
                 .copied()
-                .filter(|d| !all[from..to].contains(d))
+                .filter(|d| !some[from..to].contains(d))
                 .collect();
-            if self.suffices(&rest, &all, best, given)? {
+            if self.suffices(&[settled, &rest].concat(), all, best, given)? {
                 kept = rest;
             } else if to - from > 1 {
                 let mid = (from + to) / 2;
@@ -1072,7 +1076,8 @@ impl<'m> Ask<'m> {
     fn relies_on(&mut self) -> Result<Vec<String>, Stopped> {
         let lost = self.without_account();
         let given: Vec<Lit> = lost.into_iter().flat_map(|c| self.lost(c)).collect();
-        let taken = self.least(self.taken(), &[], &given)?;
+        let all = self.taken();
+        let taken = self.least(all.clone(), &[], &all, &[], &given)?;
         let text = |d: &Doubt| d.text(self.m, &self.groups, &self.entered);
         Ok(taken.iter().map(text).collect())
     }

@@ -181,7 +181,7 @@ CAN = {
     "claim: a deny of an `override` is settled": (R, "&& !model.is_overridden(g.span, \"deny\")\n                && accounts", "&& accounts"),
     "claim: not of an account below": (L, "let mut above = above.take(self.accounts.len());\n        above.find", "let mut above = above.take(1);\n        above.find"),
     "claim: a verdict does not say so": (A, "lines.extend(self.ask.relies_on()?);", "let _ = self.ask.relies_on()?;"),
-    "claim: a verdict names each": (A, "let taken = self.least(self.taken(), &[], &given)?;", "let _ = &given;\n        let taken = self.taken();"),
+    "claim: a verdict names each": (A, "let taken = self.least(all.clone(), &[], &all, &[], &given)?;", "let _ = &given;\n        let taken = all;"),
     "claim: `drift` reports it": ("terraform/drift.rs", "claimed: match g.taken.is_empty() {", "claimed: match g.taken.is_empty() || true {"),
     "claim: the import says it of attachments": ("terraform/iam_aws/marks.rs", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::No,", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::In(self.own.clone().into_iter().map(|a| self.account(a)).collect()),"),
     "claim: a policy of no account is of the others": ("terraform/iam_sets.rs", "_ => *self = Unseen::Nowhere,", "(Unseen::Nowhere, x) => *self = x,\n            _ => {}"),
