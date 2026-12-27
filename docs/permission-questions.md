@@ -323,6 +323,35 @@ It only grows with each component that may be exploited, so the search for minim
 
 **Recommended and taken (2026-12-26): (a).** **Strongest argument against:** P52b is the largest stage and shows nothing to the user until P52c.
 
+### Decision 12: the short way to say that no denial is missing
+
+<!-- constrained-by #decision-2-how-an-assumption-reaches-the-verdict -->
+<!-- constrained-by ./iam-import.md#marks-p52b -->
+<!-- constrained-by ./grant-scope.md#guardrails -->
+
+The user decided on 2026-12-28 that there is to be a short way to write "no denial is missing that the state does not show". Until then each `UnreadGuardrails` and `UnreadPolicies` takes an `override` of its own. A state of three accounts has up to seven of them, and their names shift when an account is added.
+
+What it may settle is narrow: a denial that lies **wholly outside** the state, where a state never shows it. Those are the service control policies, the resource control policies, the deny policies and perimeters of `UnreadGuardrails`, and the resource policies of `UnreadPolicies`. It does not settle a policy that another state may attach to a user or a role (`UnreadAttachmentsOf...`, open question 2 of P52b), or a Deny that the state shows and the import reads in part (`UnreadDeny...`, `UnreadTrusts`, `UnreadKeyOf...`, `Unread<policy>` of an organization, a marked `deny` of a set or a `Policy`).
+
+| Option | Effect | Cost |
+|---|---|---|
+| (a) One `override` for several names: `override UnreadGuardrails, UnreadPolicies { deny: [] }` | No change to the import | The user still lists generated names. Nothing keeps `UnreadTrusts` out of the list |
+| (b) A flag of the import, `--no-unseen-denials` | The generated file has no such guardrail | The claim is in a shell history, not in the model. `import --check` needs the flag again, and no verdict can say that it relies on it |
+| (c) A method, `can(...).withNoUnseenDenials()` | Said where it is used | It is a fact about an account, and would be repeated on every check. Two checks of one model could disagree about it |
+| **(d) A field of the account:** `override AwsAccount111111111111 { noUnseenDenials: true }` | One line for each account, or one for what the accounts are `partOf`. The import records on each declaration it may settle where the unseen denials would lie, `unseenIn: [AwsAccount111111111111]` | Two fields. The text of a generated file changes once, so `import --check` asks for a new import |
+
+**Recommended and taken: (d).** (The user asked for the short form and left its shape open. The shape is for the user to confirm.)
+
+- **It is said for each account.** A service control policy binds an account, and whoever knows that there is none knows it of an account or of an organization. One claim for a whole model would cover the account that is added next year. `noUnseenDenials` on an `Account` counts for every account below it (`partOf`), so an organization, a folder and a project work alike.
+- **It settles a declaration when every account in `unseenIn` is claimed.** `UnreadPolicies` is one declaration for the functions of all accounts, so with one account claimed of two it stays as it is.
+- **The kind is recorded and not guessed.** Only a guardrail with `unseenIn` is settled, and the import writes that field on the two kinds above. No name or label is read. A guardrail of a state read with `--guardrails` has no such field, and one that is hand-written has it only when its author writes it.
+- **It means `override X { deny: [] }` for each declaration it settles,** in `can`, `cannot`, `compromise` and `drift`. A `deny` that an `override` writes itself is the later word, and the claim does not touch it.
+- **A verdict says that it relies on it.** A `can` prints, for each account, which declarations it took as denying nothing, and only those that it needs.
+- **A claim that settles nothing is a warning** (`VacuousClaim`), for instance on a file generated before `unseenIn`.
+- **Where the account is not known** there is no `Account` to write it on: the policies of an account that the state does not name, and a resource policy of a component without `account`. The `override` with `deny: []` remains for them.
+
+**Strongest argument against:** the one word makes two claims. "No service control policy denies this" is known by whoever runs the organization, and "no policy of a function denies this" by whoever deploys the function. Somebody who writes the field for the first reason also makes the second claim, and nothing in the line says so. The verdict names both declarations, which is after the fact. Option (a) keeps them apart at the price of generated names. A second argument: a claim in the model does not expire. An organization that attaches its first deny policy tomorrow makes a `met` false without any change to the model or its states, and only `--guardrails` would show it.
+
 ## How the solver answers `can`
 
 <!-- constrained-by ./permissions.md#why-a-solver-and-the-encoding -->
@@ -572,5 +601,5 @@ The commands and results are in [the README](../prototype/permissions/language/R
 
 1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)?
 2. How many rows of the action tables are `proves`? Answered in P52b: [68 of 521](#which-rows-prove).
-3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2?
+3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2? Yes, decided 2026-12-28: [Decision 12](#decision-12-the-short-way-to-say-that-no-denial-is-missing).
 4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. No check covers this.
