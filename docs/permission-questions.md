@@ -474,7 +474,7 @@ Seconds, one core, the machine otherwise idle, on the models of `perf/`. Each mo
 
 Branch `p52b-impl`, 2026-12-28: the marks in the language, every mark of the Terraform import, and `drift` of the marks. How to write a mark is in [language-reference.md](./language-reference.md#permission-sets). What the import marks, and what settles a mark, is in [iam-import.md](./iam-import.md#marks-p52b). The import writes marks on what it wrote before, and `UnreadGuardrails` and its like beside it. No verdict, output or `--smt2` file of an existing model changes.
 
-**The types.** Each right, trust, admission and ceiling entry of the importer is built with a `Proof`, `Proven` or `Assumed`, and there is no default. A note is written through the method that says which way it errs, and gets its mark from it: `gives` returns the `Proof` that the right needs, `denies` a `Dropped` that a marked `deny` is made of, `key` a `KeyNeed`. Leaving the result unused does not compile. Each row of the action tables has a `Proves`: alone, where the state shows a fact, one item at a time, or not at all. A unit test ties every row that proves to a line of `proves.tsv` with the page and the sentence.
+**The types.** Each right, trust, admission and ceiling entry of the importer is built with a `Proof`, `Proven` or `Assumed`, and there is no default. A note is written through the method that says which way it errs, and gets its mark from it: `gives` returns the `Proof` that the right needs, `denies` a `Dropped` that a marked `deny` is made of, `key` a `KeyNeed`. Leaving the result unused does not compile. Each row of the action tables has a `Proves`: alone, where the state shows a fact, or not at all. A unit test ties every row that proves to a line of `proves.tsv` with the page and the sentence.
 
 **Where it departs from the memo:**
 
@@ -512,7 +512,7 @@ The 101 that stay open:
 | Question | Count | Why |
 |---|---|---|
 | `read` and `write` of a machine or a group of machines | 21 | No action does it alone. `ec2:CreateSnapshot` copies a disk, and `ssm:SendCommand` needs a document as well |
-| `delete` of an SQS queue | 18 | The set holds `sqs:DeleteMessage`, which deletes one message |
+| `delete` of an SQS queue | 18 | The set holds `sqs:DeleteMessage`, which deletes one message, or `sqs:PurgeQueue`, which empties the queue |
 | `write` and `delete` of an EKS cluster or its nodes | 17 | The set is the role of the cluster or of its nodes. How far that goes inside the cluster is not read |
 | `read` and `write` of a database | 14 | IAM gives a snapshot, a restore or a new password, and not the data |
 | `read` of a Pub/Sub topic | 10 | The topic has no subscription in the state, or one that pushes or exports |
@@ -521,9 +521,12 @@ The 101 that stay open:
 
 ### Which rows prove
 
-The tables were gone through row by row, 521 rows in all. 83 are for steps that `can` never takes. 46 prove their deed alone, and 23 where the state shows a fact. 12 delete what a component holds one item at a time, and count as not proving [until the user decides](#open-questions-of-p52b). These 81 have a line each in `proves.tsv`. The other 357 do not prove their deed. A row that nobody could establish does not prove.
+The tables were gone through row by row, 521 rows in all. 83 are for steps that `can` never takes. 45 prove their deed alone, and 23 where the state shows a fact. These 68 have a line each in `proves.tsv`. The other 370 do not prove their deed. Among them are 13 that empty a component and leave it. A row that nobody could establish does not prove.
 
-**One item at a time.** `dynamodb:DeleteItem`, `s3:DeleteObject`, `ecr:BatchDeleteImage`, `secretmanager.versions.destroy`, `storage.objects.delete` and their like destroy what a component holds, one item a call. They do not prove `delete`. `ITEMS_ARE_A_DELETE` in `proves.rs` turns all of them at once. Until then `delete` of a bucket is never proven, as the action that deletes the bucket itself (`s3:DeleteBucket`, `storage.buckets.delete`) has no row for it and needs an empty bucket.
+**To empty a store is not to delete it** (decided by the user, 2026-12-28). `dynamodb:DeleteItem`, `s3:DeleteObject`, `ecr:BatchDeleteImage`, `secretmanager.versions.destroy`, `storage.objects.delete` and their like destroy what a component holds, one item a call. `sqs:PurgeQueue` empties a queue in one call. The store is still there after each of them, so none proves `delete`. `cannot` reads them as `delete`, as before, since the damage is the same.
+
+- `delete` of a bucket is never proven. The action that deletes the bucket itself (`s3:DeleteBucket`, `storage.buckets.delete`) has no row for it, and needs an empty bucket.
+- `sqs:PurgeQueue` proved `delete` until that day. `sqs:DeleteQueue` is now the one action that does, so a Deny of `sqs:PurgeQueue` alone, or a boundary that leaves it out alone, no longer casts a doubt on it. The import marks more rights on a queue and fewer denials. A `can` can so become `met` where it was `not decided`, for somebody who has `sqs:DeleteQueue` and nothing against it.
 
 ### Corrections for P52c
 
@@ -553,7 +556,7 @@ The commands and results are in [the README](../prototype/permissions/language/R
 
 ### Open questions of P52b
 
-1. Is deleting every item of a store the `delete` of the store ([Which rows prove](#which-rows-prove))? `sqs:PurgeQueue` counts as one today, because it empties a queue in one call.
+1. Is deleting every item of a store the `delete` of the store? **Decided 2026-12-28: no**, one item a call or all at once ([Which rows prove](#which-rows-prove)).
 2. A policy that another state attaches to an IAM user may hold a Deny, and nothing in the state shows it. The import puts every user in `UnreadAttachmentsOfUsers`, so no `can` of a user is `met` without an `override`. The other reading would trust the state and give a false `met` for a user of several states.
 3. No resource shows the policy of a Lambda function or a CodeBuild project. The import marks each of them with `UnreadPolicies`, and one `override` settles all.
 
@@ -568,6 +571,6 @@ The commands and results are in [the README](../prototype/permissions/language/R
 ## Open questions
 
 1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)?
-2. How many rows of the action tables are `proves`? Answered in P52b: [69 of 521](#which-rows-prove).
+2. How many rows of the action tables are `proves`? Answered in P52b: [68 of 521](#which-rows-prove).
 3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2?
 4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. No check covers this.

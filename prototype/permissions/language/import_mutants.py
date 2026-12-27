@@ -44,13 +44,12 @@ MORE = {
     "a barred set may be left out": ("drift.rs", "held(|hold| hold == Hold::Assumed)", "held(|hold| hold != Hold::Proven)"),
     "a barred set has no mark": ("render.rs", "*hold == Hold::Proven", "*hold != Hold::Assumed"),
     "a grant on a topic consumes": ("iam_gcp/marks.rs", "if on_topic && ", "if false && on_topic && "),
+    "to empty a queue is to delete it": ("iam_actions.rs", 'row("sqs:PurgeQueue", Delete, Queue, Page, No)', 'row("sqs:PurgeQueue", Delete, Queue, Page, Alone)'),
     "seven assumed deeds make a proven any": ("iam_sets.rs", ".fold(Proof::Proven, |a, b| a.and(*b));", ".fold(Proof::Proven, |a, _| a);"),
 }
 FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
 # The mistakes that nothing sees, each with why it is none.
 UNSEEN = {
-    "proves.rs holds: Fact::NeverVersioned => {":
-        "only rows that delete one item at a time ask for it, and none of them proves while ITEMS_ARE_A_DELETE is false",
     "iam_gcp/marks.rs row_proves: r.map_or(Proof::Assumed, |r| proves.on(r, self.ids))":
         "each target of a row is a resource of the state, so it is always found",
     "iam_aws/keys.rs find_admissions: .map(|a| (What::Grantee(a), Proof::Assumed)),":

@@ -30,20 +30,10 @@ pub(super) const REPOSITORIES: [(&str, Deed, Source, Proves); 14] = [
         "artifactregistry.repositories.deleteArtifacts",
         Deed::Delete,
         Page,
-        Items(None),
+        No,
     ),
-    (
-        "artifactregistry.packages.delete",
-        Deed::Delete,
-        Page,
-        Items(None),
-    ),
-    (
-        "artifactregistry.versions.delete",
-        Deed::Delete,
-        Page,
-        Items(None),
-    ),
+    ("artifactregistry.packages.delete", Deed::Delete, Page, No),
+    ("artifactregistry.versions.delete", Deed::Delete, Page, No),
     ("artifactregistry.tags.delete", Deed::Delete, Inference, No),
     // A cleanup policy that deletes every version.
     (UPDATE, Deed::Delete, Inference, No),

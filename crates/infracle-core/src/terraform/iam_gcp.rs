@@ -458,7 +458,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source, Proves); 69] = [
         Kind::Bucket,
         false,
         Source::Page,
-        Items(Some(NeverVersioned)),
+        No,
     ),
     // The lifecycle rules, which may delete every object, are bucket metadata.
     (
@@ -542,7 +542,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source, Proves); 69] = [
         Kind::Secret,
         false,
         Source::Inference,
-        Items(None),
+        No,
     ),
     (
         "secretmanager.secrets.setIamPolicy",
@@ -566,7 +566,7 @@ const ROWS: [(&str, Deed, Kind, bool, Source, Proves); 69] = [
         Kind::Key,
         false,
         Source::Page,
-        Items(None),
+        No,
     ),
     (
         "cloudkms.cryptoKeys.setIamPolicy",

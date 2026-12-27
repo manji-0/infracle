@@ -372,7 +372,7 @@ pub(super) const ROWS: &[Row] = &[
     row("sqs:ReceiveMessage", Read, Queue, Page, Alone),
     row("sqs:SendMessage", Write, Queue, Page, When(NoCustomerKey)),
     row("sqs:DeleteMessage", Delete, Queue, Page, No),
-    row("sqs:PurgeQueue", Delete, Queue, Page, Alone),
+    row("sqs:PurgeQueue", Delete, Queue, Page, No),
     row("sqs:DeleteQueue", Delete, Queue, Page, Alone),
     // Rewriting the resource policy is a `grant` on the channel (docs/data-policies.md, Decision
     // 5). AddPermission only adds a statement; RemovePermission removes one by its label.
@@ -1580,7 +1580,7 @@ pub(super) const ROWS: &[Row] = &[
         target: Bucket,
         source: Page,
         reading: Reading::Copies(&["object"]),
-        proves: Items(Some(NeverVersioned)),
+        proves: No,
     },
     Row {
         action: "s3:DeleteObjectVersion",
@@ -1796,15 +1796,9 @@ pub(super) const ROWS: &[Row] = &[
         Page,
         When(NoCustomerKey),
     ),
-    row("dynamodb:DeleteItem", Delete, Table, Page, Items(None)),
-    row("dynamodb:BatchWriteItem", Delete, Table, Page, Items(None)),
-    row(
-        "dynamodb:PartiQLDelete",
-        Delete,
-        Table,
-        Inference,
-        Items(None),
-    ),
+    row("dynamodb:DeleteItem", Delete, Table, Page, No),
+    row("dynamodb:BatchWriteItem", Delete, Table, Page, No),
+    row("dynamodb:PartiQLDelete", Delete, Table, Inference, No),
     row("dynamodb:DeleteTable", Delete, Table, Page, Alone),
     row("dynamodb:UpdateTimeToLive", Delete, Table, Inference, No),
     row("secretsmanager:GetSecretValue", Read, Secret, Page, Alone),
@@ -1899,7 +1893,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
-        Items(None),
+        No,
     ),
     way(
         "ecr:DeleteRepository",
@@ -1983,7 +1977,7 @@ pub(super) const ROWS: &[Row] = &[
         Repository,
         &["repository"],
         Page,
-        Items(None),
+        No,
     ),
     way(
         "ecr-public:DeleteRepository",

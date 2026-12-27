@@ -12,12 +12,24 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `oracle.py` | Random models against the binary where it can answer, and against every settling of the marks where it cannot. `--forms`: only the forms of P52a. `--keep DIR` writes their models, for `../perf/smt2_check.py z3` | `python3 prototype/permissions/language/oracle.py B [count] [seed] [--forms] [--jobs N]` |
 | `alone.py` | A pattern against every set and every component asked alone, by the binary only, so that a wrong rule for who is a subject shows | `python3 prototype/permissions/language/alone.py B [count] [seed]` |
 | `mutants.py` | Plants a mistake at a time in the code of P52a: `load.py`, `oracle.py --forms` or a test must see each | `python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]` |
-| `imports.py` | 56 Terraform states, one or more for each class of mark: what `can` says of the import as the binary writes it, what the verdict rests on, and what it would say without the marks. It has the one rejected reading that `core.infra` cannot hold | `python3 prototype/permissions/language/imports.py [B] [-v]` |
+| `imports.py` | 58 Terraform states, one or more for each class of mark: what `can` says of the import as the binary writes it, what the verdict rests on, and what it would say without the marks. It has the one rejected reading that `core.infra` cannot hold | `python3 prototype/permissions/language/imports.py [B] [-v]` |
 | `sound.py` | Random states of AWS and Google Cloud: `can` on the import against an evaluator of the providers' own rules, which reads neither the import nor its tables. `met` where it says no is a failure, and so is a kind of question that is never `met` | `python3 prototype/permissions/language/sound.py B [--seeds N] [--first N] [--cloud aws\|gcp] [--jobs N] [--keep DIR] [--why 'KIND DEED']` |
 | `import_mutants.py` | Takes away one mark of the import at a time, at every place that writes one: `imports.py`, `sound.py` or a test must see each | `python3 prototype/permissions/language/import_mutants.py [--jobs N] [--list] [PART OF A NAME...]` |
 | `marks.py` | Whether P52b changes nothing but the marks: every tracked model on two binaries, and every tracked state, or those of a directory, imported by both | `python3 prototype/permissions/language/marks.py models\|states R B [STATE or DIR ...]` |
 | `share.py` | How much `can` would decide of the tracked states, and how much once the user settles what no state shows | `python3 prototype/permissions/language/share.py B [STATE ...]` |
 | `notes.py`, `data/notes.txt` | Which way each note of the import errs. With files, it sorts their notes | `python3 prototype/permissions/language/notes.py [FILE.infra ...]` |
+
+## Results after `sqs:PurgeQueue` stopped proving (2026-12-28)
+
+`R` is the binary of `aae671c`.
+
+| Command | Result |
+|---|---|
+| `imports.py B` | 58 cases, failures 0 |
+| `sound.py B --cloud aws --seeds 3000 --first 5000000` | 88,964 questions, wrong 0. It no longer takes `sqs:PurgeQueue` for a way to delete a queue |
+| Imports by `R` and by `B` of 1,500 states of `sound.py` with their organizations, and of the tracked states | They differ in `delete` on queues alone. More rights are marked. A Deny of `sqs:PurgeQueue` alone, and a boundary that leaves it out alone, are marked no longer: `sqs:DeleteQueue` deletes the queue whatever they say |
+| `share.py B` | as below |
+| `import_mutants.py "empty a queue"` | seen |
 
 ## Results with P52b (2026-12-28)
 

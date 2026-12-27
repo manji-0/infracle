@@ -242,7 +242,7 @@ ADDRESS = {"db": "aws_db_instance.orders", "queue": "aws_sqs_queue.jobs", "table
            "bucket": "aws_s3_bucket.data", "key": "aws_kms_key.main"}
 # What does each deed, one alone being enough: from the pages of the services, not from the import's table.
 DOES = {"db": {"delete": ["rds:DeleteDBInstance"]},
-        "queue": {"read": ["sqs:ReceiveMessage"], "write": ["sqs:SendMessage"], "delete": ["sqs:DeleteQueue", "sqs:PurgeQueue"]},
+        "queue": {"read": ["sqs:ReceiveMessage"], "write": ["sqs:SendMessage"], "delete": ["sqs:DeleteQueue"]},
         "table": {"read": ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:PartiQLSelect"],
                   "write": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:BatchWriteItem", "dynamodb:PartiQLUpdate"],
                   "delete": ["dynamodb:DeleteTable"]},
@@ -253,7 +253,7 @@ DOES = {"db": {"delete": ["rds:DeleteDBInstance"]},
         "bucket": {"read": ["s3:GetObject"], "write": ["s3:PutObject"]},
         "key": {"read": ["kms:Decrypt"], "delete": ["kms:ScheduleKeyDeletion"]}}
 # Actions that a table of deeds may take for more than they are.
-NEAR = {"db": ["rds:CreateDBSnapshot", "rds:ModifyDBInstance", "rds:*"], "queue": ["sqs:SetQueueAttributes", "sqs:*", "sqs:DeleteMessage"],
+NEAR = {"db": ["rds:CreateDBSnapshot", "rds:ModifyDBInstance", "rds:*"], "queue": ["sqs:SetQueueAttributes", "sqs:*", "sqs:DeleteMessage", "sqs:PurgeQueue"],
         "table": ["dynamodb:UpdateTable", "dynamodb:DeleteItem", "dynamodb:*", "dynamodb:CreateBackup", "dynamodb:Get*"],
         "topic": ["sns:Subscribe", "sns:*"], "secret": ["secretsmanager:PutResourcePolicy", "secretsmanager:*", "secretsmanager:Get*"],
         "function": ["lambda:UpdateFunctionConfiguration", "lambda:InvokeFunction", "lambda:*"],

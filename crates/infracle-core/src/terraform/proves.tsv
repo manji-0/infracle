@@ -4,7 +4,6 @@
 aws	sts:AssumeRole	assume	Role	https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html	Returns a set of temporary security credentials that you can use to access AWS resources.
 aws	sqs:ReceiveMessage	read	Queue	https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_ReceiveMessage.html	Retrieves one or more messages (up to 10), from the specified queue.
 aws	sqs:SendMessage	write	Queue	https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_SendMessage.html	Delivers a message to the specified queue.
-aws	sqs:PurgeQueue	delete	Queue	https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_PurgeQueue.html	Deletes available messages in a queue (including in-flight messages) specified by the QueueURL parameter.
 aws	sqs:DeleteQueue	delete	Queue	https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_DeleteQueue.html	Deletes the queue specified by the QueueUrl, regardless of the queue's contents.
 aws	sns:Publish	write	Topic	https://docs.aws.amazon.com/sns/latest/api/API_Publish.html	If you send a message to a topic, Amazon SNS delivers the message to each endpoint that is subscribed to the topic.
 aws	sns:DeleteTopic	delete	Topic	https://docs.aws.amazon.com/sns/latest/api/API_DeleteTopic.html	Deletes a topic and all its subscriptions.
@@ -26,7 +25,6 @@ aws	rds:DeleteDBInstance	delete	Database	https://docs.aws.amazon.com/AmazonRDS/l
 aws	elasticache:DeleteReplicationGroup	delete	Cache	https://docs.aws.amazon.com/AmazonElastiCache/latest/APIReference/API_DeleteReplicationGroup.html	By default, this operation deletes the entire replication group, including the primary/primaries
 aws	s3:GetObject	read	Bucket	https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html	Retrieves an object from Amazon S3.
 aws	s3:PutObject	write	Bucket	https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html	you must always have the s3:PutObject permission on a bucket to add an object to it.
-aws	s3:DeleteObject	delete	Bucket	https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html	If bucket versioning is enabled, the operation inserts a delete marker, which becomes the current version of the object.
 aws	s3:GetDataAccess	assume	AccessGrants	https://docs.aws.amazon.com/AmazonS3/latest/API/API_control_GetDataAccess.html	You must have the s3:GetDataAccess permission to use this operation.
 aws	dynamodb:GetItem	read	Table	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_GetItem.html	The GetItem operation returns a set of attributes for the item with the given primary key.
 aws	dynamodb:BatchGetItem	read	Table	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html	The BatchGetItem operation returns the attributes of one or more items from one or more tables.
@@ -37,9 +35,6 @@ aws	dynamodb:PutItem	write	Table	https://docs.aws.amazon.com/amazondynamodb/late
 aws	dynamodb:UpdateItem	write	Table	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_UpdateItem.html	Edits an existing item's attributes, or adds a new item to the table if it does not already exist.
 aws	dynamodb:BatchWriteItem	write	Table	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html	The BatchWriteItem operation puts or deletes multiple items in one or more tables.
 aws	dynamodb:PartiQLUpdate	write	Table	https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ql-iam.html	To update items using PartiQL for DynamoDB, you must have dynamodb:PartiQLUpdate permission on the table or index.
-aws	dynamodb:DeleteItem	delete	Table	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_DeleteItem.html	Deletes a single item in a table by primary key.
-aws	dynamodb:BatchWriteItem	delete	Table	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html	The BatchWriteItem operation puts or deletes multiple items in one or more tables.
-aws	dynamodb:PartiQLDelete	delete	Table	https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ql-iam.html	To delete items using PartiQL for DynamoDB, you must have dynamodb:PartiQLDelete permission on the table or index.
 aws	dynamodb:DeleteTable	delete	Table	https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_DeleteTable.html	The DeleteTable operation deletes a table and all of its items.
 aws	secretsmanager:GetSecretValue	read	Secret	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue.html	Retrieves the contents of the encrypted fields SecretString or SecretBinary from the specified version of a secret
 aws	secretsmanager:PutSecretValue	write	Secret	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_PutSecretValue.html	Creates a new version of your secret by creating a new encrypted value and attaching it to the secret.
@@ -47,9 +42,7 @@ aws	secretsmanager:UpdateSecret	write	Secret	https://docs.aws.amazon.com/secrets
 aws	secretsmanager:DeleteSecret	delete	Secret	https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_DeleteSecret.html	You can't delete a primary secret that is replicated to other Regions.
 aws	kms:Decrypt	read	Key	https://docs.aws.amazon.com/kms/latest/APIReference/API_Decrypt.html	Decrypts ciphertext that was encrypted by a KMS key using any of the following operations:
 aws	kms:ScheduleKeyDeletion	delete	Key	https://docs.aws.amazon.com/kms/latest/APIReference/API_ScheduleKeyDeletion.html	AWS KMS will not delete a multi-Region primary key with existing replica keys.
-aws	ecr:BatchDeleteImage	delete	Repository	https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_BatchDeleteImage.html	You can completely delete an image (and all of its tags) by specifying the image's digest in your request.
 aws	ecr:DeleteRepository	delete	Repository	https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_DeleteRepository.html	If true, deleting the repository force deletes the contents of the repository.
-aws	ecr-public:BatchDeleteImage	delete	Repository	https://docs.aws.amazon.com/AmazonECRPublic/latest/APIReference/API_BatchDeleteImage.html	Deletes a list of specified images that are within a repository in a public registry.
 aws	ecr-public:DeleteRepository	delete	Repository	https://docs.aws.amazon.com/AmazonECRPublic/latest/APIReference/API_DeleteRepository.html	The force option can be used to delete a repository that contains images.
 gcp	iam.serviceAccounts.getAccessToken	assume	Account	https://docs.cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/generateAccessToken	Generates an OAuth 2.0 access token for a service account.
 gcp	pubsub.topics.publish	write	Topic	https://docs.cloud.google.com/pubsub/docs/reference/rest/v1/projects.topics/publish	Adds one or more messages to the topic.
@@ -60,13 +53,10 @@ gcp	cloudfunctions.functions.delete	delete	Function	https://docs.cloud.google.co
 gcp	compute.instances.delete	delete	Instance	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/delete	Deletes the specified Instance resource.
 gcp	cloudsql.instances.delete	delete	Sql	https://docs.cloud.google.com/sql/docs/mysql/delete-instance	You cannot delete an instance that has any replicas. You must delete all replicas first.
 gcp	storage.objects.get	read	Bucket	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Read object data and metadata, excluding ACLs.
-gcp	storage.objects.delete	delete	Bucket	https://docs.cloud.google.com/storage/docs/json_api/v1/objects/delete	Deletions are permanent if versioning is not enabled for the bucket, or if the generation parameter is used.
 gcp	secretmanager.versions.access	read	Secret	https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets.versions/access	This call returns the secret data.
 gcp	secretmanager.versions.add	write	Secret	https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets/addVersion	Creates a new SecretVersion containing secret data and attaches it to an existing Secret.
 gcp	secretmanager.secrets.delete	delete	Secret	https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets/delete	Deletes a Secret.
-gcp	secretmanager.versions.destroy	delete	Secret	https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets.versions/destroy	irrevocably destroys the secret data.
 gcp	cloudkms.cryptoKeyVersions.useToDecrypt	read	Key	https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings.cryptoKeys/decrypt	Decrypts data that was protected by Encrypt.
-gcp	cloudkms.cryptoKeyVersions.destroy	delete	Key	https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings.cryptoKeys.cryptoKeyVersions/destroy	and the key material will be irrevocably destroyed.
 gcp	cloudkms.cryptoKeyVersions.useToDecapsulate	read	Key	https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings.cryptoKeys.cryptoKeyVersions/decapsulate	Decapsulates data that was encapsulated with a public key retrieved from GetPublicKey.
 gcp	run.jobs.delete	delete	Job	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Delete job.
 gcp	composer.environments.delete	delete	Composer	https://docs.cloud.google.com/composer/docs/reference/rest/v1/projects.locations.environments/delete	Delete an environment.
@@ -79,6 +69,3 @@ gcp	run.jobs.get	read	Job	https://docs.cloud.google.com/run/docs/reference/iam/p
 gcp	run.jobs.list	read	Job	https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.jobs/list	Lists Jobs. Results are sorted by creation time, descending.
 gcp	artifactregistry.repositories.downloadArtifacts	read	Repository	https://docs.cloud.google.com/artifact-registry/docs/audit-logging	Download a blob file (also known as an image layer).
 gcp	artifactregistry.repositories.delete	delete	Repository	https://docs.cloud.google.com/artifact-registry/docs/reference/rest/v1/projects.locations.repositories/delete	Deletes a repository and all of its contents.
-gcp	artifactregistry.repositories.deleteArtifacts	delete	Repository	https://docs.cloud.google.com/artifact-registry/docs/audit-logging	Delete an image manifest file.
-gcp	artifactregistry.packages.delete	delete	Repository	https://docs.cloud.google.com/artifact-registry/docs/reference/rest/v1/projects.locations.repositories.packages/delete	Deletes a package and all of its versions and tags.
-gcp	artifactregistry.versions.delete	delete	Repository	https://docs.cloud.google.com/artifact-registry/docs/reference/rest/v1/projects.locations.repositories.packages.versions/delete	Deletes a version and all of its content.

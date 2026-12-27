@@ -820,13 +820,30 @@ fn a_deny_that_is_not_read_is_a_marked_deny() {
         read.text
     );
     let on = arn("sqs", "jobs");
-    let part = json!([allow("sqs:*", &on), deny("sqs:PurgeQueue", &on)]);
-    let part = import([vec![queue("")], atk(part)].concat());
-    part.has(
-        "IamRolePolicyAtk",
-        "deny",
-        "delete(SqsQueueJobs).uncertain()",
-    );
+    let marked = "delete(SqsQueueJobs).uncertain()";
+    let part = |action| {
+        let policy = json!([allow("sqs:*", &on), deny(action, &on)]);
+        import([vec![queue("")], atk(policy)].concat())
+    };
+    part("sqs:DeleteQueue").has("IamRolePolicyAtk", "deny", marked);
+    // To empty the queue is not to delete it, so who may not still deletes it.
+    let emptied = part("sqs:PurgeQueue");
+    assert!(!emptied.text.contains(marked), "{}", emptied.text);
+    emptied.has("IamRolePolicyAtk", "allow", "delete(SqsQueueJobs)");
+}
+
+/// `sqs:PurgeQueue` empties a queue and leaves it (docs/permission-questions.md, Which rows prove). An attacker who
+/// does it has the damage of a `delete`, so the right is there, and marked.
+#[test]
+fn to_empty_a_queue_is_not_to_delete_it() {
+    let on = arn("sqs", "jobs");
+    let may = |action| {
+        import([vec![queue("")], atk(json!([allow(action, &on)]))].concat())
+            .field("IamRoleAtk", "allow")
+            .unwrap()
+    };
+    assert_eq!(may("sqs:PurgeQueue"), ["delete(SqsQueueJobs).uncertain()"]);
+    assert_eq!(may("sqs:DeleteQueue"), ["delete(SqsQueueJobs)"]);
 }
 
 /// A Deny that the state shows is told from the policies that it does not show, so that an `override` can leave out

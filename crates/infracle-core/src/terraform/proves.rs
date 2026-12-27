@@ -18,17 +18,12 @@ pub(super) enum Proves {
     Alone,
     /// The same, where the state shows this.
     When(Fact),
-    /// It destroys what the component holds, one item a call, and leaves the component. Whether `delete` means that
-    /// is open: [`ITEMS_ARE_A_DELETE`] says it for all of them. `Some`: only where the state shows this.
-    Items(Option<Fact>),
-    /// It takes more than the action, or does something else.
+    /// It takes more than the action, or does something else. To empty a store is something else than to delete
+    /// it, one item a call (`s3:DeleteObject`) or all at once (`sqs:PurgeQueue`): the store is still there.
     No,
     /// `pass`, `grant` or `revoke`, which `can` never takes as a step (Decision 4).
     NoStep,
 }
-
-/// Whether somebody who may delete every item of a store may `delete` the store, for `can`.
-pub(super) const ITEMS_ARE_A_DELETE: bool = false;
 
 impl Proves {
     /// What the row says of `r`, as evidence for a right on it.
@@ -36,18 +31,13 @@ impl Proves {
         Proof::when(match self {
             Proves::Alone | Proves::NoStep => true,
             Proves::When(fact) => fact.holds(r, ids),
-            Proves::Items(fact) => ITEMS_ARE_A_DELETE && fact.is_none_or(|f| f.holds(r, ids)),
             Proves::No => false,
         })
     }
 
     /// Whether the row does the deed on something. A deny of any other row stops nobody at work.
     pub(super) fn ever(self) -> bool {
-        match self {
-            Proves::Alone | Proves::When(_) => true,
-            Proves::Items(_) => ITEMS_ARE_A_DELETE,
-            Proves::No | Proves::NoStep => false,
-        }
+        matches!(self, Proves::Alone | Proves::When(_))
     }
 }
 
@@ -76,8 +66,6 @@ pub(super) enum Fact {
     NoSqlReplica,
     /// Each subscription of the topic, of which there is one, hands every message to who pulls.
     Subscription,
-    /// Versioning was never on. In a bucket that has versions, a delete adds a marker.
-    NeverVersioned,
     /// An S3 access grant names the caller. [`iam_aws::resource`](super::iam_aws::resource) reads them.
     NamedGrant,
 }
@@ -128,15 +116,6 @@ impl Fact {
                         && !pushes.iter().chain(&["filter"]).any(|a| s.attrs.is_set(a))
                 };
                 mine.peek().is_some() && mine.all(pulls)
-            }
-            Fact::NeverVersioned => {
-                // "Disabled should only be used when creating or importing resources that correspond to unversioned
-                // S3 buckets" (the AWS provider), and a bucket of Google whose versioning is off may have had it on.
-                let of = ids.of_type("aws_s3_bucket_versioning").iter();
-                of.filter(|v| stores::is_for_bucket(v, r)).any(|v| {
-                    let blocks = v.attrs.blocks("versioning_configuration");
-                    blocks.iter().any(|b| b.text("status") == Some("Disabled"))
-                })
             }
             Fact::NamedGrant => false,
         }
