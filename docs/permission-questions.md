@@ -6,7 +6,7 @@
 <!-- constrained-by ./compromise.md#computation -->
 <!-- constrained-by ./sat-performance.md#decision-1-what-a-chain-may-depend-on -->
 
-Status: **the user took every recommended Decision (2026-12-26). P52a to P52d are implemented ([P52a](#implemented-p52a), [P52b](#implemented-p52b), [P52c](#implemented-p52c), [P52d](#implemented-p52d)); P52e is not.** The solver encodings of the later stages are not prototyped, so each of them starts by building and timing its own. The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
+Status: **the user took every recommended Decision (2026-12-26). P52a to P52e are implemented ([P52a](#implemented-p52a), [P52b](#implemented-p52b), [P52c](#implemented-p52c), [P52d](#implemented-p52d), [P52e](#implemented-p52e)).** The user has not yet confirmed the [departures of P52e](#departures-from-decisions-9-and-10). The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
 
 ## Overview
 
@@ -278,7 +278,7 @@ The two checks see two halves. `cannot` follows credentials from fixed places. `
 **Recommended and taken (2026-12-26): (b).** Its closure:
 
 - **Holding.** Code taken over holds the sets in its `runsAs`. Holding goes on as in `cannot`.
-- **Places.** The attacker sends from its origin, and from the networks of each component whose code is its own. A component that attaches to no network may be anywhere, so it gives every place.
+- **Places.** The attacker sends from its origin, and from the networks of each component whose code is its own. A component that attaches to no network may be anywhere, so it gives every place. (P52e reads both [wider](#departures-from-decisions-9-and-10).)
 - **Taking over.** A component it connects to, or that a message reaches, can be exploited. A component that a held set may `write` runs its code without an exploit.
 - **Channels.** A set that may `write` a channel is a sender, beside `senders`.
 - **Reaching the target** in `resistsCompromise`: to connect to it, as today, **or** a held set may `read`, `write` or `delete` it.
@@ -287,7 +287,7 @@ It only grows with each component that may be exploited, so the search for minim
 
 **A store has no network.** `resistsCompromise(Bucket, 1)` is `not decided` today. With `.withPermissions()` the permissions are the only way in, so it is decided for the store kinds. Another target without `attaches` stays `not decided` unless a permission reaches it.
 
-**Cost.** Per check one formula, with an input per component that may be exploited, a bound on how many are on, and one bit per component in each round. A place can be used from the round in which it is gained. A minimal set is a model that is then shrunk, and is blocked before the next query: about one query per set and per component of it. This fits batsat. It is **not prototyped**, and neither is its size measured.
+**Cost.** The memo proposed one formula per check, with an input per component that may be exploited and a bound on how many are on. It had measured nothing. P52e measured it against a search and [took the search](#the-search-and-what-it-costs).
 
 **Strongest argument against:** `resistsCompromise(Db, 1): met` keeps standing in a report although one stolen role reaches the database. A user who does not know the method is told less than the tool knows. A warning on a plain `resistsCompromise` in a model with `runsAs` would name it, but changes the output of every such model.
 
@@ -798,6 +798,44 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 
 8. **`both` and `"hold"`.** All deeds of a `both` are done with one choice of at most n holes (`both-with-holes-of-its-own`). A pattern of `"hold"` leaves out the sets that the subject holds from the start, and none that a hole gives (`gained-is-held-from-the-start`).
 
+### The search, and what it costs
+
+The rules are written once per model, and only as far as some attacker gets with every hole open. A check then turns facts on and off over them. It goes through sets of holes by size, and only through components that are near when their hole is used, so no set is tried of which a part does nothing. The closure of a set is that of the set before it and what one more hole adds, and it is taken back afterwards. Each question of a check, the pattern's subjects included, uses the same rules.
+
+This departs from [Decision 9](#decision-9-which-check-owns-the-join), which expected a formula for batsat. Both were built and timed on the random shapes of `../prototype/permissions/perf/joined.py`:
+
+| Model | Search | Formula, built and solved |
+|---|---|---|
+| 100 sets, `dense` | 1.2 to 1.8 ms | 30 to 33 ms (80,000 clauses) |
+| 100 sets, `guarded` | 0.4 to 0.6 ms | 47 to 63 ms |
+| 100 sets, `flat` | 0.05 ms | 9 to 18 ms |
+| Worst case, 50 holes, n = 3 | 10 ms | 39 ms |
+| Worst case, 100 holes, n = 3 | 130 ms | 780 ms |
+| Worst case, 200 holes, n = 3 | 2.1 s | 10.9 s |
+| Worst case, 50 holes, n = 4 | 241 ms | 188 ms |
+| Worst case, 400 holes, n = 2 | 125 ms | 10.9 s |
+
+In the worst case every hole leads somewhere and the goal needs one more than n, so every set of n holes is tried. The search grows with the number of holes to the power of n, and the formula would win from about n = 4 on. Nobody has such a model yet: it takes components that all connect to each other and none of which leads to the target with n holes. A deadline stops the search between two sets, and the check is then `not decided`.
+
+**The formula is still written, by `--smt2`.** Each file has the answer of the search in it, so another solver checks one against the other. z3 does ([Checks](#checks-of-p52e)).
+
+### Checks of P52e
+
+- **By hand:** `join.infra`, 61 checks, each rule with a case. `load.py --core` asks both `semantics.py` and the binary, and shows that each of the rejected readings of the join changes a verdict.
+- **At random:** `joined.py` draws models with permissions, networks, route tables, NATs, links of each type, relays that keep the source, and channels. `semantics.py` tries every set of holes. Compared are the verdicts, the minimal sets, the subjects a pattern lists, and each step of the printed chain with exactly the holes and takeovers it names.
+- **Between answers of the binary:** more holes never help the defender; a plain `resistsCompromise` or `cannot` that is `unmet` is so with permissions and with footholds; without a permission set the minimal sets are those of the plain check; and one more statement that allows, one more `runsAs`, or one more network on a component that has one, never makes an `unmet` check `met`. Two cases are left out of the last: a pattern as the subject leaves out a component of which it does not match every set, and `"hold"` with a pattern leaves out what is held from the start, so one more set can take away what is asked.
+- **Mistakes planted in the code:** `mutants.py 'join: *'`.
+
+The commands and results are in [the README](../prototype/permissions/language/README.md#results-with-p52e-2026-12-28).
+
+### Limits of the join
+
+- **A connection is enough** ([Decision 10](#decision-10-how-the-two-halves-are-joined)), and no port or egress rule is read.
+- **A login by a permission asks no connection.** `read(Db)` of a set that a secret unlocks is a `read` from the places gained. Whether the database can be reached from there is not asked, as in `cannot`.
+- **A request comes from one place.** What a condition on the network asks is met by the address the provider sees. The model has no word for which hop of a route that address belongs to, so each counts.
+- **The account of a component that is not written** is read as `cannot` reads it.
+- **Nothing is down.** Every element is up, as in `resistsCompromise`.
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
@@ -808,7 +846,7 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 
 ## Open questions
 
-1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)?
+1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)? Still open after P52e.
 2. How many rows of the action tables are `proves`? Answered in P52b: [68 of 521](#which-rows-prove).
 3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2? Yes, decided 2026-12-28: [Decision 12](#decision-12-the-short-way-to-say-that-no-denial-is-missing).
 4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. It is, since [P52d](#what-is-needed-and-what-is-down).

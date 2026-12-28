@@ -134,7 +134,7 @@ For each declaration that has `terraform`, `drift` compares the model's values w
 - `routes` compares only the modeled routes (key `default` and its destination). Keys you added by hand (such as `OnPrem`) are not compared.
 - Fields you added by hand (numbers, `requires`, hand-written roles with `fulfils`, and so on) are not compared.
 - Like `check`, `drift` loads the whole model. If the model has an error, it prints that first and stops.
-- A permission set's `allow`, `deny` and `trusts`, and a component's `runsAs`, `shareable`, `admits`, `encryptedWith`, `unlocks` and `account` (the last for one with a policy of its own), are compared only when the model has a `cannot` ([P45](#permission-sets-p45)). Of the compute of [compute-roles.md](./compute-roles.md#proved-and-assumed), a set, a sender, a network or a guard that the state does not prove may be left out of the model.
+- A permission set's `allow`, `deny` and `trusts`, and a component's `runsAs`, `shareable`, `admits`, `encryptedWith`, `unlocks` and `account` (the last for one with a policy of its own), are compared only when the model has a `cannot`, a `can`, or a `resistsCompromise` with `.withPermissions()` ([P45](#permission-sets-p45)). Of the compute of [compute-roles.md](./compute-roles.md#proved-and-assumed), a set, a sender, a network or a guard that the state does not prove may be left out of the model.
 - The marks of these fields are compared too (P52b). An `override` may settle what the state does not prove: leave it out, or write it without its mark. How a file without marks is read is in [iam-import.md](./iam-import.md#drift-of-the-marks).
 
 ## Values checked by example
@@ -815,7 +815,7 @@ The table above left these points open. The implementation reads them as below.
 - Since P51h `aws_datasync_task` with its locations and `google_storage_transfer_job` give a bucket the `codeFrom` of the one that they copy into it, and `aws_s3_bucket_versioning` and `aws_s3_bucket_lifecycle_configuration` say who empties a bucket that holds code, whose name is then free ([compute-roles.md](./compute-roles.md#implemented-p51h)). Of any other bucket the last two change nothing.
 - Groups, policies, memberships and grants are folded into the sets; none is `// not modeled:`.
 
-`drift` compares the sets by `terraform` address, identities by `label`, only for a model with a `cannot`. An IAM role, user or service account in the state that no declaration writes is `DriftUnmodeled` in any model.
+`drift` compares the sets by `terraform` address, identities by `label`, only for a model with a `cannot`, a `can`, or a `resistsCompromise` with `.withPermissions()`. An IAM role, user or service account in the state that no declaration writes is `DriftUnmodeled` in any model.
 
 ## Stages
 

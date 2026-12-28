@@ -64,6 +64,8 @@ The full set of types, fields and relations is in `docs/language-reference.md`. 
 | Does it recover without repair? | `recovers(Service)` in a `Property` |
 | Where does traffic go? | `Network`, `Flow`, the route table `routes`. `infracle paths` |
 | How many machines must be taken over to reach it? | `Firewall`, `guardedBy`, `resistsCompromise(Target, n)` |
+| The same, when the machines also carry roles and credentials? | `resistsCompromise(Target, n).withPermissions()`. The plain check reads no permission, so a `met` leaves out a server that may rewrite the job inside |
+| What does a stolen credential reach together with n exploited machines? | `cannot(Role, "delete", Target).from(Internet).withFootholds(n)`. `not decided (X attaches to no network)`: write `attaches`, or `compromisable: false` if nobody can connect to it |
 | What can a stolen role or credential come to do? | `PermissionSet`, `runsAs`, `cannot(Role, "delete", Target)`, or `cannot("*", ...).except(Admin)` for everybody else |
 | Does the break-glass or operator role have the right it needs? | `can(Role, "delete", Target)`, with `.from(Network)` for where the person sits |
 | Does that access work while the identity provider, a zone or a line is down? | `can(Role, "delete", Target).during(Scenario)`, with `requires: [IdentityProvider]` on each permission set on the way |

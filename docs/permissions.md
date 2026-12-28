@@ -129,7 +129,7 @@ The power of the attacker is monotone in what it holds: more sets, grants or rev
 - `X`: a `PermissionSet` (the attacker holds it, and controls no component) or a `Component` (the attacker holds its `runsAs`).
 - `"action"`: `"read"`, `"write"`, `"delete"` or `"any"` (any of the three) on a component, a role (any member) or a pattern matching component names; or `"hold"` on a permission set or a pattern matching set names (the attacker comes to hold it, by any route). A pattern leaves out the sets held from the start (P47 Decision 14).
 - `.from(N)`: the attacker's positions, as [above](#where-the-attacker-sends-from).
-- The verdict is never `not decided`: the model is finite and the search is complete ([Decision 3](#decision-3-how-escalation-is-bounded)).
+- The verdict is never `not decided`: the model is finite and the search is complete ([Decision 3](#decision-3-how-escalation-is-bounded)). With `.withFootholds(n)` (P52e) it can be, since a component may name no network ([language-reference.md](./language-reference.md#a-compromise-with-permissions)).
 - `compromise` and `verify` both print it. The exit code follows [cli-reference.md](./cli-reference.md#exit-codes): 1 if any `cannot` is unmet.
 
 ### Diagnostics
@@ -268,6 +268,8 @@ Alternatives:
 - **A separate command `infracle permissions`.** Cleaner output, but `verify` would still need the verdicts, and the user asked for the existing commands.
 
 `senders` and `sendersAll` keep their meaning: a set's `write` on a channel is listed as damage and does not add senders in P44.
+
+P52e has the join, asked for by name: `resistsCompromise(...).withPermissions()` and `cannot(...).withFootholds(n)` ([permission-questions.md](./permission-questions.md#implemented-p52e)). There a takeover by `write` costs no compromise, and a set that writes a channel is a sender. A check without the method is as decided here.
 
 ### Decision 6: what the Terraform import reads
 

@@ -170,7 +170,7 @@ Verdicts appear as diagnostics on the lines that have them. The diagnostic `sour
 | Outage count objective | The name of the `Service` declaration | Same as the CLI line `outage objective ...` |
 | `survives`, `tolerates`, `meetsRto`, `meetsRpo` | The check statement (`span` of the `Assertion`) | Same as the CLI check line |
 | Properties such as `always` | The property statement (`span` of the `Property`) | Same as the CLI property line |
-| `resistsCompromise` | The check statement (`span` of the `CompromiseCheck`) | Same as the CLI compromise line |
+| `resistsCompromise` | The check statement (`span` of the `CompromiseCheck`) | Same as the CLI compromise line, with the chain for `.withPermissions()` |
 | `cannot` | The check statement (`span` of the `CannotCheck`) | Same as the CLI `cannot` line, with the chain of an unmet one |
 | `can` | The check statement (`span` of the `CanCheck`) | Same as the CLI `can` lines: what it fails on, or what it rests on |
 

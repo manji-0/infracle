@@ -31,6 +31,7 @@ It answers in the same form as the minimal cut set of failures. A **minimal comp
 | Field `compromisable` | `Component` | Boolean | Whether the component can be taken over. The default follows `type` ([Component roles](#component-roles)). Writing it overrides the type rule |
 | Check `resistsCompromise` | | `(Component or Role, n)` | Assertion: even if the attacker takes over n or fewer components, it cannot connect to the target |
 | Chain method `.from(N)` | `resistsCompromise` | `Network` | The network the attacker is on: `N` or any network that is part of it (`partOf`, at any depth), so a network is never safer as an origin than a part of it (P32, audit G2). If omitted, the network named `Internet` |
+| Chain method `.withPermissions()` | `resistsCompromise` | none | The attacker also uses the permission sets of what it takes over (P52e, [permission-questions.md](./permission-questions.md#implemented-p52e)). What this document says of a check is about one without it |
 
 **When a firewall allows a source:** firewall `F` allows source `P` in any of these cases.
 
@@ -83,7 +84,7 @@ The [prototype](../prototype/compromise_proto.py) computes the same answer in tw
 
 | Diagnostic | Severity | Condition |
 |---|---|---|
-| `Unguarded` | Warning | A compromisable component with no `guardedBy` is connectable by the attacker from the origin of some `resistsCompromise`, when the attacker may take over anything. One per component. Tells you the check assumed anyone can connect. Like other warnings, it appears in `check`, `compromise`, and `verify` |
+| `Unguarded` | Warning | A compromisable component with no `guardedBy` is connectable by the attacker from the origin of some `resistsCompromise`, or in a `cannot` with footholds, when the attacker may take over anything. One per component. Tells you the check assumed anyone can connect. Like other warnings, it appears in `check`, `compromise`, and `verify` |
 | `Untyped` | Warning | A component with neither `type` nor `compromisable` is connectable by the attacker under the same condition as `Unguarded`. One per component. Tells you the check assumed it cannot be taken over because it has no type. This avoids overstating safety because of an omission. Writing `type` or `compromisable` removes it. Appears in `check`, `compromise`, and `verify` |
 | `NoAttackerOrigin` | Error | A `resistsCompromise` omits `.from` and there is no network named `Internet` |
 | `WrongKind` | Error | `guardedBy` holds a non-firewall, `forwardsTo` holds a non-role, or `allows` holds something that is not a firewall, component, or network |
@@ -193,7 +194,7 @@ ok
 <!-- constrained-by #language-additions -->
 <!-- constrained-by ./terraform.md#mapping-table-t1-aws -->
 
-`infracle import terraform` writes AWS security groups and load balancer targets in this document's language. `infracle drift` compares them only for models that have `resistsCompromise`. GCP is [S2b](#s2b-generation-from-gcp) and Cloudflare is [S2c](#s2c-generation-from-cloudflare).
+`infracle import terraform` writes AWS security groups and load balancer targets in this document's language. `infracle drift` compares them only for models that have `resistsCompromise`, or since P52e a `cannot` with `.withFootholds(n)`, which reads the same fields. GCP is [S2b](#s2b-generation-from-gcp) and Cloudflare is [S2c](#s2c-generation-from-cloudflare).
 
 ### Additions to the language and S1
 
@@ -236,7 +237,7 @@ ok
 
 ### Drift check
 
-The check compares the following only when the model has at least one `resistsCompromise`. The `drift` output for models without one does not change, because only that check reads the security fields.
+The check compares the following only when the model has at least one `resistsCompromise` or `cannot` with footholds. The `drift` output for models without one does not change, because only those checks read the security fields.
 
 - `Firewall` with `terraform`: `allowsAll` and the set of `allows`. Elements of `allows` are compared by address for a declaration with `terraform`, by `label` (the CIDR) for an external source, and by its CIDR for a network with `cidr`.
 - `guardedBy` of a component with `terraform`, and `guardedBy` of the role's primary and standby (reported at the role's declaration, like T3's `attaches` for components). Before comparing, drop firewalls the model writes but the state lacks (they are already `DriftMissing` themselves).
@@ -372,7 +373,7 @@ Tag and service account sources work as follows.
 
 <!-- constrained-by #drift-check -->
 
-As in S2a, the check compares only when the model has at least one `resistsCompromise`.
+As in S2a, the check compares only when the model has at least one `resistsCompromise` or `cannot` with footholds.
 
 - `Firewall` with `terraform`: `allowsAll` and the set of `allows`. Elements are compared as in S2a (address for a declaration with `terraform`, `label` for an external source).
 - `guardedBy` of `google_compute_instance` components. The implied deny is compared by `label`. Before comparing, drop firewalls that the model writes but that do not become a `Firewall` in the state (missing, disabled, deny, egress).
@@ -515,7 +516,7 @@ Without this rule, each range would produce an external source `External<CIDR>` 
 
 <!-- constrained-by #drift-check -->
 
-As in S2a, the check compares only when the model has at least one `resistsCompromise`.
+As in S2a, the check compares only when the model has at least one `resistsCompromise` or `cannot` with footholds.
 
 - `forwardsTo` of the zone. Roles are compared by `terraform` address. A zone declaration not in the state (already `DriftMissing` itself) is not compared.
 - Before comparing, drop from the zone's `forwardsTo` the roles the state no longer creates (a record that stopped proxying, a disabled load balancer; both are C2 `DriftKind`). As with S2b's `guardedBy`, this gives one diagnostic per change.
@@ -617,8 +618,8 @@ const Jobs: Component = { label: "ジョブのキュー", type: "queue", senders
 | Diagnostic | Severity | Condition |
 |---|---|---|
 | `UnrestrictedChannel` | Warning | A component with `deliversTo` and with neither `senders` nor `sendersAll`. Tells you the check assumed anyone can put messages in |
-| `NeverConnects` | Warning | Only in a model with `resistsCompromise`. A firewall's `allows` names a component that can neither be taken over nor relays (no `forwardsTo`), or a firewall whose every guarded component is such; or a channel's `senders` names a component, or a role whose every member, cannot be taken over (a relay never sends). The entry admits no attacker, so what it guards or feeds reads as out of reach. A firewall allowing itself is skipped. At the firewall or the channel, one per entry. Write `forwardsTo` on the relay, `compromisable: true`, or `sendersAll: true` when any caller's request becomes a message (P29, A6) |
-| `Unattached` | Warning | Only in a model with `resistsCompromise`. A component with `guardedBy` or `forwardsTo`, a member of a role some `forwardsTo` names, or a check's target attaches no network, so nothing connects to it or through it. A channel and a member of a role a channel delivers to are reached by a message and are skipped. At the component. Write `attaches` (P29, A6) |
+| `NeverConnects` | Warning | Only in a model with `resistsCompromise` or a `cannot` with footholds. A firewall's `allows` names a component that can neither be taken over nor relays (no `forwardsTo`), or a firewall whose every guarded component is such; or a channel's `senders` names a component, or a role whose every member, cannot be taken over (a relay never sends). The entry admits no attacker, so what it guards or feeds reads as out of reach. A firewall allowing itself is skipped. At the firewall or the channel, one per entry. Write `forwardsTo` on the relay, `compromisable: true`, or `sendersAll: true` when any caller's request becomes a message (P29, A6) |
+| `Unattached` | Warning | Only in a model with `resistsCompromise` or a `cannot` with footholds. A component with `guardedBy` or `forwardsTo`, a member of a role some `forwardsTo` names, or a check's target attaches no network, so nothing connects to it or through it. A channel and a member of a role a channel delivers to are reached by a message and are skipped. At the component. Write `attaches` (P29, A6) |
 | `WrongKind` | Error | `deliversTo` holds a non-role, or `senders` holds something that is neither a component nor a role |
 | `InvalidClause` | Error | Both `senders` and `sendersAll: true` are written. `senders` or `sendersAll` is written on a component with no `deliversTo`. A channel also has `forwardsTo` or `guardedBy` (a channel is entered by permission, not by connection, so its firewall is not read) |
 
@@ -753,7 +754,7 @@ I checked this by applying it temporarily. The existing 1228 outputs of `scripts
 
 <!-- constrained-by #drift-check -->
 
-As in S2a, the check compares only when the model has at least one `resistsCompromise`.
+As in S2a, the check compares only when the model has at least one `resistsCompromise` or `cannot` with footholds.
 
 - `senders` and `sendersAll` of channels. Components are compared by `terraform` address, and other accounts by `label`.
 - `deliversTo` of a channel is compared as the set of addresses of the receiver role's members. The receiver role itself and the members' `fulfils` are not compared separately, so one change gives one diagnostic.
