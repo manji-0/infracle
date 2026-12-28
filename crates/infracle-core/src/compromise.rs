@@ -126,8 +126,8 @@ impl<'m> Attack<'m> {
 
     /// The same attacker, where each component of `loose`, none of which attaches to a network, may be on
     /// any: what a check asks to find out whether its `met` rests on a missing `attaches`
-    /// (docs/permission-questions.md, Implemented (P52e)). What a channel delivers to is entered by a
-    /// message, so nobody connects to it.
+    /// (docs/permission-questions.md, Implemented (P52e)). What only a channel
+    /// leads to is entered by a message, so nobody connects to it ([`Attack::by_message_alone`]).
     pub(crate) fn anywhere(model: &'m Model, loose: HashSet<ComponentId>) -> Self {
         Attack {
             loose,
@@ -146,6 +146,25 @@ impl<'m> Attack<'m> {
             let to = &model.component(ch).delivers_to;
             to.iter().any(|&r| model.flat_members(r).contains(&x))
         })
+    }
+
+    /// Whether the messages of a channel are all that gets to `x`, by what the model says: somebody wrote it, a
+    /// channel delivers to it, and it has no firewall, forwards nothing and is behind no relay, each of which speaks of
+    /// connections. The import leaves `attaches` out for a function or a service that the internet may call, so what
+    /// it wrote says nothing here.
+    fn by_message_alone(&self, x: ComponentId) -> bool {
+        let model = self.model;
+        let c = model.component(x);
+        let behind = |r: &Component| {
+            let to = &r.forwards_to;
+            to.iter().any(|&r| model.flat_members(r).contains(&x))
+        };
+        self.is_fed(x)
+            && c.terraform.is_none()
+            && !c.marked
+            && c.guarded_by.is_empty()
+            && c.forwards_to.is_empty()
+            && !model.components.iter().any(behind)
     }
 
     /// The same attacker, giving up a check when `stop` says so before it starts.
@@ -737,7 +756,7 @@ impl<'m> Attack<'m> {
         let model = self.model;
         let comp = model.component(x);
         let placed = match comp.attaches.is_empty() {
-            true => self.loose.contains(&x) && !self.is_fed(x),
+            true => self.loose.contains(&x) && !self.by_message_alone(x),
             false => true,
         };
         let open = |f: &FirewallId| {
@@ -839,14 +858,14 @@ impl<'m> Attack<'m> {
         let from = self.networks_of(actor);
         let mut shown: Vec<Seen> = Vec::new();
         let on = match self.loose.contains(&x) {
-            true if self.is_fed(x) => Vec::new(),
+            true if self.by_message_alone(x) => Vec::new(),
             true => self.every_network(),
             false => model.component(x).attaches.clone(),
         };
         // In a model without a network, what may be anywhere reaches what may be.
         if let Actor::Component(c) = actor {
             let both = self.loose.contains(&c) && self.loose.contains(&x);
-            if model.networks.is_empty() && both && !self.is_fed(x) {
+            if model.networks.is_empty() && both && !self.by_message_alone(x) {
                 shown.push(Seen::Sender);
             }
         }

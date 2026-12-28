@@ -776,11 +776,11 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 2. **No `.from`.** The memo does not say from where the attacker connects. A `cannot` without `.from` sends from every place, so with footholds it connects from every network as well (`without-from-connects-from-nowhere`, `AWeb`). "The internet" would be a guess that the check does not write.
 
 3. **Compute, relays and targets on no network.** "It may be anywhere, so it gives every place" is about sending, and holds. That somebody may connect to it is not said, and plain `resistsCompromise` reads it as out of reach. By that, `cannot(Nil, "delete", QStore).withFootholds(1)` is `met` beside a function without `attaches` that may delete the store (`unattached-is-out-of-reach`). The check is now asked a second time, with each such component on every network and behind the firewalls it names. When that makes it `unmet`, it is `not decided (QFn attaches to no network)`, with the components that matter. `attaches` or `compromisable: false` settles it. Three limits of the doubt:
-   - What a channel delivers to is entered by a message, and the model says who sends (`UFn`, `fed-is-in-doubt`).
+   - What a channel delivers to is entered by a message, and the model says who sends (`UFn`, `fed-is-in-doubt`). This holds only where nothing else speaks of connections. It does not hold for a component behind a relay or with a `guardedBy` (`UbFn`, `UcFn`, `fed-behind-a-relay-is-safe`), nor for one that an import wrote (`UeRun`, `fed-in-an-import-is-safe`): a Cloud Run service that the internet may call has no `attaches`, and only a `// note:` says so. The first version left all of them out of the doubt, which was a false `met`.
    - A store is entered by its permissions alone, as Decision 9 has it.
    - A role is asked member by member. Plain `resistsCompromise(RPair, 0)` is `met` when one member is on a network and out of reach, and the other is on none (`one-attached-member-answers-for-all`).
 
-   **An import pays for this:** a function that is in no VPC has no `attaches`, so a check that it could change is `not decided` until somebody says one or the other.
+   **An import pays for this:** a function that is in no VPC has no `attaches`, so a check that it could change is `not decided` until somebody says one or the other. For one that nobody but its queue calls, an `override` with `guardedBy` and a firewall that admits nobody says so, and keeps the way of the messages.
 
 4. **An origin that reaches no component.** `resistsCompromise` answers `not decided`, since a route may be missing. A `cannot` with one foothold or more asks the same of the network, so it answers the same (`lost-origin-is-met`). With `.withFootholds(0)` nobody has to connect, and it is decided.
 
@@ -831,6 +831,7 @@ The commands and results are in [the README](../prototype/permissions/language/R
 ### Limits of the join
 
 - **A connection is enough** ([Decision 10](#decision-10-how-the-two-halves-are-joined)), and no port or egress rule is read.
+- **A call through the provider is no connection.** A function URL, an API gateway in front of a function, and the right to invoke one are not in the language, and the import does not write them. A function that is on no network is `not decided` for that reason. One that attaches to a VPC is asked by its routes and its `guardedBy` alone, so it counts as out of reach when these let nobody in, also when the internet may call it. Write the gateway as a component with `forwardsTo`, or `attaches: [Internet]`.
 - **A login by a permission asks no connection.** `read(Db)` of a set that a secret unlocks is a `read` from the places gained. Whether the database can be reached from there is not asked, as in `cannot`.
 - **A request comes from one place.** What a condition on the network asks is met by the address the provider sees. The model has no word for which hop of a route that address belongs to, so each counts.
 - **The account of a component that is not written** is read as `cannot` reads it.

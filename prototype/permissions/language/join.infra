@@ -138,6 +138,27 @@ const URole: PermissionSet = { label: "deletes the store", allow: [delete(UStore
 const UFn: Component = { label: "function on no network that reads the queue", type: "function", in: R, fulfils: [UWorkers], runsAs: [URole] }
 resistsCompromise(UStore, 1).withPermissions() // met
 cannot(Nil, "delete", UStore).from(Internet).withFootholds(1) // met
+// It says more than that of one behind a relay, or behind a firewall: somebody connects to it as well.
+const UbStore: Component = { label: "store", type: "s3", in: R }
+const UbRole: PermissionSet = { label: "deletes the store", allow: [delete(UbStore)], trusts: [] }
+const UbFn: Component = { label: "function that reads the queue, behind a gateway", type: "function", in: R, fulfils: [UWorkers, UbPool], runsAs: [UbRole] }
+const UbPool: Role = { label: "behind the gateway", needs: 1 }
+const UbGate: Component = { label: "gateway", type: "gateway", in: R, attaches: [Internet], guardedBy: [Open], forwardsTo: [UbPool] }
+resistsCompromise(UbStore, 1).withPermissions() // not decided
+cannot(Nil, "delete", UbStore).from(Internet).withFootholds(1) // not decided
+const UcStore: Component = { label: "store", type: "s3", in: R }
+const UcRole: PermissionSet = { label: "deletes the store", allow: [delete(UcStore)], trusts: [] }
+const UcFn: Component = { label: "server that reads the queue, behind a firewall", type: "vm", in: R, fulfils: [UWorkers], guardedBy: [Open], runsAs: [UcRole] }
+cannot(Nil, "delete", UcStore).from(Internet).withFootholds(1) // not decided
+const UdStore: Component = { label: "store", type: "s3", in: R }
+const UdRole: PermissionSet = { label: "deletes the store", allow: [delete(UdStore)], trusts: [] }
+const UdFn: Component = { label: "the same, and the firewall admits nobody", type: "vm", in: R, fulfils: [UWorkers], guardedBy: [Shut], runsAs: [UdRole] }
+cannot(Nil, "delete", UdStore).from(Internet).withFootholds(1) // met
+// An import writes no `attaches` for a service that the internet may call, and only notes it.
+const UeStore: Component = { label: "store", type: "s3", in: R }
+const UeRole: PermissionSet = { label: "deletes the store", allow: [delete(UeStore)], trusts: [] }
+const UeRun: Component = { label: "service of an import that reads the queue", type: "container", in: R, fulfils: [UWorkers], runsAs: [UeRole], marked: true }
+cannot(Nil, "delete", UeStore).from(Internet).withFootholds(1) // not decided
 
 // What everybody holds, the attacker holds from the start.
 const VBoard: Component = { label: "public page", type: "s3", in: R }

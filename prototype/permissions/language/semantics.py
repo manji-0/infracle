@@ -153,6 +153,8 @@ MUTANTS = {
     "unattached-is-out-of-reach": "nobody connects to a component that names no network, and the check is met",
     "one-attached-member-answers-for-all": "a role is decided when one member is on a network",
     "fed-is-in-doubt": "somebody may connect to what a channel delivers to",
+    "fed-behind-a-relay-is-safe": "nobody connects to what a channel delivers to, a relay or a firewall in front of it or not",
+    "fed-in-an-import-is-safe": "nobody connects to what a channel delivers to, also where an import wrote it",
     "lost-origin-is-met": "an origin that gets to no component is safe",
 }
 
@@ -998,10 +1000,17 @@ class Language:
                 and (w.compute(c) or (comp.get("forwards_to") or c in asked) and comp["type"] not in STORES)}
 
     def suppose(self, w, asked, ask):
-        """What `ask` answers when each component that names no network may be on any. What gets its messages from a
-        channel is entered that way, so nobody connects to it."""
+        """What `ask` answers when each component that names no network may be on any. What somebody wrote as fed by a
+        channel is entered that way, so nobody connects to it, unless something else speaks of connections: a firewall,
+        or a relay in front of it or in it. What an import wrote may be called by others, which it does not say."""
         self.loose = self.unsaid(w, asked)
         self.fed = {c for ch in w.components.values() for r in ch.get("delivers_to") or [] for c in w.roles[r]}
+        behind = {c for relay in w.components.values() for r in relay.get("forwards_to") or [] for c in w.roles[r]}
+        calls = {c for c, comp in w.components.items() if comp.get("guarded_by") or comp.get("forwards_to")} | behind
+        if self.x != "fed-behind-a-relay-is-safe":
+            self.fed -= calls
+        if self.x != "fed-in-an-import-is-safe":
+            self.fed -= {c for c, comp in w.components.items() if generated(comp)}
         if self.x == "fed-is-in-doubt":
             self.fed = set()
         bare = not self.m.networks
