@@ -1,0 +1,19 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph Tokyo["Tokyo<br/>Tokyo"]
+    subgraph Az1["Az1<br/>1a"]
+      IdpServer["IdpServer<br/>its server<br/>fulfils Idp"]
+    end
+    subgraph Az2["Az2<br/>1c"]
+      Private{{"Private<br/>DB subnet"}}
+      Db["Db<br/>orders"]
+      Login["Login<br/>DB login"]
+    end
+  end
+  Office{{"Office<br/>office"}}
+  DbVpn[/"DbVpn<br/>office VPN"/]
+  Private ~~~ Db
+  Db ~~~ Login
+  Office ~~~ DbVpn
+  classDef spof stroke:#c00,stroke-width:3px
