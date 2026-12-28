@@ -217,18 +217,19 @@ Branch `p54a-impl`, 2026-12-29: `sendersUnread`, `noUnseenCallers`, and Decision
 
 ### Departures from this memo
 
-Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra) or [`calls.rs`](../crates/infracle-cli/tests/calls.rs). The user is to confirm them. Without 1 to 5 and 8 a check says `met` wrongly.
+Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra) or [`calls.rs`](../crates/infracle-cli/tests/calls.rs). The user is to confirm them. Without 1 to 5, 8 and 11 a check says `met` wrongly.
 
 1. **A relay that keeps the source, entered by a message.** Decision 2 says "as if he had connected to it", but a message has no address in the model. With `passthrough` nothing behind the relay would then admit him. The source is read as one that the model does not name: a firewall with `allowsAll` or a non-empty `allows` admits it, one with `allows: []` does not.
 2. **An open channel no longer ends `the origin reaches no component` in an import** (S3a). One queue that anybody may send to, with no bearing on the target, turned `not decided` into `met`. That is against the rule of the [findings](#findings). It changes a sixth tracked check, which the memo did not count: `resistsCompromise(DbInstanceOrders, 1).from(Cidr192_168_0_0_16)` of `qsecure`, from `met` to `not decided`. A model with no imported function and no `sendersUnread` keeps its answer.
 3. **Without any network, a `cannot` with footholds sends to open channels.** `cannot(Nil, "delete", Store).withFootholds(1)` was `met` beside an open API whose function may delete the store, when the model declares no `Network`. This also changes models without a new word.
-4. **A channel that can be taken over is.** A function with a `deliversTo` of its own was a channel only: a message to it passed on, and never ran its code. This also changes models without a new word.
+4. **A channel that can be taken over is.** A function with a `deliversTo` of its own was a channel only: a message to it passed on, and never ran its code, whether a channel delivered the message or somebody put it there. This also changes models without a new word.
 5. **Code on a relay calls what the relay forwards to,** whatever `senders` says. The memo speaks of the relay alone.
 6. **`noUnseenCallers: false` on a function** takes it out of the claim of its account.
 7. **The claim does not say to whom a function connects.** One without `attaches` that is taken over by a known caller may stand on any network, so it can still be `not decided (Fn attaches to no network)`.
 8. **A relay that a message gets to and that has no `attaches`** makes the plain check `not decided` too. P52e has this doubt in the joined checks alone.
 9. **`override X { sendersAll: true }`** over a generated `senders` beside `sendersUnread` is taken as the later word, and is no `InvalidClause`.
 10. **The detour of P52e settles nothing any more.** A network with nothing leading to it says who connects to a function, and not who calls it.
+11. **A relay that forwards straight to a function of an import calls it,** with no channel between, and so does the code on that relay. Decision 2 gave such a model a warning alone. But this is what the import writes for a load balancer whose target is a function, and with `noUnseenCallers` on the account the check was `met` while everybody could call the function through the balancer. Nobody connects to such a function, so the reading is never the wrong one. The warning `ConnectsToFunction` is left for functions that somebody wrote, whose verdict stays as it was.
 
 ### Limits of P54a
 
@@ -263,7 +264,7 @@ The commands and results are in [the README](../prototype/permissions/language/R
 | P54c | API Gateway, VPC links, and load balancers with a function as the target (Decisions 2 and 6) |
 | P54d | Cloud Run and Cloud Run functions (Decision 7) |
 
-Ahead of these stages, on 2026-12-29: a function fulfils its target group (Decision 2), so `check` takes the model. The way in through the balancer stays unread until P54c, with a note.
+Ahead of these stages, on 2026-12-29: a function fulfils its target group (Decision 2), so `check` takes the model. Since P54a the way in through a balancer of the state is read (departure 11). That a balancer of another state may forward to the same group is said in a note.
 
 ### How each stage is checked
 

@@ -844,8 +844,8 @@ fn declare_functions<'a>(
             notes.other(
                 &f.address,
                 format!(
-                    "a load balancer calls it through {}; resistsCompromise reads connections alone and says \
-                     nothing of that way in",
+                    "a load balancer calls it through {}; resistsCompromise reads that of the load balancers \
+                     that this state holds",
                     groups.join(", ")
                 ),
             );

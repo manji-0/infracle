@@ -100,13 +100,75 @@ fn the_balancer_goes_down_with_the_function_it_calls() {
     }
 }
 
-/// The way in is not read yet (P54c), and the file says so.
+/// A balancer of another state may forward to the group as well, and the file says so.
 #[test]
-fn a_note_says_that_the_call_is_not_read() {
+fn a_note_says_which_balancers_are_read() {
     let note = "// note: aws_lambda_function.api: a load balancer calls it through aws_lb_target_group.api; \
-                resistsCompromise reads connections alone and says nothing of that way in";
+                resistsCompromise reads that of the load balancers that this state holds";
     assert!(import(&state(FN)).contains(note), "{}", import(&state(FN)));
     assert!(!import(&state(FN)).contains("aws_lambda_function.api2: a load balancer"));
+}
+
+/// The balancer calls the function, whatever the security group of the function admits and whoever is said to be all who
+/// call. The security group of the balancer says who gets to it.
+#[test]
+fn the_call_of_the_balancer_passes_the_security_group_of_the_function() {
+    let rule = |from: &str| {
+        json!([{"from_port": 443, "to_port": 443, "protocol": "tcp", "cidr_blocks": [from], "ipv6_cidr_blocks": [],
+                "prefix_list_ids": [], "security_groups": [], "self": false, "description": ""}])
+    };
+    let asked = |from: &str| {
+        let mut state = state(FN);
+        let resources = state["values"]["root_module"]["resources"]
+            .as_array_mut()
+            .unwrap();
+        for r in resources.iter_mut() {
+            match r["address"].as_str().unwrap() {
+                "aws_lb.web" => r["values"]["security_groups"] = json!(["sg-lb"]),
+                "aws_lambda_function.api" => {
+                    r["values"]["vpc_config"] = json!([{"vpc_id": "vpc-1", "subnet_ids": ["subnet-a"], "security_group_ids": ["sg-fn"]}])
+                }
+                _ => {}
+            }
+        }
+        let group = |name: &str, ingress: Value| {
+            res(
+                &format!("aws_security_group.{name}"),
+                json!({"id": format!("sg-{name}"), "name": name, "vpc_id": "vpc-1", "region": "ap-northeast-1",
+                       "ingress": ingress, "egress": []}),
+            )
+        };
+        let vpc = json!({"id": "igw-1", "vpc_id": "vpc-1", "region": "ap-northeast-1"});
+        let table = json!({"id": "rtb-1", "vpc_id": "vpc-1", "region": "ap-northeast-1",
+                           "route": [{"cidr_block": "0.0.0.0/0", "gateway_id": "igw-1"}]});
+        let joined = json!({"id": "rtb-a", "subnet_id": "subnet-a", "route_table_id": "rtb-1", "region": "ap-northeast-1"});
+        resources.extend([
+            res("aws_internet_gateway.g", vpc),
+            res("aws_route_table.p", table),
+            res("aws_route_table_association.a", joined),
+            group("lb", rule(from)),
+            group("fn", json!([])),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("generated.infra"), import(&state)).unwrap();
+        let intent = dir.path().join("intent.infra");
+        let text = "extends \"./generated.infra\"\n\
+                    override AwsAccount111111111111 { noUnseenCallers: true }\n\
+                    resistsCompromise(LambdaFunctionApi, 0).from(Internet)\n\
+                    resistsCompromise(LambdaFunctionApi, 0).from(Internet).withPermissions()\n";
+        std::fs::write(&intent, text).unwrap();
+        let r = infracle(&["verify", intent.to_str().unwrap()]);
+        assert!(!r.stdout.contains("error["), "{}", r.stdout);
+        let lines = r
+            .stdout
+            .lines()
+            .filter(|l| l.starts_with("resistsCompromise("));
+        lines
+            .map(|l| l.split_once(": ").unwrap().1.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(asked("0.0.0.0/0"), ["unmet", "unmet"]);
+    assert_eq!(asked("10.0.0.0/16"), ["met", "met"]);
 }
 
 #[test]

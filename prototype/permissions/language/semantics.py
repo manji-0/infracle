@@ -161,6 +161,7 @@ MUTANTS = {
     "call-stops-at-a-relay": "a message for a relay goes no further",
     "called-relay-shows-nobody": "a relay that keeps the source shows no source of what a message brought",
     "called-relay-shows-itself": "what a message brought to a relay shows the address of the relay alone",
+    "sent-to-a-function-runs-nothing": "a message that is put straight into a function that sends on runs none of its code",
     "relay-never-calls": "a relay puts nothing into a channel that it forwards to",
     "relay-sends-by-name": "a relay that `senders` names puts what it gets into the channel",
     "taken-relay-does-not-call": "code on a relay does not call what the relay forwards to",
@@ -177,7 +178,7 @@ MUTANTS = {
     "claim-counts-where-it-is-taken-back": "`noUnseenCallers: false` on a function leaves the claim of its account",
     "claim-settles-the-unread": "`noUnseenCallers` settles `sendersUnread` as well",
     "claimed-function-is-connected-to": "somebody may connect to a function on no network, whatever is claimed",
-    "claim-is-about-relays-too": "a claim says that a relay in front of a function on no network does not get to it",
+    "relay-connects-to-a-function": "a relay in front of a function that the import wrote connects to it, and does not call it",
     "claim-says-where-it-connects": "a function on no network that is claimed connects to nothing",
     "each-doubt-alone": "a check is asked with one thing open at a time",
     "open-channel-finds-the-routes": "where the origin gets to no component, a channel that anybody may use says that none is missing",
@@ -859,7 +860,7 @@ class Language:
         """Whether a packet of `near` gets to `c`: a route, and a firewall that admits a source it shows."""
         if near == c or c in self.loose and c in self.fed:
             return False
-        if c in self.apart and (c not in self.forwarded(self.m, near) or self.x == "claim-is-about-relays-too"):
+        if c in self.apart:
             return False
         comp = self.m.components.get(near, {})
         sender = [] if comp.get("passthrough") and kept is not None else [near]
@@ -973,8 +974,11 @@ class Language:
             relays, channels = set(), {c for c in mine if w.components[c].get("delivers_to")}
             while True:
                 near = {}
+                calling = {r for r, _ in relays if self.x != "relay-never-calls"} | (mine if self.x != "taken-relay-does-not-call" else set())
                 told = {c for ch in channels for role in w.components[ch]["delivers_to"] for c in w.roles[role]}
                 told |= {c for c in self.open if self.called(c)}
+                if self.x != "relay-connects-to-a-function":
+                    told |= {c for r in calling for c in self.forwarded(w, r) if self.called(c)}
                 for c, comp in w.components.items():
                     if comp.get("delivers_to"):
                         continue
@@ -1001,13 +1005,14 @@ class Language:
                     self.x == "relay-sends-by-name" and any(r in x for r, _ in relays for x in [w.roles.get(s, [s]) for s in comp["senders"]]) or
                     any(a in x for a in mine for x in [w.roles.get(s, [s]) for s in comp["senders"]]) or
                     (c in written and self.x != "writes-do-not-send"))}
-                calling = {r for r, _ in relays if self.x != "relay-never-calls"} | (mine if self.x != "taken-relay-does-not-call" else set())
                 c2 |= {c for c in told.union(*(self.forwarded(w, r) for r in calling)) if w.components[c].get("delivers_to")}
                 if (r2 <= relays) and (c2 <= channels):
                     break
                 relays |= r2
                 channels |= c2
-            holes = {c for c in set(near) | told if w.compute(c) and c in exploited}
+            # A message in a function that sends on runs its code, whoever put it there.
+            run = told & channels if self.x == "sent-to-a-function-runs-nothing" else channels
+            holes = {c for c in set(near) | (told - channels) | run if w.compute(c) and c in exploited}
             by_hole |= holes
             mine |= holes
             if mine == owned and now == held and started == before:
@@ -1102,7 +1107,7 @@ class Language:
             self.fed -= {c for c, comp in w.components.items() if generated(comp)}
         if self.x == "fed-is-in-doubt":
             self.fed = set()
-        # Nobody connects to what the provider calls. Only a relay that the model puts in front of it may.
+        # Nobody connects to what the provider calls.
         if self.x != "claimed-function-is-connected-to":
             self.apart = {c for c in self.loose if self.called(c)}
         if self.x == "claim-says-where-it-connects":
@@ -1204,7 +1209,8 @@ class Language:
         fed = {c for ch in w.components.values() for r in ch.get("delivers_to") or [] for c in w.roles[r]}
         silent = {c for c in targets if not self.nets(c) and not w.components[c].get("delivers_to") and c not in fed}
         if not joined:
-            behind = {c for r in w.components for c in self.forwarded(w, r)}
+            # A relay on no network may be reached by anybody, and so what it calls.
+            behind = {c for r, d in w.components.items() if not d.get("attaches") for c in self.forwarded(w, r)}
             claimed = {c for c in targets if self.called(c) and self.claimed(c)}
             if silent == targets and not targets & self.unnamed(w) and targets - (claimed - behind):
                 return "not decided"

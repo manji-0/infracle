@@ -596,8 +596,10 @@ fn a_relay_that_connects_to_a_function_is_told_to_call_it() {
     assert!(told(&format!("{FN}{call}{}{check}", lb("Tg, Fns"))).is_empty());
     // A channel that the balancer does not call is no way from it.
     assert_eq!(told(&format!("{FN}{call}{}{check}", lb("Fns"))).len(), 1);
-    let service = imported().edit("type: \"function\"", "type: \"container\"");
-    assert_eq!(told(&format!("{service}{}{check}", lb("Fns"))).len(), 1);
+    // One that the import wrote is called as it stands.
+    let text = format!("{}{}{check}", imported(), lb("Fns"));
+    assert!(told(&text).is_empty());
+    assert_eq!(asked(&text), ["unmet"]);
     let vm = FN.edit("type: \"function\"", "type: \"vm\"");
     assert!(told(&format!("{vm}{}{check}", lb("Fns"))).is_empty());
 }

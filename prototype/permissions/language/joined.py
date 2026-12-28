@@ -351,6 +351,13 @@ class Replay:
                 self.channels.add(c)
                 self.count["chain: a relay calls"] += 1
                 return (r in self.relays or r in self.owned) and c in l.forwarded(w, r)
+            if l.called(c) and c in l.forwarded(w, r) and r in self.relays:
+                self.count["chain: a relay calls a function"] += 1
+                self.near.add(c)
+                if w.components[c].get("forwards_to"):
+                    keeps = w.components[c].get("keeps_source") or w.components[c].get("passthrough")
+                    self.relays.setdefault(c, []).append(frozenset({S.UNSAID} if keeps else ()))
+                return not exploited or self.exploit(c)
             for kept in self.relays.get(r, ()):
                 if self.member(w.components[r]["forwards_to"], c) and l.reached_from(r, kept, c):
                     self.count["chain: through a relay by a source it kept"] += not l.reached_from(r, frozenset(), c)
@@ -365,6 +372,19 @@ class Replay:
             self.channels.add(q)
             return bool(w.components[q].get("delivers_to")) and (
                 named is None and (x in self.on or x in self.owned) or x in self.owned and q in l.forwarded(w, x) or x in self.owned and any(x in w.roles.get(s, [s]) for s in named or ()))
+        m = re.match(r"^(\w+) calls (\w+)$", line)
+        if m:
+            r, c = m.groups()
+            self.count["chain: code on a relay calls a function"] += 1
+            self.near.add(c)
+            if w.components[c].get("forwards_to"):
+                keeps = w.components[c].get("keeps_source") or w.components[c].get("passthrough")
+                self.relays.setdefault(c, []).append(frozenset({S.UNSAID} if keeps else ()))
+            return r in self.owned and l.called(c) and c in l.forwarded(w, r) and (not exploited or self.exploit(c))
+        m = re.match(r"^the message gets to (\w+)$", line)
+        if m:
+            self.count["chain: a message runs a function that sends on"] += 1
+            return m.group(1) in self.channels and w.compute(m.group(1)) and self.exploit(m.group(1))
         m = re.match(r"^(\w+) delivers to (\w+)$", line)
         if m:
             q, c = m.groups()
@@ -807,7 +827,7 @@ NEEDED = ("cannot unmet", "cannot met", "cannot not decided, no way from the ori
           "chain: compute that is started connects", "chain: through a relay by a source it kept", "chain: a key on an owned component",
           "chain: the code on a component does the deed to it", "zero: unmet with footholds 0 alone", "plain: unmet with permissions alone",
           "cannot not decided, a call", "resistsCompromise not decided, a call", "plain: a call", "doubt: a channel", "doubt: a called part",
-          "doubt: several", "doubt: with one on no network", "chain: a relay calls", "chain: code on a relay calls", "chain: a message for a relay",
+          "doubt: several", "doubt: with one on no network", "chain: a relay calls", "chain: code on a relay calls", "chain: a relay calls a function", "chain: a message runs a function that sends on", "chain: a message for a relay",
           "chain: by a source that a message does not say", "toward", "toward: channel changed a verdict", "toward: sender changed a verdict",
           "toward: unread changed a verdict", "toward: relay changed a verdict", "toward: relay calls changed a verdict",
           "toward: claim gone changed a verdict", "toward: claim of an account gone changed a verdict", "toward: marked changed a verdict",

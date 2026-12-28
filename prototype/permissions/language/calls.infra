@@ -171,14 +171,47 @@ const I4Api: Component = { label: "a permission for events", type: "call", in: R
 const I4Fns: Role = { label: "what is called", needs: 1 }
 const I4Fn: Component = { label: "claimed", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [I4Fns], marked: true, noUnseenCallers: true }
 resistsCompromise(I4Fn, 0) // not decided
-// A relay that the model puts in front of a function on no network: whether it gets there is not said.
+// A relay in front of a function that the import wrote calls it, and nobody connects to one: neither its network nor its
+// firewall is asked.
 const I5Lb: Component = { label: "gateway", type: "gateway", in: R, attaches: [Internet], guardedBy: [Open], forwardsTo: [I5Pool] }
 const I5Pool: Role = { label: "behind it", needs: 1 }
 const I5Fn: Component = { label: "claimed", type: "function", in: R, fulfils: [I5Pool], runsAs: [I5Role], marked: true, noUnseenCallers: true }
 const I5Role: PermissionSet = { label: "deletes the store", allow: [delete(I5Store)], trusts: [] }
 const I5Store: Component = { label: "store", type: "s3", in: R }
-resistsCompromise(I5Fn, 0) // not decided
-resistsCompromise(I5Store, 1).withPermissions() // not decided
+resistsCompromise(I5Fn, 0) // unmet
+resistsCompromise(I5Store, 0).withPermissions() // met
+resistsCompromise(I5Store, 1).withPermissions() // unmet
+const I7Fn: Component = { label: "claimed, in a vpc", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [I7Pool], runsAs: [I7Role], marked: true, noUnseenCallers: true }
+const I7Pool: Role = { label: "target group", needs: 1 }
+const I7Lb: Component = { label: "balancer of the office", type: "lb", in: R, attaches: [Internet, Office], guardedBy: [Desk], forwardsTo: [I7Pool] }
+const I7Role: PermissionSet = { label: "deletes the store", allow: [delete(I7Store)], trusts: [] }
+const I7Store: Component = { label: "store", type: "s3", in: R }
+resistsCompromise(I7Fn, 0) // met
+resistsCompromise(I7Fn, 0).withPermissions() // met
+resistsCompromise(I7Fn, 0).from(Office) // unmet
+resistsCompromise(I7Fn, 0).from(Office).withPermissions() // unmet
+cannot(Nil, "delete", I7Store).from(Office).withFootholds(1) // unmet
+cannot(Nil, "delete", I7Store).from(Office).withFootholds(0) // met
+// So does the code on a relay, which nobody else gets to.
+const I8Proxy: Component = { label: "proxy", type: "vm", in: R, attaches: [Priv], guardedBy: [Shut], forwardsTo: [I8Pool] }
+const I8Pool: Role = { label: "what it calls", needs: 1 }
+const I8Fn: Component = { label: "claimed, in a vpc", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [I8Pool], runsAs: [I8Role], marked: true, noUnseenCallers: true }
+const I8Role: PermissionSet = { label: "deletes the store", allow: [delete(I8Store)], trusts: [] }
+const I8Store: Component = { label: "store", type: "s3", in: R }
+cannot(I8Proxy, "delete", I8Store).from(Internet).withFootholds(1) // unmet
+cannot(I8Proxy, "delete", I8Store).from(Internet).withFootholds(0) // met
+resistsCompromise(I8Fn, 1) // met
+// Of a function that somebody wrote, a relay in front is read as a connection, with the warning `ConnectsToFunction`.
+const I9Lb: Component = { label: "balancer", type: "lb", in: R, attaches: [Internet], guardedBy: [Open], forwardsTo: [I9Pool] }
+const I9Pool: Role = { label: "target group", needs: 1 }
+const I9Fn: Component = { label: "somebody wrote it", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [I9Pool] }
+resistsCompromise(I9Fn, 0) // met
+// Where the relay is on no network, nobody knows who gets to it.
+const I10Gate: Component = { label: "gateway on no network", type: "gateway", in: R, forwardsTo: [I10Pool] }
+const I10Pool: Role = { label: "behind it", needs: 1 }
+const I10Fn: Component = { label: "claimed, on no network", type: "function", in: R, fulfils: [I10Pool], marked: true, noUnseenCallers: true }
+resistsCompromise(I10Fn, 0) // not decided
+resistsCompromise(I10Fn, 0).withPermissions() // not decided
 // Nor does it say to whom the function connects.
 const INet: Network = { label: "the subnet of a database" }
 const I6Web: Component = { label: "server", type: "vm", in: R, attaches: [Internet], guardedBy: [Open] }
@@ -219,3 +252,20 @@ const LFw: Firewall = { label: "admits the link", allows: [LLink] }
 const LApp: Component = { label: "app", type: "vm", in: R, attaches: [Priv], guardedBy: [LFw], fulfils: [LApps] }
 resistsCompromise(LApp, 0) // not decided
 resistsCompromise(LApp, 0).withPermissions() // not decided
+
+// A function that sends on, and to which anybody may send. The message runs its code, also where no channel delivered it.
+const MNet: Network = { label: "the subnet of a third database" }
+const MNext: Role = { label: "where it sends", needs: 1 }
+const MQueue: Component = { label: "queue", type: "queue", in: R, fulfils: [MNext] }
+const MFn: Component = { label: "function that sends on", type: "function", in: R, attaches: [MNet], sendersAll: true, deliversTo: [MNext], runsAs: [MRole] }
+const MRole: PermissionSet = { label: "deletes the store", allow: [delete(MStore)], trusts: [] }
+const MStore: Component = { label: "store", type: "s3", in: R }
+const MFw: Firewall = { label: "admits the function", allows: [MFn] }
+const MDb: Component = { label: "database", type: "rdbms", in: R, attaches: [MNet], guardedBy: [MFw] }
+resistsCompromise(MDb, 0) // met
+resistsCompromise(MDb, 1) // unmet
+resistsCompromise(MDb, 1).withPermissions() // unmet
+resistsCompromise(MStore, 0).withPermissions() // met
+resistsCompromise(MStore, 1).withPermissions() // unmet
+cannot(Nil, "delete", MStore).from(Internet).withFootholds(1) // unmet
+cannot(Nil, "delete", MStore).withFootholds(1) // unmet

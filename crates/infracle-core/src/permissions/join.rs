@@ -501,6 +501,9 @@ impl<'m> Rules<'m> {
             }
             Position::Owned(_) | Position::Relay(..) => {}
             Position::Channel(ch) => {
+                if self.attack.is_run(ch) {
+                    self.rule(Fact::Near(ch), &[f], Note::None);
+                }
                 for x in m
                     .component(ch)
                     .delivers_to
@@ -516,6 +519,9 @@ impl<'m> Rules<'m> {
             let to = self.at(Position::Channel(ch));
             self.rule(to, &[f], Note::None);
         }
+        for x in self.attack.invoked(&p) {
+            self.hand_to(f, x);
+        }
         for (x, relay) in self.attack.connected(&p) {
             self.rule(Fact::Near(x), &[f], Note::None);
             if let Some(relay) = relay {
@@ -527,7 +533,7 @@ impl<'m> Rules<'m> {
 
     /// What it gives that a message of his, or a call, gets to `x`.
     fn hand_to(&mut self, f: Fact, x: ComponentId) {
-        if self.attack.is_entered(x) {
+        if !self.attack.is_channel(x) {
             self.rule(Fact::Near(x), &[f], Note::None);
         }
         if let Some(through) = self.attack.through(x) {
@@ -1667,9 +1673,23 @@ impl Story<'_, '_> {
         }
     }
 
+    /// Whether a relay, or the code on one, calls `c` from the position `p`.
+    fn is_call(&self, p: u32, c: ComponentId) -> bool {
+        let p = &self.r.positions[p as usize];
+        self.r.attack.invoked(p).contains(&c)
+    }
+
     /// `Internet connects to Web`: the step that `f`, a `Near` or a position, comes from.
     fn step(&self, f: u32, c: ComponentId) -> String {
         let how = match self.body(f).first() {
+            // It runs on what somebody put in it, which the line before says.
+            Some(&Fact::At(p)) if self.r.positions[p as usize] == Position::Channel(c) => {
+                "the message gets to".to_string()
+            }
+            Some(&Fact::At(p)) if self.is_call(p, c) => match &self.r.positions[p as usize] {
+                Position::Owned(x) => format!("{} calls", self.component(*x)),
+                _ => self.sender_at(p),
+            },
             Some(&Fact::At(p)) => self.sender_at(p),
             Some(Fact::Started) => "compute that is started connects to".to_string(),
             _ => "the attacker connects to".to_string(),
