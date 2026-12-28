@@ -751,6 +751,28 @@ The commands and results are in [the README](../prototype/permissions/language/R
 - **A generated role or network** shows no doubt of its own, only its members do.
 - **The warnings cost a pass over the sets per check.** `check` of a chain of 1,500 sets with one `.during` takes 0.1 to 0.2 s, and with 30 of them 2.7 s. The editor runs it on each change, with no deadline.
 
+## Implemented (P52e)
+
+<!-- derived-from #decision-9-which-check-owns-the-join -->
+<!-- derived-from #decision-10-how-the-two-halves-are-joined -->
+<!-- constrained-by ./compromise.md#computation -->
+<!-- constrained-by ./compromise.md#channel-rules -->
+<!-- constrained-by ./grant-scope.md#semantics -->
+
+Branch `p52e-impl`, 2026-12-28: `resistsCompromise(T, n).withPermissions()` and `cannot(X, "deed", T).from(N).withFootholds(n)`. How to write them is in [language-reference.md](./language-reference.md#a-compromise-with-permissions), and what they print is in [cli-reference.md](./cli-reference.md#checks-that-join-the-two). No verdict, output or `--smt2` file of a model without the new methods changes.
+
+**The closure is one list of rules, and every rule only adds.** Each turns facts the attacker has (a position, a held set, code on a component, a place to send from, a lifted denial) into one more, and none asks for a fact that is missing. So one more hole, right, network or `runsAs` never takes a way in away. The network half asks the code of `resistsCompromise` what a position connects to, and the permission half asks the table of `cannot` which statements cover a request. Neither is written a second time (`crates/infracle-core/src/permissions/join.rs`).
+
+### Departures from Decisions 9 and 10
+
+Each letter below would give a false `met`, or a `met` that rests on something the model does not say. It stays in `semantics.py` as a rejected reading that changes a verdict of `join.infra`, where the examples are.
+
+1. **From where a component sends.** "From the networks of each component whose code is its own" is too narrow in two ways (`only-its-own-networks`, `attached-network-alone`):
+   - **The parts of a network.** The attacker of `cannot(...).from(N)` is on the parts of `N`. A machine that attaches to `Site` may stand in `Room`, which is part of it, so it meets `.from(Room)` (`BBox`).
+   - **What its packets go through.** A server behind a NAT shows the address of the NAT, and that is an address of the public subnet and of the internet. `cannot(NApp, "read", NStore)` with a statement `.from(Edge)` is `unmet`, and by the letter `met`. The same over a line to a network that has an endpoint of the provider (`CBox`). So a request can come from each network that a hop of the route tables puts the packet into, with its parts. It ends at `Internet`: what goes on from there shows an address of the internet (`DBox`).
+
+   The packets of the origin are read the same way with `.withFootholds(n)`, also with n = 0. A plain `cannot(...).from(N)` is read as before, so `cannot(CRole, "delete", CStore).from(Branch)` is `met` and `unmet` with `.withFootholds(0)`.
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
