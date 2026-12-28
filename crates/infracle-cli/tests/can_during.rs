@@ -238,6 +238,25 @@ fn a_scenario_without_an_effect_is_a_warning() {
     }
 }
 
+/// Where nobody said what a part on the way needs, the outage may touch it: the check does not answer as without
+/// `.during`, and no warning says so. An `override` that says it brings the warning back.
+#[test]
+fn a_check_that_rests_on_what_is_unsaid_is_not_vacuous() {
+    let sets = "const Op: PermissionSet = { label: \"op\", allow: [delete(Db)], trusts: [], marked: true }\ncan(Op, \"delete\", Db).during(LoseIdp)";
+    assert_eq!(diagnostics(sets), Vec::<String>::new());
+    let said = format!("override Op {{ requires: [] }}\n{sets}");
+    let got = diagnostics(&said);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].starts_with("VacuousScenario: "), "{got:?}");
+
+    let part = "const Mfa: Role = { label: \"mfa\", needs: 1 }\nconst MfaA: Component = { label: \"m\", type: \"vm\", in: Az2, fulfils: Mfa, marked: true }\nconst Op: PermissionSet = { label: \"op\", allow: [delete(Db)], trusts: [], requires: [Mfa] }\ncan(Op, \"delete\", Db).during(LoseIdp)";
+    assert_eq!(diagnostics(part), Vec::<String>::new());
+    let said = format!("override MfaA {{ requires: [] }}\n{part}");
+    let got = diagnostics(&said);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].starts_with("VacuousScenario: "), "{got:?}");
+}
+
 /// `cannot`, `resistsCompromise` and a plain `can` do not read `requires`: no output but the warnings changes.
 #[test]
 fn nothing_else_reads_requires() {

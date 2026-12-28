@@ -674,7 +674,7 @@ impl<'m> Ask<'m> {
 }
 
 /// `RequiresMissing`: a set on the way of a `can(...).during(S)` that does not say what it needs. And
-/// `VacuousScenario`: a check whose scenario touches nothing it reads.
+/// `VacuousScenario`: a check whose scenario touches nothing it reads, and that rests on no needs left unsaid.
 pub(crate) fn warnings(m: &Model) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if m.can.iter().all(|c| c.during.is_none()) {
@@ -692,11 +692,18 @@ pub(crate) fn warnings(m: &Model) -> Vec<Diagnostic> {
         }
         ask.survey();
         let missing = ask.on_the_way().into_iter();
+        let missing = missing.filter(|&s| m.permission_sets[s].requires.is_none());
         // One that the import wrote is a doubt of the verdict, which names it.
-        unwritten.extend(missing.filter(|&s| {
+        let (unsaid, open): (Vec<usize>, Vec<usize>) = missing.partition(|&s| {
             let set = &m.permission_sets[s];
-            set.requires.is_none() && !generated(&set.terraform, set.marked)
-        }));
+            generated(&set.terraform, set.marked)
+        });
+        unwritten.extend(open);
+        // What nobody said that a part needs may be what the scenario stops.
+        let needs = |(d, _): &(Doubt, Lit)| matches!(d, Doubt::Needs(_));
+        if !unsaid.is_empty() || ask.doubts.iter().any(needs) {
+            continue;
+        }
         // What a set needs and this check does not is what a check of a set that needs nothing is about.
         let sets = m.permission_sets.iter();
         let needed = sets.flat_map(|s| s.requires.iter().flatten());
