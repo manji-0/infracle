@@ -672,7 +672,9 @@ The first version put `unseenIn` on every `UnreadGuardrails` and `UnreadPolicies
 
 `unseenIn` stays on `UnreadGuardrails` when the state holds no trace of such a policy, or places the account and reads each policy above it. It stays on `UnreadPolicies` for the kinds whose policy no attribute shows, as long as no resource holds one. The policy of an ECR registry counts for each of its repositories, so where it is not in the state it is a doubt as well. P52b missed that one.
 
-The import reads neither `aws_lambda_resource_policy` nor `aws_codebuild_resource_policy`. A function or a project for which the state holds one has an `UnreadPolicyOf<component>`, whatever the policy says. What such a policy allows is not read, for `cannot` either.
+<!-- constrained-by ./data-policies.md#decision-8-a-functions-resource-policy -->
+
+**The policy of a function or a project** is in the state where it holds an `aws_lambda_resource_policy` or an `aws_codebuild_resource_policy`. P52c read neither. Since 2026-12-28 what they allow is read ([data-policies.md, Decision 8](./data-policies.md#decision-8-a-functions-resource-policy)). One that is read, is for the component itself and denies none of the actions of the table leaves no doubt. Otherwise the component has an `UnreadPolicyOf<component>`, which `noUnseenDenials` does not settle.
 
 **A file that P52b generated** from a state with `policy: null` has the old `UnreadPolicies`. `drift` compares it and exits 1, where it exited 0, until the state is imported again. On a refreshed state nothing changes for `drift`.
 

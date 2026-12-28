@@ -2223,8 +2223,7 @@ fn the_policy_of_a_repository_lies_outside_until_a_resource_holds_it() {
     );
 }
 
-/// The import reads no `aws_codebuild_resource_policy` and no `aws_lambda_resource_policy`, so one that the state holds
-/// may deny whatever it says.
+/// A policy that the state holds and that denies, or that is not read, is no policy that no state shows.
 #[test]
 fn the_policy_of_a_project_or_a_function_lies_outside_until_a_resource_holds_it() {
     let on = arn("codebuild", "project/ci");

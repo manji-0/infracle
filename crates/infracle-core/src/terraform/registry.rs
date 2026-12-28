@@ -317,6 +317,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_kms_grant"),
     folded("aws_kms_replica_key"),
     folded("aws_lambda_permission"),
+    folded("aws_lambda_resource_policy"),
+    folded("aws_codebuild_resource_policy"),
     // The lists of a bucket (iam_gcp/storage.rs).
     folded("google_storage_bucket_acl"),
     folded("google_storage_bucket_access_control"),

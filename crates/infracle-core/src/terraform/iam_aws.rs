@@ -39,7 +39,7 @@ pub(super) mod resource;
 /// "You can grant cross-account access for most API actions that operate on an existing function" (Lambda,
 /// Granting Event Function access to other accounts), so the reads of its settings are among them. A build
 /// project may be shared the same way (CodeBuild, Working with shared projects).
-const RESOURCE_POLICY: [&str; 9] = [
+pub(super) const RESOURCE_POLICY: [&str; 9] = [
     "codebuild:BatchGetProjects",
     "codebuild:BatchGetBuilds",
     "codebuild:BatchGetBuildBatches",
@@ -1088,7 +1088,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.unread_parts(false);
         self.names.note_unplaced(self.notes);
         self.place_components();
-        for d in self.declared.iter().filter(|d| d.target.has_policy()) {
+        // No row says who rewrites the policy of a project.
+        let shared = |d: &&Declared<'_>| d.target.has_policy() && d.target != Target::Project;
+        for d in self.declared.iter().filter(shared) {
             self.outside
                 .shareable
                 .push(Identity::Resource(d.address.clone()));
@@ -1979,6 +1981,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
             for r in rows.iter().copied() {
                 let mut proof = self.proof(st, r, x);
+                if only.is_some()
+                    && x.target.hides_policy()
+                    && r.proves != super::proves::Proves::NoStep
+                    && !RESOURCE_POLICY.contains(&r.action)
+                {
+                    // Whether the service evaluates the policy for it no page says.
+                    proof = Proof::Assumed;
+                }
                 if elsewhere && r.deed == Deed::Delete {
                     // "Cross-account use: No" (AWS KMS, ScheduleKeyDeletion), and Amazon SQS says the same of
                     // DeleteQueue. No page has been read for the others.
@@ -2183,7 +2193,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             );
                         }
                         t if t.has_policy()
-                            && t != Target::Function
+                            && !t.hides_policy()
                             && self.unknown_policy.contains(x.address) =>
                         {
                             proof = self.notes.gives(
@@ -2195,7 +2205,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                                 ),
                             );
                         }
-                        t if t.has_policy() && t != Target::Function => {
+                        t if t.has_policy() && !t.hides_policy() => {
                             if !self.is_open_abroad(x) {
                                 proof = Proof::Assumed;
                             }
@@ -2238,11 +2248,18 @@ impl<'p, 'a> Reading<'p, 'a> {
                         {
                             proof = self.notes.gives(
                                 owner,
-                                format!(
-                                    "the resource policy of {} is not in the state; {} from \
-                                     another account is read as allowed by it",
-                                    x.address, r.action
-                                ),
+                                match x.target == Target::Function && self.policy_is_known(x.address) {
+                                    true => format!(
+                                        "the resource policy of a version or an alias of {} may lie outside \
+                                         the state; {} from another account is read as allowed by it",
+                                        x.address, r.action
+                                    ),
+                                    false => format!(
+                                        "the resource policy of {} is not in the state; {} from \
+                                         another account is read as allowed by it",
+                                        x.address, r.action
+                                    ),
+                                },
                             );
                         }
                         // A statement on everything names no component of another account.
@@ -2991,7 +3008,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let channels: Vec<(&'a Address, &'a str, Target)> = self
             .declared
             .iter()
-            .filter(|d| d.target.has_policy() && d.target != Target::Function)
+            .filter(|d| d.target.has_policy() && !d.target.hides_policy())
             // The solver asks a key's policy, by its `admits`.
             .filter(|d| !self.admissions.contains_key(d.address))
             .map(|d| (d.address, d.arn, d.target))

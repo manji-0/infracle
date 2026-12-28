@@ -362,7 +362,7 @@ impl<'a> Reading<'_, 'a> {
         let found: Vec<(&'a Address, Target)> = self
             .declared
             .iter()
-            .filter(|d| d.target.has_policy() || d.target == Target::Function)
+            .filter(|d| d.target.has_policy())
             .map(|d| (d.address, d.target))
             .collect();
         for (set, account) in &granted {

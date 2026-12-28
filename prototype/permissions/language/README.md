@@ -21,6 +21,21 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `share.py` | How much `can` would decide of the tracked states, and how much once the user settles what no state shows | `python3 prototype/permissions/language/share.py B [STATE ...]` |
 | `notes.py`, `data/notes.txt` | Which way each note of the import errs. With files, it sorts their notes | `python3 prototype/permissions/language/notes.py [FILE.infra ...]` |
 
+## Results with the policies of functions and projects (2026-12-28)
+
+What `aws_lambda_resource_policy` and `aws_codebuild_resource_policy` allow is read ([data-policies.md, Decision 8](../../../docs/data-policies.md#decision-8-a-functions-resource-policy)). `sound.py` draws the first; its states are otherwise the same. The second is in `terraform_function_policy.rs` alone. `R` is the binary of `14ff28d`.
+
+| Command | Result |
+|---|---|
+| `sound.py R --cloud aws --seeds 3000 --first 21000000` | 88,508 questions, wrong 0; 121 that are truly allowed are `unmet` |
+| The same on `B` | wrong 0; truly allowed and `unmet` 0 |
+| `sound.py B --cloud aws --seeds 4000 --first 31000000` | 117,992 questions, wrong 0; truly allowed and `unmet` 0 |
+| The same for `aws-word` | 117,992 questions, wrong 0; truly allowed and `unmet` 500. There the state holds policies that cannot be read |
+| `marks.py states R B` | 30 tracked states, differing 0. None holds a build project |
+| `import_mutants.py "function's policy" "a trace: a policy"` | 14 mistakes, unseen 0. The other places were not run again |
+| `marks.py models R B` | 1,869 models, 4,623 files of `--smt2`, differing 0 |
+| `imports.py B`, `share.py B`, `checks.py` of `../p47`, `../guardrails`, `../templates`, `../compute`, `../datastores` | failures 0; `share.py` as below |
+
 ## Results after a trace in the state stopped being settled (2026-12-28)
 
 The review of P52c found that `noUnseenDenials` settled denials of which the state holds a part ([A trace in the state](../../../docs/permission-questions.md#a-trace-in-the-state)). `R` is the binary of `aae671c`, `B` that of `3cd2028`. `can.rs` did not change, so `oracle.py` and `alone.py` were run before the correction only.

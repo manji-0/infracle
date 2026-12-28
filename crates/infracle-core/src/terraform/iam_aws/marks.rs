@@ -330,14 +330,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         });
     }
 
-    /// The functions and the build projects: an action writes them a resource policy, of which the state
-    /// holds only the statements that `aws_lambda_permission` adds.
+    /// The functions and the build projects: an action writes them a resource policy, which the state shows
+    /// only where it holds the resource for the whole of it ([`super::resource::ResourcePolicy::known`]).
     pub(super) fn doubt_unshown_policies(&mut self) {
-        let of = |t: Target| matches!(t, Target::Function | Target::Project);
         let all: Vec<&'a Address> = self
             .declared
             .iter()
-            .filter(|d| of(d.target))
+            .filter(|d| d.target.hides_policy() && !self.policy_is_known(d.address))
             .map(|d| d.address)
             .collect();
         for address in all {

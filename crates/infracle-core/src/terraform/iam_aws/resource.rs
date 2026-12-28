@@ -1,5 +1,5 @@
 //! The resource policies of AWS (docs/data-policies.md, Decisions 4, 5 and 8): what the policy of
-//! a bucket, a table, a secret, a key, a queue, a topic or a function gives to whom; its `Deny`s
+//! a bucket, a table, a secret, a key, a queue, a topic, a function or a project gives to whom; its `Deny`s
 //! and the public access block of a bucket, each a `Guardrail`; the access control lists of a
 //! bucket; and the sets a grant on a key or S3 Access Grants give. What the state does not show is
 //! read as open, with a note that names it.
@@ -28,6 +28,8 @@ const PARTS: &[(&str, Target)] = &[
     ("aws_kms_grant", Target::Key),
     ("aws_kms_replica_key", Target::Key),
     ("aws_lambda_permission", Target::Function),
+    ("aws_lambda_resource_policy", Target::Function),
+    ("aws_codebuild_resource_policy", Target::Project),
     ("aws_ecr_repository_policy", Target::Repository),
     ("aws_ecr_registry_policy", Target::Repository),
     ("aws_ecrpublic_repository_policy", Target::Repository),
@@ -49,6 +51,7 @@ pub(in super::super) fn has_policied(ids: &Ids<'_>) -> bool {
     ]
     .iter()
     .any(|t| !ids.of_type(t).is_empty())
+        || !ids.of_type("aws_codebuild_resource_policy").is_empty()
 }
 
 /// The statements of a component's resource policy, each with the resource it comes from.
@@ -57,6 +60,8 @@ pub(super) struct ResourcePolicy {
     pub statements: Vec<(String, Statement)>,
     /// The state gives it: `""` is no policy, a null or an absent one is unknown (Decision 4d).
     pub known: bool,
+    /// The resources whose `Deny`s are not among the statements.
+    pub denies: Vec<Address>,
 }
 
 /// Whether `r` holds a part of the policy of `of`.
@@ -201,6 +206,9 @@ pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
             out.statements
                 .extend(st.map(|st| (p.address.to_string(), st)));
         }
+    }
+    if let Some((holder, target)) = holder_of(r) {
+        out.read_whole(&parts(holder), arn, target);
         return out;
     }
     let mut from = match r.tf_type.as_str() {
@@ -280,11 +288,63 @@ pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
     out
 }
 
+/// The resource that holds the whole policy of a component of [`Target::hides_policy`].
+fn holder_of(r: &Resource) -> Option<(&'static str, Target)> {
+    match r.tf_type.as_str() {
+        "aws_lambda_function" => Some(("aws_lambda_resource_policy", Target::Function)),
+        "aws_codebuild_project" => Some(("aws_codebuild_resource_policy", Target::Project)),
+        _ => None,
+    }
+}
+
+impl ResourcePolicy {
+    /// The policy of a function or a project from the resources that hold all of it. "Resource-based policies apply to
+    /// a single Lambda resource (for example, a function, function version, or function alias)", so it is known
+    /// where one is for the component itself and each is read.
+    ///
+    /// A `Deny` is left out: `lambda:RemovePermission` takes one away, which no row says, and the service evaluates
+    /// the policy for a part of the actions that do a deed. As a guardrail it would protect more than it does.
+    fn read_whole(&mut self, holders: &[&Resource], arn: &str, target: Target) {
+        self.known = holders
+            .iter()
+            .any(|p| p.attrs.text("resource_arn") == Some(arn));
+        for p in holders {
+            let Some(Ok(list)) = p.attrs.text("policy").map(iam::statements) else {
+                self.known = false;
+                continue;
+            };
+            let (denies, allows): (Vec<_>, Vec<_>) =
+                list.into_iter().partition(|st| st.effect == Effect::Deny);
+            let owner = p.address.to_string();
+            self.statements
+                .extend(allows.into_iter().map(|st| (owner.clone(), st)));
+            let mut rows = ROWS.iter().filter(|row| row.target == target);
+            if rows.any(|row| denies.iter().any(|st| st.action.covers(row.action, false))) {
+                self.denies.push(p.address.clone());
+                self.known = false;
+            }
+        }
+    }
+}
+
+/// Whether the resource holds a policy for `arn` itself, and not for a version or an alias of it.
+fn is_for_whole(p: &Resource, arn: &str) -> bool {
+    match p.tf_type.as_str() {
+        "aws_lambda_permission" => {
+            let on = p.attrs.text("function_name").unwrap_or_default();
+            let name = on.split_once("function:").map_or(on, |(_, name)| name);
+            let qualifier = p.attrs.text("qualifier").unwrap_or_default();
+            !name.contains(':') && qualifier.is_empty()
+        }
+        _ => p.attrs.text("resource_arn") == Some(arn),
+    }
+}
+
 /// Whether the policy of `r` lies outside the state: no attribute of its type shows one, and no resource holds one.
 pub(super) fn shows_no_policy(ids: &Ids<'_>, r: &Resource) -> bool {
     let holders: &[&str] = match r.tf_type.as_str() {
         "aws_dynamodb_table" => &["aws_dynamodb_resource_policy"],
-        // `aws_lambda_permission` holds an `Allow` and is read; these two are not.
+        // `aws_lambda_permission` holds an `Allow` alone.
         "aws_lambda_function" => &["aws_lambda_resource_policy"],
         "aws_codebuild_project" => &["aws_codebuild_resource_policy"],
         images::ECR => &["aws_ecr_repository_policy", "aws_ecr_registry_policy"],
@@ -482,11 +542,27 @@ impl<'p, 'a> Reading<'p, 'a> {
                 ResourcePolicy {
                     statements: self.channel_statements(r),
                     known: !policy_unknown(&self.channel_owners(r)),
+                    denies: Vec::new(),
                 }
             } else {
                 policy_of(self.ids, r)
             };
-            if !policy.known && target != Target::Function {
+            if target.hides_policy() {
+                // What it may deny is written by [`Self::doubt_unshown_policies`].
+                for p in &policy.denies {
+                    let dropped = self
+                        .notes
+                        .denies(p, "its Deny is not read; it could only remove damage");
+                    dropped.is_read_in("doubt_unshown_policies");
+                }
+                if !policy.known && policy.denies.is_empty() && !shows_no_policy(self.ids, r) {
+                    let dropped = self.notes.denies(
+                        address,
+                        "its resource policy is not in the state; who else it lets in is not read",
+                    );
+                    dropped.is_read_in("doubt_unshown_policies");
+                }
+            } else if !policy.known {
                 self.unknown_policy.insert(address);
                 // A key says so with whom it lets in ([`Reading::find_admissions`]).
                 let dropped = if target.is_store() && target != Target::Key {
@@ -559,6 +635,30 @@ impl<'p, 'a> Reading<'p, 'a> {
             .unwrap_or_default()
     }
 
+    /// Whether the state gives the whole policy of the component.
+    pub(super) fn policy_is_known(&self, address: &Address) -> bool {
+        self.resource_policies.get(address).is_some_and(|p| p.known)
+    }
+
+    /// `st` of the policy of a function, as one of the function itself, and whether it is: the policy of a version or
+    /// an alias, and a statement on one, let the caller at a part of it.
+    fn on_whole(&self, st: &Statement, owner: &str, address: &Address) -> (Statement, bool) {
+        let x = self.declared_at(address);
+        if x.target != Target::Function {
+            return (st.clone(), true);
+        }
+        let names = |arn: &str| st.resource.as_ref().is_none_or(|m| m.covers(arn, true));
+        let part = format!("{}:?*", x.arn);
+        let some = |m: &Match| m.covers_some(&Template(&part), true);
+        let holder = self.resource(&Address::new(owner.to_string()));
+        let whole = is_for_whole(holder, x.arn) && names(x.arn);
+        let mut st = st.clone();
+        if !whole && st.resource.as_ref().is_none_or(some) {
+            st.resource = Some(Match::Is(vec![x.arn.to_string()]));
+        }
+        (st, whole)
+    }
+
     /// Whether the account is one the state describes: of a role or a user, or of a component.
     fn is_mine(&self, account: &str) -> bool {
         self.own.contains(account)
@@ -615,14 +715,18 @@ impl<'p, 'a> Reading<'p, 'a> {
         let services = named.iter().all(|p| p == "*" && for_services(st))
             && !matches!(&st.principal, Principal::Object { canonical, .. } if !canonical.is_empty());
         let st = if services { &bare } else { st };
+        let (st, whole) = self.on_whole(st, owner, address);
         self.read_statement(
-            st,
+            &st,
             owner,
             Who::Set(address),
             Some(address),
             &mut items,
             &mut Vec::new(),
         );
+        if !whole {
+            items = items.into_iter().map(|i| i.but(Proof::Assumed)).collect();
+        }
         items
     }
 
@@ -1748,7 +1852,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// The `Allow`s of the policies of the stores and the functions, and the lists of the buckets.
+    /// The `Allow`s of the policies of the stores, the functions and the projects, and the lists of the buckets.
     pub(super) fn read_store_policies(
         &mut self,
         drafts: &mut [Draft],
@@ -1757,7 +1861,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let found: Vec<(&'a Address, Target)> = self
             .declared
             .iter()
-            .filter(|d| d.target.is_store() || d.target == Target::Function)
+            .filter(|d| d.target.is_store() || d.target.hides_policy())
             .map(|d| (d.address, d.target))
             .collect();
         for (address, target) in found {
@@ -1864,6 +1968,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                     ),
                 ),
                 Named::Anyone => {
+                    // No page says that Lambda or CodeBuild answers a request without a signature, and a caller of
+                    // another account needs an `Allow` of its own: that anyone gets in is no proof.
+                    let hidden = self.declared_at(address).target.hides_policy();
+                    let sure = Proof::when(!hidden);
+                    let items: Vec<Item> = items.iter().cloned().map(|i| i.but(sure)).collect();
+                    let items = items.as_slice();
                     self.give_anyone_items(items);
                     self.give_everyone(address, items);
                 }

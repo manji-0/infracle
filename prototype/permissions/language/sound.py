@@ -18,6 +18,8 @@ The rules used, with the pages:
     https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html
   a key that the request does not have: a condition is false, `...IfExists` and `Null` apart
     https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_condition_operators.html
+  a function's policy, and that it is of the function alone and not of an alias
+    https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html
   a policy of a KMS key has to allow, by name or by handing it to the account
     https://docs.aws.amazon.com/kms/latest/developerguide/policy-evaluation.html
   a deny policy of Google Cloud goes first, and an exception takes a principal or a permission out
@@ -322,6 +324,26 @@ def doc(*statements):
     return {"Version": "2012-10-17", "Statement": list(statements)}
 
 
+def of_function(seed, arn):
+    """What `aws_lambda_resource_policy` holds in some states: the ARN it is for and its document. The draw is apart from the
+    one of `aws`, whose states stay the same. The policy of an alias says nothing of the function itself."""
+    rng = random.Random(f"function {seed}")
+    if rng.random() < 0.5:
+        return None, None
+    sts, whole = [], ARN["function"]
+    if rng.random() < 0.7:
+        whom = rng.choice([{"AWS": arn["atk"]}, {"AWS": arn["atk"]}, {"AWS": f"arn:aws:iam::{A}:root"}, {"AWS": arn["far"]}, {"AWS": f"arn:aws:iam::{B}:root"}, "*"])
+        st = statement(rng, "Allow", "function", "atk")
+        st.pop("NotResource", None)
+        sts.append(dict(st, Principal=whom, Resource=rng.choice([whole, whole, "*", [whole, whole + ":*"], whole + ":*"])))
+    if rng.random() < 0.35 or not sts:
+        st = statement(rng, "Deny", "function", "atk")
+        st.pop("NotResource", None)
+        name, whom = rng.choice([("Principal", "*"), ("Principal", {"AWS": arn["atk"]}), ("NotPrincipal", {"AWS": arn["mid"]})])
+        sts.append(dict(st, Resource=rng.choice([whole, "*"]), **{name: whom}))
+    return whole + (":live" if rng.random() < 0.15 else ""), doc(*sts)
+
+
 def aws(seed):
     rng = random.Random(seed)
     kinds = rng.sample(list(ARN), 3)
@@ -445,6 +467,11 @@ def aws(seed):
             t["unseen"] = rng.random() < 0.3  # its policy is in no state; the model may say that it denies nobody
             out.append(res("aws_lambda_function", "worker", arn=ARN[k], id="worker", function_name="worker", region=R, role=arn["mid"],
                            runtime="python3.13", handler="w.h", environment=[], vpc_config=[], kms_key_arn="", source_kms_key_arn=""))
+            on, own = of_function(seed, arn)
+            if own:
+                out.append(res("aws_lambda_resource_policy", "worker", id=on, resource_arn=on, policy=json.dumps(own)))
+            if on == ARN[k]:  # it is the whole policy, so nothing is unseen
+                t["policy"], t["unseen"] = own, False
         elif k == "key":
             out.append(res("aws_kms_key", "main", arn=KEY, id=KEY.split("/")[1], key_id=KEY.split("/")[1], region=R, multi_region=False,
                            key_usage="ENCRYPT_DECRYPT", policy=json.dumps(sc["key_policy"]), is_enabled=True))
@@ -802,7 +829,7 @@ def traces(seed):
             if all(any(shows(x, i) for x in rest) for i in ids):
                 kept = rest
     kept = [lose(rng, r, "content") if r["type"] == "aws_organizations_policy" and rng.random() < 0.15 else r for r in kept]
-    holds = ("aws_sqs_queue", "aws_sns_topic", "aws_secretsmanager_secret", "aws_s3_bucket", "aws_kms_key", "aws_dynamodb_resource_policy")
+    holds = ("aws_sqs_queue", "aws_sns_topic", "aws_secretsmanager_secret", "aws_s3_bucket", "aws_kms_key", "aws_dynamodb_resource_policy", "aws_lambda_resource_policy")
     resources = [lose(rng, r, "policy") if r["type"] in holds and part(r, "policy") and rng.random() < 0.3 else r for r in resources]
     return resources + kept, sc
 

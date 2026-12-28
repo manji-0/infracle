@@ -217,6 +217,16 @@ In `d-kms-01` the administrator still reaches the key: it can take over the role
 
 **Recommended and taken (2026-12-22): (b). It changes P47**, which kept the resource unmodeled. A permission resource shows only its own statement, so the note that the rest of the policy is unknown stays, and so does P47's reading of a named principal of another account.
 
+**Added on 2026-12-28: `aws_lambda_resource_policy` and `aws_codebuild_resource_policy`.** Each holds the whole policy of a function or a project. The import did not read them, so a role that only such a policy lets at a function was `met` in `cannot`. Now:
+
+- **Their `Allow`s are read** by the action table, like those of `aws_lambda_permission`. The state may hold a permission beside the policy, and then both count.
+- **A policy of a version or an alias, and a statement on one, is read as of the function**, toward reachable, and marked: "Resource-based policies apply to a single Lambda resource" ([PutResourcePolicy](https://docs.aws.amazon.com/lambda/latest/api/API_PutResourcePolicy.html)).
+- **So is an `aws_lambda_permission` with a `qualifier`**, or with one in its `function_name`. It proved the right on the function itself before, a false `met` of `can`.
+- **An action that no page says such a policy may allow proves nothing for `can`.** Lambda [lists the actions](https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html), without `UpdateFunctionConfiguration` and `AddPermission`. Of a project AWS says "[a consumer cannot edit or run a project](https://docs.aws.amazon.com/codebuild/latest/userguide/project-sharing.html)". `cannot` reads what the policy says.
+- **What it gives `"*"` proves nothing either.** No page says that these services answer a request without a signature.
+- **A `Deny` is not read**, with a note, and stays a doubt for `can`. As a guardrail it would need the row that lifts it (`lambda:RemovePermission`), and it could protect `delete` alone: `write` and `read` have a row each that the policy does not reach.
+- **Another account of the state** that may call a function by its own policy is still read as let in, as before: the policy of an alias may lie in another state.
+
 ### Decision 9: what a secret unlocks
 
 | Option | Effect | Cost |

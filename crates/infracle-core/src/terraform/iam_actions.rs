@@ -159,11 +159,17 @@ impl Target {
 
     /// It has a resource policy the import reads: what a `grant` on it rewrites (Decision 5).
     pub(super) fn has_policy(self) -> bool {
-        self.is_store() || matches!(self, Queue | Topic | Function)
+        self.is_store() || matches!(self, Queue | Topic | Function | Project)
     }
 
-    /// The target of the rows that delete or replace its resource policy. A function's holds no
-    /// `Deny` the import reads.
+    /// No attribute of the component shows that policy: only a resource of its own does, and where none does the
+    /// policy is not known. The service evaluates it for a part of the actions only.
+    pub(super) fn hides_policy(self) -> bool {
+        matches!(self, Function | Project)
+    }
+
+    /// The target of the rows that delete or replace its resource policy. The import reads no `Deny`
+    /// of a function's or a project's.
     pub(super) fn policy(self) -> Option<Target> {
         match self {
             Bucket => Some(BucketPolicy),
