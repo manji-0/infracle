@@ -775,6 +775,13 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 
 2. **No `.from`.** The memo does not say from where the attacker connects. A `cannot` without `.from` sends from every place, so with footholds it connects from every network as well (`without-from-connects-from-nowhere`, `AWeb`). "The internet" would be a guess that the check does not write.
 
+3. **Compute, relays and targets on no network.** "It may be anywhere, so it gives every place" is about sending, and holds. That somebody may connect to it is not said, and plain `resistsCompromise` reads it as out of reach. By that, `cannot(Nil, "delete", QStore).withFootholds(1)` is `met` beside a function without `attaches` that may delete the store (`unattached-is-out-of-reach`). The check is now asked a second time, with each such component on every network and behind the firewalls it names. When that makes it `unmet`, it is `not decided (QFn attaches to no network)`, with the components that matter. `attaches` or `compromisable: false` settles it. Three limits of the doubt:
+   - What a channel delivers to is entered by a message, and the model says who sends (`UFn`, `fed-is-in-doubt`).
+   - A store is entered by its permissions alone, as Decision 9 has it.
+   - A role is asked member by member. Plain `resistsCompromise(RPair, 0)` is `met` when one member is on a network and out of reach, and the other is on none (`one-attached-member-answers-for-all`).
+
+   **An import pays for this:** a function that is in no VPC has no `attaches`, so a check that it could change is `not decided` until somebody says one or the other.
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
