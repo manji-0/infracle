@@ -691,6 +691,69 @@ fn a_cannot_past_its_deadline_is_not_decided_and_the_answer_comes_back() {
     );
 }
 
+/// Every machine leads to one of the five stores, and the check asks for all of them with four holes, so every set of
+/// four is tried.
+fn wide_choice(machines: usize) -> String {
+    let mut text = String::from(
+        "const Internet: Network = { label: \"i\" }\nconst Open: Firewall = { label: \"o\", allowsAll: true }\n\
+         const Nil: PermissionSet = { label: \"n\", allow: [], trusts: [] }\n",
+    );
+    for i in 0..5 {
+        text += &format!(
+            "const D{i}: Component = {{ label: \"d\", type: \"s3\", scope: \"global\" }}\n\
+             const P{i}: PermissionSet = {{ label: \"p\", allow: [read(D{i})], trusts: [] }}\n"
+        );
+    }
+    for j in 0..machines {
+        text += &format!(
+            "const W{j}: Component = {{ label: \"w\", type: \"vm\", scope: \"global\", attaches: [Internet], guardedBy: [Open], runsAs: [P{}] }}\n",
+            j % 5
+        );
+    }
+    let deeds: Vec<String> = (0..5).map(|i| format!("read(D{i})")).collect();
+    text + &format!(
+        "resistsCompromise(D0, 1).withPermissions()\ncannot(Nil, both({})).from(Internet).withFootholds(4)\n",
+        deeds.join(", ")
+    )
+}
+
+#[test]
+fn a_joined_check_past_its_deadline_is_not_decided_and_the_answer_comes_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = fs::canonicalize(tmp.path()).unwrap().join("wide.infra");
+    let text = wide_choice(200);
+    fs::write(&path, &text).unwrap();
+    let mut server = Client::start_with_options(json!({ "verifyTimeoutSeconds": 0.5 }));
+    server.open(&path, &text);
+    server.settle();
+    let started = Instant::now();
+    let answer = verify(&mut server, &path, "estimate");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    assert_eq!(
+        answer["result"],
+        json!({ "met": 0, "unmet": 1, "notDecided": 1 }),
+        "{answer}"
+    );
+    let published = verdicts(&server.settle());
+    let shown: Vec<&str> = published[&uri(&path)]
+        .iter()
+        .map(|d| d["message"].as_str().unwrap())
+        .collect();
+    assert!(
+        shown.iter().any(
+            |m| m.starts_with("resistsCompromise(D0, 1) from Internet with permissions: unmet")
+        ),
+        "{shown:?}"
+    );
+    assert!(
+        shown
+            .iter()
+            .any(|m| m.contains("with footholds 4: not decided (Stopped:")),
+        "{shown:?}"
+    );
+}
+
 /// A check with a pattern as its subject builds a formula per subject. It is written first here,
 /// and uses up the deadline, and the check with one subject has its verdict all the same.
 #[test]
