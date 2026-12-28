@@ -41,6 +41,13 @@ fn checks(run: &Run) -> String {
 /// The lines of `check` with `code`, without where they are.
 fn diagnosed(text: &str, code: &str) -> Vec<String> {
     let run = run("check", text);
+    // A model with another error is not asked for its warnings.
+    let mut errors = run.stdout.lines().filter(|l| l.contains("error["));
+    assert!(
+        errors.all(|l| l.contains(&format!("[{code}]"))),
+        "{}",
+        run.stdout
+    );
     let lines = run.stdout.lines();
     lines
         .filter_map(|l| Some(l.split_once(&format!("[{code}]: "))?.1.to_string()))
