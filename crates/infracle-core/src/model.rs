@@ -328,6 +328,9 @@ pub struct PermissionSet {
     pub anyone: bool,
     /// The sets that may create it (`createdBy`): a principal the attacker creates.
     pub created_by: Vec<PermissionSetId>,
+    /// What has to be up to use the set (`requires`), which `can(...).during(S)` alone reads. `None` when it
+    /// is not written: nobody says whether it needs something.
+    pub requires: Option<Vec<Target>>,
     /// Every mark its fields need is written (`marked: true`).
     pub marked: bool,
     pub terraform: Option<TerraformRef>,

@@ -393,6 +393,21 @@ impl Resolver {
                         span: v.span,
                     });
                 }
+                // Of the fields named so, that of a permission set alone takes no such word.
+                ValueKind::Call(p)
+                    if field.name == "requires"
+                        && words.is_empty()
+                        && ["soft", "start"].contains(&p.call.name.name.as_str()) =>
+                {
+                    let word = &p.call.name.name;
+                    self.err(
+                        Code::InvalidClause,
+                        v.span,
+                        format!(
+                            "`requires` of a permission set names what has to be up to use the set, so it takes no `{word}(...)`: leave out what may be down"
+                        ),
+                    );
+                }
                 _ => {
                     let wrap: String = words
                         .iter()
@@ -597,6 +612,17 @@ impl Resolver {
                         span: item.span,
                     });
                 }
+            }
+            (Node::PermissionSet(p), "requires") => {
+                let mut all = Vec::new();
+                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                    match target {
+                        Node::Role(r) => all.push(Target::Role(r)),
+                        Node::Flow(f) => all.push(Target::Flow(f)),
+                        _ => {}
+                    }
+                }
+                self.model.permission_sets[p.index()].requires = Some(all);
             }
             (subject, "requires") => {
                 for (target, item) in self.targets(field, items, kinds, constraint, owner) {

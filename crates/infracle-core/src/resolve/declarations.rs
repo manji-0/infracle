@@ -671,6 +671,7 @@ impl Resolver {
                     policies: Vec::new(),
                     anyone: self.flag(c, "anyone") == Some(true),
                     created_by: Vec::new(),
+                    requires: None,
                     marked: self.flag(c, "marked") == Some(true),
                     terraform: self.terraform(c, &name),
                 };

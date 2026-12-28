@@ -413,6 +413,8 @@ const PERMISSION_SET: &[FieldSpec] = &[
     relation("policies", &[Root::Policy], &[]),
     field("anyone", Shape::Flag),
     relation("createdBy", &[Root::PermissionSet], &[]),
+    // What has to be up to use the set (docs/permission-questions.md, Decision 5).
+    relation("requires", &[Root::Role, Root::Flow], &[]),
     field("marked", Shape::Flag),
     field("terraform", Shape::Text),
 ];
