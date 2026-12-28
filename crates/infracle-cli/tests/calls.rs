@@ -202,11 +202,11 @@ const Jobs: Component = { label: "j", type: "queue", in: Tokyo, senders: [AppA],
         .filter_map(|l| l.strip_prefix("variant call, "))
     {
         lines += 1;
-        // Longest first: one label may begin with another.
-        let of = models
+        let of = |(label, _): &&(&str, String)| line.starts_with(&format!("{label}: "));
+        let (label, model) = models
             .iter()
-            .filter(|(label, _)| line.starts_with(&format!("{label}: ")));
-        let (label, model) = of.last().unwrap_or_else(|| panic!("no model for {line}"));
+            .find(of)
+            .unwrap_or_else(|| panic!("no model for {line}"));
         // The prototype has no built-in types, of which `Link` is one.
         let rest = line[label.len() + 2..].replace("Link from", "VpcLink from");
         let (check, want) = match rest.split_once(").from(") {

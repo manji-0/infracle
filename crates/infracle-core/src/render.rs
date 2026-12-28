@@ -33,25 +33,42 @@ pub enum Mode {
     Cost,
 }
 
+/// What the checks of `resistsCompromise` go by.
+#[derive(Clone, Copy)]
+pub struct CompromiseBounds {
+    /// The largest set that is listed.
+    pub max_set: usize,
+    /// Some check reads the credentials of what is taken over.
+    pub permissions: bool,
+    /// Who may call or send matters ([`Model::reads_calls`]).
+    pub calls: bool,
+}
+
+impl CompromiseBounds {
+    fn reads(self) -> String {
+        let ways = ways_in(self.calls);
+        match self.permissions {
+            true => format!("{ways}, and in a check with permissions what they allow; no port or egress rule is read; every element is up"),
+            false => format!("{ways} only, no port, egress rule or credential is read; every element is up"),
+        }
+    }
+}
+
 pub fn bounds_line(
     mode: Mode,
     basis: Basis,
     b: Bounds,
     config: Config,
     has_properties: bool,
-    compromise: Option<usize>,
-    with_permissions: bool,
-    with_calls: bool,
+    compromise: Option<CompromiseBounds>,
 ) -> String {
-    let ways = ways_in(with_calls);
-    // With permissions, a check reads the credentials of what is taken over.
-    let reads = match with_permissions {
-        true => format!("{ways}, and in a check with permissions what they allow; no port or egress rule is read; every element is up"),
-        false => format!("{ways} only, no port, egress rule or credential is read; every element is up"),
-    };
     if mode == Mode::Compromise {
-        let max_set = compromise.expect("`compromise` has a largest set");
-        return format!("bounds: minimal compromise sets up to size {max_set}; {reads}\n");
+        let c = compromise.expect("`compromise` has a largest set");
+        return format!(
+            "bounds: minimal compromise sets up to size {}; {}\n",
+            c.max_set,
+            c.reads()
+        );
     }
     if mode == Mode::Check {
         return "bounds: static checks only; no numeric bound applies\n".to_string();
@@ -78,8 +95,12 @@ pub fn bounds_line(
     } else {
         String::new()
     };
-    let compromise = compromise.map_or(String::new(), |max_set| {
-        format!("; minimal compromise sets up to size {max_set}, {reads}")
+    let compromise = compromise.map_or(String::new(), |c| {
+        format!(
+            "; minimal compromise sets up to size {}, {}",
+            c.max_set,
+            c.reads()
+        )
     });
     // Each command names the bounds of what it computes: `avail` and `impact` list no cut set,
     // `cuts` reads no probability.

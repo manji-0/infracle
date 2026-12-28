@@ -23,8 +23,6 @@ pub fn run(paths: &[PathBuf], basis: BasisArg, bdd_nodes: usize) -> ExitCode {
         infracle_core::temporal::Config::default(),
         false,
         None,
-        false,
-        false,
     );
     let mut rows: Vec<(String, Option<CostSummary>)> = Vec::new();
     for path in paths {

@@ -294,9 +294,14 @@ fn run() -> ExitCode {
     let (model, diags) = load::model(sources);
     let mut out = String::new();
     // `verify` lists the compromise sets up to the default size, `compromise` up to its flag.
+    let compromise = render::CompromiseBounds {
+        max_set,
+        permissions: model.compromise.iter().any(|c| c.permissions),
+        calls: model.reads_calls(),
+    };
     let compromise_bound = match mode {
-        Mode::Compromise => Some(max_set),
-        Mode::Verify if !model.compromise.is_empty() => Some(max_set),
+        Mode::Compromise => Some(compromise),
+        Mode::Verify if !model.compromise.is_empty() => Some(compromise),
         _ => None,
     };
     let mut bounds_line = render::bounds_line(
@@ -306,8 +311,6 @@ fn run() -> ExitCode {
         config,
         !model.properties.is_empty(),
         compromise_bound,
-        model.compromise.iter().any(|c| c.permissions),
-        model.reads_calls(),
     );
     // `compromise` prints the permission sets, `verify` the verdicts of `cannot` and `can`.
     let reads_permissions = match mode {

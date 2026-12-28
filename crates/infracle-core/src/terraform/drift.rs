@@ -2854,7 +2854,7 @@ mod tests {
         }
         assert_eq!(
             view(false, false, &["b"]).differences_of_senders(&state, true),
-            ["senders: model [b], state [a]"]
+            ["senders: model [`b`], state [`a`]"]
         );
         // The state shows everybody who may send, so there is nothing to settle.
         let whole = view(false, false, &["a"]);
