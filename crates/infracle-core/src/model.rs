@@ -794,6 +794,9 @@ impl CannotCheck {
                 out += &format!(" {word} {}", names.join(", "));
             }
         }
+        if let Some(n) = self.footholds {
+            out += &format!(" with footholds {n}");
+        }
         out
     }
 }
@@ -805,6 +808,9 @@ pub struct CannotCheck {
     pub subject: Attackers,
     pub goal: Goal,
     pub origin: Option<NetworkId>,
+    /// `.withFootholds(n)`: the attacker may also take over `n` components that he connects to
+    /// (docs/permission-questions.md, Decisions 9 and 10).
+    pub footholds: Option<u32>,
     pub span: Span,
 }
 
@@ -870,7 +876,30 @@ pub struct CompromiseCheck {
     pub target: Asset,
     pub n: u32,
     pub origin: NetworkId,
+    /// `.withPermissions()`: what is taken over also does what the sets it runs as may do
+    /// (docs/permission-questions.md, Decisions 9 and 10).
+    pub permissions: bool,
     pub span: Span,
+}
+
+impl CompromiseCheck {
+    /// The check as its verdict line writes it.
+    pub fn text(&self, m: &Model) -> String {
+        let target = match self.target {
+            Asset::Component(c) => &m.component(c).name,
+            Asset::Role(r) => &m.role(r).name,
+        };
+        let with = if self.permissions {
+            " with permissions"
+        } else {
+            ""
+        };
+        format!(
+            "resistsCompromise({target}, {}) from {}{with}",
+            self.n,
+            m.network(self.origin).name
+        )
+    }
 }
 
 /// How the members of a role copy writes to each other (docs/rpo.md).
@@ -1752,7 +1781,21 @@ impl Model {
 
     /// Whether a check asks what a right lets somebody do.
     pub fn asks_of_permissions(&self) -> bool {
-        !self.cannot.is_empty() || !self.can.is_empty()
+        !self.cannot.is_empty()
+            || !self.can.is_empty()
+            || self.compromise.iter().any(|c| c.permissions)
+    }
+
+    /// Whether a check asks where the network lets somebody connect: every `resistsCompromise`, and a
+    /// `cannot` with footholds.
+    pub fn asks_of_connections(&self) -> bool {
+        !self.compromise.is_empty() || self.cannot.iter().any(|c| c.footholds.is_some())
+    }
+
+    /// Whether a check joins the two: an attacker who takes over components and uses their permissions.
+    pub fn joins_permissions(&self) -> bool {
+        self.compromise.iter().any(|c| c.permissions)
+            || self.cannot.iter().any(|c| c.footholds.is_some())
     }
 
     /// Whether `field` of the declaration whose name is at `span` is written by an `override`: an

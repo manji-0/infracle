@@ -9,6 +9,10 @@ use crate::ids::*;
 use crate::model::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+/// The network that stands for the internet, by name: where the attacker of a `resistsCompromise` without `.from`
+/// starts, and what the Terraform import calls it.
+pub const INTERNET: &str = "Internet";
+
 /// The most paths one flow may have. A flow with more is an error.
 pub const PATH_LIMIT: usize = 1024;
 
@@ -285,6 +289,45 @@ pub fn on_the_way(
         }
     }
     (networks, hops)
+}
+
+/// The networks from which a request of somebody on each network can come, by network: that network, and each one
+/// a hop puts his packets into on the way to some network, all with their parts. What goes on from the internet
+/// shows an address of the internet, so it comes from no network beyond it. A `.from(N)` of a statement is met by
+/// an address, and the address of what leaves through a NAT, or over a line, is one of the networks on its way.
+pub fn sent_from(model: &Model) -> Vec<BTreeSet<NetworkId>> {
+    let all = || (0..model.networks.len() as u32).map(NetworkId);
+    let abroad: Vec<bool> = all()
+        .map(|n| {
+            let above = ancestors_or_self(model, n);
+            above.iter().any(|&x| model.network(x).name == INTERNET)
+        })
+        .collect();
+    let mut out: Vec<BTreeSet<NetworkId>> = all().map(|n| BTreeSet::from([n])).collect();
+    for target in all() {
+        let walker = Walker::aimed(model, target);
+        for from in all() {
+            let mut seen: HashSet<At> = HashSet::new();
+            let mut stack = vec![At::fresh(from)];
+            while let Some(at) = stack.pop() {
+                if !walker.reaches.contains(&at) || !seen.insert(at) || abroad[at.network.index()] {
+                    continue;
+                }
+                // A local route is not a hop: what it delivers shows the address it left with.
+                if let Some(Choice::Route(_)) = choose(model, at.network, target) {
+                    for &(to, _) in &walker.next[&at] {
+                        out[from.index()].insert(to.network);
+                        stack.push(to);
+                    }
+                }
+            }
+        }
+    }
+    for on in &mut out {
+        let parts = all().filter(|&n| ancestors_or_self(model, n).iter().any(|x| on.contains(x)));
+        *on = parts.collect();
+    }
+    out
 }
 
 /// What a hop shows as the source: the NAT itself for a component with `type: "nat"`, `None`

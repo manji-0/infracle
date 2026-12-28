@@ -18,6 +18,7 @@ use crate::ids::*;
 use crate::minimal::minimal_sets;
 use crate::model::*;
 use crate::network::{ancestors_or_self, arrivals, on_the_way, Seen};
+use crate::permissions::join::{Joined, Outcome};
 use crate::stop::Stop;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -27,18 +28,18 @@ pub const DEFAULT_MAX_SET: usize = 3;
 /// Who opens a connection: the attacker on its starting network, or a component, which is a
 /// taken-over component or a relay passing a request on in its own name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Actor {
+pub(crate) enum Actor {
     Network(NetworkId),
     Component(ComponentId),
 }
 
 /// The sources a relay that keeps the source (`keepsSource`) carries to what it forwards to:
 /// whoever connected to it, and what that one carried. Empty for any other position.
-type Kept = BTreeSet<Actor>;
+pub(crate) type Kept = BTreeSet<Actor>;
 
 /// Where the attacker stands.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Position {
+pub(crate) enum Position {
     Origin(NetworkId),
     /// A component the attacker took over: it connects anywhere the routes and firewalls let
     /// the component.
@@ -56,6 +57,8 @@ enum Position {
 pub struct CompromiseReport {
     /// The index of the check in `model.compromise`.
     pub check: usize,
+    /// With permissions: how the first set of an unmet check gets there.
+    pub chain: Vec<String>,
     /// The largest set searched: `--max-set`, or `n` when it is larger.
     pub limit: usize,
     /// Every minimal compromise set of at most `limit` components, by size and then by
@@ -74,6 +77,8 @@ pub enum CompromiseVerdict {
     /// no network, so no route reaches it, and a model that forgot `attaches` is not called
     /// safe.
     NotDecided(&'static str),
+    /// With permissions: the sets are those of what the model says, and it leaves out what could add a smaller one.
+    Unsaid(String),
 }
 
 /// Why a check whose target is on no network is not decided.
@@ -95,6 +100,10 @@ pub struct Attack<'m> {
     admits: HashMap<(Actor, ComponentId), bool>,
     /// The components that deliver (`deliversTo`): never the target of a connection.
     channels: Vec<ComponentId>,
+    /// The components on no network that are read as on every one ([`Attack::anywhere`]).
+    loose: HashSet<ComponentId>,
+    /// What the checks with permissions ask, from the first of them on.
+    joined: Option<Box<Joined<'m>>>,
     stop: Stop,
 }
 
@@ -109,8 +118,34 @@ impl<'m> Attack<'m> {
                 .map(ComponentId)
                 .filter(|&c| !model.component(c).delivers_to.is_empty())
                 .collect(),
+            loose: HashSet::new(),
+            joined: None,
             stop: Stop::never(),
         }
+    }
+
+    /// The same attacker, where each component of `loose`, none of which attaches to a network, may be on
+    /// any: what a check asks to find out whether its `met` rests on a missing `attaches`
+    /// (docs/permission-questions.md, Implemented (P52e)). What a channel delivers to is entered by a
+    /// message, so nobody connects to it.
+    pub(crate) fn anywhere(model: &'m Model, loose: HashSet<ComponentId>) -> Self {
+        Attack {
+            loose,
+            ..Attack::new(model)
+        }
+    }
+
+    pub(crate) fn is_loose(&self, x: ComponentId) -> bool {
+        self.loose.contains(&x)
+    }
+
+    /// Whether some channel delivers to `x`.
+    fn is_fed(&self, x: ComponentId) -> bool {
+        let model = self.model;
+        self.channels.iter().any(|&ch| {
+            let to = &model.component(ch).delivers_to;
+            to.iter().any(|&r| model.flat_members(r).contains(&x))
+        })
     }
 
     /// The same attacker, giving up a check when `stop` says so before it starts.
@@ -135,11 +170,15 @@ impl<'m> Attack<'m> {
             return CompromiseReport {
                 check,
                 limit,
+                chain: Vec::new(),
                 sets: Vec::new(),
                 verdict: CompromiseVerdict::NotDecided(STOPPED),
             };
         }
         let model = self.model;
+        if c.permissions {
+            return self.joined_report(check, limit);
+        }
         let members: Vec<ComponentId> = match target {
             Asset::Component(c) => vec![c],
             Asset::Role(r) => model.flat_members(r),
@@ -147,19 +186,12 @@ impl<'m> Attack<'m> {
         // A channel attaches to no network and is reached by sending, not by routes; so is a
         // member of a role some channel delivers to (docs/compromise.md, Additions to S3a).
         if members.iter().all(|&m| {
-            model.component(m).attaches.is_empty()
-                && !self.is_channel(m)
-                && !self.channels.iter().any(|&ch| {
-                    model
-                        .component(ch)
-                        .delivers_to
-                        .iter()
-                        .any(|&r| model.flat_members(r).contains(&m))
-                })
+            model.component(m).attaches.is_empty() && !self.is_channel(m) && !self.is_fed(m)
         }) {
             return CompromiseReport {
                 check,
                 limit,
+                chain: Vec::new(),
                 sets: Vec::new(),
                 verdict: CompromiseVerdict::NotDecided(NO_NETWORK),
             };
@@ -177,6 +209,7 @@ impl<'m> Attack<'m> {
             return CompromiseReport {
                 check,
                 limit,
+                chain: Vec::new(),
                 sets: Vec::new(),
                 verdict: CompromiseVerdict::NotDecided(NO_REACH),
             };
@@ -190,14 +223,44 @@ impl<'m> Attack<'m> {
         CompromiseReport {
             check,
             limit,
+            chain: Vec::new(),
             sets,
             verdict,
         }
     }
 
+    fn joined(&mut self) -> &mut Joined<'m> {
+        let (model, stop) = (self.model, &self.stop);
+        self.joined
+            .get_or_insert_with(|| Box::new(Joined::new(model, false, stop)))
+    }
+
+    /// [`Attack::report`] of a check with permissions.
+    fn joined_report(&mut self, check: usize, limit: usize) -> CompromiseReport {
+        let mut report = CompromiseReport {
+            check,
+            limit,
+            chain: Vec::new(),
+            sets: Vec::new(),
+            verdict: CompromiseVerdict::NotDecided(STOPPED),
+        };
+        if let Ok((sets, outcome)) = self.joined().resists(check, limit) {
+            report.sets = sets;
+            report.verdict = match outcome {
+                Outcome::Met => CompromiseVerdict::Met,
+                Outcome::NotDecided(why) => CompromiseVerdict::Unsaid(why),
+                Outcome::Unmet(chain) => {
+                    report.chain = chain;
+                    CompromiseVerdict::Unmet
+                }
+            };
+        }
+        report
+    }
+
     /// The warnings of `check`, `compromise` and `verify` that need the attacker: `Unguarded` and
     /// `Untyped`, for the components the attacker of some check can
-    /// connect to, allowed to take over anything: `Unguarded` for a compromisable one with no
+    /// connect to, allowed to take over anything, by his permissions too where the check reads them: `Unguarded` for a compromisable one with no
     /// firewall, `Untyped` for one with no `type` and no `compromisable`; then
     /// `UnrestrictedChannel` for each channel with no `senders` and no `sendersAll`. One per
     /// component and code, in declaration order, in that order of codes. A channel is never
@@ -206,7 +269,12 @@ impl<'m> Attack<'m> {
     /// connects to it.
     pub fn warnings(&mut self) -> Vec<Diagnostic> {
         let model = self.model;
-        let origins: BTreeSet<NetworkId> = model.compromise.iter().map(|c| c.origin).collect();
+        let origins: BTreeSet<NetworkId> = model
+            .compromise
+            .iter()
+            .filter(|c| !c.permissions)
+            .map(|c| c.origin)
+            .collect();
         let all: HashSet<ComponentId> = self.compromisable().collect();
         let mut found: BTreeSet<ComponentId> = BTreeSet::new();
         let mut untyped: BTreeSet<ComponentId> = BTreeSet::new();
@@ -230,6 +298,16 @@ impl<'m> Attack<'m> {
                     } else {
                         found.insert(x);
                     }
+                }
+            }
+        }
+        if model.joins_permissions() {
+            for x in self.joined().near() {
+                let comp = model.component(x);
+                if comp.untyped {
+                    untyped.insert(x);
+                } else if comp.guarded_by.is_empty() && comp.compromisable {
+                    found.insert(x);
                 }
             }
         }
@@ -280,16 +358,20 @@ impl<'m> Attack<'m> {
     /// `NeverConnects`: a firewall's `allows`, or a channel's `senders`, that names only parts
     /// that never act in the compromise checks. A part connects when it can be taken over or
     /// relays (`forwardsTo`); it sends only when it can be taken over, since a relay never
-    /// sends. A firewall that allows itself is left alone. Only in a model with a check.
+    /// sends. The subject of a `cannot` with footholds does both. A firewall that allows itself is left alone. Only in a
+    /// model with a check.
     fn dead_entries(&self) -> Vec<Diagnostic> {
         let model = self.model;
-        if model.compromise.is_empty() {
+        if !model.asks_of_connections() {
             return Vec::new();
         }
-        let connects = |x: ComponentId| {
-            let c = model.component(x);
-            c.compromisable || !c.forwards_to.is_empty()
-        };
+        let joins = model.joins_permissions();
+        let subjects = crate::permissions::join::subjects(model);
+        let acts = |x: ComponentId| model.component(x).compromisable || subjects.contains(&x);
+        // What leaves by a NAT comes from it. A model without a check that joins the two halves is told as before.
+        let carries = |x: ComponentId| joins && model.component(x).ty.as_deref() == Some("nat");
+        let connects =
+            |x: ComponentId| acts(x) || carries(x) || !model.component(x).forwards_to.is_empty();
         let guarded = |f: FirewallId| -> Vec<ComponentId> {
             (0..model.components.len() as u32)
                 .map(ComponentId)
@@ -310,12 +392,18 @@ impl<'m> Attack<'m> {
                     _ => None,
                 };
                 if let Some(name) = dead {
+                    // Compute that a `pass` starts can be put behind the firewall that is named.
+                    let started = joins && matches!(source, Source::Firewall(_));
+                    let admits = match started {
+                        true => "only compute that somebody starts by a `pass`",
+                        false => "no attacker",
+                    };
                     out.push(Diagnostic::new(
                         Code::NeverConnects,
                         fw.span,
                         format!(
                             "`{}` allows `{name}`, but nothing there can connect: no part can be \
-                             taken over or has `forwardsTo`, so the rule admits no attacker",
+                             taken over or has `forwardsTo`, so the rule admits {admits}",
                             fw.name
                         ),
                     ));
@@ -335,7 +423,7 @@ impl<'m> Attack<'m> {
                         (role.name.clone(), model.flat_members(r))
                     }
                 };
-                if !parts.is_empty() && !parts.iter().any(|&x| model.component(x).compromisable) {
+                if !parts.is_empty() && !parts.iter().any(|&x| acts(x)) {
                     out.push(Diagnostic::new(
                         Code::NeverConnects,
                         comp.span,
@@ -356,12 +444,14 @@ impl<'m> Attack<'m> {
     /// `guardedBy` or `forwardsTo`, is a member of a role some relay forwards to, or is a
     /// target) that attaches no network. A channel (one that writes `senders` or `deliversTo`,
     /// even empty) and a member of a role a channel delivers to are reached by a message, not
-    /// a connection, so they are left alone. Only in a model with a check.
+    /// a connection, so they are left alone. The permissions decide a store that is the target of a check with
+    /// permissions. Only in a model with a check.
     fn unattached(&self) -> Vec<Diagnostic> {
         let model = self.model;
-        if model.compromise.is_empty() {
+        if !model.asks_of_connections() {
             return Vec::new();
         }
+        let joins = model.joins_permissions();
         let mut wanted: BTreeSet<ComponentId> = BTreeSet::new();
         for (i, c) in model.components.iter().enumerate() {
             let x = ComponentId(i as u32);
@@ -373,12 +463,14 @@ impl<'m> Attack<'m> {
             }
         }
         for check in &model.compromise {
-            match check.target {
-                Asset::Component(x) => {
-                    wanted.insert(x);
-                }
-                Asset::Role(r) => wanted.extend(model.flat_members(r)),
-            }
+            let members = match check.target {
+                Asset::Component(x) => vec![x],
+                Asset::Role(r) => model.flat_members(r),
+            };
+            let asked = members.into_iter().filter(|&x| {
+                !check.permissions || crate::permissions::join::needs_a_network(model.component(x))
+            });
+            wanted.extend(asked);
         }
         let mut by_message: HashSet<ComponentId> = HashSet::new();
         for (i, c) in model.components.iter().enumerate() {
@@ -398,27 +490,32 @@ impl<'m> Attack<'m> {
             })
             .map(|x| {
                 let comp = model.component(x);
+                let read = match (joins, crate::permissions::join::needs_a_network(comp)) {
+                    (false, _) => "so nothing connects to it or through it and the compromise checks read it as out of reach",
+                    (true, false) => "so nothing connects to it or through it and a check that reads no permissions counts it as out of reach",
+                    (true, true) => "so no check knows who connects to it or through it: one that reads permissions as well is not decided where that matters, and any other counts it as out of reach",
+                };
                 Diagnostic::new(
                     Code::Unattached,
                     comp.span,
-                    format!(
-                        "`{}` attaches no network, so nothing connects to it or through it and \
-                         the compromise checks read it as out of reach; write `attaches`",
-                        comp.name
-                    ),
+                    format!("`{}` attaches no network, {read}; write `attaches`", comp.name),
                 )
             })
             .collect()
     }
 
-    fn is_channel(&self, c: ComponentId) -> bool {
+    pub(crate) fn channels(&self) -> &[ComponentId] {
+        &self.channels
+    }
+
+    pub(crate) fn is_channel(&self, c: ComponentId) -> bool {
         self.channels.contains(&c)
     }
 
     /// The attacker may put a message in channel `ch`, from the origin (`None`) or from a
     /// component it took over: the channel lets everyone send, or names the component or a
     /// role it is a member of. A relay never sends.
-    fn may_send(&self, ch: ComponentId, owned: Option<ComponentId>) -> bool {
+    pub(crate) fn may_send(&self, ch: ComponentId, owned: Option<ComponentId>) -> bool {
         match &self.model.component(ch).senders {
             Senders::All | Senders::Unwritten => true,
             Senders::Named(list) => owned.is_some_and(|x| {
@@ -501,7 +598,7 @@ impl<'m> Attack<'m> {
 
     /// The networks an attacker somewhere on `origin` may be on: it and every network that is
     /// part of it, at any depth (audit G2).
-    fn starts(&self, origin: NetworkId) -> Vec<NetworkId> {
+    pub(crate) fn starts(&self, origin: NetworkId) -> Vec<NetworkId> {
         let model = self.model;
         let within = |mut n: NetworkId| loop {
             if n == origin {
@@ -581,8 +678,6 @@ impl<'m> Attack<'m> {
         if let Position::Channel(ch) = p {
             return self.deliveries(*ch);
         }
-        let (actor, pool, kept) = self.pool(p);
-        let own = self.own(p);
         // From the origin or a component taken over, a message goes into a channel it may send
         // to. A relay never sends.
         let sender = match p {
@@ -599,28 +694,68 @@ impl<'m> Attack<'m> {
                 .collect(),
             None => Vec::new(),
         };
+        for (x, relay) in self.connected(p) {
+            out.extend(relay);
+            if model.component(x).compromisable {
+                out.push(Position::Owned(x));
+            }
+        }
+        out
+    }
+
+    /// The components that the attacker at `p`, no channel, connects to, each with the position it gets by
+    /// sending requests through it, for a relay.
+    pub(crate) fn connected(&mut self, p: &Position) -> Vec<(ComponentId, Option<Position>)> {
+        let model = self.model;
+        let (actor, pool, kept) = self.pool(p);
+        let own = self.own(p);
+        let mut out = Vec::new();
         for x in pool {
             if Actor::Component(x) == actor || !self.can_connect(actor, own, kept, x) {
                 continue;
             }
             let comp = model.component(x);
-            if !comp.forwards_to.is_empty() {
+            let relay = (!comp.forwards_to.is_empty()).then(|| {
                 // A relay that keeps the source, or passes it through, carries whoever connected
                 // to it, and what that one carried; any other relay carries nothing.
-                let carried = if comp.keeps_source || comp.passthrough {
-                    let mut carried = kept.clone();
+                let mut carried = Kept::new();
+                if comp.keeps_source || comp.passthrough {
+                    carried.clone_from(kept);
                     carried.insert(actor);
-                    carried
-                } else {
-                    Kept::new()
-                };
-                out.push(Position::Relay(x, carried));
-            }
-            if comp.compromisable {
-                out.push(Position::Owned(x));
-            }
+                }
+                Position::Relay(x, carried)
+            });
+            out.push((x, relay));
         }
         out
+    }
+
+    /// The components that compute of the attacker's own connects to, which a `pass` starts: on any network,
+    /// and behind any firewall, so one that admits what another firewall guards admits it. What a firewall
+    /// admits by network is found from that network ([`Position::Origin`]).
+    pub(crate) fn admits_started(&self, x: ComponentId) -> bool {
+        let model = self.model;
+        let comp = model.component(x);
+        let placed = match comp.attaches.is_empty() {
+            true => self.loose.contains(&x) && !self.is_fed(x),
+            false => true,
+        };
+        let open = |f: &FirewallId| {
+            let fw = model.firewall(*f);
+            fw.allows_all || fw.allows.iter().any(|s| matches!(s, Source::Firewall(_)))
+        };
+        placed
+            && !self.is_channel(x)
+            && (comp.guarded_by.is_empty() || comp.guarded_by.iter().any(open))
+    }
+
+    /// Whether the routes carry a packet of `n` to some component, firewalls aside.
+    pub(crate) fn carries_somewhere(&mut self, n: NetworkId) -> bool {
+        let all = (0..self.model.components.len() as u32).map(ComponentId);
+        all.filter(|&x| !self.is_channel(x))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .any(|x| !self.routes_carry(Actor::Network(n), x).is_empty())
     }
 
     /// Whether the attacker at `p` connects to the target: to any member, for a role.
@@ -682,9 +817,16 @@ impl<'m> Attack<'m> {
         ok
     }
 
+    fn every_network(&self) -> Vec<NetworkId> {
+        (0..self.model.networks.len() as u32)
+            .map(NetworkId)
+            .collect()
+    }
+
     fn networks_of(&self, actor: Actor) -> Vec<NetworkId> {
         match actor {
             Actor::Network(n) => vec![n],
+            Actor::Component(c) if self.loose.contains(&c) => self.every_network(),
             Actor::Component(c) => self.model.component(c).attaches.clone(),
         }
     }
@@ -696,7 +838,19 @@ impl<'m> Attack<'m> {
         let model = self.model;
         let from = self.networks_of(actor);
         let mut shown: Vec<Seen> = Vec::new();
-        for &d in &model.component(x).attaches {
+        let on = match self.loose.contains(&x) {
+            true if self.is_fed(x) => Vec::new(),
+            true => self.every_network(),
+            false => model.component(x).attaches.clone(),
+        };
+        // In a model without a network, what may be anywhere reaches what may be.
+        if let Actor::Component(c) = actor {
+            let both = self.loose.contains(&c) && self.loose.contains(&x);
+            if model.networks.is_empty() && both && !self.is_fed(x) {
+                shown.push(Seen::Sender);
+            }
+        }
+        for d in on {
             let reach = self.reach.entry(d).or_insert_with(|| arrivals(model, d));
             for s in from.iter().filter_map(|s| reach.get(s)).flatten() {
                 if !shown.contains(s) {

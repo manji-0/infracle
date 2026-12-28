@@ -40,11 +40,15 @@ pub fn bounds_line(
     config: Config,
     has_properties: bool,
     compromise: Option<usize>,
+    with_permissions: bool,
 ) -> String {
     const COMPROMISE: &str = "routes and firewalls only, no port, egress rule or credential is read; every element is up";
+    // With permissions, a check reads the credentials of what is taken over.
+    const JOINED: &str = "routes and firewalls, and in a check with permissions what they allow; no port or egress rule is read; every element is up";
+    let reads = if with_permissions { JOINED } else { COMPROMISE };
     if mode == Mode::Compromise {
         let max_set = compromise.expect("`compromise` has a largest set");
-        return format!("bounds: minimal compromise sets up to size {max_set}; {COMPROMISE}\n");
+        return format!("bounds: minimal compromise sets up to size {max_set}; {reads}\n");
     }
     if mode == Mode::Check {
         return "bounds: static checks only; no numeric bound applies\n".to_string();
@@ -72,7 +76,7 @@ pub fn bounds_line(
         String::new()
     };
     let compromise = compromise.map_or(String::new(), |max_set| {
-        format!("; minimal compromise sets up to size {max_set}, {COMPROMISE}")
+        format!("; minimal compromise sets up to size {max_set}, {reads}")
     });
     // Each command names the bounds of what it computes: `avail` and `impact` list no cut set,
     // `cuts` reads no probability.
@@ -233,7 +237,7 @@ pub fn verdicts(
         let judged = match report.verdict {
             CompromiseVerdict::Met => Judged::Met,
             CompromiseVerdict::Unmet => Judged::Unmet,
-            CompromiseVerdict::NotDecided(_) => Judged::NotDecided,
+            CompromiseVerdict::NotDecided(_) | CompromiseVerdict::Unsaid(_) => Judged::NotDecided,
         };
         let mut text = String::new();
         compromise(model, &[report], false, &mut text);
@@ -246,7 +250,7 @@ pub fn verdicts(
             let judged = match r.verdict {
                 CannotVerdict::Met => Judged::Met,
                 CannotVerdict::Unmet { .. } => Judged::Unmet,
-                CannotVerdict::Stopped => Judged::NotDecided,
+                CannotVerdict::NotDecided(_) | CannotVerdict::Stopped => Judged::NotDecided,
             };
             let mut text = String::new();
             cannot_lines(model, r, &mut text);
@@ -1112,10 +1116,6 @@ pub fn compromise(model: &Model, reports: &[CompromiseReport], gap: bool, out: &
     let mut code = 0;
     for r in reports {
         let check = &model.compromise[r.check];
-        let target = match check.target {
-            Asset::Component(c) => &model.component(c).name,
-            Asset::Role(role) => &model.role(role).name,
-        };
         let word = match &r.verdict {
             CompromiseVerdict::Met => "met".to_string(),
             CompromiseVerdict::Unmet => {
@@ -1128,17 +1128,17 @@ pub fn compromise(model: &Model, reports: &[CompromiseReport], gap: bool, out: &
                 }
                 format!("not decided ({why})")
             }
+            CompromiseVerdict::Unsaid(why) => {
+                if code == 0 {
+                    code = 2;
+                }
+                format!("not decided ({why})")
+            }
         };
         if gap {
             out.push('\n');
         }
-        writeln!(
-            out,
-            "resistsCompromise({target}, {}) from {}: {word}",
-            check.n,
-            model.network(check.origin).name
-        )
-        .unwrap();
+        writeln!(out, "{}: {word}", check.text(model)).unwrap();
         if matches!(r.verdict, CompromiseVerdict::NotDecided(_)) {
             // Nothing was searched.
             continue;
@@ -1156,6 +1156,9 @@ pub fn compromise(model: &Model, reports: &[CompromiseReport], gap: bool, out: &
                 .map(|&c| model.component(c).name.as_str())
                 .collect();
             writeln!(out, "    {{{}}}", names.join(", ")).unwrap();
+        }
+        for line in &r.chain {
+            writeln!(out, "  {line}").unwrap();
         }
     }
     code
@@ -1176,12 +1179,17 @@ pub const CAN_BOUNDS: &str = "; can: by the rights the model writes, not that th
 /// What it adds for a `can(...).during(S)`: where what is up is read generously.
 pub const DURING_BOUNDS: &str = "; during: what is degraded counts as up, and a standby as soon as the primary is down, before `switchover` has passed";
 
+/// What it adds for a `cannot` with footholds, which reads the network as well.
+pub const FOOTHOLDS_BOUNDS: &str = "; with footholds: connections by routes and firewalls, no port or egress rule is read; every element is up";
+
 /// What the `bounds:` line adds for the permissions of `model`.
 pub fn permissions_bounds(model: &Model) -> String {
     let can = if model.can.is_empty() { "" } else { CAN_BOUNDS };
     let during = model.can.iter().any(|c| c.during.is_some());
     let during = if during { DURING_BOUNDS } else { "" };
-    format!("{PERMISSIONS_BOUNDS}{can}{during}")
+    let footholds = model.cannot.iter().any(|c| c.footholds.is_some());
+    let footholds = if footholds { FOOTHOLDS_BOUNDS } else { "" };
+    format!("{PERMISSIONS_BOUNDS}{can}{during}{footholds}")
 }
 
 /// The set blocks of `compromise` (when `gap`, each after a blank line), every `cannot` verdict with
@@ -1304,6 +1312,7 @@ pub fn cannot_lines(model: &Model, r: &crate::permissions::CannotReport, out: &m
     let (word, code) = match &r.verdict {
         CannotVerdict::Met => ("met".to_string(), 0),
         CannotVerdict::Unmet { .. } => ("unmet".to_string(), 1),
+        CannotVerdict::NotDecided(why) => (format!("not decided ({why})"), 2),
         CannotVerdict::Stopped => (format!("not decided ({})", crate::compromise::STOPPED), 2),
     };
     writeln!(out, "{}: {word}", check.text(model)).unwrap();

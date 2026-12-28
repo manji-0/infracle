@@ -9,7 +9,7 @@
 //! `needs`, its members and whether it requires the edge of its zone.
 //! Numbers, other `requires` and hand-written roles are the model's own.
 //!
-//! A model with a `resistsCompromise` is compared on its security too (docs/compromise.md, S2a,
+//! A model with a `resistsCompromise`, or a `cannot` with footholds, is compared on its security too (docs/compromise.md, S2a,
 //! Drift check): the firewalls, `guardedBy`, and a load balancer's `forwardsTo` and
 //! `keepsSource`; and, for a queue or a topic, who may send and who reads it (docs/compromise.md,
 //! S3b). Any other model is compared as before S2a: a firewall's address is checked to be in the
@@ -915,7 +915,7 @@ impl View {
         out
     }
 
-    /// Leaves the security out: a model with no `resistsCompromise` is not compared on it.
+    /// Leaves the security out: a model with no check of connections ([`Model::asks_of_connections`]) is not compared on it.
     fn without_security(self) -> View {
         View {
             allows: None,
@@ -2146,7 +2146,7 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: boo
         | Kind::Policy
         | Kind::Guardrail => &[],
     };
-    // Read only for a model with a `resistsCompromise`.
+    // Read only for a model that checks who connects.
     let secured: &[&str] = match kind {
         Kind::Component => &[
             "guardedBy",
@@ -2431,7 +2431,7 @@ fn unread_differences(model: &Model, skeleton: &Skeleton) -> Vec<Finding> {
 /// then the resources of the state the model does not declare.
 pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     // The security is compared only for a model that checks it.
-    let security = !model.compromise.is_empty();
+    let security = model.asks_of_connections();
     // The permissions are compared only for a model that asks about them (Decision D-existing).
     let permissions = model.asks_of_permissions();
     let written = build(state)?;
@@ -2837,7 +2837,7 @@ mod tests {
                 );
             }
         }
-        // The security is read only for a model with a `resistsCompromise`.
+        // The security is read only for a model that checks who connects.
         assert!(!compared(Kind::Component, "guardedBy", false, true));
         assert!(!compared(Kind::Firewall, "allows", false, true));
         assert!(compared(Kind::Firewall, "terraform", false, false));

@@ -1,6 +1,7 @@
 //! The permission sets of docs/permissions.md: the statements of `allow` and `deny`, and the
 //! check `cannot`.
 
+use super::checks::{whole, WITH_FOOTHOLDS};
 use super::Resolver;
 use crate::diag::Code;
 use crate::ids::*;
@@ -440,7 +441,7 @@ impl Resolver {
                 None
             }
         };
-        for name in ["from", "except", "besides"] {
+        for name in ["from", "except", "besides", WITH_FOOTHOLDS] {
             let mut given = p.chain.iter().filter(|c| c.name.name == name);
             if let Some(second) = given.nth(1) {
                 self.err(
@@ -462,6 +463,23 @@ impl Resolver {
             Some(_) => None,
             None => Some(None),
         };
+        let footholds = match method(WITH_FOOTHOLDS) {
+            Some(m) if m.args.len() == 1 => {
+                let n = whole(&m.args[0]);
+                if n.is_none() {
+                    self.err(
+                        Code::WrongKind,
+                        m.args[0].span(),
+                        format!(
+                            "`.{WITH_FOOTHOLDS}` takes a whole number of compromised components"
+                        ),
+                    );
+                }
+                n.map(Some)
+            }
+            Some(_) => None,
+            None => Some(None),
+        };
         let goal = match asked {
             None => return,
             Some(Asked::One(word)) => self.aim(word, &call.args[2]).map(Goal::One),
@@ -475,11 +493,14 @@ impl Resolver {
             Some(m) => self.besides(goal, m),
             None => goal,
         };
-        if let (Some(subject), Some(goal), Some(origin)) = (subject, goal, origin) {
+        if let (Some(subject), Some(goal), Some(origin), Some(footholds)) =
+            (subject, goal, origin, footholds)
+        {
             self.model.cannot.push(CannotCheck {
                 subject,
                 goal,
                 origin,
+                footholds,
                 span: p.span,
             });
         }

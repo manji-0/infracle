@@ -82,8 +82,10 @@ pub(super) fn matches_some(m: &Model, pattern: &str) -> bool {
 /// The subjects of a pattern, the sets first, each in name order: every set it matches and none of
 /// `except` names, and every component for which no such set stands: one that runs as two sets or
 /// more, which reach more together than each does alone, or as a created set, which is no subject
-/// itself. The pattern matches every set of that component, and `except` names none.
-pub fn holders(m: &Model, pattern: &str, except: &[SetRef]) -> Vec<Holder> {
+/// itself. The pattern matches every set of that component, and `except` names none. With `footholds` no set stands
+/// for a component, which has its place, its connections and its messages beside its sets
+/// (docs/permission-questions.md, Implemented (P52e)).
+pub fn holders(m: &Model, pattern: &str, except: &[SetRef], footholds: bool) -> Vec<Holder> {
     let asked = |s: PermissionSetId| {
         let name = &m.permission_set(s).name;
         let excepted = except.iter().any(|x| match x {
@@ -100,7 +102,8 @@ pub fn holders(m: &Model, pattern: &str, except: &[SetRef]) -> Vec<Holder> {
         .map(ComponentId)
         .filter(|&c| {
             let runs_as = &m.component(c).runs_as;
-            let alone = runs_as.len() < 2 && runs_as.iter().all(|&s| exists(m, s));
+            let more = footholds && !runs_as.is_empty();
+            let alone = !more && runs_as.len() < 2 && runs_as.iter().all(|&s| exists(m, s));
             !alone && runs_as.iter().all(|&s| asked(s))
         })
         .map(Holder::Component);
@@ -190,7 +193,7 @@ impl<'t, 'm> Known<'t, 'm> {
     pub fn new(table: &'t Table<'m>, smt: bool, stop: &Stop) -> Self {
         let mut wanted: HashMap<Option<NetworkId>, Vec<Atom>> = HashMap::new();
         for check in &table.m.cannot {
-            if let Attackers::Each { .. } = check.subject {
+            if let (Attackers::Each { .. }, None) = (&check.subject, check.footholds) {
                 let atoms = check.goal.aims();
                 let atoms = atoms.flat_map(|aim| atoms_of(table, aim, |_| false));
                 wanted.entry(check.origin).or_default().extend(atoms);
@@ -370,7 +373,7 @@ pub fn who(m: &Model, target: WhoTarget, smt: bool, stop: &Stop) -> Result<Who, 
     let mut known = Known::wanting(&table, HashMap::from([(None, wanted)]), smt, stop);
     let mut reached: Vec<(&'static str, Vec<Holder>)> =
         asked.iter().map(|&(word, _)| (word, Vec::new())).collect();
-    for holder in holders(m, "*", &[]) {
+    for holder in holders(m, "*", &[], false) {
         let answered = known.answers(holder, None)?;
         for ((_, atoms), (_, by)) in asked.iter().zip(&mut reached) {
             if atoms.iter().any(|atom| answered.reached.contains(atom)) {

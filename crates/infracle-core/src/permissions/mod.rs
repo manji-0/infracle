@@ -21,6 +21,7 @@ mod bits;
 mod can;
 mod each;
 pub mod formula;
+pub(crate) mod join;
 mod table;
 
 use crate::ids::*;
@@ -120,6 +121,8 @@ pub enum CannotVerdict {
         /// That of the first of them.
         chain: Vec<String>,
     },
+    /// With footholds: the model leaves out what could make it unmet.
+    NotDecided(String),
     /// The check was given up at the deadline or on a cancel: not decided.
     Stopped,
 }
@@ -173,15 +176,32 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
     // deadline they are not to leave the others undecided.
     let mut decided: Vec<(usize, Decided)> = Vec::new();
     let mut each = Vec::new();
+    let mut footholds = Vec::new();
     for (i, check) in model.cannot.iter().enumerate() {
         match &check.subject {
+            _ if check.footholds.is_some() => footholds.push(i),
             Attackers::One(holder) => {
                 decided.push((i, one_cannot(&table, *holder, check, smt, stop)))
             }
             Attackers::Each { pattern, except } => {
-                each.push((i, check, holders(model, &pattern.text, except)))
+                each.push((i, check, holders(model, &pattern.text, except, false)))
             }
         }
+    }
+    // Those of the checks that join the permissions with the network.
+    let mut joined_smt = Vec::new();
+    if model.joins_permissions() && (smt || !footholds.is_empty()) {
+        let mut joined = join::Joined::new(model, smt, stop);
+        for i in footholds {
+            decided.push((i, joined.cannot(i).map(|verdict| (verdict, None))));
+        }
+        // Their verdicts are those of [`crate::compromise::Attack::report`].
+        for i in (0..model.compromise.len()).filter(|&i| smt && model.compromise[i].permissions) {
+            if joined.resists(i, model.compromise[i].n as usize).is_err() {
+                break;
+            }
+        }
+        joined_smt = joined.into_smt();
     }
     let mut attack = crate::compromise::Attack::new(model);
     let mut plans = can::Plans::default();
@@ -213,6 +233,7 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
         report.can.push(can);
     }
     report.smt.extend(known.into_smt());
+    report.smt.extend(joined_smt);
     report
 }
 
@@ -1281,7 +1302,7 @@ impl<'m> Build<'m> {
             lines.extend(step);
         }
         lines.extend(last);
-        self.print_creates(&mut lines, &chain.held);
+        print_creates(m, &mut lines, &chain.held);
         Ok(CannotVerdict::Unmet {
             by: vec![holder],
             chain: lines,
@@ -1377,40 +1398,6 @@ impl<'m> Build<'m> {
         }
         lines.push(line);
         lines
-    }
-
-    /// Puts `S creates T` before the first step that names a created set `T`
-    /// (docs/grant-scope.md, Output): `S` is the creator that step starts with, else a creator
-    /// the attacker holds.
-    fn print_creates(&self, lines: &mut Vec<String>, held: &std::collections::HashSet<usize>) {
-        let m = self.m;
-        let words = |line: &str| -> Vec<String> {
-            line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .filter(|w| !w.is_empty())
-                .map(str::to_string)
-                .collect()
-        };
-        for set in &m.permission_sets {
-            if set.created_by.is_empty() {
-                continue;
-            }
-            let Some(at) = lines.iter().position(|l| words(l).contains(&set.name)) else {
-                continue;
-            };
-            let first = words(&lines[at]).into_iter().next();
-            let creator = set
-                .created_by
-                .iter()
-                .find(|c| first.as_deref() == Some(m.permission_sets[c.index()].name.as_str()))
-                .or_else(|| set.created_by.iter().find(|c| held.contains(&c.index())))
-                .or(set.created_by.first());
-            if let Some(c) = creator {
-                lines.insert(
-                    at,
-                    format!("{} creates {}", m.permission_sets[c.index()].name, set.name),
-                );
-            }
-        }
     }
 
     /// The sets a `"hold"` asks about, for the subject of this formula.
@@ -1781,6 +1768,39 @@ impl<'m> Build<'m> {
                 self.explain_request(k, s, Action::Revoke, obj, chain);
                 return;
             }
+        }
+    }
+}
+
+/// Puts `S creates T` before the first step that names a created set `T`
+/// (docs/grant-scope.md, Output): `S` is the creator that step starts with, else a creator
+/// the attacker holds.
+fn print_creates(m: &Model, lines: &mut Vec<String>, held: &HashSet<usize>) {
+    let words = |line: &str| -> Vec<String> {
+        line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    for set in &m.permission_sets {
+        if set.created_by.is_empty() {
+            continue;
+        }
+        let Some(at) = lines.iter().position(|l| words(l).contains(&set.name)) else {
+            continue;
+        };
+        let first = words(&lines[at]).into_iter().next();
+        let creator = set
+            .created_by
+            .iter()
+            .find(|c| first.as_deref() == Some(m.permission_sets[c.index()].name.as_str()))
+            .or_else(|| set.created_by.iter().find(|c| held.contains(&c.index())))
+            .or(set.created_by.first());
+        if let Some(c) = creator {
+            lines.insert(
+                at,
+                format!("{} creates {}", m.permission_sets[c.index()].name, set.name),
+            );
         }
     }
 }
@@ -2237,7 +2257,7 @@ pub fn subjects(model: &Model) -> Vec<crate::diag::Diagnostic> {
     let mut out = Vec::new();
     for check in &model.cannot {
         if let Attackers::One(Holder::Component(c)) = check.subject {
-            if model.component(c).runs_as.is_empty() {
+            if model.component(c).runs_as.is_empty() && check.footholds.is_none() {
                 out.push(crate::diag::Diagnostic::new(
                     crate::diag::Code::VacuousSubject,
                     check.span,
@@ -2252,7 +2272,9 @@ pub fn subjects(model: &Model) -> Vec<crate::diag::Diagnostic> {
         if let Attackers::Each { pattern, except } = &check.subject {
             let text = &pattern.text;
             // A pattern that matches nothing has a warning of its own ([`unmatched`]).
-            if matches_some(model, text) && holders(model, text, except).is_empty() {
+            if matches_some(model, text)
+                && holders(model, text, except, check.footholds.is_some()).is_empty()
+            {
                 out.push(crate::diag::Diagnostic::new(
                     crate::diag::Code::VacuousSubject,
                     check.span,
@@ -2272,7 +2294,7 @@ pub fn subjects(model: &Model) -> Vec<crate::diag::Diagnostic> {
                 format!("set `{name}` is held from the start; the check is unmet whatever the sets allow")
             }
             Attackers::Each { pattern, except } => {
-                let subjects = holders(model, &pattern.text, except);
+                let subjects = holders(model, &pattern.text, except, check.footholds.is_some());
                 let Some(first) = subjects.iter().find(|&&h| start_sets(model, h).contains(t))
                 else {
                     continue;

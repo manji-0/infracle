@@ -306,6 +306,7 @@ fn run() -> ExitCode {
         config,
         !model.properties.is_empty(),
         compromise_bound,
+        model.compromise.iter().any(|c| c.permissions),
     );
     // `compromise` prints the permission sets, `verify` the verdicts of `cannot` and `can`.
     let reads_permissions = match mode {

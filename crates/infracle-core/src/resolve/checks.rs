@@ -1,17 +1,29 @@
 use super::{old_name, Resolver, OLD_CHECKS};
 use crate::diag::Code;
 use crate::model::*;
+use crate::network::INTERNET;
 use crate::types::Root;
 use infracle_syntax::{Arg, Call, Predicate, Span};
-
-/// The network the attacker of a `resistsCompromise` without `.from` starts on.
-const INTERNET: &str = "Internet";
 
 /// The chain method of `survives` and `tolerates` that asks for the level `up`.
 const FULLY_UP: &str = "fullyUp";
 
+/// The chain method of `resistsCompromise` that reads the permissions of what is taken over.
+const WITH_PERMISSIONS: &str = "withPermissions";
+
+/// The chain method of `cannot` that gives the attacker components to take over.
+pub(super) const WITH_FOOTHOLDS: &str = "withFootholds";
+
 /// The forms of a property.
 const FORMS: [&str; 3] = ["singleActive", "always", "recovers"];
+
+/// A whole number.
+pub(super) fn whole(arg: &Arg) -> Option<u32> {
+    match arg {
+        Arg::Num { text, .. } if !text.contains('.') => text.parse().ok(),
+        _ => None,
+    }
+}
 
 impl Resolver {
     pub(super) fn predicate(&mut self, p: &Predicate) {
@@ -31,10 +43,15 @@ impl Resolver {
             "meetsRto" | "meetsRpo" => (2, &[]),
             "survives" => (2, &[(FULLY_UP, Some(0))]),
             "tolerates" => (2, &[("over", Some(1)), (FULLY_UP, Some(0))]),
-            "resistsCompromise" => (2, &[("from", Some(1))]),
+            "resistsCompromise" => (2, &[("from", Some(1)), (WITH_PERMISSIONS, Some(0))]),
             "cannot" => (
                 if calls { 2 } else { 3 },
-                &[("from", Some(1)), ("except", None), ("besides", None)],
+                &[
+                    ("from", Some(1)),
+                    ("except", None),
+                    ("besides", None),
+                    (WITH_FOOTHOLDS, Some(1)),
+                ],
             ),
             // One with a deed for its arguments is told so by the check itself.
             "can" if calls && call.args.len() < 3 => {
@@ -80,6 +97,12 @@ impl Resolver {
                         m.name.name,
                         match name {
                             "can" => super::can::why_not(&m.name.name),
+                            "cannot" if m.name.name == WITH_PERMISSIONS => {
+                                ". It reads the permissions already; `.withFootholds(n)` lets the attacker take over `n` components as well"
+                            }
+                            "resistsCompromise" if m.name.name == WITH_FOOTHOLDS => {
+                                ". Its second argument is the number of components; `.withPermissions()` adds what their permissions let the attacker do"
+                            }
                             _ => "",
                         }
                     ),
@@ -165,10 +188,7 @@ impl Resolver {
             }
             _ => {
                 let subject = self.subject(&call.args[0]);
-                let n = match &call.args[1] {
-                    Arg::Num { text, .. } if !text.contains('.') => text.parse::<u32>().ok(),
-                    _ => None,
-                };
+                let n = whole(&call.args[1]);
                 if n.is_none() {
                     self.err(
                         Code::WrongKind,
@@ -230,16 +250,23 @@ impl Resolver {
             Some(Node::Role(r)) => Some(Asset::Role(r)),
             _ => None,
         };
-        let n = match &call.args[1] {
-            Arg::Num { text, .. } if !text.contains('.') => text.parse::<u32>().ok(),
-            _ => None,
-        };
+        let n = whole(&call.args[1]);
         if n.is_none() {
             self.err(
                 Code::WrongKind,
                 call.args[1].span(),
                 "`resistsCompromise` takes a whole number of compromised components",
             );
+        }
+        let mut permissions = p.chain.iter().filter(|c| c.name.name == WITH_PERMISSIONS);
+        let with = permissions.next();
+        if let Some(second) = permissions.next() {
+            self.err(
+                Code::InvalidClause,
+                second.name.span,
+                format!("`.{WITH_PERMISSIONS}` is given twice"),
+            );
+            return;
         }
         let froms: Vec<&Call> = p.chain.iter().filter(|c| c.name.name == "from").collect();
         if let Some(second) = froms.get(1) {
@@ -277,6 +304,7 @@ impl Resolver {
                 target,
                 n,
                 origin,
+                permissions: with.is_some(),
                 span: p.span,
             });
         }
