@@ -105,6 +105,15 @@ pub enum Gate {
     },
 }
 
+/// What [`Circuit::read_core`] asks of a kind of value.
+pub trait ReadCore {
+    type Value: Copy;
+    /// Whether the event is up.
+    fn event(&mut self, b: Basic) -> Self::Value;
+    /// Whether at least `k` of `of` are up.
+    fn at_least(&mut self, k: usize, of: Vec<Self::Value>) -> Self::Value;
+}
+
 /// Decides a failover role's state from outside the circuit: `Some(up)` replaces the
 /// `needs`-of-members count.
 pub type RoleOverride<'a> = &'a dyn Fn(RoleId) -> Option<bool>;
@@ -133,10 +142,26 @@ impl Circuit {
     /// user (docs/shares.md). A shards role missing from `user` needs every member, which is
     /// what every user at once sees.
     pub(crate) fn build_for(model: &Model, basis: Basis, user: &HashMap<RoleId, Node>) -> Circuit {
+        Circuit::build_with(model, basis, user, &[])
+    }
+
+    /// The circuit in which each network and link of `named` is an event of its own too, whatever figures it
+    /// has: what a scenario names and the language does not let it stop ([`Scenario::eventless`]).
+    pub(crate) fn build_during(model: &Model, named: &[Basic]) -> Circuit {
+        Circuit::build_with(model, Basis::Estimate, &HashMap::new(), named)
+    }
+
+    fn build_with(
+        model: &Model,
+        basis: Basis,
+        user: &HashMap<RoleId, Node>,
+        named: &[Basic],
+    ) -> Circuit {
         let mut b = Builder {
             model,
             basis,
             user,
+            named,
             arena: Arena::default(),
             roots: HashMap::new(),
             later: HashMap::new(),
@@ -330,6 +355,46 @@ impl Circuit {
         v
     }
 
+    /// `root` in [`Mode::Core`] over values of any kind: `reader` gives that of an event, and that of a gate
+    /// from those of its members. With `bool` it is [`Circuit::eval`] without a [`RoleOverride`]. Core is
+    /// the reading that one more failure never raises.
+    pub fn read_core<R: ReadCore>(
+        &self,
+        root: GateId,
+        reader: &mut R,
+        memo: &mut HashMap<GateId, R::Value>,
+    ) -> R::Value {
+        if let Some(&v) = memo.get(&root) {
+            return v;
+        }
+        let v = match &self.gates[root.index()] {
+            Gate::Event(e) => reader.event(self.event_node(*e)),
+            Gate::And(edges) => {
+                let of: Vec<GateId> = self.read(edges, Mode::Core).collect();
+                let of: Vec<R::Value> = of
+                    .into_iter()
+                    .map(|g| self.read_core(g, reader, memo))
+                    .collect();
+                reader.at_least(of.len(), of)
+            }
+            Gate::AtLeast { k, spare, of }
+            | Gate::Failover {
+                k,
+                spare,
+                members: of,
+                ..
+            } => {
+                let of = of
+                    .iter()
+                    .map(|&g| self.read_core(g, reader, memo))
+                    .collect();
+                reader.at_least(Mode::Core.need(*k, *spare), of)
+            }
+        };
+        memo.insert(root, v);
+        v
+    }
+
     /// Every gate reachable from `root` through what `mode` reads, children before parents.
     pub fn reach(&self, root: GateId, mode: Mode) -> Vec<GateId> {
         let mut seen = vec![false; self.gates.len()];
@@ -496,6 +561,8 @@ struct Builder<'m> {
     basis: Basis,
     /// The member of each shards role that holds the user, see [`Circuit::build_for`].
     user: &'m HashMap<RoleId, Node>,
+    /// See [`Circuit::build_during`].
+    named: &'m [Basic],
     arena: Arena,
     roots: HashMap<Node, GateId>,
     /// `X@t` for `t > 0`: the node with every event whose `maxRepair` is at most `t` hours
@@ -811,7 +878,7 @@ impl Builder<'_> {
             Node::Network(n) => {
                 let net = model.network(n);
                 let mut of = Vec::new();
-                if net.has_event() {
+                if net.has_event() || self.named.contains(&Basic::Network(n)) {
                     of.push(self.event(Basic::Network(n), at));
                 }
                 if !collapsed {
@@ -824,7 +891,7 @@ impl Builder<'_> {
             Node::Link(l) => {
                 let link = model.link(l);
                 let mut of = Vec::new();
-                if link.has_event() {
+                if link.has_event() || self.named.contains(&Basic::Link(l)) {
                     of.push(self.event(Basic::Link(l), at));
                 }
                 if !collapsed {
@@ -944,6 +1011,36 @@ mod tests {
             down > 1000 && degraded > 1000 && up > 1000,
             "every level is drawn: down {down} degraded {degraded} up {up}"
         );
+    }
+
+    /// [`Circuit::read_core`] is the core function, on every gate under every failure set.
+    #[test]
+    fn a_reader_of_booleans_gives_the_core_function() {
+        struct Down<'a>(&'a Circuit, u32);
+        impl ReadCore for Down<'_> {
+            type Value = bool;
+            fn event(&mut self, b: Basic) -> bool {
+                let e = self.0.event_of(b).expect("an event of the circuit");
+                self.1 >> e.0 & 1 == 0
+            }
+            fn at_least(&mut self, k: usize, of: Vec<bool>) -> bool {
+                of.into_iter().filter(|&up| up).count() >= k
+            }
+        }
+        for seed in 0..SEEDS {
+            let (c, n_events) = random_circuit(seed);
+            for mask in 0u32..1 << n_events {
+                let mut memo = HashMap::new();
+                for g in (0..c.gates.len() as u32).map(GateId) {
+                    let down = |e: EventId| mask >> e.0 & 1 == 1;
+                    assert_eq!(
+                        c.read_core(g, &mut Down(&c, mask), &mut memo),
+                        c.eval(g, Mode::Core, &down, None),
+                        "seed {seed} gate {g:?} mask {mask:b}"
+                    );
+                }
+            }
+        }
     }
 
     /// Audit H1 (`avail/p/mask.infra`): P needs `soft(L)`, Q is an idle standby. With L down,

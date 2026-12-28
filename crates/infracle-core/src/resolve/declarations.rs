@@ -587,6 +587,7 @@ impl Resolver {
                     corrupts: Vec::new(),
                     max_detection: self.hours(c, "maxDetection", false),
                     at: Vec::new(),
+                    eventless: Vec::new(),
                 };
                 self.model.scenarios.push(scenario);
                 Node::Scenario(ScenarioId(self.model.scenarios.len() as u32 - 1))

@@ -136,6 +136,9 @@ pub enum Code {
     /// An `Account` with `noUnseenDenials`, and nothing in the model that stands for denials unseen in it: the
     /// claim settles nothing (docs/permission-questions.md, Decision 12).
     VacuousClaim,
+    /// A permission set on the way of a `can(...).during(S)` that has no `requires`: nobody says what has to be
+    /// up to use it (docs/permission-questions.md, Decision 5).
+    RequiresMissing,
     /// A `grant` that names a component without `shareable`: it has no policy to rewrite, so the
     /// statement gives nothing there (docs/data-policies.md, Decision 5).
     NotShareable,
@@ -177,6 +180,7 @@ impl Code {
             | Code::VacuousSubject
             | Code::HeldFromStart
             | Code::VacuousClaim
+            | Code::RequiresMissing
             | Code::NotShareable
             | Code::AdmitsNoAccount
             | Code::KeyNotRequired => Severity::Warning,

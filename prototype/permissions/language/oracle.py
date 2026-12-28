@@ -63,7 +63,8 @@ def base(rng):
 def network(rng, m):
     m.networks.setdefault("Internet", None)
     nets, comps = sorted(m.networks), sorted(m.components)
-    m.firewalls, m.needs, m.scenarios = {}, {}, {"Lose": rng.sample(comps, rng.randint(1, 2))}
+    m.firewalls = {}
+    rng.sample(comps, rng.randint(1, 2))  # the draws of the models before P52d
     for f in ("FwA", "FwB"):
         m.firewalls[f] = (rng.random() < 0.2, rng.sample(nets + comps + ["FwA", "FwB"], rng.randint(0, 3)))
         if m.firewalls[f][0]:
@@ -85,9 +86,6 @@ def network(rng, m):
     lost = [c for c in comps if m.components[c]["account"] is None]
     if lost and m.accounts and rng.random() < 0.4:
         m.components[rng.choice(lost)]["terraform"] = True
-    for s in m.sets.values():
-        if m.roles and rng.random() < 0.3:
-            s["requires"] = [rng.choice(roles)]
 
 
 def mark(rng, m):
@@ -355,7 +353,7 @@ def follows(lang, c, chain):
                 held.update((t, held.get(t, True)) for t in what.split(", "))
             else:
                 for x in what.split(", "):
-                    if who not in held or not lang.does(w, sem, who, held[who], ACTION[verb], x, place, True, set()):
+                    if who not in held or not lang.does(w, sem, who, held[who], ACTION[verb], x, place, True, None):
                         return False
                     done.add((ACTION[verb], x))
                     read = x
@@ -398,7 +396,7 @@ def asked(binary, seed, rng, m, lang, count, hold, keep):
 
     def enough(c, good):
         w = lang.world((may & good) | (deny - good))
-        return all(lang.able(v, c, True, set()) for v in lang.homes(w, c)) and not lang.unmarked()
+        return all(lang.able(v, c, True, None) for v in lang.homes(w, c)) and not lang.unmarked()
     for c in cans:
         v, _, why = got.get(L.printed(c), ("no such line", None, []))
         want = lang.can(c, brute=True)
@@ -532,7 +530,7 @@ def one(args):
     m = base(rng)
     safe = together(rng, m)
     if only == "forms":
-        m.firewalls, m.needs, m.scenarios = {}, {}, {}
+        m.firewalls = {}
         lang, count, wrong = S.Language(m), Counter(), []
 
         def hold(name, ok, *why):
@@ -558,8 +556,7 @@ def one(args):
 
     def check(kind, d=None, **kw):
         return {"kind": kind, "origin": None, **(d or {}), **kw}
-    cans = [check("can", deed(rng, m), subject=rng.choice(sets + comps), origin=where(),
-                  during=rng.choice([None, None, "Lose"])) for _ in range(4)]
+    cans = [check("can", deed(rng, m), subject=rng.choice(sets + comps), origin=where()) for _ in range(4)]
     who = rng.choice(["*", "*", "Ci*", "A*", "*er"])
     out = [(s, False) for s in rng.sample(sets, rng.randint(0, 2))]
     pattern = check("cannot", deed(rng, m), subject=who, subject_is_pattern=True, origin=where(), **{"except": out})

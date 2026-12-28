@@ -824,13 +824,15 @@ impl Access {
     }
 }
 
-/// `can(X, "deed", target).from(N)`: whoever holds `X` may do the deed to every target, from every
-/// place in `N`, by the rights he is given (docs/permission-questions.md, Decisions 1, 3 and 4).
+/// `can(X, "deed", target).from(N).during(S)`: whoever holds `X` may do the deed to every target, from every
+/// place in `N`, by the rights he is given (docs/permission-questions.md, Decisions 1, 3 and 4), while the
+/// scenario `S` lasts (Decision 5).
 #[derive(Clone, Debug)]
 pub struct CanCheck {
     pub subject: Holder,
     pub access: Access,
     pub origin: Option<NetworkId>,
+    pub during: Option<ScenarioId>,
     pub span: Span,
 }
 
@@ -839,10 +841,14 @@ impl CanCheck {
     pub fn text(&self, m: &Model) -> String {
         let (word, target) = self.access.text(m);
         let from = self.origin.map(|n| format!(" from {}", m.network(n).name));
+        let during = self
+            .during
+            .map(|s| format!(" during {}", m.scenario(s).name));
         format!(
-            "can({}, \"{word}\", {target}){}",
+            "can({}, \"{word}\", {target}){}{}",
             self.subject.name(m),
-            from.unwrap_or_default()
+            from.unwrap_or_default(),
+            during.unwrap_or_default()
         )
     }
 }
@@ -1047,6 +1053,10 @@ pub struct Scenario {
     /// The hours after the start at which an event of `fails` happens, `after(X, d)`, for the
     /// events written with a time above 0 (docs/ordered-failures.md).
     pub at: Vec<(Basic, Ratio)>,
+    /// What `fails` or `destroys` names and the scenario does not stop, since it has no event of its own: a
+    /// network without a figure, a link that is `partOf` a network. It is `VacuousScenario`, and every check
+    /// reads it as up but `can(...).during(S)`, for which it is in doubt.
+    pub eventless: Vec<Basic>,
 }
 
 impl Scenario {
@@ -1323,6 +1333,16 @@ pub enum Assertion {
 }
 
 impl Assertion {
+    /// The scenario it reads.
+    pub fn scenario(&self) -> Option<ScenarioId> {
+        match self {
+            Assertion::Survives { scenario, .. }
+            | Assertion::MeetsRto { scenario, .. }
+            | Assertion::MeetsRpo { scenario, .. } => Some(*scenario),
+            Assertion::Tolerates { .. } => None,
+        }
+    }
+
     /// The statement as written.
     pub fn span(&self) -> Span {
         match self {

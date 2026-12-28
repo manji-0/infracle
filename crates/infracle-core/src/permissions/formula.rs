@@ -304,6 +304,34 @@ impl<S: Sat> Formula<S> {
         self.pair(false, x, y)
     }
 
+    /// At least `k` of `xs`.
+    pub fn at_least(&mut self, k: usize, mut xs: Vec<Lit>) -> Lit {
+        let given = xs.iter().filter(|&&x| x == self.truth).count();
+        let k = k.saturating_sub(given);
+        xs.retain(|&x| !self.is_const(x));
+        if k == 0 {
+            return self.truth;
+        }
+        if k > xs.len() {
+            return -self.truth;
+        }
+        if k == xs.len() {
+            return self.and(xs);
+        }
+        // `reached[j]`: at least j + 1 of those read so far.
+        let mut reached = vec![-self.truth; k];
+        for x in xs {
+            for j in (0..k).rev() {
+                let one_more = match j {
+                    0 => x,
+                    _ => self.both(reached[j - 1], x),
+                };
+                reached[j] = self.either(reached[j], one_more);
+            }
+        }
+        reached[k - 1]
+    }
+
     /// The literal that leaves an operation as it is, and the one that decides it.
     fn unit_and_zero(&self, conj: bool) -> (Lit, Lit) {
         if conj {
@@ -494,6 +522,31 @@ mod tests {
         assert!(f.value(a) && f.value(b));
         let h = f.and(vec![g, -a]);
         assert_eq!(f.query(h, "a and b and not a"), Ok(false));
+    }
+
+    #[test]
+    fn at_least_counts() {
+        for n in 0..5usize {
+            for k in 0..=n + 1 {
+                for values in 0u32..1 << n {
+                    let mut f = Formula::new(Batsat::new(&Stop::never()), false);
+                    let xs: Vec<Lit> = (0..n).map(|_| f.input("x")).collect();
+                    let (truth, falsity) = (f.truth(), f.falsity());
+                    // A constant of each kind beside them.
+                    let all = [&xs[..], &[truth, falsity]].concat();
+                    let g = f.at_least(k + 1, all);
+                    let set = |(i, &x): (usize, &Lit)| if values >> i & 1 == 1 { x } else { -x };
+                    let mut asked: Vec<Lit> = xs.iter().enumerate().map(set).collect();
+                    asked.push(g);
+                    let asked = f.and(asked);
+                    assert_eq!(
+                        f.query(asked, "").unwrap(),
+                        values.count_ones() as usize >= k,
+                        "{n} {k} {values:b}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

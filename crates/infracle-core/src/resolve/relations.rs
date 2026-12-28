@@ -1059,6 +1059,10 @@ impl Resolver {
                                 self.model.network(n).name
                             );
                             self.err(Code::VacuousScenario, item.name.span, message);
+                            let named = &mut self.model.scenarios[s.index()].eventless;
+                            if !named.contains(&Basic::Network(n)) {
+                                named.push(Basic::Network(n));
+                            }
                             continue;
                         }
                         Node::Link(l) => Basic::Link(l),

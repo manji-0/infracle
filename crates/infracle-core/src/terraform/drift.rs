@@ -2773,7 +2773,7 @@ mod tests {
                 "compromisable",
                 "address",
             ],
-            Kind::PermissionSet => &["anyone", "createdBy"],
+            Kind::PermissionSet => &["anyone", "createdBy", "requires"],
             Kind::Role => &[
                 "degradedBelow",
                 "replicas",

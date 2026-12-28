@@ -17,6 +17,8 @@
 //! - `not decided`: neither. The doubts that are enough for `met`, none of which can be left out, are
 //!   what it rests on.
 //!
+//! With `.during(S)`, what is needed on the way has to be up as well: see [`outage`].
+//!
 //! A step takes one set that is held, so what is held after as many rounds as there are ways to hold a set
 //! is all there is.
 
@@ -30,6 +32,12 @@ use crate::model::*;
 use crate::stop::{Stop, Stopped};
 use crate::terraform::iam::glob;
 use std::collections::BTreeMap;
+use std::rc::Rc;
+
+mod outage;
+pub(crate) use outage::warnings;
+use outage::Outage;
+pub(super) use outage::Plans;
 
 /// The verdict of one `can`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +95,10 @@ enum Doubt {
     Unplaced(PermissionSetId),
     /// A login gets from the place to the component.
     Route(ComponentId),
+    /// What the scenario names, and has no event of its own, is up.
+    Eventless(Basic),
+    /// What the scenario stops is up after all. No check rests on it: it says what makes an `unmet` work.
+    Down(Basic),
     /// The declarations of a file from before the marks hide nothing.
     Unmarked,
     /// An account says that what the guardrail stands for is not there (Decision 12). The verdict takes it at its
@@ -120,6 +132,8 @@ struct Group {
 struct Site {
     /// The steps out of each set that may be held, by an `assume`.
     steps: BTreeMap<usize, Vec<(usize, Lit)>>,
+    /// The sets that may be held.
+    held: Vec<usize>,
     /// Per target, that he does the deed.
     goals: Vec<Lit>,
 }
@@ -150,7 +164,13 @@ pub(super) struct Decided<'m> {
 /// The formula of one check.
 struct Ask<'m> {
     m: &'m Model,
+    check: &'m CanCheck,
     subject: Holder,
+    /// The network of `.from`.
+    asked_from: Option<NetworkId>,
+    places: Rc<Places>,
+    /// What is up, with `.during`.
+    outage: Option<Outage>,
     f: Formula<Batsat>,
     doubts: Vec<(Doubt, Lit)>,
     doubt_at: FxMap<Doubt, Lit>,
@@ -183,11 +203,15 @@ fn unplaced(set: &PermissionSet) -> bool {
 pub(super) fn decide<'m>(
     m: &'m Model,
     attack: &mut Attack<'m>,
+    plans: &mut Plans,
     check: usize,
     smt: bool,
     stop: &Stop,
 ) -> Decided<'m> {
-    let mut ask = Ask::new(m, attack, &m.can[check], smt, stop);
+    let asked = &m.can[check];
+    let places = Rc::new(Places::new(m, attack, asked));
+    let outage = plans.outage(m, asked.during);
+    let mut ask = Ask::new(m, places, asked, outage, smt, stop);
     let mut best = Vec::new();
     let verdict = ask.verdict(&mut best);
     Decided {
@@ -274,27 +298,54 @@ const STOPPED: &str = crate::compromise::STOPPED;
 impl<'m> Ask<'m> {
     fn new(
         m: &'m Model,
-        attack: &mut Attack<'m>,
-        check: &CanCheck,
+        places: Rc<Places>,
+        check: &'m CanCheck,
+        outage: Option<Outage>,
         smt: bool,
         stop: &Stop,
     ) -> Self {
-        let targets = targets(m, &check.access);
-        let (groups, entered) = groups(m, attack, check.origin, &targets);
-        Ask {
+        let mut ask = Ask {
             m,
+            check,
             subject: check.subject,
+            asked_from: check.origin,
+            places,
+            outage,
             f: Formula::new(Batsat::new(stop), smt),
             doubts: Vec::new(),
             doubt_at: Default::default(),
             homes: Vec::new(),
             guards: Default::default(),
             perms: Default::default(),
-            groups,
-            entered,
-            targets,
+            groups: Vec::new(),
+            entered: Vec::new(),
+            targets: targets(m, &check.access),
             sites: Vec::new(),
             stop: stop.clone(),
+        };
+        ask.group();
+        ask
+    }
+
+    /// Puts the places together that no condition of the model, no route of a login and nothing that is down
+    /// tells apart.
+    fn group(&mut self) {
+        let places = self.places.clone();
+        let mut keys = Vec::new();
+        for place in &places.all {
+            let (sends, ways) = self.at(place.at, &places.acted, &place.entered);
+            let key = (&place.told, &place.entered, sends, ways);
+            match keys.iter().position(|k| *k == key) {
+                Some(i) => self.groups[i].places.push(place.at),
+                None => {
+                    let entered = self.group_is(key.2, key.3.clone(), &place.entered);
+                    self.groups.push(Group {
+                        places: vec![place.at],
+                    });
+                    self.entered.push(entered);
+                    keys.push(key);
+                }
+            }
         }
     }
 
@@ -777,6 +828,9 @@ impl<'m> Ask<'m> {
 
     /// That whoever holds a login at the places of `g` gets to `c`.
     fn enters(&mut self, g: usize, c: ComponentId) -> Lit {
+        if let Some(l) = self.gets_to(g, c) {
+            return l;
+        }
         match self.entered[g].contains(&c) {
             true => self.f.truth(),
             false => self.settled(Doubt::Route(c)),
@@ -784,7 +838,8 @@ impl<'m> Ask<'m> {
     }
 
     /// What some held set does to `c`: one that is held by a login alone does it where the login leads.
-    fn done(&mut self, g: usize, held: &[Held], a: Action, c: ComponentId) -> Lit {
+    /// `aim`: the check asks about `c`, and does not only read it on the way.
+    fn done(&mut self, g: usize, held: &[Held], a: Action, c: ComponentId, aim: bool) -> Lit {
         let f = self.f.falsity();
         let mut any = Vec::new();
         for (s, by) in held.iter().enumerate() {
@@ -795,12 +850,17 @@ impl<'m> Ask<'m> {
             if does == f {
                 continue;
             }
+            self.acts(s, c, aim);
+            let plain = self.takes(a, c, false, aim);
+            let plain = self.f.both(by.plain, plain);
             let way = match by.any == by.plain {
-                true => by.any,
+                true => plain,
                 false => {
                     let enters = self.enters(g, c);
                     let login = self.f.both(by.any, enters);
-                    self.f.either(by.plain, login)
+                    let takes = self.takes(a, c, true, aim);
+                    let login = self.f.both(login, takes);
+                    self.f.either(plain, login)
                 }
             };
             any.push(self.f.both(way, does));
@@ -812,6 +872,7 @@ impl<'m> Ask<'m> {
     fn start(&mut self) -> Vec<Held> {
         let f = self.f.falsity();
         let mut held = vec![Held { any: f, plain: f }; self.m.permission_sets.len()];
+        let stands = self.stands();
         for s in start_sets(self.m, self.subject) {
             let anyone = self.m.permission_set(s).anyone;
             let l = match self.subject {
@@ -822,6 +883,8 @@ impl<'m> Ask<'m> {
                 }
                 _ => self.f.truth(),
             };
+            let usable = self.usable(s.index());
+            let l = self.f.and(vec![l, stands, usable]);
             held[s.index()] = Held { any: l, plain: l };
         }
         held
@@ -853,7 +916,12 @@ impl<'m> Ask<'m> {
                     if let std::collections::btree_map::Entry::Vacant(at) = steps.entry(s) {
                         let all = (0..n).filter(|&t| t != s);
                         let all = all.map(|t| (t, self.assumes(g, s, t)));
-                        at.insert(all.filter(|&(_, l)| l != f).collect());
+                        let all: Vec<(usize, Lit)> = all.filter(|&(_, l)| l != f).collect();
+                        let used = all.into_iter().map(|(t, l)| {
+                            let usable = self.usable(t);
+                            (t, self.f.both(l, usable))
+                        });
+                        at.insert(used.collect());
                     }
                 }
                 let mut gains: Vec<(Vec<Lit>, Vec<Lit>)> = vec![Default::default(); n];
@@ -864,13 +932,13 @@ impl<'m> Ask<'m> {
                     }
                 }
                 for &c in &unlocking {
-                    let read = self.done(g, &held, Action::Read, c);
+                    let read = self.done(g, &held, Action::Read, c, false);
                     if read == f {
                         continue;
                     }
                     let comp = m.component(c);
                     for &t in &comp.unlocks {
-                        let mut all = vec![read, self.placed(t.index())];
+                        let mut all = vec![read, self.placed(t.index()), self.usable(t.index())];
                         if comp.uncertain.unlocks.contains(&t) {
                             all.push(self.settled(Doubt::Unlocks(c, t)));
                         }
@@ -890,16 +958,18 @@ impl<'m> Ask<'m> {
                     break;
                 }
             }
+            let sends = self.sends(g);
             let mut goals = Vec::new();
             for target in self.targets.clone() {
                 self.stop.check()?;
                 let goal = match target {
-                    Target::Component(a, c) => self.done(g, &held, a, c),
+                    Target::Component(a, c) => self.done(g, &held, a, c, true),
                     Target::Set(t) => held[t.index()].any,
                 };
-                goals.push(self.f.both(goal, old));
+                goals.push(self.f.and(vec![goal, old, sends]));
             }
-            self.sites.push(Site { steps, goals });
+            let held = (0..n).filter(|&s| held[s].any != f).collect();
+            self.sites.push(Site { steps, held, goals });
         }
         Ok(())
     }
@@ -1137,6 +1207,9 @@ impl<'m> Ask<'m> {
                     continue;
                 }
             }
+            if !self.is_usable(s.index()) {
+                continue;
+            }
             gained[s.index()] = Some((Vec::new(), None, false));
             starts.push(s.index());
         }
@@ -1159,10 +1232,14 @@ impl<'m> Ask<'m> {
                 for &c in &comps {
                     let id = ComponentId(c as u32);
                     let comp = &m.components[c];
-                    if comp.unlocks.is_empty() || !self.is_done(g, s, login, Action::Read, id) {
+                    if comp.unlocks.is_empty()
+                        || !self.is_done(g, s, login, Action::Read, id, false)
+                    {
                         continue;
                     }
-                    let sure = |t: &&PermissionSetId| !comp.uncertain.unlocks.contains(t);
+                    let sure = |t: &&PermissionSetId| {
+                        !comp.uncertain.unlocks.contains(t) && self.is_usable(t.index())
+                    };
                     let sure: Vec<PermissionSetId> =
                         comp.unlocks.iter().filter(sure).copied().collect();
                     let mut all: Vec<&str> = sure.iter().map(|t| names(t.index())).collect();
@@ -1207,7 +1284,7 @@ impl<'m> Ask<'m> {
                 Target::Component(a, c) => {
                     let does = |s: &&usize| {
                         let login = gained[**s].as_ref().map(|(.., login)| *login);
-                        login.is_some_and(|login| self.is_done(g, **s, login, a, c))
+                        login.is_some_and(|login| self.is_done(g, **s, login, a, c, true))
                     };
                     let Some(&by) = order.iter().find(does) else {
                         continue;
@@ -1273,7 +1350,15 @@ impl<'m> Ask<'m> {
 
     /// Whether `s`, held `by_login` alone or not, does `a` to `c` in the model of the last query. Only what
     /// the formula asked is read, so that no gate is built after the solve.
-    fn is_done(&self, g: usize, s: usize, by_login: bool, a: Action, c: ComponentId) -> bool {
+    fn is_done(
+        &self,
+        g: usize,
+        s: usize,
+        by_login: bool,
+        a: Action,
+        c: ComponentId,
+        aim: bool,
+    ) -> bool {
         let may = |a, c| {
             let l = self.perms.get(&(g, s, a, Object::Component(c)));
             l.is_some_and(|&l| self.f.value(l))
@@ -1283,7 +1368,10 @@ impl<'m> Ask<'m> {
             || keys
                 .filter(|k| k.caller || k.caller_uncertain)
                 .all(|k| may(Action::Read, k.key));
-        may(a, c) && keyed && (!by_login || self.entered[g].contains(&c))
+        may(a, c)
+            && keyed
+            && (!by_login || self.is_there(g, c))
+            && self.is_taken(a, c, by_login, aim)
     }
 
     /// The line of set `s` doing `a` to `c`.
@@ -1354,7 +1442,21 @@ impl<'m> Ask<'m> {
                 true => String::new(),
                 false => format!(" from {}", place_names(m, &places)),
             };
-            out.push(format!("{who} does not {word} {}{at}", names.join(", ")));
+            let line = format!("{who} does not {word} {}{at}", names.join(", "));
+            let asked = targets.iter().map(|t| {
+                let at = self.targets.iter().position(|x| x == t);
+                at.expect("a target of the check")
+            });
+            // An attacker is not stopped by an outage, so nothing is said of one where it is the reason.
+            if let Some((down, way)) = self.cut_by(&asked.collect::<Vec<_>>(), &places)? {
+                out.push(format!("{line} while {down}"));
+                if !way.is_empty() {
+                    out.push("with that up:".to_string());
+                    out.extend(way.into_iter().map(|line| format!("  {line}")));
+                }
+                continue;
+            }
+            out.push(line);
             missed.push(Missed {
                 at: out.len(),
                 targets,
@@ -1481,6 +1583,11 @@ impl Doubt {
                     place_names(m, &without.collect::<Vec<_>>())
                 )
             }
+            Doubt::Eventless(b) => format!(
+                "whether {0} is up: the scenario names it, and it has no event of its own that the scenario could stop",
+                m.basic_name(b)
+            ),
+            Doubt::Down(b) => format!("{} being up", m.basic_name(b)),
             Doubt::Taken(g) => {
                 let g = m.unread_guardrail(g);
                 let mut by: Vec<&str> = Vec::new();
@@ -1546,74 +1653,78 @@ fn targets(m: &Model, access: &Access) -> Vec<Target> {
     }
 }
 
-/// The places in `origin`, those together that no condition of the model and no route of a login tells
-/// apart; and per group the components a login gets to.
-fn groups<'m>(
-    m: &'m Model,
-    attack: &mut Attack<'m>,
-    origin: Option<NetworkId>,
-    targets: &[Target],
-) -> (Vec<Group>, Vec<Vec<ComponentId>>) {
-    let admits = m.components.iter().flat_map(|c| c.admits.iter().flatten());
-    let all = m.statements().chain(m.maybe_denies()).chain(admits);
-    let mut told: Vec<NetworkId> = Vec::new();
-    for c in all.flat_map(|st| &st.conditions) {
-        let (Condition::From(nets) | Condition::NotFrom(nets)) = c;
-        for n in nets {
-            if !told.contains(n) {
-                told.push(*n);
+/// One place that a check asks about.
+struct Place {
+    at: Position,
+    /// Whether it is in each network that a condition of the model names.
+    told: Vec<bool>,
+    /// The components a login surely gets to, of those it may act on, when nothing is down.
+    entered: Vec<ComponentId>,
+}
+
+/// The places of a check.
+struct Places {
+    all: Vec<Place>,
+    /// The components a login may act on.
+    acted: Vec<ComponentId>,
+}
+
+impl Places {
+    fn new<'m>(m: &'m Model, attack: &mut Attack<'m>, check: &CanCheck) -> Places {
+        let admits = m.components.iter().flat_map(|c| c.admits.iter().flatten());
+        let all = m.statements().chain(m.maybe_denies()).chain(admits);
+        let mut told: Vec<NetworkId> = Vec::new();
+        for c in all.flat_map(|st| &st.conditions) {
+            let (Condition::From(nets) | Condition::NotFrom(nets)) = c;
+            for n in nets {
+                if !told.contains(n) {
+                    told.push(*n);
+                }
             }
         }
-    }
-    // A login is held once a component that unlocks it is read, and then acts on the others and the targets.
-    let all = (0..m.components.len() as u32).map(ComponentId);
-    let mut acted: Vec<ComponentId> = all
-        .filter(|&c| !m.component(c).unlocks.is_empty())
-        .collect();
-    if !acted.is_empty() {
-        for t in targets {
-            match *t {
-                Target::Component(_, c) if !acted.contains(&c) => acted.push(c),
-                _ => {}
+        // A login is held once a component that unlocks it is read, and then acts on the others and the targets.
+        let all = (0..m.components.len() as u32).map(ComponentId);
+        let mut acted: Vec<ComponentId> = all
+            .filter(|&c| !m.component(c).unlocks.is_empty())
+            .collect();
+        if !acted.is_empty() {
+            for t in targets(m, &check.access) {
+                match t {
+                    Target::Component(_, c) if !acted.contains(&c) => acted.push(c),
+                    _ => {}
+                }
             }
         }
-    }
-    let mut keys: Vec<(Vec<bool>, Vec<ComponentId>)> = Vec::new();
-    let mut groups: Vec<Group> = Vec::new();
-    for place in positions_of(m, origin) {
-        let told = told.iter().map(|&n| match place {
-            Position::Network(x) => inside(m, x, n),
-            Position::Elsewhere => false,
-        });
-        let told: Vec<bool> = told.collect();
-        let mut enters = |c: &ComponentId| {
-            let comp = m.component(*c);
-            if comp.attaches.is_empty() {
-                // A generated component on no network the import could name may be behind any.
-                let stores = comp.ty.as_deref().is_some_and(|t| STORES.contains(&t));
-                return stores || !generated(&comp.terraform, comp.marked);
-            }
-            match place {
-                Position::Network(n) => attack.surely_connects(n, *c),
+        let all = positions_of(m, check.origin).into_iter().map(|place| {
+            let told = told.iter().map(|&n| match place {
+                Position::Network(x) => inside(m, x, n),
                 Position::Elsewhere => false,
+            });
+            let told: Vec<bool> = told.collect();
+            let mut enters = |c: &ComponentId| {
+                let comp = m.component(*c);
+                if comp.attaches.is_empty() {
+                    // A generated component on no network the import could name may be behind any.
+                    let stores = comp.ty.as_deref().is_some_and(|t| STORES.contains(&t));
+                    return stores || !generated(&comp.terraform, comp.marked);
+                }
+                match place {
+                    Position::Network(n) => attack.surely_connects(n, *c),
+                    Position::Elsewhere => false,
+                }
+            };
+            let entered: Vec<ComponentId> = acted.iter().copied().filter(|c| enters(c)).collect();
+            Place {
+                at: place,
+                told,
+                entered,
             }
-        };
-        let entered: Vec<ComponentId> = acted.iter().copied().filter(|c| enters(c)).collect();
-        let key = (told, entered);
-        match keys.iter().position(|k| *k == key) {
-            Some(i) => groups[i].places.push(place),
-            None => {
-                keys.push(key);
-                groups.push(Group {
-                    places: vec![place],
-                });
-            }
+        });
+        Places {
+            all: all.collect(),
+            acted,
         }
     }
-    (
-        groups,
-        keys.into_iter().map(|(_, entered)| entered).collect(),
-    )
 }
 
 /// `places` as a check names them: a network stands for its parts when all of them are there.

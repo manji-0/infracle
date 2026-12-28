@@ -45,7 +45,7 @@ impl Resolver {
                 );
                 return;
             }
-            "can" => (3, &[("from", Some(1))]),
+            "can" => (3, &[("from", Some(1)), ("during", Some(1))]),
             _ if FORMS.contains(&name) => {
                 self.err(
                     Code::UnknownPredicate,

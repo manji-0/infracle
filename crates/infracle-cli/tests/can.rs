@@ -78,7 +78,7 @@ fn diagnostics(text: &str) -> Vec<String> {
 fn the_core_cases_have_the_verdicts_derived_by_hand() {
     let path = repo_root().join("prototype/permissions/language/core.infra");
     let text = fs::read_to_string(path).unwrap();
-    let later = [".during(", ".withFootholds(", ".withPermissions("];
+    let later = [".withFootholds(", ".withPermissions("];
     let mut model = String::new();
     let mut want = Vec::new();
     for line in text.lines() {
@@ -89,25 +89,35 @@ fn the_core_cases_have_the_verdicts_derived_by_hand() {
                 model += &format!("{check}\n");
             }
             _ if line.starts_with("cannot(") || line.starts_with("resists") => {}
-            _ => {
-                let at = line.find(", requires: [");
-                let end = at.map(|at| at + line[at..].find(']').unwrap() + 1);
-                let line = match (at, end) {
-                    (Some(at), Some(end)) => format!("{}{}", &line[..at], &line[end..]),
-                    _ => line.to_string(),
-                };
-                model += &format!("{line}\n");
-            }
+            _ => model += &format!("{line}\n"),
         }
     }
-    let printed = |check: &str| check.replace(").from(", ") from ").replace("): ", ": ");
+    let printed = |check: &str| {
+        let (check, verdict) = check.split_once("): ").unwrap();
+        let (call, methods) = check.split_once(").").unwrap();
+        let methods = methods.replace(").", " ").replace('(', " ");
+        format!("{call}) {methods}: {verdict}")
+    };
     let got: Vec<String> = verdicts(&run("verify", &model))
         .iter()
         .map(|v| v.split(" / ").next().unwrap().to_string())
         .collect();
     assert!(want.len() > 40, "{}", want.len());
+    // The letter of Decision 5, which the next two commits depart from: the target need not be up, and a set
+    // without `requires` needs nothing.
+    let to_come = [
+        "OpStop, \"read\"",
+        "OpStop, \"write\"",
+        "NetDb).from(Corp).during(LoseNetDb)",
+        "GenOp",
+        "GenBox",
+        "OpGenIdp",
+    ];
     for (want, got) in want.iter().zip(&got) {
-        let want = match want.contains(".from(") {
+        if to_come.iter().any(|x| want.contains(x)) {
+            continue;
+        }
+        let want = match want.contains(").") {
             true => printed(want),
             false => want.clone(),
         };
@@ -264,10 +274,10 @@ fn each_form_written_wrongly_is_one_error() {
         ("can(Op, \"hold\", Db)", "WrongKind: `Db` is a component, expected a permission set"),
         ("can(Op, \"read\", Op)", "WrongKind: `Op` is a permission set, expected a component or a role"),
         ("can(Db, \"read\", Nowhere)", "UnknownReference: `Nowhere` is not declared"),
-        ("can(Op, \"read\", Db).during(Db)", "UnknownMethod: `can` has no method `.during`. It takes `.from(N)`; what can be done while something is down is not asked yet"),
-        ("can(Op, \"read\", Db).except(Op)", "UnknownMethod: `can` has no method `.except`. It takes `.from(N)`, and has one subject"),
-        ("can(Op, \"hold\", \"*\").besides(Op)", "UnknownMethod: `can` has no method `.besides`. It takes `.from(N)`"),
-        ("can(Op, \"read\", Db).withFootholds(1)", "UnknownMethod: `can` has no method `.withFootholds`. It takes `.from(N)`"),
+        ("can(Op, \"read\", Db).during(Db)", "WrongKind: `Db` is a component, expected a scenario"),
+        ("can(Op, \"read\", Db).except(Op)", "UnknownMethod: `can` has no method `.except`. It takes `.from(N)` and `.during(S)`, and has one subject"),
+        ("can(Op, \"hold\", \"*\").besides(Op)", "UnknownMethod: `can` has no method `.besides`. It takes `.from(N)` and `.during(S)`"),
+        ("can(Op, \"read\", Db).withFootholds(1)", "UnknownMethod: `can` has no method `.withFootholds`. It takes `.from(N)` and `.during(S)`"),
     ] {
         let got = diagnostics(&format!("{op}{check}"));
         assert!(got.len() == 1 && got[0].starts_with(want), "{check}: {got:?}");

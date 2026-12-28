@@ -10,16 +10,33 @@ use infracle_syntax::{Arg, Predicate};
 /// What a method that another check has, or that a later stage reads, is not on a `can`.
 pub(super) fn why_not(method: &str) -> &'static str {
     match method {
-        "during" => {
-            ". It takes `.from(N)`; what can be done while something is down is not asked yet"
+        "except" => {
+            ". It takes `.from(N)` and `.during(S)`, and has one subject, so there is none to take out"
         }
-        "except" => ". It takes `.from(N)`, and has one subject, so there is none to take out",
-        _ => ". It takes `.from(N)`",
+        _ => ". It takes `.from(N)` and `.during(S)`",
     }
 }
 
 impl Resolver {
-    /// `can(X, "deed", target).from(N)`.
+    /// The one argument of the method `word` of `p`: `Some(None)` when the method is not there, `None` after
+    /// an error.
+    fn once(&mut self, p: &Predicate, word: &str, kind: Root) -> Option<Option<Node>> {
+        let mut all = p.chain.iter().filter(|c| c.name.name == word);
+        match (all.next(), all.next()) {
+            (None, _) => Some(None),
+            (Some(_), Some(second)) => {
+                let message = format!("`.{word}` is given twice");
+                self.err(Code::InvalidClause, second.name.span, message);
+                None
+            }
+            (Some(call), None) => match call.args.as_slice() {
+                [arg] => self.node(arg, &[kind]).map(Some),
+                _ => None,
+            },
+        }
+    }
+
+    /// `can(X, "deed", target).from(N).during(S)`.
     pub(super) fn can(&mut self, p: &Predicate) {
         let call = &p.call;
         let subject = match &call.args[0] {
@@ -40,27 +57,24 @@ impl Resolver {
             },
         };
         let access = self.access(&call.args[1], &call.args[2]);
-        let mut from = p.chain.iter().filter(|c| c.name.name == "from");
-        let origin = match (from.next(), from.next()) {
-            (None, _) => Some(None),
-            (Some(_), Some(second)) => {
-                let message = "`.from` is given twice";
-                self.err(Code::InvalidClause, second.name.span, message);
-                None
-            }
-            (Some(from), None) => match from.args.first() {
-                Some(arg) if from.args.len() == 1 => match self.node(arg, &[Root::Network]) {
-                    Some(Node::Network(n)) => Some(Some(n)),
-                    _ => None,
-                },
-                _ => None,
-            },
-        };
-        if let (Some(subject), Some(access), Some(origin)) = (subject, access, origin) {
+        let origin = self.once(p, "from", Root::Network);
+        let during = self.once(p, "during", Root::Scenario);
+        if let (Some(subject), Some(access), Some(origin), Some(during)) =
+            (subject, access, origin, during)
+        {
+            let origin = origin.map(|n| match n {
+                Node::Network(n) => n,
+                _ => unreachable!("a network was asked for"),
+            });
+            let during = during.map(|s| match s {
+                Node::Scenario(s) => s,
+                _ => unreachable!("a scenario was asked for"),
+            });
             self.model.can.push(CanCheck {
                 subject,
                 access,
                 origin,
+                during,
                 span: p.span,
             });
         }

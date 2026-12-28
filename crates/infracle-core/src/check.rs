@@ -24,6 +24,7 @@ impl<'m> Checked<'m> {
             Err(diags)
         } else {
             diags.extend(no_hard_requirement(model));
+            diags.extend(crate::permissions::during_warnings(model));
             Ok(Checked {
                 model,
                 warnings: diags,
@@ -713,12 +714,18 @@ fn vacuous_scenarios(model: &Model) -> Vec<Diagnostic> {
     model
         .scenarios
         .iter()
-        .filter(|sc| {
-            !stopped_events(model, sc)
-                .iter()
-                .any(|b| touched.contains(b))
+        .enumerate()
+        .filter(|(i, sc)| {
+            // One that a `can` alone names is judged by what that check reads (`permissions::during_warnings`).
+            let id = ScenarioId(*i as u32);
+            let in_can = model.can.iter().any(|c| c.during == Some(id));
+            let elsewhere = model.assertions.iter().any(|a| a.scenario() == Some(id));
+            (elsewhere || !in_can)
+                && !stopped_events(model, sc)
+                    .iter()
+                    .any(|b| touched.contains(b))
         })
-        .map(|sc| {
+        .map(|(_, sc)| {
             Diagnostic::new(
                 Code::VacuousScenario,
                 sc.span,

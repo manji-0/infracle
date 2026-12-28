@@ -90,3 +90,180 @@ fn requires_of_a_set_takes_roles_and_flows_alone() {
         assert!(got[0].starts_with(code), "{kind}: {got:?}");
     }
 }
+
+// ---- `.during` --------------------------------------------------------------------------------------
+
+/// Each `can` of the output of `verify` with its lines, joined by ` / `.
+fn verdicts(text: &str) -> Vec<String> {
+    let run = run("verify", text);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+    let mut out: Vec<String> = Vec::new();
+    let mut inside = false;
+    for line in run.stdout.lines() {
+        if line.starts_with("can(") {
+            out.push(line.to_string());
+            inside = true;
+        } else if inside && line.starts_with("  ") {
+            *out.last_mut().unwrap() += &format!(" / {}", line.trim());
+        } else {
+            inside = false;
+        }
+    }
+    out
+}
+
+const SETS: &str = r#"const Sso: PermissionSet = { label: "signs in by the provider", allow: [delete(Db)], trusts: [], requires: [Idp] }
+const Key: PermissionSet = { label: "signs in by a hardware key", allow: [delete(Db)], trusts: [], requires: [] }
+const Start: PermissionSet = { label: "an operator", allow: [], trusts: [], requires: [] }
+const Short: PermissionSet = { label: "the short way", allow: [delete(Db)], trusts: [Start], requires: [Idp] }
+const One: PermissionSet = { label: "the long way", allow: [], trusts: [Start], requires: [] }
+const Two: PermissionSet = { label: "its end", allow: [delete(Db)], trusts: [One], requires: [] }
+"#;
+
+#[test]
+fn an_unmet_says_what_is_down_and_the_way_without_it() {
+    let got = verdicts(&format!(
+        "{SETS}can(Sso, \"delete\", Db).during(LoseAz1)\ncan(Key, \"delete\", Db).during(LoseAz1)\ncan(Start, \"hold\", Short).during(LoseIdp)\ncan(Sso, \"read\", Db).during(LoseIdp)\ncan(Sso, \"delete\", Db)"
+    ));
+    assert_eq!(
+        got,
+        [
+            "can(Sso, \"delete\", Db) during LoseAz1: unmet / Sso does not delete Db while Az1 is down / with that up: / Sso deletes Db",
+            "can(Key, \"delete\", Db) during LoseAz1: met / Key deletes Db",
+            "can(Start, \"hold\", Short) during LoseIdp: unmet / Start does not come to hold Short while IdpA is down / with that up: / Start assumes Short",
+            // Not the outage: he may not do it with everything up either.
+            "can(Sso, \"read\", Db) during LoseIdp: unmet / Sso does not read Db",
+            "can(Sso, \"delete\", Db): met / Sso deletes Db",
+        ]
+    );
+}
+
+/// The chain that is printed is the one that works, though a shorter one would without the outage.
+#[test]
+fn a_met_prints_a_way_of_which_each_set_is_usable() {
+    let got = verdicts(&format!(
+        "{SETS}can(Start, \"delete\", Db)\ncan(Start, \"delete\", Db).during(LoseIdp)"
+    ));
+    assert_eq!(
+        got,
+        [
+            "can(Start, \"delete\", Db): met / Start assumes Short / Short deletes Db",
+            "can(Start, \"delete\", Db) during LoseIdp: met / Start assumes One / One assumes Two / Two deletes Db",
+        ]
+    );
+}
+
+/// `.during` is written once, names a scenario, and stands before or after `.from`.
+#[test]
+fn during_takes_one_scenario() {
+    let with = |check: &str| {
+        format!("const N: Network = {{ label: \"n\" }}\n{SETS}can(Sso, \"delete\", Db){check}")
+    };
+    for fine in [
+        ".during(LoseIdp)",
+        ".from(N).during(LoseIdp)",
+        ".during(LoseIdp).from(N)",
+    ] {
+        assert_eq!(diagnostics(&with(fine)), [""; 0], "{fine}");
+        let from = if fine.contains("from") { " from N" } else { "" };
+        let got = verdicts(&with(fine));
+        let line = format!("can(Sso, \"delete\", Db){from} during LoseIdp: unmet");
+        assert!(got[0].starts_with(&line), "{got:?}");
+    }
+    for (wrong, code) in [
+        (
+            ".during(LoseIdp).during(LoseAz1)",
+            "InvalidClause: `.during` is given twice",
+        ),
+        (".during(IdpA)", "WrongKind"),
+        (".during()", "BadArity"),
+        (".during(LoseIdp, LoseAz1)", "BadArity"),
+        (".during(Nothing)", "UnknownReference"),
+        (".during(\"Lose*\")", "WrongKind"),
+    ] {
+        let got = diagnostics(&with(wrong));
+        assert_eq!(got.len(), 1, "{wrong}: {got:?}");
+        assert!(got[0].starts_with(code), "{wrong}: {got:?}");
+    }
+    let got = diagnostics(
+        &with("")
+            .replace("can(", "cannot(")
+            .replace("Db)", "Db).during(LoseIdp)"),
+    );
+    assert!(
+        got.iter().any(|d| d.starts_with("UnknownMethod")),
+        "{got:?}"
+    );
+}
+
+/// A set on the way that does not say what it needs is a warning, once, and one that is not on it is none.
+#[test]
+fn a_set_on_the_way_without_requires_is_a_warning() {
+    let model = "const Silent: PermissionSet = { label: \"s\", allow: [delete(Db)], trusts: [Start] }\nconst Beside: PermissionSet = { label: \"leads nowhere\", allow: [], trusts: [Start] }\nconst Far: PermissionSet = { label: \"nobody assumes it\", allow: [delete(Db)], trusts: [] }\nconst Start: PermissionSet = { label: \"s\", allow: [], trusts: [], requires: [] }\nconst Sso: PermissionSet = { label: \"another way in\", allow: [], trusts: [], requires: [Idp] }\n";
+    let two =
+        "can(Start, \"delete\", Db).during(LoseIdp)\ncan(Start, \"delete\", Db).during(LoseAz1)";
+    let got = diagnostics(&format!("{model}{two}"));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        got[0].starts_with("RequiresMissing: permission set `Silent` does not say"),
+        "{got:?}"
+    );
+    assert_eq!(
+        diagnostics(&format!("{model}can(Start, \"delete\", Db)")),
+        [""; 0]
+    );
+    assert_eq!(
+        diagnostics(&format!("{model}cannot(Start, \"delete\", Db)")),
+        [""; 0]
+    );
+}
+
+/// A scenario that touches nothing that such a check reads is no silent plain `can`.
+#[test]
+fn a_scenario_without_an_effect_is_a_warning() {
+    let model = "const Other: Component = { label: \"o\", type: \"vm\", in: R }\nconst LoseOther: Scenario = { label: \"o\", fails: [Other] }\nconst Key: PermissionSet = { label: \"k\", allow: [delete(Db), read(Db)], trusts: [], requires: [] }\nconst Sso: PermissionSet = { label: \"s\", allow: [], trusts: [], requires: [Idp] }\n";
+    let got = diagnostics(&format!(
+        "{model}can(Key, \"delete\", Db).during(LoseOther)"
+    ));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        got[0].starts_with("VacuousScenario: scenario `LoseOther` stops nothing that this check"),
+        "{got:?}"
+    );
+    // The scenario stops what another set needs: that this one goes on is what the check says. And what it is
+    // about is down.
+    for scenario in ["LoseIdp", "LoseDb"] {
+        let check = format!("{model}can(Key, \"delete\", Db).during({scenario})");
+        assert_eq!(diagnostics(&check), [""; 0], "{scenario}");
+    }
+}
+
+/// `cannot`, `resistsCompromise` and a plain `can` do not read `requires`: no output but the warnings changes.
+#[test]
+fn nothing_else_reads_requires() {
+    let plain = SETS
+        .replace(", requires: [Idp]", "")
+        .replace(", requires: []", "");
+    let checks = "const Internet: Network = { label: \"i\" }\nconst Web: Component = { label: \"w\", type: \"vm\", in: R, attaches: [Internet], runsAs: [Start] }\ncannot(Start, \"delete\", Db)\ncannot(Sso, \"hold\", \"*\")\ncan(Start, \"delete\", Db)\ncan(Web, \"delete\", Db)\nresistsCompromise(Web, 0)";
+    let out = |command: &str, text: &str| {
+        let all = run(command, text).stdout;
+        // Each run has a folder of its own.
+        let lines = all.lines().map(|l| l.rsplit("model.infra").next().unwrap());
+        lines.map(String::from).collect::<Vec<_>>()
+    };
+    for command in [
+        "verify",
+        "compromise",
+        "avail",
+        "cuts",
+        "impact",
+        "check",
+        "diagram",
+    ] {
+        assert_eq!(
+            out(command, &format!("{SETS}{checks}")),
+            out(command, &format!("{plain}{checks}")),
+            "{command}"
+        );
+    }
+}

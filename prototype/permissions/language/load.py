@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -107,6 +108,7 @@ def copies(path, made):
         texts = [t.replace(base.group(0), f'extends "{b}"', 1) for t, b in zip(texts, bases)]
         lines = bases[2] + lines
     texts[0] = NAMES.sub(r"\1", re.sub(r"uncertain\(caller\((\w+)\)\)", r"\1", texts[0]))
+    texts[0] = re.sub(r"\b(?:primary\((\w+)\)|share\((\w+), [\d.]+\))", r"\1\2", texts[0])
     out = []
     for t in texts:
         with tempfile.NamedTemporaryFile("w", suffix=".infra", delete=False) as f:
@@ -125,7 +127,15 @@ def load(path):
     finally:
         for f in made:
             os.unlink(f)
-    m.firewalls, m.scenarios, m.needs = {}, {}, {}
+    m.firewalls = {}
+    # What each declaration writes, with the fields of its `override`, for outage.py.
+    m.facts = {}
+    for it in marked:
+        if it[0] == "const":
+            m.facts[it[1]] = (it[2], dict(it[3]), set())
+        elif it[0] == "override":
+            m.facts[it[1]][1].update(it[2])
+            m.facts[it[1]][2].update(it[2])
     # The networks and the firewalls that the import wrote.
     m.imported = {it[1] for it in items if it[0] == "const" and "terraform" in it[-1]} - set(m.components) - set(m.sets)
     for it in items:
@@ -134,13 +144,10 @@ def load(path):
         _, name, kind, f = it
         if kind in ("Firewall", "SecurityGroup"):
             m.firewalls[name] = (f.get("allowsAll") == "true", L.lst(f.get("allows", "[]")))
-        elif kind == "Scenario":
-            m.scenarios[name] = L.lst(f.get("fails", "[]"))
+        elif kind in ("Scenario", "Flow", "Link", "Domain"):
             m.components.pop(name, None)
-        elif kind == "Role" and "needs" in f:
-            m.needs[name] = int(f["needs"])
-        elif kind == "PermissionSet" and "requires" in f:
-            m.sets[name]["requires"] = L.lst(f["requires"])
+        elif kind == "PermissionSet" and "requires" in m.facts[name][1]:
+            m.sets[name]["requires"] = L.lst(m.facts[name][1]["requires"])
     for it in items:
         if it[0] in ("const", "override") and it[1] in m.components:
             if "terraform" in it[-1]:
@@ -210,12 +217,15 @@ def mark_text(m, mark):
     return f"{owner}.{word}: {S.P.stmt_text({k: v for k, v in table[owner][field][i].items() if k != 'uncertain'})}"
 
 
-def evaluate(path, mutant=None, detail=False):
+def evaluate(path, mutant=None, detail=False, took=None):
     m = load(path)
     lang = S.Language(m, mutant)
     out = []
     for c in m.checks:
+        start = time.monotonic()
         v = lang.verdict(c)
+        if took is not None:
+            took.append(time.monotonic() - start)
         out.append((c["text"], v))
         if not detail:
             continue
@@ -244,8 +254,9 @@ def expectations(path):
 
 
 def readable(text):
-    """A sentence that the binary reads: P52a has the forms of `cannot` but for the join, P52c has `can`."""
-    return not re.search(r"\.(withFootholds|withPermissions|during)\(", text)
+    """A sentence that the binary reads: P52a has the forms of `cannot` but for the join, P52c has `can` and
+    P52d its `.during`."""
+    return not re.search(r"\.(withFootholds|withPermissions)\(", text)
 
 
 VERDICT = re.compile(r"^((?:cannot|can|resistsCompromise)\(.*): (met|unmet|not decided)(?: \(|$)")
@@ -332,7 +343,8 @@ def arguments(c):
 
 def methods(c):
     out = [(m, [named(*x) for x in c[m]]) for m in ("except", "besides") if c.get(m)]
-    return out + ([("from", [c["origin"]])] if c["origin"] else [])
+    out += [("from", [c["origin"]])] if c["origin"] else []
+    return out + ([("during", [c["during"]])] if c.get("during") else [])
 
 
 def sentence(c):
@@ -350,8 +362,7 @@ def printed(c):
 
 
 def today_text(path):
-    """core.infra as the binary can read it: with its marks, no field of a later stage, and only the
-    sentences it reads."""
+    """core.infra with the sentences that the binary reads."""
     out = []
     for line in open(path):
         line = line.rstrip("\n")
@@ -360,8 +371,6 @@ def today_text(path):
             if readable(text):
                 out.append(text)
             continue
-        if ": PermissionSet" in line:
-            line = re.sub(r", requires: \[[^\]]*\]", "", line)
         out.append(line)
     return "\n".join(out) + "\n"
 
@@ -370,26 +379,47 @@ def today_text(path):
 AGED = ("old-imports-trusted", "unmarked-component-trusted")
 
 
+def extremes_answer(i):
+    """Whether the extreme worlds give the verdict of check `i` of core.infra that every world gives."""
+    lang = S.Language(load(os.path.join(HERE, "core.infra")))
+    c = lang.m.checks[i]
+    return lang.can(c) == lang.can(c, brute="outage" if c.get("during") else True)
+
+
+def flips(path, mutant, got, slow):
+    """The checks whose verdict `mutant` changes. Those of `slow` are asked only when no other one changes."""
+    lang = S.Language(load(path), mutant)
+    out = []
+    for part in (False, True):
+        for i, c in enumerate(lang.m.checks):
+            if (i in slow) == part and not (part and out) and lang.verdict(c) != got[i][1]:
+                out.append(c["text"])
+    return out
+
+
 def core(binary=None):
     path = os.path.join(HERE, "core.infra")
     want = expectations(path)
-    got = evaluate(path)
+    took = []
+    got = evaluate(path, took=took)
+    slow = {i for i, s in enumerate(took) if s > 1}
     bad = [f"{t}: want {v}, semantics.py gives {g}" for (t, v), (_, g) in zip(want, got) if v != g]
     m = load(path)
     lang = S.Language(m)
     asked_only = "--asked" in sys.argv
-    for c in m.checks:
-        if not asked_only and c["kind"] == "can" and lang.can(c, brute=False) != lang.can(c, brute=True):
-            bad.append(f"{c['text']}: the two extreme worlds do not answer for all of them")
+    cans = [] if asked_only else [i for i, c in enumerate(m.checks) if c["kind"] == "can"]
+    with ProcessPoolExecutor(10) as ex:
+        same = list(ex.map(extremes_answer, cans))
+    bad += [f"{m.checks[i]['text']}: the two extreme worlds do not answer for all of them" for i, ok in zip(cans, same) if not ok]
     mutants = [] if asked_only else [x for x in S.MUTANTS if x not in AGED]
-    with ProcessPoolExecutor(14) as ex:
-        answers = list(ex.map(evaluate, [path] * len(mutants), mutants))
+    with ProcessPoolExecutor(10) as ex:
+        n = len(mutants)
+        answers = list(ex.map(flips, [path] * n, mutants, [got] * n, [slow] * n))
     for mutant, changed in zip(mutants, answers):
-        flips = [t for (t, v), (_, g) in zip(got, changed) if v != g]
-        if not flips:
+        if not changed:
             bad.append(f"no check catches the reading {mutant}")
         elif "-v" in sys.argv:
-            print(f"  {mutant}: changes {len(flips)}, first {flips[0]}")
+            print(f"  {mutant}: changes {len(changed)}, first {changed[0]}")
     # One declaration of a file from before the marks, a component too, and no `can` is `met`.
     old = "\nconst Old: Component = { label: \"a bucket without marks\", type: \"s3\", in: R, terraform: \"aws_s3_bucket.old\" }\n"
     with tempfile.TemporaryDirectory() as d:
@@ -427,7 +457,8 @@ def core(binary=None):
 
 # What the binary says to each form, alone in a model that is otherwise fine.
 REFUSED = [
-    ('can(Glass, "delete", Db).during(IdpDown)', "UnknownMethod", "is not asked yet"),
+    ('can(Glass, "delete", Db).during(Db)', "WrongKind", "expected a scenario"),
+    ('cannot(Glass, "delete", Db).during(Down)\nconst Down: Scenario = { label: "d", fails: [Db] }', "UnknownMethod", "no method `.during`"),
     ('can(Glass, "any", Db)', "InvalidClause", "asks about one deed"),
     ('can("G*", "delete", Db)', "InvalidClause", "has one subject"),
     ('can(Glass, both(read(Db), delete(Db)))', "InvalidClause", "one check for each"),
@@ -436,7 +467,7 @@ REFUSED = [
     ('can(Glass, "delete", Db).from(Internet).from(Internet)', "InvalidClause", "given twice"),
     ('cannot(Glass, "delete", Db).withFootholds(0)', "UnknownMethod", "no method `.withFootholds`"),
     ("resistsCompromise(Db, 1).withPermissions()", "UnknownMethod", "no method `.withPermissions`"),
-    ("const M: PermissionSet = { label: \"m\", requires: [Idp] }\nconst Idp: Role = { label: \"i\", needs: 1 }", None, None),
+    ("const M: PermissionSet = { label: \"m\", requires: [soft(Idp)] }\nconst Idp: Role = { label: \"i\", needs: 1 }", "InvalidClause", "has to be up"),
 ]
 PLAIN = """const R: Region = { label: "r" }
 const Internet: Network = { label: "internet" }

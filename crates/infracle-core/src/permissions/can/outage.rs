@@ -1,0 +1,603 @@
+//! `can(...).during(S)` (docs/permission-questions.md, Decision 5): what an operator still uses while a scenario
+//! lasts. A set needs its `requires`, a secret that is read on the way and each key have to be up, a login needs a
+//! route that is up, and nobody sends from a place that is down.
+//!
+//! **What is up is what `survives` reads:** the gates of [`Circuit`], with [`stopped_events`] down. The one
+//! difference is what a leaf gives. There it is a boolean; here it is a literal, since some of it nobody knows.
+//! The basis is the estimate, because a contract under `--basis sla` hides the zone a component is in. The mode is
+//! the core function: what is degraded serves, and one more failure never brings anything up.
+
+use super::*;
+use crate::circuit::{Basis, Circuit, Mode, ReadCore};
+use crate::diag::{Code, Diagnostic};
+use crate::loss::stopped_events;
+use crate::network::find_paths;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+
+/// A scenario as the checks that are `.during` it read it.
+struct Plan {
+    scenario: ScenarioId,
+    circuit: Circuit,
+    stopped: Vec<Basic>,
+    /// What it names and the language does not let it stop.
+    eventless: Vec<Basic>,
+}
+
+impl Plan {
+    fn names(&self, b: Basic) -> bool {
+        self.stopped.contains(&b) || self.eventless.contains(&b)
+    }
+}
+
+/// The scenarios of a model, each worked out once.
+#[derive(Default)]
+pub(in crate::permissions) struct Plans(HashMap<ScenarioId, Rc<Plan>>);
+
+impl Plans {
+    pub(super) fn outage(&mut self, m: &Model, during: Option<ScenarioId>) -> Option<Outage> {
+        let scenario = during?;
+        let plan = self.0.entry(scenario).or_insert_with(|| {
+            let is = m.scenario(scenario);
+            Rc::new(Plan {
+                scenario,
+                circuit: match is.eventless[..] {
+                    [] => Circuit::build_unchecked(m, Basis::Estimate),
+                    _ => Circuit::build_during(m, &is.eventless),
+                },
+                stopped: stopped_events(m, is),
+                eventless: is.eventless.clone(),
+            })
+        });
+        Some(Outage::new(plan.clone(), false))
+    }
+}
+
+/// How a login at one place gets to a component.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Way {
+    to: ComponentId,
+    /// The model proves the route when nothing is down.
+    proven: bool,
+    /// A route to one of its networks is up, and one to each of them.
+    some: Lit,
+    all: Lit,
+}
+
+/// What of one check is up.
+pub(super) struct Outage {
+    plan: Rc<Plan>,
+    /// Whether what the scenario stops is a doubt ([`Doubt::Down`]) instead of down: to say what it takes to
+    /// make an `unmet` work.
+    suppose: bool,
+    gates: HashMap<GateId, Lit>,
+    nodes: HashMap<Node, Lit>,
+    usable: FxMap<usize, Lit>,
+    /// By deed, component, whether by a login, and whether the check asks about it.
+    takes: FxMap<(Action, ComponentId, bool, bool), Lit>,
+    /// Per group: that somebody sends from there, and the ways of a login.
+    sends: Vec<Lit>,
+    ways: Vec<Vec<Way>>,
+    /// Each set that does something to a component, and whether the check asks about it.
+    acts: BTreeSet<(usize, ComponentId, bool)>,
+    /// What the scenario names that something read here depends on.
+    read: BTreeSet<Basic>,
+}
+
+impl Outage {
+    fn new(plan: Rc<Plan>, suppose: bool) -> Outage {
+        Outage {
+            plan,
+            suppose,
+            gates: HashMap::new(),
+            nodes: HashMap::new(),
+            usable: Default::default(),
+            takes: Default::default(),
+            sends: Vec::new(),
+            ways: Vec::new(),
+            acts: BTreeSet::new(),
+            read: BTreeSet::new(),
+        }
+    }
+}
+
+/// Reads the gates into literals.
+struct Leaves<'a, 'm> {
+    ask: &'a mut Ask<'m>,
+    plan: &'a Plan,
+    suppose: bool,
+}
+
+impl ReadCore for Leaves<'_, '_> {
+    type Value = Lit;
+
+    fn event(&mut self, b: Basic) -> Lit {
+        if self.plan.stopped.contains(&b) {
+            return match self.suppose {
+                true => self.ask.settled(Doubt::Down(b)),
+                false => self.ask.f.falsity(),
+            };
+        }
+        if self.plan.eventless.contains(&b) {
+            return self.ask.settled(Doubt::Eventless(b));
+        }
+        self.ask.f.truth()
+    }
+
+    fn at_least(&mut self, k: usize, of: Vec<Lit>) -> Lit {
+        self.ask.f.at_least(k, of)
+    }
+}
+
+impl<'m> Ask<'m> {
+    /// That `n` is up while the scenario lasts.
+    fn up(&mut self, n: Node) -> Lit {
+        let l = self.up_unread(n);
+        self.notice(n);
+        l
+    }
+
+    /// Notes what the scenario does to `n`, which the check reads or is about.
+    fn notice(&mut self, n: Node) {
+        if let Some(o) = &mut self.outage {
+            let c = &o.plan.circuit;
+            let support = c.support(c.root(n), Mode::Core).into_iter();
+            let named = support.map(|e| c.event_node(e));
+            o.read.extend(named.filter(|&b| o.plan.names(b)));
+        }
+    }
+
+    /// [`Ask::up`] of what does not make the scenario one that the check reads.
+    fn up_unread(&mut self, n: Node) -> Lit {
+        let Some(o) = &mut self.outage else {
+            return self.f.truth();
+        };
+        if let Some(&l) = o.nodes.get(&n) {
+            return l;
+        }
+        let (plan, suppose) = (o.plan.clone(), o.suppose);
+        let mut gates = std::mem::take(&mut o.gates);
+        let mut leaves = Leaves {
+            ask: self,
+            plan: &plan,
+            suppose,
+        };
+        let l = plan
+            .circuit
+            .read_core(plan.circuit.root(n), &mut leaves, &mut gates);
+        let o = self.outage.as_mut().expect("it was there");
+        o.gates = gates;
+        o.nodes.insert(n, l);
+        l
+    }
+
+    /// That what set `s` needs is up, so that it can be used.
+    pub(super) fn usable(&mut self, s: usize) -> Lit {
+        let Some(o) = &self.outage else {
+            return self.f.truth();
+        };
+        if let Some(&l) = o.usable.get(&s) {
+            return l;
+        }
+        let m = self.m;
+        let l = match &m.permission_sets[s].requires {
+            None => self.f.truth(),
+            Some(all) => {
+                let all = all.iter().map(|t| self.up(t.node())).collect();
+                self.f.and(all)
+            }
+        };
+        let o = self.outage.as_mut().expect("it was there");
+        o.usable.insert(s, l);
+        l
+    }
+
+    /// Whether [`Ask::usable`] holds in the model of the last query.
+    pub(super) fn is_usable(&self, s: usize) -> bool {
+        match &self.outage {
+            None => true,
+            Some(o) => o.usable.get(&s).is_some_and(|&l| self.f.value(l)),
+        }
+    }
+
+    /// That the subject can do anything at all: a component runs, and one that is on networks has one left to
+    /// send from.
+    pub(super) fn stands(&mut self) -> Lit {
+        let Holder::Component(c) = self.subject else {
+            return self.f.truth();
+        };
+        if self.outage.is_none() {
+            return self.f.truth();
+        }
+        let up = self.up(Node::Component(c));
+        let nets = &self.m.component(c).attaches;
+        if nets.is_empty() {
+            return up;
+        }
+        let nets = nets.iter().map(|&n| self.up(Node::Network(n))).collect();
+        let sends = self.f.or(nets);
+        self.f.both(up, sends)
+    }
+
+    /// That the data of `c` can be decrypted and encrypted: its keys are up, and so are the keys of those. Each
+    /// key that the data may be under counts, whoever has to hold it.
+    fn decrypts(&mut self, c: ComponentId) -> Lit {
+        let keys = &self.m.component(c).encrypted_with;
+        let callers = keys.iter().filter(|k| k.caller).count();
+        let mut up = Vec::new();
+        for k in keys {
+            let (key, own) = (self.up(Node::Component(k.key)), self.decrypts(k.key));
+            up.push(self.f.both(key, own));
+        }
+        if callers == 0 || callers == keys.len() {
+            return self.f.and(up);
+        }
+        // The data may be under the one kind of key alone, or the other (`Mixed` in `core.infra`).
+        let mut all = vec![self.f.or(up.clone())];
+        for (k, up) in keys.iter().zip(up) {
+            if up != self.f.truth() {
+                let other = self.settled(Doubt::OtherKey(c, k.key));
+                all.push(self.f.either(up, other));
+            }
+        }
+        self.f.and(all)
+    }
+
+    /// That `c` lets `a` be done to it, as far as what is down goes. `aim`: the check asks about it, and does not
+    /// only read it on the way.
+    pub(super) fn takes(&mut self, a: Action, c: ComponentId, by_login: bool, aim: bool) -> Lit {
+        let Some(o) = &self.outage else {
+            return self.f.truth();
+        };
+        let key = (a, c, by_login, aim);
+        if let Some(&l) = o.takes.get(&key) {
+            return l;
+        }
+        let mut all = Vec::new();
+        if a != Action::Delete {
+            all.push(self.decrypts(c));
+        }
+        if aim {
+            self.notice(Node::Component(c));
+        } else {
+            all.push(self.up(Node::Component(c)));
+        }
+        let l = self.f.and(all);
+        let o = self.outage.as_mut().expect("it was there");
+        o.takes.insert(key, l);
+        l
+    }
+
+    /// Whether [`Ask::takes`] holds in the model of the last query.
+    pub(super) fn is_taken(&self, a: Action, c: ComponentId, by_login: bool, aim: bool) -> bool {
+        match &self.outage {
+            None => true,
+            Some(o) => {
+                let l = o.takes.get(&(a, c, by_login, aim));
+                l.is_some_and(|&l| self.f.value(l))
+            }
+        }
+    }
+
+    /// Notes that set `s` does something to `c`.
+    pub(super) fn acts(&mut self, s: usize, c: ComponentId, aim: bool) {
+        if let Some(o) = &mut self.outage {
+            o.acts.insert((s, c, aim));
+        }
+    }
+
+    /// That somebody sends from the places of `g`.
+    pub(super) fn sends(&self, g: usize) -> Lit {
+        match &self.outage {
+            None => self.f.truth(),
+            Some(o) => o.sends[g],
+        }
+    }
+
+    /// Notes what is up of a group: what [`Ask::at`] gave for its places, of which `entered` are the components
+    /// that a login surely gets to when nothing is down. Returns those it surely gets to.
+    pub(super) fn group_is(
+        &mut self,
+        sends: Lit,
+        ways: Vec<Way>,
+        entered: &[ComponentId],
+    ) -> Vec<ComponentId> {
+        let Some(o) = &mut self.outage else {
+            return entered.to_vec();
+        };
+        let truth = self.f.truth();
+        let sure = ways.iter().filter(|w| w.proven && w.all == truth);
+        let sure = sure.map(|w| w.to).collect();
+        o.sends.push(sends);
+        o.ways.push(ways);
+        sure
+    }
+
+    /// Whether somebody sends from `place`, and how a login gets from there to each of `acted`, those of `proven`
+    /// surely when nothing is down.
+    pub(super) fn at(
+        &mut self,
+        place: Position,
+        acted: &[ComponentId],
+        proven: &[ComponentId],
+    ) -> (Lit, Vec<Way>) {
+        let truth = self.f.truth();
+        if self.outage.is_none() {
+            return (truth, Vec::new());
+        }
+        let sends = match (place, self.asked_from) {
+            (Position::Network(n), Some(_)) => self.up(Node::Network(n)),
+            _ => truth,
+        };
+        // Without `.from` nobody asks about a network by name, and one that is down is not where somebody sits.
+        // It is asked what the check asks when nothing is down: to leave it out would let a failure turn an
+        // `unmet` into a `met`.
+        let gone = match (place, self.asked_from) {
+            (Position::Network(n), None) if !acted.is_empty() => {
+                self.up_unread(Node::Network(n)) == self.f.falsity()
+            }
+            _ => false,
+        };
+        let mut ways = Vec::new();
+        for &to in acted {
+            let proven = proven.contains(&to);
+            let (some, all) = match place {
+                Position::Network(n) if !gone => self.routes(n, to),
+                _ => (truth, truth),
+            };
+            ways.push(Way {
+                to,
+                proven,
+                some,
+                all,
+            });
+        }
+        (sends, ways)
+    }
+
+    /// That a route from `n` is up to one of the networks of `c`, and to each of them. A component that is on no
+    /// network needs none. Where the model has no route at all, none is cut: the check does not know the way with
+    /// everything up either.
+    fn routes(&mut self, n: NetworkId, c: ComponentId) -> (Lit, Lit) {
+        let (truth, falsity) = (self.f.truth(), self.f.falsity());
+        let m = self.m;
+        let on = &m.component(c).attaches;
+        if on.is_empty() {
+            return (truth, truth);
+        }
+        let (mut up, mut known) = (Vec::new(), false);
+        for &d in on {
+            let found = find_paths(m, Endpoint::Network(n), Endpoint::Network(d));
+            known |= !found.paths.is_empty();
+            let mut any = Vec::new();
+            for path in &found.paths {
+                let all = path.elements().map(|e| self.up(e)).collect();
+                any.push(self.f.and(all));
+            }
+            // Of more paths than are followed, one that was not may be up.
+            if found.over_limit || found.over_budget {
+                any.push(self.settled(Doubt::Route(c)));
+            }
+            up.push(self.f.or(any));
+        }
+        match known {
+            true => (self.f.or(up.clone()), self.f.and(up)),
+            false => (truth, falsity),
+        }
+    }
+
+    /// That a login at the places of `g` gets to `c`: by a route that is up, to each of its networks when the
+    /// model proves them. `None` without `.during`.
+    pub(super) fn gets_to(&mut self, g: usize, c: ComponentId) -> Option<Lit> {
+        let way = *self.way_to(g, c)?;
+        let falsity = self.f.falsity();
+        if way.some == falsity {
+            return Some(falsity);
+        }
+        if way.proven && way.all == self.f.truth() {
+            return Some(way.all);
+        }
+        let doubt = self.settled(Doubt::Route(c));
+        let open = self.f.both(way.some, doubt);
+        Some(match way.proven {
+            true => self.f.either(way.all, open),
+            false => open,
+        })
+    }
+
+    fn way_to(&self, g: usize, c: ComponentId) -> Option<&Way> {
+        let o = self.outage.as_ref()?;
+        let way = o.ways[g].iter().find(|w| w.to == c);
+        Some(way.expect("a login acts on what `acted` lists"))
+    }
+
+    /// Whether a login at the places of `g` surely gets to `c` in the model of the last query.
+    pub(super) fn is_there(&self, g: usize, c: ComponentId) -> bool {
+        match self.way_to(g, c) {
+            None => self.entered[g].contains(&c),
+            Some(way) => way.proven && self.f.value(way.all),
+        }
+    }
+
+    /// The same check with a doubt for each thing that the scenario stops.
+    fn supposing(&self) -> Result<Option<Ask<'m>>, Stopped> {
+        let Some(o) = &self.outage else {
+            return Ok(None);
+        };
+        let outage = Outage::new(o.plan.clone(), true);
+        let mut other = Ask::new(
+            self.m,
+            self.places.clone(),
+            self.check,
+            Some(outage),
+            false,
+            &self.stop,
+        );
+        other.build()?;
+        Ok(Some(other))
+    }
+
+    /// Why the subject does not do `targets`, by their places in the check, from `places`, when it is that
+    /// something is down: what, of which nothing can be left out, and the way once it is up. `None` when he would
+    /// not with everything up either.
+    pub(super) fn cut_by(
+        &self,
+        targets: &[usize],
+        places: &[Position],
+    ) -> Result<Option<(String, Vec<String>)>, Stopped> {
+        let Some(mut other) = self.supposing()? else {
+            return Ok(None);
+        };
+        let at: Vec<usize> = (0..other.groups.len())
+            .filter(|&g| other.groups[g].places.iter().any(|p| places.contains(p)))
+            .collect();
+        let goals = at.iter().flat_map(|&g| {
+            let site = &other.sites[g];
+            targets.iter().map(|&i| site.goals[i])
+        });
+        let goals: Vec<Lit> = goals.collect();
+        let all: Vec<(Doubt, Lit)> = other.doubts.clone();
+        let is_down = |d: &Doubt| matches!(d, Doubt::Down(_));
+        let mut open: Vec<Lit> = goals.clone();
+        open.extend(all.iter().filter(|(d, _)| !is_down(d)).map(|&(_, l)| l));
+        let mut down: Vec<(Doubt, Lit)> = all.iter().filter(|(d, _)| is_down(d)).copied().collect();
+        let asked = |f: &mut Formula<Batsat>, given: &[Lit], up: &[(Doubt, Lit)]| {
+            let stay = all.iter().filter(|x| is_down(&x.0) && !up.contains(x));
+            let lits = given.iter().copied().chain(up.iter().map(|&(_, l)| l));
+            let lits: Vec<Lit> = lits.chain(stay.map(|&(_, l)| -l)).collect();
+            let asked = f.and(lits);
+            f.query(asked, "it works once some of what is down is up")
+        };
+        if !asked(&mut other.f, &open, &down)? {
+            return Ok(None);
+        }
+        for d in down.clone() {
+            let rest: Vec<(Doubt, Lit)> = down.iter().copied().filter(|x| *x != d).collect();
+            if asked(&mut other.f, &open, &rest)? {
+                down = rest;
+            }
+        }
+        let mut names: Vec<&str> = down
+            .iter()
+            .filter_map(|(d, _)| match d {
+                Doubt::Down(b) => Some(self.m.basic_name(*b)),
+                _ => None,
+            })
+            .collect();
+        names.sort_unstable();
+        let is = if names.len() == 1 { "is" } else { "are" };
+        let what = format!("{} {is} down", names.join(", "));
+        // The way is only told when it rests on nothing else.
+        let mut sure = goals;
+        sure.extend(
+            all.iter()
+                .filter(|(d, _)| !is_down(d))
+                .map(|&(d, l)| match d {
+                    Doubt::Taken(_) => l,
+                    _ => -l,
+                }),
+        );
+        sure.extend(other.homes.iter().map(|(_, all)| all[1].1));
+        let way = match asked(&mut other.f, &sure, &down)? {
+            true => other.way(at[0]),
+            false => Vec::new(),
+        };
+        Ok(Some((what, way)))
+    }
+
+    /// The sets on a way from the subject to what the check asks about, by the rights they are given.
+    fn on_the_way(&self) -> BTreeSet<usize> {
+        let Some(o) = &self.outage else {
+            return BTreeSet::new();
+        };
+        let m = self.m;
+        let mut out: BTreeSet<usize> = o
+            .acts
+            .iter()
+            .filter(|(_, _, aim)| *aim)
+            .map(|&(s, ..)| s)
+            .collect();
+        out.extend(self.targets.iter().filter_map(|t| match t {
+            Target::Set(t) => Some(t.index()),
+            Target::Component(..) => None,
+        }));
+        loop {
+            let mut more = BTreeSet::new();
+            for site in &self.sites {
+                for (&s, all) in &site.steps {
+                    more.extend(all.iter().any(|(t, _)| out.contains(t)).then_some(s));
+                }
+            }
+            for &(s, c, aim) in &o.acts {
+                let leads = |t: &PermissionSetId| out.contains(&t.index());
+                more.extend((!aim && m.component(c).unlocks.iter().any(leads)).then_some(s));
+            }
+            let before = out.len();
+            out.extend(more);
+            if out.len() == before {
+                break;
+            }
+        }
+        out.retain(|&s| {
+            let held = |site: &Site| site.held.contains(&s);
+            self.sites.iter().any(held)
+        });
+        out
+    }
+}
+
+/// `RequiresMissing`: a set on the way of a `can(...).during(S)` that does not say what it needs. And
+/// `VacuousScenario`: a check whose scenario touches nothing it reads.
+pub(crate) fn warnings(m: &Model) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    if m.can.iter().all(|c| c.during.is_none()) {
+        return out;
+    }
+    let mut attack = Attack::new(m);
+    let mut plans = Plans::default();
+    let mut unwritten: BTreeSet<usize> = BTreeSet::new();
+    for check in m.can.iter().filter(|c| c.during.is_some()) {
+        let places = Rc::new(Places::new(m, &mut attack, check));
+        let outage = plans.outage(m, check.during);
+        let mut ask = Ask::new(m, places, check, outage, false, &Stop::never());
+        if ask.targets.is_empty() || ask.build().is_err() {
+            continue;
+        }
+        let missing = ask.on_the_way().into_iter();
+        unwritten.extend(missing.filter(|&s| m.permission_sets[s].requires.is_none()));
+        // What a set needs and this check does not is what a check of a set that needs nothing is about.
+        let sets = m.permission_sets.iter();
+        let needed = sets.flat_map(|s| s.requires.iter().flatten());
+        let needed = needed.map(|t| t.node());
+        let keys = m.components.iter().flat_map(|c| &c.encrypted_with);
+        let secrets = (0..m.components.len() as u32).map(ComponentId);
+        let secrets = secrets.filter(|&c| !m.component(c).unlocks.is_empty());
+        let read = keys.map(|k| k.key).chain(secrets).map(Node::Component);
+        for n in needed.chain(read).collect::<Vec<Node>>() {
+            ask.notice(n);
+        }
+        let o = ask.outage.as_ref().expect("the check is `.during` one");
+        if o.read.is_empty() {
+            out.push(Diagnostic::new(
+                Code::VacuousScenario,
+                check.span,
+                format!(
+                    "scenario `{}` stops nothing that this check or a permission set needs, and no secret or key, so the check answers as without `.during`",
+                    m.scenario(o.plan.scenario).name
+                ),
+            ));
+        }
+    }
+    for s in unwritten {
+        let set = &m.permission_sets[s];
+        out.push(Diagnostic::new(
+            Code::RequiresMissing,
+            set.span,
+            format!(
+                "permission set `{}` does not say what has to be up to use it, so `can(...).during(...)` reads it as usable whatever is down; write `requires: [...]`, or `requires: []` when it needs nothing",
+                set.name
+            ),
+        ));
+    }
+    out
+}

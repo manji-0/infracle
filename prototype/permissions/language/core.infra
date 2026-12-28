@@ -177,6 +177,174 @@ can(OpSso, "delete", Stop) // met
 can(OpSso, "delete", Stop).during(LoseIdp) // unmet
 can(OpSafe, "delete", Stop).during(LoseIdp) // met
 can(OpSafe, "delete", Stop).during(LoseStop) // met
+// What is down is what the language calls down: by zones, roles, dependencies and what is corrupted.
+const Az1: Zone = { label: "zone 1", in: R }
+const Az2: Zone = { label: "zone 2", in: R }
+const LoseAz1: Scenario = { label: "zone 1 is down", fails: [Az1] }
+const One: Role = { label: "a provider in zone 1", needs: 1 }
+const OneA: Component = { label: "its instance", type: "vm", in: Az1, fulfils: [One] }
+const Either: Role = { label: "a provider that needs one of two", needs: 1 }
+const EitherA: Component = { label: "a", type: "vm", in: Az1, fulfils: [Either] }
+const EitherB: Component = { label: "b", type: "vm", in: Az2, fulfils: [Either] }
+const Both: Role = { label: "a provider that needs both", needs: 2 }
+const BothA: Component = { label: "a", type: "vm", in: Az1, fulfils: [Both] }
+const BothB: Component = { label: "b", type: "vm", in: Az2, fulfils: [Both] }
+const Alone: Role = { label: "a provider whose standby holds no data", needs: 1, mode: "failover", switchover: 1m, replication: "none" }
+const AloneA: Component = { label: "a", type: "vm", in: Az1, fulfils: [primary(Alone)] }
+const AloneB: Component = { label: "b", type: "vm", in: Az2, fulfils: [Alone] }
+const Rests: Role = { label: "a provider that needs the one of zone 1", needs: 1 }
+const RestsA: Component = { label: "a", type: "vm", in: Az2, fulfils: [Rests], requires: One }
+const Eases: Role = { label: "a provider that is degraded without the one of zone 1", needs: 1 }
+const EasesA: Component = { label: "a", type: "vm", in: Az2, fulfils: [Eases], requires: soft(One) }
+const Waits: Role = { label: "a provider that goes on for an hour without the one of zone 1", needs: 1 }
+const WaitsA: Component = { label: "a", type: "vm", in: Az2, fulfils: [Waits], requires: soft(One, 1h) }
+const OpOne: PermissionSet = { label: "a", allow: [delete(Stop)], trusts: [], requires: [One] }
+const OpEither: PermissionSet = { label: "a", allow: [delete(Stop)], trusts: [], requires: [Either] }
+const OpBothUp: PermissionSet = { label: "a", allow: [delete(Stop)], trusts: [], requires: [Both] }
+const OpAlone: PermissionSet = { label: "a", allow: [delete(Stop)], trusts: [], requires: [Alone] }
+const OpRests: PermissionSet = { label: "a", allow: [delete(Stop)], trusts: [], requires: [Rests] }
+const OpEases: PermissionSet = { label: "a", allow: [delete(Stop)], trusts: [], requires: [Eases] }
+const OpWaits: PermissionSet = { label: "a", allow: [delete(Stop)], trusts: [], requires: [Waits] }
+can(OpOne, "delete", Stop).during(LoseAz1) // unmet
+can(OpEither, "delete", Stop).during(LoseAz1) // met
+can(OpBothUp, "delete", Stop).during(LoseAz1) // unmet
+can(OpAlone, "delete", Stop).during(LoseAz1) // unmet
+can(OpRests, "delete", Stop).during(LoseAz1) // unmet
+can(OpEases, "delete", Stop).during(LoseAz1) // met
+can(OpWaits, "delete", Stop).during(LoseAz1) // unmet
+const Names: Role = { label: "a directory", needs: 1, replication: "none" }
+const NamesA: Component = { label: "a", type: "vm", in: Az2, fulfils: [Names] }
+const Garbled: Scenario = { label: "the directory is corrupted", corrupts: [Names], maxDetection: 1h }
+const Wiped: Scenario = { label: "the directory is lost", destroys: [NamesA] }
+const Later: Scenario = { label: "it stops after a while", fails: [after(NamesA, 4m)] }
+const OpNames: PermissionSet = { label: "signs in by the directory", allow: [delete(Stop)], trusts: [], requires: [Names] }
+can(OpNames, "delete", Stop).during(Garbled) // unmet
+can(OpNames, "delete", Stop).during(Wiped) // unmet
+can(OpNames, "delete", Stop).during(Later) // unmet
+can(OpNames, "delete", Stop).during(LoseAz1) // met
+// A target that is down: some deeds need it to answer.
+const OpStop: PermissionSet = { label: "every deed by the API", allow: [read(Stop), write(Stop), delete(Stop)], trusts: [], requires: [] }
+can(OpStop, "read", Stop).during(LoseStop) // not decided
+can(OpStop, "write", Stop).during(LoseStop) // not decided
+can(OpStop, "delete", Stop).during(LoseStop) // met
+const Root: PermissionSet = { label: "login of the owner of NetDb", allow: [read(NetDb), delete(NetDb)], trusts: [], requires: [] }
+const RootPassword: Component = { label: "its password", type: "secret", in: Az2, unlocks: [Root] }
+const OpRoot: PermissionSet = { label: "reads it", allow: [read(RootPassword)], trusts: [], requires: [] }
+const LoseNetDb: Scenario = { label: "the database of a login is down", fails: [NetDb] }
+const LosePassword: Scenario = { label: "the secret is down", fails: [RootPassword] }
+can(OpRoot, "read", NetDb).from(Corp).during(LoseIdp) // met
+can(OpRoot, "read", NetDb).from(Corp).during(LoseNetDb) // unmet
+can(OpRoot, "delete", NetDb).from(Corp).during(LoseNetDb) // unmet
+can(OpRoot, "read", NetDb).from(Corp).during(LosePassword) // unmet
+// The way of a login: over two lines, and over one more to the other network of the same database.
+const Branch: Network = { label: "a branch office", estimate: 99, routes: { Core: [WireA, WireB], Side: WireC } }
+const Core: Network = { label: "the network of the databases" }
+const Side: Network = { label: "another one" }
+const WireA: Link = { label: "line a", between: [Branch, Core] }
+const WireB: Link = { label: "line b", between: [Branch, Core] }
+const WireC: Link = { label: "line c", between: [Branch, Side] }
+const FarFw: Firewall = { label: "admits the branch", allows: [Branch] }
+const FarDb: Component = { label: "a database at the end of the lines", type: "rdbms", in: R, attaches: [Core], guardedBy: [FarFw] }
+const FarTwo: Component = { label: "a database on both networks", type: "rdbms", in: R, attaches: [Core, Side], guardedBy: [FarFw] }
+const FarFwOfState: Firewall = { label: "admits the branch, on some port", allows: [Branch], terraform: "aws_security_group.far" }
+const FarPort: Component = { label: "a database behind a group of the state", type: "rdbms", in: R, attaches: [Core], guardedBy: [FarFwOfState] }
+const FarLogin: PermissionSet = { label: "login of all three", allow: [read(FarDb, FarTwo, FarPort)], trusts: [], requires: [] }
+const FarPassword: Component = { label: "its password", type: "secret", in: R, unlocks: [FarLogin] }
+const OpFar: PermissionSet = { label: "reads it", allow: [read(FarPassword)], trusts: [], requires: [] }
+const LoseWire: Scenario = { label: "one line is cut", fails: [WireA] }
+const LoseWires: Scenario = { label: "both lines are cut", fails: [WireA, WireB] }
+const LoseSide: Scenario = { label: "the line to the other network is cut", fails: [WireC] }
+const LoseBranch: Scenario = { label: "the branch is down", fails: [Branch] }
+can(OpFar, "read", FarDb).from(Branch).during(LoseWire) // met
+can(OpFar, "read", FarDb).from(Branch).during(LoseWires) // unmet
+can(OpFar, "read", FarTwo).from(Branch).during(LoseWire) // met
+can(OpFar, "read", FarTwo).from(Branch).during(LoseSide) // not decided
+can(OpFar, "read", FarPort).from(Branch).during(LoseWire) // not decided
+can(OpFar, "read", FarPort).from(Branch).during(LoseWires) // unmet
+can(OpFar, "read", FarDb).during(LoseBranch) // not decided
+// The place is down.
+const Annex: Network = { label: "a building that may fail", estimate: 99 }
+const Booth: Network = { label: "a part of it", partOf: Annex }
+const LoseAnnex: Scenario = { label: "the building is down", fails: [Annex] }
+const Hall: Network = { label: "a site of two rooms" }
+const Room: Network = { label: "one of them", partOf: Hall, in: Az1 }
+const Vacant: Scenario = { label: "names a network without a figure", fails: [Hall] }
+can(OpSafe, "delete", Stop).from(Branch).during(LoseBranch) // unmet
+can(OpSafe, "delete", Stop).from(Booth).during(LoseAnnex) // unmet
+can(OpSafe, "delete", Stop).from(Hall).during(LoseAz1) // unmet
+can(OpSafe, "delete", Stop).during(LoseBranch) // met
+can(OpSafe, "delete", Stop).from(Hall).during(Vacant) // not decided
+can(OpSafe, "delete", Stop).from(Corp).during(Vacant) // met
+// The subject is a component.
+const Runner: Component = { label: "a machine of zone 1", type: "vm", in: Az1, runsAs: [OpSafe] }
+const Cabled: Component = { label: "a machine on the branch alone", type: "vm", in: Az2, runsAs: [OpSafe], attaches: [Branch] }
+const Doubled: Component = { label: "a machine on two networks", type: "vm", in: Az2, runsAs: [OpSafe], attaches: [Branch, Core] }
+can(Runner, "delete", Stop).during(LoseAz1) // unmet
+can(Runner, "delete", Stop).during(LoseIdp) // met
+can(Cabled, "delete", Stop).during(LoseBranch) // unmet
+can(Doubled, "delete", Stop).during(LoseBranch) // met
+// Keys: of the data, whoever has to hold them, and of a key.
+const KeyOne: Component = { label: "a key of zone 1", type: "key", in: Az1 }
+const KeyTwo: Component = { label: "a key of zone 2", type: "key", in: Az2 }
+const KeyOver: Component = { label: "a key of zone 2 under the one of zone 1", type: "key", in: Az2, encryptedWith: [KeyOne] }
+const Sealed: Component = { label: "under the key of zone 1", type: "s3", in: R, encryptedWith: [caller(KeyOne)] }
+const Shaded: Component = { label: "under it, and asks its reader for nothing", type: "s3", in: R, encryptedWith: [KeyOne] }
+const Nested: Component = { label: "under a key that is under it", type: "s3", in: R, encryptedWith: [KeyOver] }
+const Split: Component = { label: "some of it under the key of zone 1", type: "s3", in: R, encryptedWith: [KeyTwo, caller(KeyOne)] }
+const OpSealed: PermissionSet = { label: "all of them and the key", allow: [any(Sealed, Shaded, Nested, Split), read(KeyOne)], trusts: [], requires: [] }
+can(OpSealed, "read", Sealed).during(LoseIdp) // met
+can(OpSealed, "read", Sealed).during(LoseAz1) // unmet
+can(OpSealed, "write", Sealed).during(LoseAz1) // unmet
+can(OpSealed, "delete", Sealed).during(LoseAz1) // met
+can(OpSealed, "read", Shaded).during(LoseAz1) // unmet
+can(OpSealed, "read", Nested).during(LoseAz1) // unmet
+can(OpSealed, "read", Split).during(LoseAz1) // not decided
+// Each set of a chain has to be usable, and a shorter chain that is not does not hide a longer one.
+const OpStart: PermissionSet = { label: "starts without the provider", allow: [], trusts: [], requires: [] }
+const GlassSso: PermissionSet = { label: "assumed through the provider", allow: [delete(Stop)], trusts: [OpStart], requires: [Idp] }
+const OpLate: PermissionSet = { label: "starts with the provider", allow: [], trusts: [], requires: [Idp] }
+const GlassSafe: PermissionSet = { label: "assumed without it", allow: [delete(Stop)], trusts: [OpLate], requires: [] }
+can(OpStart, "delete", Stop) // met
+can(OpStart, "delete", Stop).during(LoseIdp) // unmet
+can(OpStart, "hold", GlassSso).during(LoseIdp) // unmet
+can(OpLate, "delete", Stop).during(LoseIdp) // unmet
+const OpLong: PermissionSet = { label: "has a short way and a long one", allow: [], trusts: [], requires: [] }
+const ShortCut: PermissionSet = { label: "the short one, through the provider", allow: [delete(Stop)], trusts: [OpLong], requires: [Idp] }
+const StepOne: PermissionSet = { label: "the long one", allow: [], trusts: [OpLong], requires: [] }
+const StepTwo: PermissionSet = { label: "its end", allow: [delete(Stop)], trusts: [StepOne], requires: [] }
+can(OpLong, "delete", Stop).during(LoseIdp) // met
+const SsoLogin: PermissionSet = { label: "a login that asks the provider", allow: [read(NetDb)], trusts: [], requires: [Idp] }
+const SsoPassword: Component = { label: "its password", type: "secret", in: R, unlocks: [SsoLogin] }
+const OpSsoLogin: PermissionSet = { label: "reads it", allow: [read(SsoPassword)], trusts: [], requires: [] }
+can(OpSsoLogin, "read", NetDb).from(Corp).during(LoseIdp) // unmet
+// A flow is something to need as well.
+const ToIdp: Flow = { label: "from the branch to the databases", from: Branch, to: Core }
+const OpFlow: PermissionSet = { label: "signs in over the lines", allow: [delete(Stop)], trusts: [], requires: [ToIdp] }
+can(OpFlow, "delete", Stop).during(LoseWire) // met
+can(OpFlow, "delete", Stop).during(LoseWires) // unmet
+// What nobody wrote: a set of the import, and a component of it.
+const GenOp: PermissionSet = { label: "a role of the state", allow: [delete(Stop)], trusts: [], account: Home, marked: true, terraform: "aws_iam_role.gen" }
+const GenSaid: PermissionSet = { label: "one of which somebody says what it needs", allow: [delete(Stop)], trusts: [], account: Home, marked: true, terraform: "aws_iam_role.said" }
+override GenSaid { requires: [] }
+can(OpPlain, "delete", Db).during(LoseIdp) // met
+can(GenOp, "delete", Stop) // met
+can(GenOp, "delete", Stop).during(LoseIdp) // not decided
+can(GenSaid, "delete", Stop).during(LoseIdp) // met
+const GenBox: Component = { label: "a bucket of the state", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.genbox", account: Home }
+const GenKnown: Component = { label: "one of which somebody says what it needs", type: "s3", in: R, marked: true, terraform: "aws_s3_bucket.genknown", account: Home }
+override GenKnown { requires: [] }
+const OpGen: PermissionSet = { label: "reads both", allow: [read(GenBox, GenKnown), delete(GenBox)], trusts: [], account: Home, requires: [] }
+can(OpGen, "read", GenBox).during(LoseIdp) // not decided
+can(OpGen, "read", GenKnown).during(LoseIdp) // met
+can(OpGen, "delete", GenBox).during(LoseIdp) // met
+const GenIdp: Role = { label: "a provider of the state", needs: 1 }
+const GenIdpA: Component = { label: "its instance", type: "vm", in: Az2, fulfils: [GenIdp], marked: true, terraform: "aws_instance.idp" }
+const OpGenIdp: PermissionSet = { label: "signs in by it", allow: [delete(Stop)], trusts: [], requires: [GenIdp] }
+can(OpGenIdp, "delete", Stop).during(LoseIdp) // not decided
+// An outage lifts no denial.
+const Fence: Guardrail = { label: "nobody deletes it", deny: [delete(Stop)], bounds: [OpFenced] }
+const OpFenced: PermissionSet = { label: "is denied it", allow: [delete(Stop)], trusts: [], requires: [] }
+can(OpFenced, "delete", Stop).during(LoseIdp) // unmet
 
 // Decision 6: nobody but these.
 const Ledger: Component = { label: "ledger", type: "dynamodb", in: R }

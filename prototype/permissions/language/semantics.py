@@ -10,8 +10,10 @@ Written from the memo alone, before any implementation. What it adds:
 - `cannot("Pattern", ...).except(...)`, `both(...)`, `.besides(...)`.
 - the join: `resistsCompromise(T, n).withPermissions()` and `cannot(...).withFootholds(n)`.
 
-A network has no route table here: two networks reach each other when they share an ancestor, which
-is the local route of docs/network.md. The real check would ask the routes.
+- `can(...).during(S)`: the same while a scenario lasts. What is up then is in outage.py.
+
+For the join a network has no route table: two networks reach each other when they share an ancestor, which
+is the local route of docs/network.md. A login of `can` asks the routes, by outage.py.
 
 `mutant` is a rejected reading of a Decision; see MUTANTS.
 """
@@ -32,6 +34,7 @@ def module(name, *path):
 
 C = module("p51_oracle_for_p52", "..", "compute", "oracle.py")
 P = C.D.P
+O = module("outage_for_p52", "outage.py")
 glob, DATA, ELSEWHERE = P.glob, P.DATA, P.ELSEWHERE
 NOTHING = ({}, set(), set())  # nothing granted, revoked or opened
 STORES = ("s3", "dynamodb", "secret", "key", "gcs", "registry")  # reached by permission alone
@@ -69,9 +72,41 @@ MUTANTS = {
     "source-is-the-code": "who writes a source of `codeFrom` writes what runs it",
     "anyone-not-held": "a set that everybody holds gives the subject nothing",
     "shredding-counts": "deleting the key is a way to delete the data",
-    # Decision 5: failures
-    "requires-ignored": "a set is usable whatever is down",
+    # Decision 5: failures. What is down
+    "only-what-is-named": "a failed zone, parent, role or flow takes nothing down",
+    "one-member-is-enough": "a role is up while one member is",
+    "corruption-stops-nobody": "the members of a role that is corrupted serve",
+    "destroyed-is-not-down": "what is destroyed serves",
+    "later-is-not-yet": "an event written with `after` has not happened",
+    "degraded-is-down": "what has lost a soft dependency is down",
+    "no-figure-no-failure": "a network without a figure that the scenario names is up",
+    "no-figure-is-down": "a network without a figure that the scenario names is surely down",
+    "imported-part-is-whole": "an imported component needs no more than its state shows",
+    # The target
+    "target-need-not-answer": "a target that is down is acted on as any other (the letter of the Decision)",
     "target-must-be-up": "a stopped target cannot be acted on",
+    "stopped-target-is-unmet": "a read or a write of a stopped target is `unmet`",
+    # The way of a login, and the places
+    "route-is-always-up": "a login gets there whatever is down on the way",
+    "cut-route-is-in-doubt": "a login whose every route is cut is not decided",
+    "down-place-sends": "a network of `.from` that is down sends as before",
+    "down-place-is-left-out": "a network that is down is no place to ask about",
+    "every-place-must-stand": "without `.from`, a network that is down fails the check",
+    # The subject, the secrets and the keys
+    "down-subject-acts": "a component that is down uses the sets it runs as",
+    "cut-off-subject-acts": "a component whose every network is down uses the sets it runs as",
+    "down-secret-is-read": "a secret that is down gives its login",
+    "down-key-decrypts": "a key that is down is used",
+    "only-a-callers-key": "a key that the reader need not hold may be down",
+    "key-stands-alone": "a key whose own key is down is used",
+    # `requires` of a set
+    "requires-ignored": "a set is usable whatever is down",
+    "subject-needs-nothing": "the set that the subject starts with is usable",
+    "login-needs-nothing": "the set that a secret unlocks is usable",
+    "held-is-enough": "for `hold`, the set itself need not be usable",
+    "unwritten-is-nothing": "a set without `requires` needs nothing, an imported one too",
+    "unwritten-is-in-doubt": "a set without `requires` leaves the check not decided, a hand-written one too",
+    "outage-lifts-denials": "a guardrail does not hold while something is down",
     # Decision 6: the pattern and its exceptions
     "except-cuts-paths": "a way through an excepted set is allowed as well",
     "components-left-out": "a component that holds two sets is no subject",
@@ -105,6 +140,7 @@ class Language:
     def __init__(self, m, mutant=None):
         assert mutant is None or mutant in MUTANTS, mutant
         self.m, self.x = m, mutant
+        self.settled, self.doubts = None, set()  # what an outage leaves unknown: see `known`
 
     # -- marks and worlds ---------------------------------------------------------------------------------
     def marks(self):
@@ -269,6 +305,18 @@ class Language:
         return c != who and self.admits(c, who) is not False and any(
             self.carried(a, b) for a in self.nets(who) for b in self.nets(c))
 
+    def ways(self, p, b):
+        """The routes from one network to another, each as the names of what it crosses."""
+        if hasattr(self.m, "facts"):
+            return O.Outage.paths(self.map(), p, b)
+        return [[p, b, self.above(p)[-1]]] if self.carried(p, b) else []
+
+    def map(self):
+        if not hasattr(self, "still"):
+            self.still = object.__new__(O.Outage)
+            self.still.facts, self.still.x = self.m.facts, None
+        return self.still
+
     def proven_route(self, p, c):
         """The model says, and does not assume, that `p` connects to `c`: to each of its networks, through a
         firewall. What the import wrote proves nothing here: it reads no port and no network ACL."""
@@ -276,33 +324,70 @@ class Language:
             return False
         comp, wrote = self.m.components[c], getattr(self.m, "imported", set())
         many = any if self.x == "one-network-is-enough" else all
-        if self.x != "imported-network-proves" and {n for x in (p, *self.nets(c)) for n in self.above(x)} & wrote:
-            return False
+        if self.x != "imported-network-proves":
+            wrote = wrote | {x for x, d in self.m.components.items() if generated(d)}
+            crossed = {p, *self.nets(c)} | {x for b in self.nets(c) for way in self.ways(p, b) for x in way}
+            if {n for x in crossed for n in (self.above(x) if x in self.m.networks else [x])} & wrote:
+                return False
         guards = [g for g in comp.get("guarded_by") or [] if g not in wrote or self.x == "imported-firewall-proves"]
         opens = any(self.m.firewalls[g][0] or any(a in self.above(p) for a in self.m.firewalls[g][1] if a in self.m.networks)
                     for g in guards)
-        return opens and many(self.carried(p, b) for b in self.nets(c))
+        return opens and many(self.ways(p, b) for b in self.nets(c))
 
-    def entered(self, p, c):
-        """Whether who holds a login at `p` surely gets to `c`."""
+    def entered(self, p, c, out=None, strict=True):
+        """Whether who holds a login at `p` gets to `c`: surely, or with every doubt in his favour."""
         comp = self.m.components[c]
         if self.x == "login-needs-no-route":
             return True
+        doubt = lambda: self.known(("route", c), strict)
         if not self.nets(c):
-            return not generated(comp) or comp["type"] in STORES or self.x == "unattached-is-open"
-        return self.proven_route(p, c)
+            return not generated(comp) or comp["type"] in STORES or self.x == "unattached-is-open" or doubt()
+        if out is None or self.x == "route-is-always-up":
+            return self.proven_route(p, c) or doubt()
+        ways = [self.ways(p, b) for b in self.nets(c)] if p != ELSEWHERE else []
+        if not any(ways):  # the plain check does not know the way either: it may be the login of an API
+            return doubt()
+        stand = [any([out.path_up(way) for way in to]) for to in ways]
+        if self.proven_route(p, c) and all(stand):
+            return True
+        return (any(stand) or self.x == "cut-route-is-in-doubt") and doubt()
 
     # -- `can`: what an operator may do in one world, from one place ---------------------------------------
-    def up(self, x, failed):
-        """A component is up when it has not failed; a role when `needs` of its members are."""
-        if x in self.m.roles:
-            return sum(self.up(c, failed) for c in self.m.roles[x]) >= self.m.needs.get(x, 1)
-        return x not in failed
+    def known(self, doubt, strict):
+        """Whether what nobody can tell is settled in the subject's favour. `settled` says so one by one, for
+        `brute`; otherwise it all is against him when `strict`, and for him when not."""
+        self.doubts.add(doubt)
+        return doubt in self.settled if self.settled is not None else not strict
 
-    def usable(self, s, failed):
-        return self.x == "requires-ignored" or all(self.up(r, failed) for r in self.m.sets[s].get("requires", ()))
+    def outage(self, scenario, strict):
+        return O.Outage(self.m.facts, scenario, lambda d: self.known(d, strict), self.x) if scenario else None
 
-    def does(self, w, sem, s, login, deed, c, p, strict, failed):
+    def usable(self, s, out, strict):
+        """What has to be up to use the set is up."""
+        if out is None or self.x == "requires-ignored":
+            return True
+        st = self.m.sets[s]
+        if st.get("requires") is None:
+            if self.x == "unwritten-is-nothing" or not generated(st) and self.x != "unwritten-is-in-doubt":
+                return True
+            return self.known(("requires", s), strict)
+        return all([out.up(r) for r in st["requires"]])
+
+    def keys_up(self, c, out, strict):
+        """The data of `c` can be decrypted, as far as its keys go, and the keys of these."""
+        if out is None or self.x == "down-key-decrypts":
+            return True
+        keys = [(k, caller and k not in self.m.components[c].get("caller?", ()))
+                for k, caller in self.m.components[c].get("encrypted_with") or []]
+        if self.x == "only-a-callers-key":
+            keys = [k for k in keys if k[1]]
+        up = [out.up(k) and (self.x == "key-stands-alone" or self.keys_up(k, out, strict)) for k, _ in keys]
+        # Beside a key that asks nothing of the reader, the data may be under one of them alone.
+        mixed = len({caller for _, caller in keys}) > 1
+        return all(up) or mixed and any(up) and self.known(("keys", c), strict)
+
+    def does(self, w, sem, s, login, deed, c, p, strict, out, aim=False):
+        """`aim`: `c` is what the check asks about, and not a secret on the way."""
         if not sem.permits(s, deed, c, [p], NOTHING):
             return False
         if strict and (self.unplaced(s)):
@@ -313,12 +398,29 @@ class Language:
             if len(keys) < len(w.components[c].get("encrypted_with") or []) and not (
                     strict and self.x != "plain-key-frees-the-reader"):
                 keys = []
-            ok = [sem.permits(s, "read", k, [p], NOTHING) and self.up(k, failed) for k in keys]
+            ok = [sem.permits(s, "read", k, [p], NOTHING) for k in keys]
             if keys and not (any(ok) if self.x == "any-key-is-enough" else all(ok)):
                 return False
-        return not (strict and login) or self.entered(p, c)
+        if deed != "delete" and not self.keys_up(c, out, strict):
+            return False
+        if out is not None and not (self.answers(out, c, deed, login, strict) if aim else
+                                    self.x == "down-secret-is-read" or out.up(c)):
+            return False
+        # A place that is down sends nothing; without `.from`, it is asked no more than the plain check asks.
+        gone = out is not None and self.origin is None and p in self.gone
+        return not login or self.entered(p, c, None if gone else out, strict)
 
-    def access(self, w, start, p, strict, failed):
+    def answers(self, out, c, deed, login, strict):
+        """Whether the target takes the deed, up or down."""
+        if self.x == "target-need-not-answer":
+            return True
+        if self.x == "target-must-be-up" or login:
+            return out.up(c)
+        if deed == "delete" or out.up(c):
+            return True
+        return self.x != "stopped-target-is-unmet" and self.known(("answers", c), strict)
+
+    def access(self, w, start, p, strict, out):
         """The sets an operator at `p` uses, by assuming and by reading a login: {set: by login alone}."""
         sem = C.Semantics(w)
         if self.x == "policy-is-detached":
@@ -328,12 +430,17 @@ class Language:
                     if sem.permits(s, "revoke", x, [p], NOTHING):
                         w.policies[x]["deny"] = []
             sem = C.Semantics(w)
-        held = {s: False for s in start if self.usable(s, failed)}
+        if self.x == "outage-lifts-denials" and out is not None:
+            w = copy.deepcopy(w)
+            w.guardrails.clear()
+            sem = C.Semantics(w)
+        held = {s: False for s in start if self.x == "subject-needs-nothing" or self.usable(s, out, strict)}
         while True:
             new = dict(held)
 
             def gain(t, login):
-                if self.usable(t, failed) and not (strict and self.unplaced(t)):
+                if (login and self.x == "login-needs-nothing" or self.x == "held-is-enough" or self.usable(t, out, strict)) and not (
+                        strict and self.unplaced(t)):
                     new[t] = new.get(t, True) and login
             if self.x != "direct-only":
                 for s, login in held.items():
@@ -341,8 +448,8 @@ class Language:
                         if not w.sets[t]["created_by"] and sem.assumes(s, t, [p], NOTHING):
                             gain(t, login)
                 for c, comp in w.components.items():
-                    if comp.get("unlocks") and self.up(c, failed) and any(
-                            self.does(w, sem, s, login, "read", c, p, strict, failed) for s, login in held.items()):
+                    if comp.get("unlocks") and any(
+                            self.does(w, sem, s, login, "read", c, p, strict, out) for s, login in held.items()):
                         for t in comp["unlocks"]:
                             gain(t, True)
             if new == held:
@@ -353,10 +460,24 @@ class Language:
         base = {subject} if subject in w.sets else set(w.components[subject]["runs_as"])
         return base | {s for s, st in w.sets.items() if st["anyone"] and self.x != "anyone-not-held"}
 
-    def able(self, w, check, strict, failed):
+    def stands(self, subject, out):
+        """A component that is the subject runs, and has a network left to send from."""
+        if subject not in self.m.components:
+            return True
+        nets = self.nets(subject)
+        return (self.x == "down-subject-acts" or out.up(subject)) and (
+            self.x == "cut-off-subject-acts" or not nets or any([out.up(n) for n in nets]))
+
+    def able(self, w, check, strict, out):
         """In one world: whether the subject can do it, from every position, on every target."""
         targets = sorted(self.targets(check))
         positions = w.positions(check["origin"])
+        # The places that are down whatever nobody can tell turns out to be.
+        self.origin = check["origin"]
+        sure = out and O.Outage(self.m.facts, check["during"], lambda d: True, self.x)
+        self.gone = {p for p in positions if p != ELSEWHERE and not sure.up(p)} if out else set()
+        if out is not None and not self.stands(check["subject"], out):
+            return False
         every_p = any if self.x == "any-position" else all
         every_t = any if self.x == "any-member" else all
         if self.x == "counts-escalation":
@@ -374,70 +495,94 @@ class Language:
                 new = dict(held)
                 for p in positions:
                     new.update({s: False for s in self.access(w, set(held) or self.start(w, check["subject"]),
-                                                              p, strict, failed)[1]})
+                                                              p, strict, out)[1]})
                 if new == held:
                     break
                 held = new
             sem = C.Semantics(w)
             return every_t(t in held if check["action"] == "hold" else
-                           any(self.does(w, sem, s, l, check["action"], t, p, strict, failed)
+                           any(self.does(w, sem, s, l, check["action"], t, p, strict, out)
                                for s, l in held.items() for p in positions) for t in targets)
 
         def one(p):
-            sem, held = self.access(w, self.start(w, check["subject"]), p, strict, failed)
+            if out is not None and self.origin and self.x != "down-place-sends" and not out.up(p):
+                return False
+            sem, held = self.access(w, self.start(w, check["subject"]), p, strict, out)
 
             def on(t):
                 if check["action"] == "hold":
                     return t in held
-                if self.x == "target-must-be-up" and not self.up(t, failed):
-                    return False
-                if any(self.does(w, sem, s, login, check["action"], t, p, strict, failed) for s, login in held.items()):
+                if any(self.does(w, sem, s, login, check["action"], t, p, strict, out, aim=True) for s, login in held.items()):
                     return True
                 if self.x == "source-is-the-code" and check["action"] == "write" and any(
-                        self.does(w, sem, s, login, "write", c, p, strict, failed)
+                        self.does(w, sem, s, login, "write", c, p, strict, out)
                         for c in w.components[t].get("code_from", ()) for s, login in held.items()):
                     return True
                 return self.x == "shredding-counts" and check["action"] == "delete" and any(
-                    self.does(w, sem, s, login, "delete", k, p, strict, failed)
+                    self.does(w, sem, s, login, "delete", k, p, strict, out)
                     for k, _ in w.components[t].get("encrypted_with") or [] for s, login in held.items())
             return every_t(on(t) for t in targets)
-        return every_p(one(p) for p in positions)
+        if self.x == "every-place-must-stand" and out is not None and self.gone:
+            return False
+        if self.x == "down-place-is-left-out":
+            positions = [p for p in positions if p not in self.gone]
+        # An outage is asked from every place, so that `doubts` has all that is unknown.
+        return every_p([one(p) for p in positions] if out else map(one, positions))
 
     def can(self, check, brute=False):
-        """`met`, `unmet` or `not decided`. `brute` asks every world; otherwise the two extreme ones do."""
+        """`met`, `unmet` or `not decided`. `brute` asks every world, and with `during` every way to settle what the
+        outage leaves unknown in each; "outage" asks these ways in the two extreme worlds; otherwise the extremes do."""
         if not self.targets(check):
             return "met" if self.x == "no-target-is-met" else "not decided"
-        failed = self.failed(check.get("during"))
+        during, self.settled, self.doubts = check.get("during"), None, set()
         if self.x == "can-is-cannot-unmet":
             return "met" if self.cannot(dict(check, kind="cannot")) == "unmet" else "unmet"
         marks = self.marks()
         may = {i for i, side in marks if side == "may"}
-        if brute:
+        if brute is True:
             worlds = [set(s) for k in range(len(marks) + 1) for s in combinations([i for i, _ in marks], k)]
         else:
             worlds = [may, {i for i, side in marks if side == "deny"}]
         if self.x == "marks-ignored":
             worlds = [may]
         worlds = [self.world(r) for r in worlds]
-        if all(self.able(v, check, True, failed) for w in worlds for v in self.homes(w, check)):
-            return "not decided" if self.unmarked() and self.x != "old-imports-trusted" else "met"
+        ok = lambda v, strict: self.able(v, check, strict, self.outage(during, strict))
+        homes = [v for w in worlds for v in self.homes(w, check)]
         # No account is the widest for all: a pattern of an `allow` covers a component in none, and so does
         # one of a `deny`, which does not cover a component in another account.
         wider = [v for w in worlds for v in ([w] if self.x == "no-account-is-widest" else self.homes(w, check, False))]
-        if self.x == "undecided-is-unmet" or not any(self.able(w, check, False, failed) for w in wider):
-            return "unmet"
-        return "not decided"
+        if not during:
+            met = all(ok(v, True) for v in homes)
+            some = met or any(ok(v, False) for v in wider)
+        else:
+            met, some = all([ok(v, True) for v in homes]), any([ok(v, False) for v in wider])
+        if brute and during:
+            # Each way to settle what the outage leaves unknown, in each world of the marks and the accounts.
+            for good in self.settlings():
+                self.settled = good
+                met = met and all(ok(v, True) for v in homes)
+                some = some or any(ok(v, False) for v in wider)
+            self.settled = None
+        if met:
+            return "not decided" if self.unmarked() and self.x != "old-imports-trusted" else "met"
+        return "unmet" if self.x == "undecided-is-unmet" or not some else "not decided"
+
+    def settlings(self, most=6):
+        doubts = sorted(self.doubts)
+        if len(doubts) > most:  # each alone, and each left out
+            return [{d} for d in doubts] + [set(doubts) - {d} for d in doubts]
+        return [set(s) for k in range(len(doubts) + 1) for s in combinations(doubts, k)]
 
     def rests_on(self, check):
         """For `not decided`: marks that, settled in the subject's favour, are enough for `met`, none of
         which can be left out; a text when an unknown account decides; None when no mark is enough (a
         login's route is not proven)."""
-        failed, marks = self.failed(check.get("during")), self.marks()
+        marks, during = self.marks(), check.get("during")
         may = {i for i, side in marks if side == "may"}
         deny = {i for i, side in marks if side == "deny"}
 
         def met(good):
-            return all(self.able(v, check, True, failed)
+            return all(self.able(v, check, True, self.outage(during, True))
                        for v in (self.homes if homes else lambda w, _: [w])(self.world((may & good) | (deny - good)), check))
         homes = False
         good = may | deny
@@ -451,9 +596,6 @@ class Language:
             if met(good - {i}):
                 good = good - {i}
         return good
-
-    def failed(self, scenario):
-        return set(self.m.scenarios[scenario]) if scenario else set()
 
     # -- `cannot` and its new forms ---------------------------------------------------------------------------
     def targets(self, d):

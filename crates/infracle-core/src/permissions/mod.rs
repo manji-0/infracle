@@ -28,6 +28,7 @@ use crate::model::*;
 use crate::stop::{Stop, Stopped};
 use crate::terraform::iam::glob;
 use bits::{ones, BitRows};
+pub(crate) use can::warnings as during_warnings;
 pub use can::{CanReport, CanVerdict};
 use each::{components_of, matches_some, sets_of, Atom, Known};
 pub use each::{holders, who, Who, WhoTarget};
@@ -183,9 +184,10 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
         }
     }
     let mut attack = crate::compromise::Attack::new(model);
+    let mut plans = can::Plans::default();
     let all = 0..model.can.len();
     let cans: Vec<_> = all
-        .map(|i| can::decide(model, &mut attack, i, smt, stop))
+        .map(|i| can::decide(model, &mut attack, &mut plans, i, smt, stop))
         .collect();
     for (i, check, subjects) in each {
         decided.push((i, known.each_cannot(&subjects, check)));

@@ -859,6 +859,7 @@ fn check_link_part_of(model: &mut Model, diags: &mut Vec<Diagnostic>) -> bool {
         scenario.fails.retain(|b| !vacuous.contains(b));
         scenario.destroys.retain(|b| !vacuous.contains(b));
         scenario.at.retain(|(b, _)| !vacuous.contains(b));
+        scenario.eventless.extend(vacuous);
     }
     sound
 }
