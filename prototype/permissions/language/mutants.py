@@ -1,8 +1,9 @@
-"""Does some check see a mistake in the forms of P52a, in `can`, or in its `.during` (docs/permission-questions.md)?
+"""Does some check see a mistake in the forms of P52a, in `can`, in its `.during`, or in the checks that join the
+permissions with the network (docs/permission-questions.md)?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked) and asks `load.py --core`,
 `oracle.py --forms` over 120 models (for a mistake in `can`, `oracle.py --can` over 400;
-for one in `.during`, `during.py` over 300), and the tests of the forms. Fails when a mistake goes unseen, when the
+for one in `.during`, `during.py` over 300; for one in the join, `joined.py` over 150), and the tests of the forms. Fails when a mistake goes unseen, when the
 code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root:  python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]
@@ -46,14 +47,14 @@ MISTAKES = {
     "output: the chain of the last subject": (E, "let Some(&first) = by.first() else {", "let Some(&first) = by.last() else {"),
     "output: a line that two deeds share is printed twice": (M, "if !last.contains(&line) {", "if !last.contains(&line) || true {"),
     "output: who reaches it is not said": (D, "if let Attackers::Each { .. } = check.subject {", "if false {"),
-    "who: components are left out": (E, 'for holder in holders(m, "*", &[]) {', 'for holder in holders(m, "*", &[]).into_iter().filter(|h| matches!(h, Holder::Set(_))) {'),
+    "who: components are left out": (E, 'for holder in holders(m, "*", &[], false) {', 'for holder in holders(m, "*", &[], false).into_iter().filter(|h| matches!(h, Holder::Set(_))) {'),
     "who: a delete is a write": (E, "let deeds = [Deed::Read, Deed::Write, Deed::Delete].into_iter();", "let deeds = [Deed::Read, Deed::Write, Deed::Write].into_iter();"),
     "smt2: the formulas of the subjects are not written": (M, "report.smt.extend(known.into_smt());", "let _ = known.into_smt();"),
     "warning: a subject that matches nothing": (M, "for p in std::iter::once(pattern).chain(excepted) {", "for p in std::iter::once(pattern).take(0).chain(excepted) {"),
     "warning: an exception that matches nothing": (M, "for p in std::iter::once(pattern).chain(excepted) {", "for p in std::iter::once(pattern).chain(excepted.take(0)) {"),
     "warning: a created set is matched": (E, "        .filter(|&s| exists(m, s))\n        .chain(run)", "        .chain(run)"),
     "warning: a created set that a component runs as is not matched": (E, ".chain(run)", ".chain(run.take(0))"),
-    "warning: nobody is left": (M, "holders(model, text, except).is_empty()", "false"),
+    "warning: nobody is left": (M, "holders(model, text, except, check.footholds.is_some()).is_empty()", "false"),
     "warning: a store in a second deed is an orphan": (C, ".flat_map(|c| c.goal.aims())", ".flat_map(|c| c.goal.aims().take(1))"),
     "variant: the names in a `both` are not read": (V, "Arg::Call(q) => names_of(q, out),", "Arg::Call(_) => {}"),
 }
@@ -189,7 +190,7 @@ CAN = {
     "claim: a policy of no account is of the others": ("terraform/iam_sets.rs", "_ => *self = Unseen::Nowhere,", "(Unseen::Nowhere, x) => *self = x,\n            _ => {}"),
     "claim: no warning": (M, "vacuous.map(warn).collect()", "vacuous.map(warn).take(0).collect()"),
     # The readers of a check.
-    "reader: `drift` does not see that a `can` asks": (L, "!self.cannot.is_empty() || !self.can.is_empty()", "!self.cannot.is_empty()"),
+    "reader: `drift` does not see that a `can` asks": (L, "            || !self.can.is_empty()\n", ""),
     "reader: a store in a `can` is an orphan": (C, "Access::Do(_, Data::Component(c)) => Some(c),", "Access::Do(_, Data::Component(c)) if false => Some(c),"),
     "reader: a target that matches nothing is no warning": (M, "        if !hit {\n            warn(&p.text, p.span, kind);", "        if !hit && false {\n            warn(&p.text, p.span, kind);"),
 }
@@ -264,6 +265,86 @@ DURING = {
     "during: `drift` compares what a set requires": ("terraform/drift.rs", "&[\"anyone\", \"createdBy\", \"requires\"]", "&[\"anyone\", \"createdBy\"]"),
 }
 
+J, N = "permissions/join.rs", "network.rs"
+ITSELF = "            if self.wanted.has(a, c) {\n                self.rule(Fact::Does(a, c), &[f], Note::None);"
+HANDS = "            // Whatever its kind, it is in the attacker's hands.\n            Holder::Component(c) => Fact::Owned(c),"
+REACHED = "goals.iter().all(|g| g.iter().any(|&f| run.on[f as usize]))"
+JOIN = {
+    # what a takeover is
+    "join: a takeover by `write` counts": (J, "                if m.component(c).compromisable {\n                    self.rule(Fact::Owned(c), &[f], Note::None);", "                if m.component(c).compromisable {\n                    self.rule(Fact::Owned(c), &[f, Fact::Hole(c)], Note::None);"),
+    "join: who writes the source of its code does nothing to a component": (J, "for x in self.wanted.runs[c.index()].clone() {", "for x in self.wanted.runs[c.index()].clone().into_iter().take(0) {"),
+    "join: a set that writes a channel sends nothing": (J, "                if self.attack.is_channel(c) {\n                    let at", "                if self.attack.is_channel(c) && false {\n                    let at"),
+    "join: a `pass` starts nothing": (J, "                self.rule(Fact::Started, &[f], note);\n", ""),
+    "join: a set beside `senders` alone sends": (W, "    pub(crate) fn may_send(&self, ch: ComponentId, owned: Option<ComponentId>) -> bool {\n", "    pub(crate) fn may_send(&self, ch: ComponentId, owned: Option<ComponentId>) -> bool {\n        if owned.is_some() {\n            return false;\n        }\n"),
+    # what it gives
+    "join: a component is no position": (J, "        let at = self.at(Position::Owned(c));\n        self.rule(at, &[f], Note::None);\n", ""),
+    "join: a component sends from no place": (J, "            true => self.places.all(),\n            false => self.places.from(&comp.attaches),", "            true => self.places.all(),\n            false => Vec::new(),"),
+    "join: one on no network sends from no place": (J, "            true => self.places.all(),\n            false => self.places.from(&comp.attaches),", "            true => Vec::new(),\n            false => self.places.from(&comp.attaches),"),
+    "join: code on a component does not read it": (J, ITSELF, ITSELF.replace("self.wanted.has(a, c)", "self.wanted.has(a, c) && a != Action::Read")),
+    "join: code on a component does not change it": (J, ITSELF, ITSELF.replace("self.wanted.has(a, c)", "self.wanted.has(a, c) && a != Action::Write")),
+    "join: code on a component does not delete it": (J, ITSELF, ITSELF.replace("self.wanted.has(a, c)", "self.wanted.has(a, c) && a != Action::Delete")),
+    "join: a read gives no login": (J, "for s in &m.component(c).unlocks {", "for s in m.component(c).unlocks.iter().take(0) {"),
+    "join: a deleted key takes nothing with it": (J, "for x in self.wanted.keeps[c.index()].clone() {", "for x in self.wanted.keeps[c.index()].clone().into_iter().take(0) {"),
+    "join: code on a key does not use it": (J, "                            self.rule(Fact::Does(a, c), &[f, Fact::Owned(key)], note);\n", ""),
+    "join: a reader needs no key": (J, "self.rule(Fact::Does(a, c), &[f, used], note);", "let _ = used;\n                            self.rule(Fact::Does(a, c), &[f], note);"),
+    "join: a deed needs a connection": (J, "                self.rule(Fact::Does(a, c), &[f], note);\n            }\n            _ => unreachable!(\"no such request is asked\"),", "                self.rule(Fact::Does(a, c), &[f, Fact::Near(c)], note);\n            }\n            _ => unreachable!(\"no such request is asked\"),"),
+    # the places
+    "join: a network without its parts": (N, "ancestors_or_self(model, n).iter().any(|x| on.contains(x)));", "on.contains(&n));"),
+    "join: its own networks alone": (J, "let through = on.iter().flat_map(|n| &self.sent[n.index()]);", "let through = on.iter().take(0).flat_map(|n| &self.sent[n.index()]);"),
+    "join: the origin sends from itself alone": (J, "                for (k, place) in self.places.from(&[n]) {", "                for (k, place) in [(self.places.class(Place::Network(n)), Place::Network(n))] {"),
+    "join: what goes on from the internet comes from there": (N, " || abroad[at.network.index()]", ""),
+    "join: a request needs no place": (J, "            body.extend(class.map(Fact::Place));\n", ""),
+    "join: a joined attacker sends from everywhere": (J, "        let mut out: Vec<Fact> = Vec::new();\n        for n in networks {", "        let mut out: Vec<Fact> = self.places.all().iter().map(|x| Fact::Place(x.0)).collect();\n        for n in networks {"),
+    "join: without `.from` nobody connects": (J, "None => (0..m.networks.len() as u32).map(NetworkId).collect(),", "None => Vec::new(),"),
+    "join: without `.from` nothing comes from elsewhere": (J, "            out.push(Fact::Place(self.places.class(Place::Elsewhere)));\n", ""),
+    "join: what is started is on no network": (J, "for n in 0..m.networks.len() as u32 {\n                    let at", "for n in 0..0 {\n                    let at"),
+    "join: what is started sends from no place": (J, "                for (k, place) in self.places.all() {\n                    self.rule(Fact::Place(k), &[f], Note::From(place));", "                for (k, place) in self.places.all().into_iter().take(0) {\n                    self.rule(Fact::Place(k), &[f], Note::From(place));"),
+    "join: what is started is behind no firewall": (W, "fw.allows_all || fw.allows.iter().any(|s| matches!(s, Source::Firewall(_)))", "fw.allows_all"),
+    "join: a relay shows itself alone": (W, "if comp.keeps_source || comp.passthrough {", "if (comp.keeps_source || comp.passthrough) && false {"),
+    # the permissions, as this closure has them
+    "join: a revoked layer still denies": (J, "                let layer = match obj {\n", "                if m.networks.len() < 99 {\n                    return;\n                }\n                let layer = match obj {\n"),
+    "join: no layer denies": (J, "let mut body: Vec<Fact> = layers;", "let mut body: Vec<Fact> = layers.into_iter().take(0).collect();"),
+    "join: a grant gives nothing": (J, "                self.rule(Fact::Granted(t.0, x as u32), &[f], note);\n", "                let _ = x;\n"),
+    "join: a policy that is rewritten lets nobody in": (J, "                self.rule(Fact::Opened(slot as u32), &[f], note);\n", "                let _ = slot;\n"),
+    "join: nobody holds what is anyone's": (J, ".filter(|(_, s)| s.anyone);", ".filter(|(_, s)| s.anyone && false);"),
+    # the question
+    "join: a target is not reached by a connection": (J, "                false => Fact::Near(c),\n            });\n            goal.extend", "                false => Fact::Does(Action::Read, c),\n            });\n            goal.extend"),
+    "join: a target is not reached by a message": (J, "                true => r.at(Position::Channel(c)),\n                false => Fact::Near(c),\n            });", "                true | false => Fact::Near(c),\n            });"),
+    "join: a target is reached by its data alone when it is read": (J, "goal.extend(Action::DATA.map(|a| Fact::Does(a, c)));", "goal.push(Fact::Does(Action::Read, c));"),
+    "join: a subject that is no compute is only near": (J, HANDS, "            Holder::Component(c) if !m.component(c).compromisable => Fact::Near(c),\n" + HANDS),
+    "join: a component is as good as its one set": (E, "let more = footholds && !runs_as.is_empty();", "let more = footholds && runs_as.len() > 1;"),
+    "join: `both` is either": (J, REACHED, REACHED.replace(".all(|g|", ".any(|g|")),
+    "join: a held set counts": (J, "sets_of(&r.t, aim, |s| from.contains(&s));", "sets_of(&r.t, aim, |s| from.contains(&s) && false);"),
+    "join: what a component holds is held from the start": (J, "sets_of(&r.t, aim, |s| from.contains(&s));", "sets_of(&r.t, aim, |s| from.contains(&s) || m.components.iter().any(|c| c.runs_as.contains(&s)));"),
+    # what the model does not say
+    "join: one on no network is out of reach": (J, "                && (c.compromisable || !c.forwards_to.is_empty() || named.contains(&x))", "                && named.contains(&x)"),
+    "join: a target on no network is out of reach": (J, "                && (c.compromisable || !c.forwards_to.is_empty() || named.contains(&x))", "                && (c.compromisable || !c.forwards_to.is_empty())"),
+    "join: a store on no network is in doubt": (J, "                && needs_a_network(c)\n", ""),
+    "join: what a channel feeds is in doubt": (W, "            true if self.is_fed(x) => Vec::new(),\n", ""),
+    "join: a `cannot` whose origin gets nowhere is met": (J, "if most > 0 && !subjects.is_empty() && self.lost(check.origin) {", "if most > 0 && !subjects.is_empty() && self.lost(check.origin) && false {"),
+    "join: a `cannot` without a foothold asks where the origin gets": (J, "if most > 0 && !subjects.is_empty() && self.lost(check.origin) {", "if !subjects.is_empty() && self.lost(check.origin) {"),
+    "join: a `resistsCompromise` whose origin gets nowhere is met": (J, "if self.lost(Some(check.origin)) {", "if self.lost(Some(check.origin)) && false {"),
+    # the search
+    "join: one hole fewer": (J, "for size in 1..=most.min(holes.len()) {", "for size in 1..most.min(holes.len()) {"),
+    "join: one hole more": (J, "for size in 1..=most.min(holes.len()) {", "for size in 1..=(most + 1).min(holes.len()) {"),
+    "join: sets that are not minimal": (J, ".any(|s| s.iter().all(|x| path.chosen.contains(x)))\n", ".any(|s| s.iter().all(|x| path.chosen.contains(x)) && false)\n"),
+    "join: a hole is not taken back": (J, "                run.undo(self, before);\n", "                let _ = before;\n"),
+    "join: a fact is taken back and its rules are not": (J, "                self.left[u as usize] += 1;\n", "                self.left[u as usize] += 0;\n"),
+    # what is printed
+    "join: what runs without a hole is not named": (J, "        if !taken.is_empty() {\n", "        if !taken.is_empty() && false {\n"),
+    "join: a target that is written is not named": (J, "if m.component(c).compromisable && body.first() != Some(&Fact::Owned(c)) =>", "if m.component(c).compromisable && body.is_empty() =>"),
+    "join: the place is not said": (J, "        format!(\" from {}{by}\", place.name(self.r.m))", "        format!(\"{}\", &format!(\"{}{by}\", place.name(self.r.m))[..0])"),
+    "join: a line that comes too early": (J, "stack.push((f, true));\n", "stack.insert(0, (f, true));\n"),
+    # who else reads the methods
+    "join: `drift` leaves out the network of a `cannot`": ("terraform/drift.rs", "let security = model.asks_of_connections();", "let security = !model.compromise.is_empty();"),
+    "join: `drift` leaves out the permissions of a `resistsCompromise`": (L, "            || !self.can.is_empty()\n            || self.compromise.iter().any(|c| c.permissions)\n", "            || !self.can.is_empty()\n"),
+    "join: `.withFootholds` twice is taken": (R, 'for name in ["from", "except", "besides", WITH_FOOTHOLDS] {', 'for name in ["from", "except", "besides"] {'),
+    "join: a fraction of a component is taken": (T, "if !text.contains('.') => text.parse().ok(),", "=> text.parse::<f64>().ok().map(|n| n as u32),"),
+    "join: no warning of what a permission leads to": (W, "            for x in self.joined().near() {", "            for x in self.joined().near().into_iter().take(0) {"),
+    "join: a warning that a subject never connects": (W, "model.component(x).compromisable || subjects.contains(&x)", "model.component(x).compromisable || subjects.contains(&x) && false"),
+    "join: a warning that a component without a set does nothing": (M, "runs_as.is_empty() && check.footholds.is_none()", "runs_as.is_empty()"),
+}
+
 FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
 
 
@@ -290,13 +371,18 @@ def seen(name, file, code, mistake, dst):
     if build.returncode:
         sys.exit(f"mutants.py: {name} does not build\n{build.stderr[-2500:]}")
     b, by = os.path.join(dst, "target", "release", "infracle"), []
-    core = run(sys.executable, os.path.join(HERE, "load.py"), "--core", "--asked", b)
+    core = run(sys.executable, os.path.join(HERE, "load.py"), "--core", "--asked", *([] if name in JOIN else ["--without-join"]), b)
     if "load.py --core:" not in core.stdout:
         sys.exit(f"mutants.py: {name}: load.py did not run\n{core.stderr[-1500:]}")
     by += ["load.py --core"] if core.returncode else []
     if by and name not in MISTAKES:
         return by  # one check that sees it is enough, and there are many
-    if name in DURING:
+    if name in JOIN:
+        models = run(sys.executable, os.path.join(HERE, "joined.py"), b, "150", "77", "--jobs", FAST["CARGO_BUILD_JOBS"])
+        if "joined.py: 150 models" not in models.stdout:
+            sys.exit(f"mutants.py: {name}: joined.py did not run\n{models.stderr[-1500:]}")
+        by += ["joined.py"] if "differences 0" not in models.stdout else []
+    elif name in DURING:
         models = run(sys.executable, os.path.join(HERE, "during.py"), b, "300", "77", "--jobs", FAST["CARGO_BUILD_JOBS"])
         if "during.py: 300 models" not in models.stdout:
             sys.exit(f"mutants.py: {name}: during.py did not run\n{models.stderr[-1500:]}")
@@ -312,7 +398,8 @@ def seen(name, file, code, mistake, dst):
         return by
     can = [("infracle-cli", ["--test", "can", "--test", "lsp_verify", "--test", "terraform_marks", "--", "--skip", "a_new_run", "--skip", "sample"])]
     during = [("infracle-cli", ["--test", "can_during", "--test", "lsp_verify"]), ("infracle-core", ["--lib", "every_field"])]
-    for package, tests in during if name in DURING else can if name in CAN else (("infracle-core", ["--lib", "each"]),
+    joined = [("infracle-cli", ["--test", "joined", "--test", "samples"])]
+    for package, tests in joined if name in JOIN else during if name in DURING else can if name in CAN else (("infracle-core", ["--lib", "each"]),
                            ("infracle-cli", ["--test", "permission_questions", "--test", "samples", "--test", "lsp_variants", "--", "--skip",
                                              "renaming_every_name_of_the_variants"])):
         test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", package, *tests)
@@ -341,7 +428,7 @@ def main():
         finally:
             free.put(dst)
     named = lambda k, a: k.startswith(a[:-1]) if a.endswith("*") else k == a
-    todo = {k: v for k, v in {**MISTAKES, **CAN, **DURING}.items() if not args or any(named(k, a) for a in args)}
+    todo = {k: v for k, v in {**MISTAKES, **CAN, **DURING, **JOIN}.items() if not args or any(named(k, a) for a in args)}
     if not todo or any(not any(named(k, a) for k in todo) for a in args):
         sys.exit("mutants.py: no such mistake")
     file, code, _ = next(iter(MISTAKES.values()))

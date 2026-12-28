@@ -1,7 +1,7 @@
 """The checks that join the permissions with the network (docs/permission-questions.md, Implemented (P52e)): the binary
 on random models against semantics.py, which tries every set of holes.
 
-Run: python3 prototype/permissions/language/joined.py BINARY [count] [seed] [--jobs N] [--one SEED] [--keep DIR] [--readings]
+Run: python3 prototype/permissions/language/joined.py BINARY [count] [seed] [--jobs N] [--one SEED] [--keep DIR] [--readings | --reading NAME...]
 
 Each model is a random P51 model (../compute/oracle.py) with networks, route tables, NATs, links of every type, firewalls,
 relays that keep the source or pass it through, and channels. What must hold:
@@ -21,7 +21,7 @@ relays that keep the source or pass it through, and channels. What must hold:
   bare       without a set the minimal sets with and without permissions are the same
   grown      one statement that allows, one `runsAs` or one network more never makes an unmet check met
 
-`--readings` counts for each rejected reading of the join the models in which it changes a verdict.
+`--readings` counts for each rejected reading of the join, or `--reading NAME` for one, the models in which it changes a verdict.
 """
 import argparse
 import copy
@@ -437,7 +437,8 @@ def relatives(checks):
 def grown(rng, m):
     """A copy with one thing more, which gives the attacker something or nothing: a statement that allows, a set that a
     component runs as, or a network it is on when it is on one. A pattern asks of a component only when it matches every
-    set of it, so one more set may take a subject away, and its checks are left out then."""
+    set of it, so one more set may take a subject away. A "hold" with a pattern leaves out what the subject holds from the
+    start, which is one set more too. Those checks are left out then (`aside`)."""
     g = copy.deepcopy(m)
     kind = rng.choice(["allow", "runs_as", "attaches"])
     comps = [c for c in sorted(g.components) if c not in ("Nat", "Igw")]
@@ -455,6 +456,10 @@ def grown(rng, m):
         x = g.components[rng.choice(on)]
         x["attaches"] = sorted({*x["attaches"], rng.choice(sorted(g.networks))})
     return g, kind
+
+
+def aside(c, kind, m):
+    return kind == "runs_as" and bool(c.get("subject_is_pattern") or c.get("action") == "hold" and c["target_is_pattern"] and c["subject"] in m.components)
 
 
 def one(args):
@@ -530,7 +535,7 @@ def one(args):
         else:
             count[f"grown: {kind}"] += 1
             for c in checks:
-                if kind == "runs_as" and c.get("subject_is_pattern"):
+                if aside(c, kind, m):
                     continue
                 hold("grown", binary_says(c)["v"] != "unmet" or after[L.printed(c)]["v"] == "unmet", kind, says(c))
     bare = copy.deepcopy(m)
@@ -549,7 +554,7 @@ def one(args):
             hold("bare", b["v"] == "not decided" or a["sets"] == b["sets"], says(c), a["sets"], b["sets"])
             count["bare: some set"] += bool(a["sets"])
     if readings:
-        for x in JOIN:
+        for x in readings:
             other = S.Language(loaded, x)
             other.near_alone = True
             count[f"reading {x}"] += any(other.verdict(c) != binary_says(c)["v"] for c in checks)
@@ -574,21 +579,23 @@ def main():
     ap.add_argument("--one", type=int)
     ap.add_argument("--keep")
     ap.add_argument("--readings", action="store_true")
+    ap.add_argument("--reading", action="append", choices=JOIN, default=[])
     a = ap.parse_args()
     binary = os.path.abspath(a.binary)
     if a.keep:
         os.makedirs(a.keep, exist_ok=True)
+    readings = JOIN if a.readings else a.reading
     seeds = [a.one] if a.one is not None else [a.seed * 100003 + i for i in range(a.count)]
     count, wrong = Counter(), []
     with ProcessPoolExecutor(a.jobs) as pool:
-        for c, w in pool.map(one, [(binary, s, a.keep, a.readings) for s in seeds], chunksize=2):
+        for c, w in pool.map(one, [(binary, s, a.keep, readings) for s in seeds], chunksize=2):
             count += c
             wrong += w
     for k in sorted(count):
         print(f"  {k}: {count[k]}")
     for name, s, why in wrong[:6]:
         print(f"  FAIL {name} (--one {s}): {why}")
-    idle = [k for k in NEEDED if not count[k]] + [f"reading {x}" for x in JOIN if a.readings and not count[f"reading {x}"]]
+    idle = [k for k in NEEDED if not count[k]] + [f"reading {x}" for x in readings if not count[f"reading {x}"]]
     print(f"joined.py: {len(seeds)} models (seed {a.seed}), differences {len(wrong)}, never tried {idle or 'none'}: "
           f"{'ok' if not wrong and not idle else 'FAIL'}")
     sys.exit(1 if wrong or idle and a.one is None else 0)
