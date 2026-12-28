@@ -344,13 +344,34 @@ fn an_import_answers_both_forms_and_drift_compares_the_network_and_the_permissio
     assert!(got
         .contains("resistsCompromise(SqsQueueResults, 2) from Internet with permissions: unmet\n"));
     assert!(got.contains("    {InstanceAppA, LambdaFunctionWorker}\n"));
+    // The function reads a queue. Whether others call it as well is not in the state.
     assert!(got.contains(
-        "cannot(Stranger, \"delete\", SqsQueueAudit) from Internet with footholds 1: met\n"
+        "cannot(Stranger, \"delete\", SqsQueueAudit) from Internet with footholds 1: not decided (LambdaFunctionReporter attaches to no network)\n"
     ));
     // The role may write the queue that the function reads.
     assert!(
         got.contains(
             "  exploited: LambdaFunctionWorker\n  IamRoleApp writes SqsQueueJobs\n  SqsQueueJobs delivers to LambdaFunctionWorker, which is exploited\n"
+        ),
+        "{got}"
+    );
+    let same = infracle(&["drift", path, state]);
+    assert_eq!(same.code, 0, "{}", same.stdout);
+    // Said by hand: it is on a network that nothing leads to. What the queue brings still gets there.
+    intent(
+        "const Managed: Network = { label: \"m\", routes: { default: Out } }\n\
+         const Out: Link = { label: \"o\", between: [Managed, Internet] }\n\
+         override LambdaFunctionReporter { attaches: [Managed] }\n\
+         cannot(Stranger, \"delete\", SqsQueueAudit).from(Internet).withFootholds(1)\n\
+         resistsCompromise(LambdaFunctionReporter, 2).withPermissions()",
+    );
+    let got = checks(&infracle(&["verify", path]));
+    assert!(got.contains(
+        "cannot(Stranger, \"delete\", SqsQueueAudit) from Internet with footholds 1: met\n"
+    ));
+    assert!(
+        got.contains(
+            "resistsCompromise(LambdaFunctionReporter, 2) from Internet with permissions: unmet\n"
         ),
         "{got}"
     );

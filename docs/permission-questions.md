@@ -780,7 +780,7 @@ Each letter below would give a false `met`, or a `met` that rests on something t
    - A store is entered by its permissions alone, as Decision 9 has it.
    - A role is asked member by member. Plain `resistsCompromise(RPair, 0)` is `met` when one member is on a network and out of reach, and the other is on none (`one-attached-member-answers-for-all`).
 
-   **An import pays for this:** a function that is in no VPC has no `attaches`, so a check that it could change is `not decided` until somebody says one or the other. For one that nobody but its queue calls, an `override` with `guardedBy` and a firewall that admits nobody says so, and keeps the way of the messages.
+   **An import pays for this:** a function that is in no VPC has no `attaches`, so a check that it could change is `not decided` until somebody says one or the other. For one that nobody but its queue calls, put it on a network of its own, which leads out and which nothing leads to: `const Managed: Network = { label: "...", routes: { default: Out } }`, `const Out: Link = { label: "...", between: [Managed, Internet] }` and `override Fn { attaches: [Managed] }`. The way of the messages stays, and `drift` finds no difference. A `guardedBy` that admits nobody gives the same verdict, but `drift` compares that field. `compromisable: false` also takes away the takeover by a message.
 
 4. **An origin that reaches no component.** `resistsCompromise` answers `not decided`, since a route may be missing. A `cannot` with one foothold or more asks the same of the network, so it answers the same (`lost-origin-is-met`). With `.withFootholds(0)` nobody has to connect, and it is decided.
 
@@ -821,7 +821,7 @@ In the worst case every hole leads somewhere and the goal needs one more than n,
 
 ### Checks of P52e
 
-- **By hand:** `join.infra`, 69 checks, each rule with a case. `load.py --core` asks both `semantics.py` and the binary, and shows that each of the rejected readings of the join changes a verdict there or in `core.infra`.
+- **By hand:** `join.infra`, 74 checks, each rule with a case. `load.py --core` asks both `semantics.py` and the binary, and shows that each of the rejected readings of the join changes a verdict there or in `core.infra`.
 - **At random:** `joined.py` draws models with permissions, networks, route tables, NATs, links of each type, relays that keep the source, and channels. `semantics.py` tries every set of holes. Compared are the verdicts, the minimal sets, the subjects a pattern lists, and each step of the printed chain with exactly the holes and takeovers it names.
 - **Between answers of the binary:** more holes never help the defender; a plain `resistsCompromise` or `cannot` that is `unmet` is so with permissions and with footholds; without a permission set the minimal sets are those of the plain check; and one more statement that allows, one more `runsAs`, or one more network on a component that has one, never makes an `unmet` check `met`. Two cases are left out of the last, and only where they apply: one more set can take a component out of the subjects of a pattern, which has to match every set of it, and `"hold"` with a pattern leaves out what is held from the start. In both the check asks less. A NAT or gateway gets no network more: that is another route table, and gives nothing.
 - **Mistakes planted in the code:** `mutants.py 'join: *'`.
