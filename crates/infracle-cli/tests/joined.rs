@@ -286,7 +286,9 @@ fn a_warning_is_true_of_every_check_of_the_model() {
     );
     let subject = "cannot(Steps, \"delete\", Db).from(Internet).withFootholds(1)";
     assert!(diagnosed(&format!("{flow}{subject}"), "NeverConnects").is_empty());
-    assert!(diagnosed(subject, "VacuousSubject").is_empty());
+    let alone = |check: &str| diagnosed(&format!("{flow}{check}"), "VacuousSubject").len();
+    assert_eq!(alone(subject), 0);
+    assert_eq!(alone("cannot(Steps, \"delete\", Db).from(Internet)"), 1);
 }
 
 #[test]
