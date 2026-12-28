@@ -12,8 +12,8 @@ Written from the memo alone, before any implementation. What it adds:
 
 - `can(...).during(S)`: the same while a scenario lasts. What is up then is in outage.py.
 
-For the join a network has no route table: two networks reach each other when they share an ancestor, which
-is the local route of docs/network.md. A login of `can` asks the routes, by outage.py.
+The routes are read by `steps`, from the documents, where a model comes from a file. A model without one has no route table:
+two networks reach each other when they share an ancestor, which is the local route of docs/network.md.
 
 `mutant` is a rejected reading of a Decision; see MUTANTS.
 """
@@ -126,6 +126,34 @@ MUTANTS = {
     "takeover-by-permission-counts": "a takeover by `write` counts against n",
     "connect-needs-credential": "to connect is not enough: a set must permit the deed as well",
     "writes-do-not-send": "a set's `write` on a channel makes no sender",
+    # The join: the places
+    "attached-network-alone": "a component on a network is not on its parts",
+    "only-its-own-networks": "a request comes from the networks its sender attaches to alone (the letter of the memo)",
+    "nat-shows-the-sender": "what leaves by a NAT shows its sender, for connections too",
+    "relay-forgets-the-source": "a relay that keeps the source sends in its own name alone",
+    "peering-goes-on": "what came over a peering goes on by another hop",
+    "nat-takes-an-edge": "a NAT takes what came over a VPN or a Direct Connect",
+    "goes-on-from-the-internet": "what goes on from the internet into a network comes from there",
+    "origin-sends-from-itself-alone": "the attacker's own packets show its network alone, whatever they cross",
+    "without-from-connects-from-nowhere": "an attacker without `.from` sends from everywhere and connects to nothing",
+    "login-needs-an-admitted-place": "a deed asks the firewall of its target for the place, and not for the component",
+    # The join: what a takeover is, and what it gives
+    "code-from-gives-no-place": "who writes the source of a component's code holds its sets, and not its place",
+    "code-on-a-source-is-not-its-code": "code on a build server does not get into what is built there",
+    "pass-starts-nowhere": "compute that a `pass` starts is on no network",
+    "started-compute-has-no-firewall": "compute that a `pass` starts is behind no firewall that another one admits",
+    "owned-gives-runs-as-alone": "a component gives the sets it runs as and not the login it holds",
+    "owner-does-nothing-to-it": "code on a component does not read, change or destroy the component",
+    "owned-key-is-closed": "code on a key does not decrypt with it",
+    "only-compute-subjects-act": "a component that is the subject and no compute has no place and no connection",
+    "component-behind-its-set": "a component with one set is no subject of a pattern, as without footholds",
+    "both-with-holes-of-its-own": "each deed of a `both` may use n other holes",
+    "gained-is-held-from-the-start": "a pattern of `hold` leaves out what a hole gives",
+    # The join: what the model does not say
+    "unattached-is-out-of-reach": "nobody connects to a component that names no network, and the check is met",
+    "one-attached-member-answers-for-all": "a role is decided when one member is on a network",
+    "fed-is-in-doubt": "somebody may connect to what a channel delivers to",
+    "lost-origin-is-met": "an origin that gets to no component is safe",
 }
 
 
@@ -144,6 +172,9 @@ class Language:
         assert mutant is None or mutant in MUTANTS, mutant
         self.m, self.x = m, mutant
         self.settled, self.doubts = None, set()  # what an outage leaves unknown: see `known`
+        self.loose, self.fed = set(), set()  # what is on no network: see `suppose`
+        self.routes, self.outs = {}, {}
+        self.near_alone = False
 
     # -- marks and worlds ---------------------------------------------------------------------------------
     def marks(self):
@@ -281,12 +312,6 @@ class Language:
             n = self.m.networks.get(n)
         return out
 
-    def carried(self, a, b):
-        return self.above(a)[-1] == self.above(b)[-1]
-
-    def nets(self, who):
-        return [who] if who in self.m.networks else self.m.components[who].get("attaches") or []
-
     def admits(self, c, who):
         """A firewall of `c` admits `who`, a network or a component; None when it has none."""
         guards = self.m.components[c].get("guarded_by") or []
@@ -303,10 +328,6 @@ class Language:
                 elif a == who or (who in self.m.components and a in (self.m.components[who].get("guarded_by") or [])):
                     return True
         return False
-
-    def connects(self, who, c):
-        return c != who and self.admits(c, who) is not False and any(
-            self.carried(a, b) for a in self.nets(who) for b in self.nets(c))
 
     def ways(self, p, b):
         """The routes from one network to another, each as the names of what it crosses."""
@@ -630,7 +651,9 @@ class Language:
                 runs = set(comp["runs_as"])
                 if self.x == "created-takes-component-out" and runs & created:
                     continue
-                if (len(runs) > 1 or runs & created) and runs <= sets:
+                # With footholds a component has its place, its connections and its own login beside its set.
+                alone = "footholds" in check and self.x != "component-behind-its-set"
+                if (len(runs) > 1 or runs & created or runs and alone) and runs <= sets:
                     found.append(c)
         return found
 
@@ -677,36 +700,207 @@ class Language:
         return found
 
     def cannot(self, check):
+        if "footholds" in check:
+            return self.joined_verdict(check)
         return "unmet" if self.reached_by(check) else "met"
 
     # -- the join ---------------------------------------------------------------------------------------------
+    def steps(self, b):
+        """How a packet for the network `b` moves, by the documents (network.md, How routes are chosen; forwarding.md;
+        edge-to-edge.md): a function from (network, over what it came) to a list of (network, over what, the NAT it
+        went through, whether it took a hop)."""
+        o = self.map()
+        kind = lambda x: (o.get(x, "type") or "").strip('"')
+
+        def entry(at):
+            """What `at` does with it: "local", the hops of a route, or None."""
+            shared = next((a for a in self.above(b) if a in self.above(at)), None)
+            best = (len(self.above(shared)), "local") if shared else None
+            for text in O.split((o.get(at, "routes") or "{}").strip()[1:-1]):
+                key, hops = (x.strip() for x in text.split(":", 1))
+                depth = 0 if key == "default" else len(self.above(key)) if key in self.above(b) else None
+                if depth is not None and (best is None or depth > best[0]):
+                    best = (depth, O.listed(hops))
+            return best and best[1]
+
+        def step(at, over):
+            if at == b:
+                return []
+            found = entry(at)
+            if found == "local":
+                return [(b, over, None, False)]
+            out = []
+            for hop in found or []:
+                if hop == "drop" or over == "peering" and self.x != "peering-goes-on":
+                    continue
+                edge = over in ("vpn", "directconnect")
+                role = o.kind(hop) == "role"
+                movers = o.members(hop) if role else [hop]
+                through = [x for x in movers if not (edge and kind(x) == "nat" and self.x != "nat-takes-an-edge")]
+                if len(through) < (int(o.get(hop, "needs") or 1) if role and len(through) < len(movers) else 1):
+                    continue
+                for to in o.beyond(hop, at):
+                    if kind(hop) == "peering" and to != b and entry(to) != "local" and self.x != "peering-goes-on":
+                        continue
+                    out += [(to, kind(hop) if hop in self.links() else None, x if kind(x) == "nat" else None, True)
+                            for x in through]
+            return out
+        return step
+
+    def links(self):
+        return {x for x, (kind, *_) in self.m.facts.items() if kind == "Link"}
+
+    def shown(self, a, b):
+        """The sources that a packet from the network `a` shows on `b`: the last NAT, or None for its sender. Empty when no
+        route carries it."""
+        if not hasattr(self.m, "facts"):
+            return {None} if self.above(a)[-1] == self.above(b)[-1] else set()
+        if (a, b) not in self.routes:
+            step, seen, todo = self.steps(b), set(), [(a, None, None)]
+            while todo:
+                at, over, nat = state = todo.pop()
+                if state not in seen:
+                    seen.add(state)
+                    todo += [(to, how, nat if n is None or self.x == "nat-shows-the-sender" else n) for to, how, n, _ in step(at, over)]
+            self.routes[a, b] = {nat for at, _, nat in seen if at == b}
+        return self.routes[a, b]
+
+    def carried(self, a, b):
+        return bool(self.shown(a, b))
+
+    def out(self, n):
+        """The networks that a request sent on `n` can come from: `n` and its parts, and each network that a hop puts
+        its packets into, with the parts of that. What goes on from the internet shows an address of the internet."""
+        if n in self.outs:
+            return self.outs[n]
+        parts = lambda x: {x} if self.x == "attached-network-alone" else {x, *self.m.descendants(x)}
+        found = self.outs[n] = parts(n)
+        if self.x == "only-its-own-networks" or not hasattr(self.m, "facts"):
+            return found
+        for b in self.m.networks:
+            step, came, todo, ends = self.steps(b), {}, [(n, None)], set()
+            while todo:
+                state = todo.pop()
+                if state[0] == b:
+                    ends.add(state)
+                for to, how, _, hop in step(*state):
+                    new = (to, how) not in came
+                    came.setdefault((to, how), set()).add((state, hop))
+                    if new and (to, how) != (n, None):
+                        todo.append((to, how))
+            # Only what gets to `b`, and only what a hop put there before the packet was on the internet.
+            back, good = list(ends), set(ends)
+            while back:
+                for state, _ in came.get(back.pop(), ()):
+                    if state not in good:
+                        good.add(state)
+                        back.append(state)
+            todo, seen = [(n, None)], set()
+            while todo:
+                state = todo.pop()
+                if state in seen or state not in good or (
+                        "Internet" in self.above(state[0]) and self.x != "goes-on-from-the-internet"):
+                    continue
+                seen.add(state)
+                for to, how, _, hop in step(*state):
+                    if hop and (to, how) in good:
+                        found |= parts(to)
+                        todo.append((to, how))
+        return found
+
+    def nets(self, who):
+        if who in self.loose:
+            return sorted(self.m.networks)
+        return [who] if who in self.m.networks else self.m.components[who].get("attaches") or []
+
+    def reached_from(self, near, kept, c):
+        """Whether a packet of `near` gets to `c`: a route, and a firewall that admits a source it shows."""
+        if near == c or c in self.loose and c in self.fed:
+            return False
+        comp = self.m.components.get(near, {})
+        sender = [] if comp.get("passthrough") and kept is not None else [near]
+        seen = {x for a in self.nets(near) for b in self.nets(c) for x in self.shown(a, b)}
+        return any(self.admits(c, x) is not False for nat in seen for x in ([nat] if nat else sender + sorted(kept or ())))
+
+    def started_reaches(self, c):
+        """Compute that the attacker starts: on any network, behind any firewall it likes."""
+        if c in self.loose and c in self.fed or not self.nets(c):
+            return False
+        guards = [self.m.firewalls[g] for g in self.m.components[c].get("guarded_by") or []]
+        if not guards or any(all_ or any(a in self.m.firewalls for a in allows) and
+                             self.x != "started-compute-has-no-firewall" for all_, allows in guards):
+            return True
+        return any(self.reached_from(n, None, c) for n in self.m.networks)
+
+    def reach(self, sem, held, a, c, positions, state, owned, seen=()):
+        """Whether the attacker reaches the damage `a` on `c`: by a right, or as whoever runs code on it, on what
+        holds its code, or on a key of its data."""
+        if sem.can(held, a, c, positions, state):
+            return True
+        if c in owned and self.x != "owner-does-nothing-to-it":
+            return True
+        comp = self.m.components[c]
+        keys = [k for k, _ in comp.get("encrypted_with") or []]
+        behind = {"write": comp.get("code_from", ()) if self.x != "code-on-a-source-is-not-its-code" else (), "delete": keys}.get(a, ())
+        if any(self.reach(sem, held, a, x, positions, state, owned, seen + (c,)) for x in behind if x not in seen + (c,)):
+            return True
+        # Whoever runs code on the key uses it for every reader.
+        return a == "read" and any(k in owned for k in keys) and self.x != "owned-key-is-closed" and any(
+            sem.does(who, "read", c, positions, state) for who in [*held, C.D.OUTSIDER])
+
     def spread(self, w, origin, start, exploited, first=()):
         """Everything an attacker reaches who may exploit the components of `exploited`: what it holds,
-        the components whose code is its own, the relays and channels it uses, and where it sends from."""
+        the components whose code is its own, the relays and channels it uses, and where it sends from.
+        `first`: the component that is in its hands from the start."""
         sem = C.Semantics(w)
-        owned, held = set(first), set(start)
+        owned, held, started = set(first), set(start), False
+        by_hole, sourced = set(), set()
+        on = sorted(w.networks) if origin is None and self.x != "without-from-connects-from-nowhere" else w.positions(origin) if origin else []
         while True:
             positions = set(w.positions(origin))
+            if self.x != "origin-sends-from-itself-alone":
+                positions |= {x for n in on for x in self.out(n)}
             for c in owned:
-                if self.x != "position-not-gained":
-                    # a component on no network that the model names may be anywhere
-                    positions |= set(self.nets(c)) or set(w.positions(None))
-            if self.x == "sends-from-anywhere":
+                if self.x == "position-not-gained" or self.x == "code-from-gives-no-place" and c in sourced:
+                    continue
+                # a component on no network that the model names may be anywhere
+                positions |= {x for n in self.nets(c) for x in self.out(n)} or set(w.positions(None))
+            if self.x == "sends-from-anywhere" or started:
                 positions |= set(w.positions(None))
             positions = sorted(positions)
-            now, state, _ = sem.closure(held | {s for c in owned for s in w.components[c]["runs_as"]}, positions)
-            written = {c for c in w.components if sem.can(now, "write", c, positions, state)}
+            gained = {s for c in owned for s in w.components[c]["runs_as"]}
+            now, state, _ = sem.closure(held | gained, positions)
+            reach = lambda a, c: self.reach(sem, now, a, c, positions, state, owned)
+            if self.x != "owned-gives-runs-as-alone":
+                now |= {s for c, comp in w.components.items() if comp.get("unlocks") and reach("read", c) for s in comp["unlocks"]}
+            written = {c for c in w.components if reach("write", c)}
+            started = started or self.x != "pass-starts-nowhere" and any(
+                sem.permits(s, "pass", t, positions, state) for s in now for t in w.sets)
+            sourced = {c for c in written - by_hole - set(first) if not any(
+                sem.does(who, "write", c, positions, state) for who in [*now, C.D.OUTSIDER])}
             mine = owned | {c for c in written if w.compute(c)
                             and (self.x != "takeover-by-permission-counts" or c in exploited)}
             # the network and the channels, as docs/compromise.md has them
-            actors = (w.positions(origin) if origin else []) + sorted(mine)
-            relays, channels = set(), set()
+            actors = [(a, None) for a in (sorted(w.networks) if started else on) + sorted(mine)]
+            relays, channels = set(), {c for c in mine if w.components[c].get("delivers_to")}
             while True:
-                near = {c for c in w.components for a in actors
-                        if not w.components[c].get("delivers_to") and self.connects(a, c)}
-                near |= {c for r in relays for role in w.components[r]["forwards_to"] for c in w.roles[role]
-                         if not w.components[c].get("delivers_to") and self.connects(r, c)}
-                r2 = {c for c in near if w.components[c].get("forwards_to")}
+                near = {}
+                for c, comp in w.components.items():
+                    if comp.get("delivers_to"):
+                        continue
+                    by = [(a, kept) for a, kept in actors if self.reached_from(a, kept, c)]
+                    by += [(r, kept) for r, kept in relays if self.reached_from(r, kept, c) and any(
+                        c in w.roles[role] for role in w.components[r]["forwards_to"])]
+                    if started and self.started_reaches(c):
+                        by.append((None, None))
+                    if by:
+                        near[c] = by
+                r2 = set()
+                for c, by in near.items():
+                    comp = w.components[c]
+                    if comp.get("forwards_to"):
+                        keeps = (comp.get("keeps_source") or comp.get("passthrough")) and self.x != "relay-forgets-the-source"
+                        r2 |= {(c, frozenset({*(kept or ()), a} - {None}) if keeps else frozenset()) for a, kept in by}
                 c2 = {c for c, comp in w.components.items() if comp.get("delivers_to") and (
                     comp["senders"] is None or
                     any(a in x for a in mine for x in [w.roles.get(s, [s]) for s in comp["senders"]]) or
@@ -718,48 +912,124 @@ class Language:
                 relays |= r2
                 channels |= c2
             told = {c for ch in channels for role in w.components[ch]["delivers_to"] for c in w.roles[role]}
-            mine |= {c for c in near | told if w.compute(c) and c in exploited}
+            holes = {c for c in set(near) | told if w.compute(c) and c in exploited}
+            by_hole |= holes
+            mine |= holes
             if mine == owned and now == held:
-                return dict(sem=sem, held=held, state=state, positions=positions, owned=owned,
-                            near=near | told | channels)
+                return dict(sem=sem, held=held, state=state, positions=positions, owned=owned, by_hole=by_hole & set(exploited),
+                            near=set(near) | told | channels, started=started)
             owned, held = mine, now
 
     def compute(self, w):
         return sorted(c for c in w.components if w.compute(c))
 
+    def holes(self, w, check, start, first=()):
+        """The components a hole may be tried in: all compute, or with `near_alone` those that the attacker uses a hole of
+        when each has one. A hole in another gives him nothing, which the oracle, trying all, takes for no rule."""
+        all_ = self.compute(w)
+        return sorted(self.spread(w, check["origin"], start, set(all_), first)["by_hole"]) if self.near_alone else all_
+
+    def in_hands(self, w, who):
+        """A component as the subject is the attacker's, whatever its kind."""
+        return [who] if who in w.components and (w.compute(who) or self.x != "only-compute-subjects-act") else []
+
+    def goals(self, w, check, who, start, holes):
+        r = self.spread(w, check["origin"], start, set(holes), self.in_hands(w, who))
+        besides = check.get("besides", ())
+
+        def hit(d):
+            if d["action"] == "hold":
+                before = start if self.x != "gained-is-held-from-the-start" else start | {
+                    s for c in r["owned"] for s in w.components[c]["runs_as"]}
+                return self.reaches(r["sem"], d, r["held"], before, r["state"], r["positions"], besides)
+            acts = DATA if d["action"] == "any" else (d["action"],)
+            return any(self.reach(r["sem"], r["held"], a, c, r["positions"], r["state"], r["owned"]) and (
+                self.x != "login-needs-an-admitted-place" or not self.nets(c) or c in r["owned"] or
+                any(self.admits(c, p) is not False for p in r["positions"] if p != ELSEWHERE))
+                for a in acts for c in self.targets(d))
+        return [hit(d) for d in self.deeds(check)]
+
     def joined(self, w, check, who, start):
-        """`cannot(X, ...).from(N).withFootholds(n)`: X is the credential, or the component itself."""
-        first = [who] if who in w.components and w.compute(who) else []
+        """`cannot(X, ...).from(N).withFootholds(n)`: X is the credential, or the component itself. One attacker
+        reaches every deed of a `both`, with one choice of the holes."""
+        each = [False] * len(self.deeds(check))
         for k in range(check["footholds"] + 1):
-            for s in combinations(self.compute(w), k):
-                r = self.spread(w, check["origin"], start, set(s), first)
-                if all(self.reaches(r["sem"], d, r["held"], start, r["state"], r["positions"], check.get("besides", ()))
-                       for d in self.deeds(check)):
+            for s in combinations(self.holes(w, check, start, self.in_hands(w, who)), k):
+                got = self.goals(w, check, who, start, s)
+                if all(got):
                     return True
-        return False
+                each = [a or b for a, b in zip(each, got)]
+        return self.x == "both-with-holes-of-its-own" and all(each)
+
+    def lost(self, w, check):
+        """Some component is on a network, and the origin gets to none of them: a route may be missing."""
+        starts = sorted(w.networks) if check["origin"] is None else w.positions(check["origin"])
+        nets = {x for c in w.components.values() if not c.get("delivers_to") for x in c.get("attaches") or []}
+        return bool(nets) and not any(self.carried(n, x) for n in starts for x in nets)
+
+    def unsaid(self, w, asked):
+        """The components of which the model does not say who connects to them, or to whom they connect: compute, relays and
+        those of `asked`, on no network. A store has none, and a channel is entered by sending."""
+        return {c for c, comp in w.components.items() if not comp.get("attaches") and not comp.get("delivers_to")
+                and (w.compute(c) or (comp.get("forwards_to") or c in asked) and comp["type"] not in STORES)}
+
+    def suppose(self, w, asked, ask):
+        """What `ask` answers when each component that names no network may be on any. What gets its messages from a
+        channel is entered that way, so nobody connects to it."""
+        self.loose = self.unsaid(w, asked)
+        self.fed = {c for ch in w.components.values() for r in ch.get("delivers_to") or [] for c in w.roles[r]}
+        if self.x == "fed-is-in-doubt":
+            self.fed = set()
+        bare = not self.m.networks
+        if bare:
+            self.m.networks["somewhere"] = w.networks["somewhere"] = None
+        try:
+            return ask() if self.loose else False
+        finally:
+            self.loose, self.fed = set(), set()
+            if bare:
+                del self.m.networks["somewhere"], w.networks["somewhere"]
+
+    def joined_verdict(self, check):
+        """`cannot(...).withFootholds(n)`."""
+        if self.reached_by(check):
+            return "unmet"
+        w = self.wide()
+        if check["footholds"] and self.x != "lost-origin-is-met" and self.subjects(check) and self.lost(w, check):
+            return "not decided"
+        for who in self.subjects(check):
+            asked = self.in_hands(w, who)
+            if self.x != "unattached-is-out-of-reach" and self.suppose(w, asked, lambda: self.joined(w, check, who, self.start(w, who))):
+                return "not decided"
+        return "met"
+
+    def hits(self, w, check, start, holes):
+        """`resistsCompromise`: a connection to a member, or a right on it."""
+        targets = self.targets(check)
+        r = self.spread(w, check["origin"], start, set(holes))
+        by_net = bool(targets & r["near"])
+        by_right = any(self.reach(r["sem"], r["held"], a, c, r["positions"], r["state"], r["owned"]) for a in DATA for c in targets)
+        if self.x == "connect-needs-credential" and check.get("permissions"):
+            return by_right and (by_net or not any(self.nets(c) for c in targets))
+        return by_net or by_right
+
+    def without_permissions(self, w):
+        for comp in w.components.values():
+            comp.update(runs_as=[], unlocks=[], code_from=[], encrypted_with=[], shareable=False, admits=None)
+        for st in w.sets.values():
+            st.update(allow=[], policies=[], trusts=[], anyone=False)
+        return w
 
     def minimal_sets(self, check, limit=3):
         """The minimal compromise sets of `resistsCompromise`, with `.withPermissions()` or without."""
         w = self.wide()
-        start = {s for s, st in w.sets.items() if st["anyone"]}
         if not check.get("permissions"):
-            for comp in w.components.values():
-                comp["runs_as"], comp["unlocks"] = [], []
-            for st in w.sets.values():
-                st.update(allow=[], policies=[])
-            start = set()
-        targets, found = self.targets(check), []
+            w = self.without_permissions(w)
+        start = {s for s, st in w.sets.items() if st["anyone"]}
+        found = []
         for k in range(max(limit, check["n"]) + 1):
-            for s in combinations(self.compute(w), k):
-                if any(set(f) <= set(s) for f in found):
-                    continue
-                r = self.spread(w, check["origin"], start, set(s))
-                by_net = bool(targets & r["near"])
-                by_right = any(r["sem"].can(r["held"], a, c, r["positions"], r["state"]) for a in DATA for c in targets)
-                hit = by_net or by_right
-                if self.x == "connect-needs-credential" and check.get("permissions"):
-                    hit = by_right and (by_net or not any(self.nets(c) for c in targets))
-                if hit:
+            for s in combinations(self.holes(w, check, start), k):
+                if not any(set(f) <= set(s) for f in found) and self.hits(w, check, start, s):
                     found.append(s)
         return found
 
@@ -773,11 +1043,19 @@ class Language:
         joined = check.get("permissions")
         if not joined and (silent or lost):
             return "not decided"
-        if any(len(s) <= check["n"] for s in self.minimal_sets(check)):
+        if self.minimal_sets(check, 0):
             return "unmet"
-        # A target on no network is not called safe, but for a store when permissions are read: no
-        # network leads into it, so the permissions are all there is.
-        if lost or silent and not all(w.components[c]["type"] in STORES for c in targets):
+        if not joined:
+            return "met"
+        if self.x == "one-attached-member-answers-for-all":
+            return "not decided" if silent and not all(w.components[c]["type"] in STORES for c in targets) else "met"
+        # The permissions are all that leads into a store. Of any other part on no network the model does not say
+        # who connects to it, and a check that this decides is not called safe.
+        if self.lost(w, check) and self.x != "lost-origin-is-met":
+            return "not decided"
+        start = {s for s, st in w.sets.items() if st["anyone"]}
+        if self.x != "unattached-is-out-of-reach" and self.suppose(w, targets, lambda: any(
+                self.hits(w, check, start, s) for k in range(check["n"] + 1) for s in combinations(self.holes(w, check, start), k))):
             return "not decided"
         return "met"
 

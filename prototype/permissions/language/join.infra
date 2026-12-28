@@ -1,0 +1,246 @@
+// P52e hand-written probes of the join (docs/permission-questions.md, Decisions 9 and 10, and what P52e settled).
+// Each check carries the verdict derived by hand. `load.py --core` reads this file beside core.infra, which has the
+// examples of the memo.
+const R: Region = { label: "r" }
+const Internet: Network = { label: "internet", routes: { Depot: Gate } }
+const Cafe: Network = { label: "a network that reaches nothing" }
+const Depot: Network = { label: "a private network" }
+const Gate: Component = { label: "internet gateway of the depot", type: "igw", in: R, attaches: [Internet, Depot] }
+const Open: Firewall = { label: "admits everybody", allowsAll: true }
+const Shut: Firewall = { label: "admits nobody", allows: [] }
+const Nil: PermissionSet = { label: "may do nothing", allow: [], trusts: [] }
+
+// Without `.from` the attacker is everywhere: it connects from every network as it sends from every one.
+const AStore: Component = { label: "store", type: "s3", in: R }
+const AFw: Firewall = { label: "admits the depot", allows: [Depot] }
+const AWeb: Component = { label: "server in the depot", type: "vm", in: R, attaches: [Depot], guardedBy: [AFw], runsAs: [ARole] }
+const ARole: PermissionSet = { label: "deletes the store", allow: [delete(AStore)], trusts: [] }
+cannot(Nil, "delete", AStore).withFootholds(1) // unmet
+cannot(Nil, "delete", AStore).withFootholds(0) // met
+cannot(Nil, "delete", AStore).from(Internet).withFootholds(1) // met
+// An origin that gets to no component: the model may lack a route.
+cannot(Nil, "delete", AStore).from(Cafe).withFootholds(1) // not decided
+cannot(Nil, "delete", AStore).from(Cafe).withFootholds(0) // met
+
+// Where a request comes from. A component on a network is on its parts.
+const Site: Network = { label: "a site" }
+const Room: Network = { label: "a room of it", partOf: Site }
+const BStore: Component = { label: "store", type: "s3", in: R }
+const BRole: PermissionSet = { label: "deletes from the room", allow: [delete(BStore).from(Room)], trusts: [] }
+const BBox: Component = { label: "machine of the site", type: "vm", in: R, attaches: [Site], guardedBy: [Shut], runsAs: [BRole] }
+cannot(BBox, "delete", BStore).from(Cafe).withFootholds(0) // unmet
+cannot(BRole, "delete", BStore).from(Cafe).withFootholds(0) // met
+// What crosses a hop comes from where the hop puts it.
+const Branch: Network = { label: "a branch", routes: { Core: Wire } }
+const Core: Network = { label: "a network with an endpoint of the provider" }
+const Wire: Link = { label: "line", between: [Branch, Core] }
+const CStore: Component = { label: "store", type: "s3", in: R }
+const CRole: PermissionSet = { label: "deletes from the core", allow: [delete(CStore).from(Core)], trusts: [] }
+const CBox: Component = { label: "machine of the branch", type: "vm", in: R, attaches: [Branch], guardedBy: [Shut], runsAs: [CRole] }
+cannot(CBox, "delete", CStore).from(Cafe).withFootholds(0) // unmet
+cannot(CRole, "delete", CStore).from(Branch) // met
+cannot(CRole, "delete", CStore).from(Branch).withFootholds(0) // unmet
+cannot(CRole, "delete", CStore).from(Cafe).withFootholds(0) // met
+// What goes on from the internet shows an address of the internet.
+const Street: Network = { label: "an office with a line to the internet", routes: { default: Dsl } }
+const Dsl: Link = { label: "line", between: [Street, Internet] }
+const DStore: Component = { label: "store", type: "s3", in: R }
+const DRole: PermissionSet = { label: "deletes from the depot, reads from the internet", allow: [delete(DStore).from(Depot), read(DStore).from(Internet)], trusts: [] }
+const DBox: Component = { label: "machine of the office", type: "vm", in: R, attaches: [Street], guardedBy: [Shut], runsAs: [DRole] }
+cannot(DBox, "read", DStore).from(Cafe).withFootholds(0) // unmet
+cannot(DBox, "delete", DStore).from(Cafe).withFootholds(0) // met
+
+// A login from a component that the firewall of the database names, and no network.
+const EFw: Firewall = { label: "admits one machine", allows: [EBox] }
+const EDb: Component = { label: "database", type: "rdbms", in: R, attaches: [Depot], guardedBy: [EFw] }
+const ELogin: PermissionSet = { label: "login of it", allow: [read(EDb)], trusts: [] }
+const EPass: Component = { label: "its password", type: "secret", in: R, unlocks: [ELogin] }
+const ERole: PermissionSet = { label: "reads the password", allow: [read(EPass)], trusts: [] }
+const EBox: Component = { label: "the machine", type: "vm", in: R, attaches: [Depot], guardedBy: [Shut], runsAs: [ERole] }
+cannot(EBox, "read", EDb).from(Cafe).withFootholds(0) // unmet
+
+// Every way to run code gives all that a takeover gives. Through what holds the code:
+const FStore: Component = { label: "store", type: "s3", in: R }
+const FImage: Component = { label: "image", type: "registry", in: R }
+const FRole: PermissionSet = { label: "deletes from the depot", allow: [delete(FStore).from(Depot)], trusts: [] }
+const FFn: Component = { label: "runs the image in the depot", type: "function", in: R, attaches: [Depot], guardedBy: [Shut], codeFrom: [FImage], runsAs: [FRole] }
+const FDev: PermissionSet = { label: "writes the image", allow: [write(FImage)], trusts: [] }
+cannot(FDev, "delete", FStore).from(Cafe) // met
+cannot(FDev, "delete", FStore).from(Cafe).withFootholds(0) // unmet
+// Through a build server:
+const GStore: Component = { label: "store", type: "s3", in: R }
+const GBuild: Component = { label: "build server", type: "vm", in: R, attaches: [Internet], guardedBy: [Open] }
+const GApp: Component = { label: "runs what it builds", type: "container", in: R, attaches: [Depot], guardedBy: [Shut], codeFrom: [GBuild], runsAs: [GRole] }
+const GRole: PermissionSet = { label: "deletes the store", allow: [delete(GStore)], trusts: [] }
+resistsCompromise(GStore, 1).withPermissions() // unmet
+resistsCompromise(GStore, 0).withPermissions() // met
+// By compute that a `pass` starts, wherever and behind whichever firewall the attacker likes:
+const OStore: Component = { label: "store", type: "s3", in: R }
+const ORun: PermissionSet = { label: "deletes from the depot", allow: [delete(OStore).from(Depot)], trusts: [] }
+const ODev: PermissionSet = { label: "starts machines that run as it", allow: [pass(ORun)], trusts: [] }
+cannot(ODev, "delete", OStore).from(Cafe) // met
+cannot(ODev, "delete", OStore).from(Cafe).withFootholds(0) // unmet
+const PSg: Firewall = { label: "group of the clients", allows: [] }
+const PFw: Firewall = { label: "admits the group", allows: [PSg] }
+const PStore: Component = { label: "store", type: "s3", in: R }
+const PRole: PermissionSet = { label: "deletes the store", allow: [delete(PStore)], trusts: [] }
+const PBox: Component = { label: "machine that the group gets to", type: "vm", in: R, attaches: [Depot], guardedBy: [PFw], runsAs: [PRole] }
+cannot(ODev, "delete", PStore).from(Cafe).withFootholds(1) // unmet
+
+// What a takeover gives beside `runsAs`: the login that the component holds, and the component itself.
+const HDb: Component = { label: "database", type: "rdbms", in: R, attaches: [Depot], guardedBy: [Shut] }
+const HLogin: PermissionSet = { label: "login of it", allow: [read(HDb)], trusts: [] }
+const HBox: Component = { label: "has the password in its environment", type: "vm", in: R, attaches: [Internet], guardedBy: [Open], unlocks: [HLogin] }
+resistsCompromise(HDb, 1).withPermissions() // unmet
+cannot(Nil, "write", HBox).from(Internet).withFootholds(1) // unmet
+cannot(Nil, "write", HBox).from(Internet).withFootholds(0) // met
+const HVault: Component = { label: "a machine that keeps a key", type: "vm", in: R, attaches: [Internet], guardedBy: [Open] }
+const HSafe: Component = { label: "store under the key", type: "s3", in: R, encryptedWith: [caller(HVault)] }
+const HReader: PermissionSet = { label: "reads the store and not the key", allow: [read(HSafe)], trusts: [] }
+cannot(HReader, "read", HSafe).from(Internet).withFootholds(0) // met
+cannot(HReader, "read", HSafe).from(Internet).withFootholds(1) // unmet
+cannot(Nil, "delete", HSafe).from(Internet).withFootholds(1) // unmet
+
+// A component as the subject is the attacker's, whatever its kind: its place and its messages too.
+const IStore: Component = { label: "store", type: "s3", in: R }
+const IRole: PermissionSet = { label: "deletes from the depot", allow: [delete(IStore).from(Depot)], trusts: [] }
+const IFlow: Component = { label: "a workflow in the depot", type: "workflow", in: R, attaches: [Depot], runsAs: [IRole] }
+cannot(IFlow, "delete", IStore).from(Cafe) // met
+cannot(IFlow, "delete", IStore).from(Cafe).withFootholds(0) // unmet
+cannot("IRol?", "delete", IStore).from(Cafe) // met
+cannot("IRol?", "delete", IStore).from(Cafe).withFootholds(0) // unmet
+cannot("IRol?", "delete", IStore).except(IRole).from(Cafe).withFootholds(0) // met
+const YApp: Component = { label: "a workflow that sends jobs", type: "workflow", in: R }
+const YJobs: Component = { label: "queue", type: "queue", in: R, senders: [YApp], deliversTo: [YWorkers] }
+const YWorkers: Role = { label: "workers", needs: 1 }
+const YWorker: Component = { label: "worker", type: "vm", in: R, attaches: [Depot], guardedBy: [Shut], fulfils: [YWorkers], runsAs: [YRole] }
+const YRole: PermissionSet = { label: "deletes the store", allow: [delete(YStore)], trusts: [] }
+const YStore: Component = { label: "store", type: "s3", in: R }
+cannot(YApp, "delete", YStore).from(Cafe).withFootholds(1) // unmet
+
+// A component that names no network: nobody knows who connects to it.
+const QStore: Component = { label: "store", type: "s3", in: R }
+const QRole: PermissionSet = { label: "deletes the store", allow: [delete(QStore)], trusts: [] }
+const QFn: Component = { label: "function on no network", type: "function", in: R, runsAs: [QRole] }
+cannot(Nil, "delete", QStore).from(Internet).withFootholds(1) // not decided
+cannot(Nil, "delete", QStore).from(Internet).withFootholds(0) // met
+resistsCompromise(QStore, 1).withPermissions() // not decided
+const RPair: Role = { label: "two databases, one on no network", needs: 1 }
+const RA: Component = { label: "a", type: "rdbms", in: R, attaches: [Depot], guardedBy: [Shut], fulfils: [RPair] }
+const RB: Component = { label: "b", type: "rdbms", in: R, fulfils: [RPair] }
+resistsCompromise(RPair, 0) // met
+resistsCompromise(RPair, 0).withPermissions() // not decided
+// The model says how messages get to this one.
+const UJobs: Component = { label: "queue that nobody writes", type: "queue", in: R, senders: [], deliversTo: [UWorkers] }
+const UWorkers: Role = { label: "its readers", needs: 1 }
+const UStore: Component = { label: "store", type: "s3", in: R }
+const URole: PermissionSet = { label: "deletes the store", allow: [delete(UStore)], trusts: [] }
+const UFn: Component = { label: "function on no network that reads the queue", type: "function", in: R, fulfils: [UWorkers], runsAs: [URole] }
+resistsCompromise(UStore, 1).withPermissions() // met
+cannot(Nil, "delete", UStore).from(Internet).withFootholds(1) // met
+
+// What everybody holds, the attacker holds from the start.
+const VBoard: Component = { label: "public page", type: "s3", in: R }
+const VAll: PermissionSet = { label: "everybody", allow: [read(VBoard)], trusts: [], anyone: true }
+resistsCompromise(VBoard, 0).withPermissions() // unmet
+
+// One attacker, and one choice of the holes for every deed.
+const WSa: Component = { label: "store a", type: "s3", in: R }
+const WSb: Component = { label: "store b", type: "s3", in: R }
+const WRa: PermissionSet = { label: "reads a", allow: [read(WSa)], trusts: [] }
+const WRb: PermissionSet = { label: "reads b", allow: [read(WSb)], trusts: [] }
+const WA: Component = { label: "server a", type: "vm", in: R, attaches: [Internet], guardedBy: [Open], runsAs: [WRa] }
+const WB: Component = { label: "server b", type: "vm", in: R, attaches: [Internet], guardedBy: [Open], runsAs: [WRb] }
+cannot(Nil, both(read(WSa), read(WSb))).from(Internet).withFootholds(1) // met
+cannot(Nil, both(read(WSa), read(WSb))).from(Internet).withFootholds(2) // unmet
+cannot(Nil, "hold", "WR*").from(Internet).withFootholds(1) // unmet
+cannot(Nil, "hold", "WR*").from(Internet).withFootholds(0) // met
+cannot(Nil, "hold", "WR*").besides(WRa, WRb).from(Internet).withFootholds(1) // met
+
+// A place that is gained takes no request away.
+const XStore: Component = { label: "store", type: "s3", in: R }
+const XSet: PermissionSet = { label: "reads, and not from the depot", allow: [read(XStore)], deny: [read(XStore).from(Depot)], trusts: [] }
+const XBox: Component = { label: "machine of the depot", type: "vm", in: R, attaches: [Depot], guardedBy: [Shut], runsAs: [XSet] }
+cannot(XBox, "read", XStore).from(Internet).withFootholds(0) // unmet
+
+// The route tables, by the documents. A NAT puts its own address on what it carries: a firewall that admits it admits
+// the server behind it, and one that admits the server itself does not.
+const Kiosk: Network = { label: "a network that reaches one machine, which is shut" }
+const Till: Component = { label: "that machine", type: "vm", in: R, attaches: [Kiosk], guardedBy: [Shut] }
+const Vpc: Network = { label: "a private subnet", routes: { default: Nat } }
+const Edge: Network = { label: "the public one", routes: { default: Igw } }
+const Nat: Component = { label: "nat", type: "nat", in: R, attaches: [Vpc, Edge] }
+const Igw: Component = { label: "igw", type: "igw", in: R, attaches: [Edge, Internet] }
+const NApp: Component = { label: "a server behind the nat", type: "vm", in: R, attaches: [Vpc], guardedBy: [Shut], runsAs: [NRole] }
+const NatFw: Firewall = { label: "admits the nat", allows: [Nat] }
+const AppFw: Firewall = { label: "admits the server itself", allows: [NApp] }
+const NVault: Component = { label: "a machine on the internet", type: "vm", in: R, attaches: [Internet], guardedBy: [NatFw], runsAs: [NVaultRole] }
+const NOther: Component = { label: "another one", type: "vm", in: R, attaches: [Internet], guardedBy: [AppFw], runsAs: [NOtherRole] }
+const NStore: Component = { label: "store", type: "s3", in: R }
+const NTable: Component = { label: "table", type: "dynamodb", in: R }
+const NVaultRole: PermissionSet = { label: "deletes the store", allow: [delete(NStore)], trusts: [] }
+const NOtherRole: PermissionSet = { label: "deletes the table", allow: [delete(NTable)], trusts: [] }
+cannot(NApp, "delete", NStore).from(Kiosk).withFootholds(1) // unmet
+cannot(NApp, "delete", NTable).from(Kiosk).withFootholds(1) // met
+// A request of the server shows the address of the nat, on the public subnet and on the internet.
+const NRole: PermissionSet = { label: "reads from the public subnet, writes from the depot", allow: [read(NStore).from(Edge), write(NStore).from(Depot)], trusts: [] }
+cannot(NApp, "read", NStore).from(Kiosk).withFootholds(0) // unmet
+cannot(NApp, "write", NStore).from(Kiosk).withFootholds(0) // met
+
+// What comes over a peering is delivered and goes no further, so it does not leave by the nat of the peer.
+const Peer: Network = { label: "a peered network", routes: { Vpc: Peering, Edge: Peering, default: Peering } }
+const Peering: Link = { label: "peering", type: "peering", between: [Peer, Vpc] }
+const PApp: Component = { label: "a server there", type: "vm", in: R, attaches: [Peer], guardedBy: [Shut] }
+const PeerFw: Firewall = { label: "admits the peer", allows: [Peer] }
+const PInner: Component = { label: "a server in the private subnet", type: "vm", in: R, attaches: [Vpc], guardedBy: [PeerFw], runsAs: [PInnerRole] }
+const PInnerStore: Component = { label: "store", type: "s3", in: R }
+const PInnerRole: PermissionSet = { label: "deletes it", allow: [delete(PInnerStore)], trusts: [] }
+cannot(PApp, "delete", PInnerStore).from(Kiosk).withFootholds(1) // unmet
+cannot(PApp, "delete", NStore).from(Kiosk).withFootholds(1) // met
+
+// A nat takes nothing that comes over a VPN, and takes it when it comes over a line of another kind.
+const Office: Network = { label: "an office", routes: { default: Vpn } }
+const Vpn: Link = { label: "vpn", type: "vpn", between: [Office, Vpc] }
+const Lab: Network = { label: "a lab", routes: { default: Attach } }
+const Attach: Link = { label: "attachment", between: [Lab, Vpc] }
+const VApp: Component = { label: "a machine of the office", type: "vm", in: R, attaches: [Office], guardedBy: [Shut] }
+const LApp: Component = { label: "a machine of the lab", type: "vm", in: R, attaches: [Lab], guardedBy: [Shut] }
+cannot(VApp, "delete", NStore).from(Kiosk).withFootholds(1) // met
+cannot(LApp, "delete", NStore).from(Kiosk).withFootholds(1) // unmet
+
+// A transit gateway with a table for each side: the spoke is let through to the shared network and not to the other spoke.
+const Tgw: Network = { label: "transit gateway" }
+const TgwSpokes: Network = { label: "table of the spokes", partOf: Tgw, routes: { Shared: AttShared } }
+const TgwShared: Network = { label: "table of the shared network", partOf: Tgw, routes: { SpokeA: AttA, SpokeB: AttB } }
+const SpokeA: Network = { label: "a", routes: { default: AttA } }
+const SpokeB: Network = { label: "b", routes: { default: AttB } }
+const Shared: Network = { label: "shared", routes: { default: AttShared } }
+const AttA: Link = { label: "a", between: [SpokeA, Tgw], entersAt: TgwSpokes }
+const AttB: Link = { label: "b", between: [SpokeB, Tgw], entersAt: TgwSpokes }
+const AttShared: Link = { label: "s", between: [Shared, Tgw], entersAt: TgwShared }
+const TApp: Component = { label: "a machine of a", type: "vm", in: R, attaches: [SpokeA], guardedBy: [Shut] }
+const TBuild: Component = { label: "a build server, shared", type: "vm", in: R, attaches: [Shared], guardedBy: [Open] }
+const TDb: Component = { label: "a database of b", type: "rdbms", in: R, attaches: [SpokeB], guardedBy: [Open] }
+const TStore: Component = { label: "store of b", type: "s3", in: R }
+const TOps: Component = { label: "a machine of b", type: "vm", in: R, attaches: [SpokeB], guardedBy: [Open], runsAs: [TRole] }
+const TRole: PermissionSet = { label: "deletes it", allow: [delete(TStore)], trusts: [] }
+resistsCompromise(TDb, 0).from(SpokeA).withPermissions() // met
+resistsCompromise(TDb, 1).from(SpokeA).withPermissions() // unmet
+cannot(TApp, "delete", TStore).from(Kiosk).withFootholds(1) // met
+cannot(TApp, "delete", TStore).from(Kiosk).withFootholds(2) // unmet
+
+// A relay that keeps the source: the machine behind it admits the client, and not the relay.
+const ZLb: Component = { label: "balancer that keeps the source", type: "alb", in: R, attaches: [SpokeB], guardedBy: [Open], forwardsTo: [ZPool], keepsSource: true }
+const ZPlain: Component = { label: "balancer that does not", type: "alb", in: R, attaches: [SpokeB], guardedBy: [Open], forwardsTo: [ZPool] }
+const ZPool: Role = { label: "pool", needs: 1 }
+const ZFw: Firewall = { label: "admits the client and no balancer", allows: [ZClient] }
+const ZClient: Component = { label: "a client", type: "vm", in: R, attaches: [Shared], guardedBy: [Shut] }
+const ZApp: Component = { label: "behind the balancers", type: "vm", in: R, attaches: [ZNet], guardedBy: [ZFw], fulfils: [ZPool], runsAs: [ZRole] }
+const ZNet: Network = { label: "a network that only b gets to" }
+const ZLine: Link = { label: "line", between: [SpokeB2, ZNet] }
+const SpokeB2: Network = { label: "a part of b with a line", partOf: SpokeB, routes: { ZNet: ZLine } }
+const ZLb2: Component = { label: "the same, on the line", type: "alb", in: R, attaches: [SpokeB2], guardedBy: [Open], forwardsTo: [ZPool], keepsSource: true }
+const ZRole: PermissionSet = { label: "deletes the store", allow: [delete(ZStore)], trusts: [] }
+const ZStore: Component = { label: "store", type: "s3", in: R }
+cannot(ZClient, "delete", ZStore).from(Kiosk).withFootholds(1) // unmet
+cannot(TBuild, "delete", ZStore).from(Kiosk).withFootholds(1) // met

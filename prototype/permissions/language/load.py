@@ -2,8 +2,8 @@
 docs/permission-questions.md, on the P51 loader (../compute/load.py).
 
 Run: python3 prototype/permissions/language/load.py FILE.infra          every verdict of the file
-     python3 prototype/permissions/language/load.py --core [BINARY]     core.infra against its first
-         line; each mutant of semantics.py must change a verdict; with BINARY, every sentence it reads
+     python3 prototype/permissions/language/load.py --core [BINARY]     core.infra and join.infra
+         against the verdicts beside their checks; each mutant of semantics.py must change a verdict; with BINARY, every sentence it reads
          must get the same verdict from it, and the same list of who reaches the target. `--asked`
          leaves the rejected readings out, which take two minutes
      python3 prototype/permissions/language/load.py --today BINARY      each form that P52a left to a
@@ -161,6 +161,9 @@ def load(path):
                                ("deliversTo", "delivers_to")):
                 if field in f:
                     comp[key] = L.lst(f[field])
+            for field, key in (("keepsSource", "keeps_source"), ("passthrough", "passthrough")):
+                if field in f:
+                    comp[key] = f[field] == "true"
             if comp.get("delivers_to"):
                 comp["senders"] = L.lst(f["senders"]) if "senders" in f else None
     for it in items:
@@ -220,6 +223,7 @@ def mark_text(m, mark):
 def evaluate(path, mutant=None, detail=False, took=None):
     m = load(path)
     lang = S.Language(m, mutant)
+    lang.near_alone = True
     out = []
     for c in m.checks:
         start = time.monotonic()
@@ -254,9 +258,9 @@ def expectations(path):
 
 
 def readable(text):
-    """A sentence that the binary reads: P52a has the forms of `cannot` but for the join, P52c has `can` and
-    P52d its `.during`."""
-    return not re.search(r"\.(withFootholds|withPermissions)\(", text)
+    """A sentence that the binary reads. P52e is the last stage, so it is each of them; a binary of an earlier one is
+    asked with `--without-join`."""
+    return "--without-join" not in sys.argv or not re.search(r"\.(withFootholds|withPermissions)\(", text)
 
 
 VERDICT = re.compile(r"^((?:cannot|can|resistsCompromise)\(.*): (met|unmet|not decided)(?: \(|$)")
@@ -344,7 +348,8 @@ def arguments(c):
 def methods(c):
     out = [(m, [named(*x) for x in c[m]]) for m in ("except", "besides") if c.get(m)]
     out += [("from", [c["origin"]])] if c["origin"] else []
-    return out + ([("during", [c["during"]])] if c.get("during") else [])
+    out += [("during", [c["during"]])] if c.get("during") else []
+    return out + ([("withFootholds", [str(c["footholds"])])] if "footholds" in c else [])
 
 
 def sentence(c):
@@ -356,13 +361,13 @@ def sentence(c):
 def printed(c):
     """A check as its verdict line writes it."""
     if c["kind"] == "resistsCompromise":
-        return f'resistsCompromise({c["target"]}, {c["n"]}) from {c["origin"]}'
+        return f'resistsCompromise({c["target"]}, {c["n"]}) from {c["origin"]}' + " with permissions" * bool(c.get("permissions"))
     return f'{c["kind"]}({named(c["subject"], c.get("subject_is_pattern"))}, {arguments(c)})' + "".join(
-        f" {m} {', '.join(names)}" for m, names in methods(c))
+        f" {'with footholds' if m == 'withFootholds' else m} {', '.join(names)}" for m, names in methods(c))
 
 
 def today_text(path):
-    """core.infra with the sentences that the binary reads."""
+    """The file at `path` with the sentences that the binary reads."""
     out = []
     for line in open(path):
         line = line.rstrip("\n")
@@ -386,15 +391,37 @@ def extremes_answer(i):
     return lang.can(c) == lang.can(c, brute="outage" if c.get("during") else True)
 
 
-def flips(path, mutant, got, slow):
-    """The checks whose verdict `mutant` changes. Those of `slow` are asked only when no other one changes."""
-    lang = S.Language(load(path), mutant)
+def flips(files, mutant):
+    """The checks whose verdict `mutant` changes, of `files`: (path, verdicts, slow). Those of `slow` are asked only
+    when no other one changes."""
+    langs = [(S.Language(load(path), mutant), got, slow) for path, got, slow in files]
+    for lang, *_ in langs:
+        lang.near_alone = True
     out = []
     for part in (False, True):
-        for i, c in enumerate(lang.m.checks):
-            if (i in slow) == part and not (part and out) and lang.verdict(c) != got[i][1]:
-                out.append(c["text"])
+        for lang, got, slow in langs:
+            for i, c in enumerate(lang.m.checks):
+                if (i in slow) == part and not (part and out) and lang.verdict(c) != got[i][1]:
+                    out.append(c["text"])
     return out
+
+
+def joins(binary):
+    """join.infra by semantics.py and by the binary: (what `flips` reads of it, how many it asked the binary, failures)."""
+    path, took = os.path.join(HERE, "join.infra"), []
+    want = expectations(path)
+    got = want if "--asked" in sys.argv else evaluate(path, took=took)
+    bad = [f"{t}: want {v}, semantics.py gives {g}" for (t, v), (_, g) in zip(want, got) if v != g]
+    asked = 0
+    if binary:
+        seen, errors, _ = binary_answers(binary, today_text(path))
+        bad += [f"the binary: {e}" for e in errors]
+        for (t, v), c in zip(want, load(path).checks):
+            if readable(t):
+                asked += 1
+                if seen.get(printed(c), (None,))[0] != v:
+                    bad.append(f"{t}: want {v}, the binary gives {seen.get(printed(c))}")
+    return (path, got, {i for i, s in enumerate(took) if s > 1}), asked, bad
 
 
 def core(binary=None):
@@ -404,6 +431,8 @@ def core(binary=None):
     got = want if asked_only else evaluate(path, took=took)
     slow = {i for i, s in enumerate(took) if s > 1}
     bad = [f"{t}: want {v}, semantics.py gives {g}" for (t, v), (_, g) in zip(want, got) if v != g]
+    join, of_join, failed = joins(binary)
+    bad += failed
     m = load(path)
     lang = S.Language(m)
     cans = [] if asked_only else [i for i, c in enumerate(m.checks) if c["kind"] == "can"]
@@ -413,7 +442,7 @@ def core(binary=None):
     mutants = [] if asked_only else [x for x in S.MUTANTS if x not in AGED]
     with ProcessPoolExecutor(10) as ex:
         n = len(mutants)
-        answers = list(ex.map(flips, [path] * n, mutants, [got] * n, [slow] * n))
+        answers = list(ex.map(flips, [[(path, got, slow), join]] * n, mutants))
     for mutant, changed in zip(mutants, answers):
         if not changed:
             bad.append(f"no check catches the reading {mutant}")
@@ -450,7 +479,7 @@ def core(binary=None):
                     bad.append(f"{t}: reached by {lang.reached_by(c)}, the binary gives {by}")
     for b in bad:
         print(f"  FAIL {b}")
-    print(f"load.py --core: {len(want)} checks, {0 if asked_only else len(S.MUTANTS)} rejected readings, {asked} asked of the binary, {lists} of them with who reaches it, failures {len(bad)}")
+    print(f"load.py --core: {len(want) + len(join[1])} checks, {0 if asked_only else len(S.MUTANTS)} rejected readings, {asked + of_join} asked of the binary, {lists} of them with who reaches it, failures {len(bad)}")
     return 1 if bad else 0
 
 
