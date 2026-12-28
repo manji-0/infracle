@@ -784,6 +784,14 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 
 4. **An origin that reaches no component.** `resistsCompromise` answers `not decided`, since a route may be missing. A `cannot` with one foothold or more asks the same of the network, so it answers the same (`lost-origin-is-met`). With `.withFootholds(0)` nobody has to connect, and it is decided.
 
+5. **What a takeover gives.** The memo names the sets of `runsAs` and the places. Code on a component also gives:
+   - the logins it holds, its `unlocks` (`HBox`, `owned-gives-runs-as-alone`);
+   - the component itself, to read, write and delete (`owner-does-nothing-to-it`), so what takes its code from it is taken over too: one hole in a build server is one in all it builds (`GBuild`, `code-on-a-source-is-not-its-code`);
+   - the use of a key it keeps, for whoever may read the data under it (`HVault`, `owned-key-is-closed`), and the loss of that data;
+   - what it sends as a channel, when it is one.
+
+   Every way to run code gives all of it: a hole, a `write` on the component, and a `write` on what holds its code (`FDev`, `code-from-gives-no-place`).
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
