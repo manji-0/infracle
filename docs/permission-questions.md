@@ -792,6 +792,8 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 
    Every way to run code gives all of it: a hole, a `write` on the component, and a `write` on what holds its code (`FDev`, `code-from-gives-no-place`).
 
+6. **`pass` starts compute.** `cannot` holds the set that is passed and is done, since it sends from everywhere. Here the attacker sends from places, and who may pass a set starts the machine where he likes: on every network and behind every firewall. So he sends from everywhere, connects from every network, and to what admits a firewall (`ODev`, `pass-starts-nowhere`, `started-compute-has-no-firewall`). This is the widest rule of the join. The model does not say in which networks a set may start compute.
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
