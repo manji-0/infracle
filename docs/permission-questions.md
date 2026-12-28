@@ -782,6 +782,8 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 
    **An import pays for this:** a function that is in no VPC has no `attaches`, so a check that it could change is `not decided` until somebody says one or the other.
 
+4. **An origin that reaches no component.** `resistsCompromise` answers `not decided`, since a route may be missing. A `cannot` with one foothold or more asks the same of the network, so it answers the same (`lost-origin-is-met`). With `.withFootholds(0)` nobody has to connect, and it is decided.
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
