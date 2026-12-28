@@ -821,7 +821,7 @@ In the worst case every hole leads somewhere and the goal needs one more than n,
 
 ### Checks of P52e
 
-- **By hand:** `join.infra`, 61 checks, each rule with a case. `load.py --core` asks both `semantics.py` and the binary, and shows that each of the rejected readings of the join changes a verdict there or in `core.infra`.
+- **By hand:** `join.infra`, 69 checks, each rule with a case. `load.py --core` asks both `semantics.py` and the binary, and shows that each of the rejected readings of the join changes a verdict there or in `core.infra`.
 - **At random:** `joined.py` draws models with permissions, networks, route tables, NATs, links of each type, relays that keep the source, and channels. `semantics.py` tries every set of holes. Compared are the verdicts, the minimal sets, the subjects a pattern lists, and each step of the printed chain with exactly the holes and takeovers it names.
 - **Between answers of the binary:** more holes never help the defender; a plain `resistsCompromise` or `cannot` that is `unmet` is so with permissions and with footholds; without a permission set the minimal sets are those of the plain check; and one more statement that allows, one more `runsAs`, or one more network on a component that has one, never makes an `unmet` check `met`. Two cases are left out of the last, and only where they apply: one more set can take a component out of the subjects of a pattern, which has to match every set of it, and `"hold"` with a pattern leaves out what is held from the start. In both the check asks less. A NAT or gateway gets no network more: that is another route table, and gives nothing.
 - **Mistakes planted in the code:** `mutants.py 'join: *'`.
