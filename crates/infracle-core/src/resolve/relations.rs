@@ -76,9 +76,10 @@ impl Resolver {
         let everyone = is_channel && comp.senders == Senders::All;
         // Beside `sendersUnread` the import writes the senders it knows. That an `override` lets everyone send is then the
         // later word on both.
-        let settled =
-            span_of("sendersUnread").is_some() && self.is_later(c.id.span, &["sendersAll"], "senders");
-        if let (true, true, Some(span)) = (everyone, comp.senders_unread, span_of("sendersUnread")) {
+        let settled = span_of("sendersUnread").is_some()
+            && self.is_later(c.id.span, &["sendersAll"], "senders");
+        if let (true, true, Some(span)) = (everyone, comp.senders_unread, span_of("sendersUnread"))
+        {
             found.push((
                 span,
                 format!("component `{name}` has `sendersUnread: true` and `sendersAll: true`; everyone may send, so nobody is left whom the state does not name"),

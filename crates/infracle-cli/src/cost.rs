@@ -24,6 +24,7 @@ pub fn run(paths: &[PathBuf], basis: BasisArg, bdd_nodes: usize) -> ExitCode {
         false,
         None,
         false,
+        false,
     );
     let mut rows: Vec<(String, Option<CostSummary>)> = Vec::new();
     for path in paths {

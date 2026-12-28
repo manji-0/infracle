@@ -273,12 +273,47 @@ struct SetView {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ChannelView {
     send_all: bool,
+    /// Somebody may send whom `senders` does not name (`sendersUnread`).
+    unread: bool,
     senders: BTreeSet<String>,
     /// The members of the roles it delivers to, by address.
     delivers: BTreeSet<String>,
 }
 
 impl ChannelView {
+    /// How this channel, the model's, differs from `state` in who may send. `said`: an `override` says who does. Where the
+    /// state does not show who else may, that is the user's word: whom it adds, and that there is nobody else, is no
+    /// difference. Whom the state shows has to be there all the same.
+    fn differences_of_senders(&self, state: &ChannelView, said: bool) -> Vec<String> {
+        let settled = said && state.unread && !self.unread;
+        let mut out = Vec::new();
+        if self.send_all != state.send_all && !(settled && self.send_all) {
+            out.push(format!(
+                "sendersAll: model {}, state {}",
+                self.send_all, state.send_all
+            ));
+        } else if !state.send_all && !self.send_all {
+            let same = match settled {
+                true => state.senders.is_subset(&self.senders),
+                false => state.senders == self.senders,
+            };
+            if !same {
+                out.push(format!(
+                    "senders: model {}, state {}",
+                    list(&self.senders),
+                    list(&state.senders)
+                ));
+            }
+        }
+        if self.unread != state.unread && !settled {
+            out.push(format!(
+                "sendersUnread: model {}, state {}",
+                self.unread, state.unread
+            ));
+        }
+        out
+    }
+
     /// Takes out the senders that the state does not prove and that `found` does not have, where the model gives
     /// them none of the sets by which they may send (docs/compute-roles.md, Implemented (P51f)).
     fn leave_out<'m>(
@@ -874,18 +909,9 @@ impl View {
         }
         if let Some(expected) = &state.channel {
             let found = self.channel.clone().unwrap_or_default();
-            if found.send_all != expected.send_all {
-                out.push(format!(
-                    "sendersAll: model {}, state {}",
-                    found.send_all, expected.send_all
-                ));
-            } else if !expected.send_all && found.senders != expected.senders {
-                out.push(format!(
-                    "senders: model {}, state {}",
-                    list(&found.senders),
-                    list(&expected.senders)
-                ));
-            }
+            let mut fields = ["senders", "sendersAll", "sendersUnread"].into_iter();
+            let said = fields.any(|f| self.claimed.contains(f));
+            out.extend(found.differences_of_senders(expected, said));
             if found.delivers != expected.delivers {
                 out.push(format!(
                     "deliversTo: model {}, state {}",
@@ -1346,6 +1372,8 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         .channel()
         .map(|(send_all, senders, roles)| ChannelView {
             send_all,
+            // The import writes no channel whose senders it reads in part yet (docs/callers.md, Stages).
+            unread: false,
             senders: senders.into_iter().map(identity_key).collect(),
             delivers: roles
                 .into_iter()
@@ -1772,6 +1800,7 @@ impl ModelView<'_> {
             .collect();
         ChannelView {
             send_all: matches!(c.senders, Senders::All | Senders::Unwritten),
+            unread: c.senders_unread,
             senders,
             delivers,
         }
@@ -2155,6 +2184,7 @@ pub(crate) fn compared(kind: Kind, field: &str, security: bool, permissions: boo
             "passthrough",
             "senders",
             "sendersAll",
+            "sendersUnread",
             "deliversTo",
         ],
         Kind::Firewall => &["allows", "allowsAll"],
@@ -2758,7 +2788,7 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{compared, Kind};
+    use super::{compared, ChannelView, Kind};
     use crate::types::Root;
 
     /// The fields of a kind that `drift` does not read.
@@ -2772,6 +2802,8 @@ mod tests {
                 "backsUp",
                 "compromisable",
                 "address",
+                // The user's word, as `noUnseenDenials` of an account is.
+                "noUnseenCallers",
             ],
             Kind::PermissionSet => &["anyone", "createdBy", "requires"],
             Kind::Role => &[
@@ -2797,6 +2829,43 @@ mod tests {
             Kind::Guardrail => &["account"],
             _ => &[],
         }
+    }
+
+    /// Who may send, where the state shows it in part: an `override` that settles it is no difference, and one that leaves
+    /// out whom the state shows is.
+    #[test]
+    fn who_else_sends_is_the_users_word_where_the_state_does_not_show_it() {
+        let view = |send_all, unread, senders: &[&str]| ChannelView {
+            send_all,
+            unread,
+            senders: senders.iter().map(|s| s.to_string()).collect(),
+            ..ChannelView::default()
+        };
+        let state = view(false, true, &["a"]);
+        let none: Vec<String> = Vec::new();
+        assert_eq!(state.differences_of_senders(&state, false), none);
+        for settled in [
+            view(false, false, &["a"]),
+            view(false, false, &["a", "b"]),
+            view(true, false, &[]),
+        ] {
+            assert_eq!(settled.differences_of_senders(&state, true), none);
+            assert!(!settled.differences_of_senders(&state, false).is_empty());
+        }
+        assert_eq!(
+            view(false, false, &["b"]).differences_of_senders(&state, true),
+            ["senders: model [b], state [a]"]
+        );
+        // The state shows everybody who may send, so there is nothing to settle.
+        let whole = view(false, false, &["a"]);
+        assert_eq!(
+            state.differences_of_senders(&whole, true),
+            ["sendersUnread: model true, state false"]
+        );
+        assert_eq!(
+            view(true, false, &[]).differences_of_senders(&whole, true),
+            ["sendersAll: model true, state false"]
+        );
     }
 
     /// Every field of a kind `drift` follows is either in [`compared`] or named as one it does

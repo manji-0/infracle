@@ -2244,7 +2244,46 @@ pub fn claims(model: &Model) -> Vec<crate::diag::Diagnostic> {
             ),
         )
     };
-    vacuous.map(warn).collect()
+    vacuous.map(warn).chain(claims_of_callers(model)).collect()
+}
+
+/// `VacuousClaim`: a `noUnseenCallers` that settles nothing, on a component that nobody calls through the provider or on
+/// an account with none that leaves it to say (docs/callers.md, Decision 4).
+fn claims_of_callers(model: &Model) -> Vec<crate::diag::Diagnostic> {
+    let all = (0..model.components.len() as u32).map(ComponentId);
+    let (called, others): (Vec<ComponentId>, Vec<ComponentId>) =
+        all.partition(|&x| model.is_called(x));
+    let left: Vec<AccountId> = called
+        .iter()
+        .map(|&x| model.component(x))
+        .filter(|c| c.no_unseen_callers.is_none())
+        .filter_map(|c| c.account)
+        .collect();
+    let claims = |c: &&Component| c.no_unseen_callers == Some(true);
+    let alone = others.iter().map(|&x| model.component(x)).filter(claims);
+    let alone = alone.map(|c| {
+        let message = format!(
+            "`noUnseenCallers` of `{}` settles nothing: it is no function or service that an import wrote, and only of these a check asks who else may call them",
+            c.name
+        );
+        (c.span, message)
+    });
+    let accounts = (0..model.accounts.len() as u32).map(AccountId);
+    let empty = accounts.filter(|&a| {
+        model.account(a).no_unseen_callers && !left.iter().any(|&x| model.within(x, a))
+    });
+    let empty = empty.map(|a| {
+        let a = model.account(a);
+        let message = format!(
+            "`noUnseenCallers` of account `{}` settles nothing: no function or service that an import wrote is in it, or in an account below it, and leaves it to the account",
+            a.name
+        );
+        (a.span, message)
+    });
+    let warn = |(span, message)| {
+        crate::diag::Diagnostic::new(crate::diag::Code::VacuousClaim, span, message)
+    };
+    alone.chain(empty).map(warn).collect()
 }
 
 /// The `cannot` checks whose verdict the subject decides before any statement is read (P46):

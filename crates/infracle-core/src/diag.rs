@@ -115,6 +115,9 @@ pub enum Code {
     /// A firewall's `allows`, or a channel's `senders`, names only parts that never connect: not
     /// compromisable and no `forwardsTo`. The entry admits nothing in the compromise checks.
     NeverConnects,
+    /// A relay forwards to a function and to no channel that delivers to it. The provider calls a function, and what
+    /// is read here is a connection, which its firewall and its network may stop (docs/callers.md, Decision 2).
+    ConnectsToFunction,
     /// A component the compromise checks connect to or through attaches no network, so nothing
     /// reaches it.
     Unattached,
@@ -137,7 +140,8 @@ pub enum Code {
     /// it is unmet whatever the sets allow (P46).
     HeldFromStart,
     /// An `Account` with `noUnseenDenials`, and nothing in the model that stands for denials unseen in it: the
-    /// claim settles nothing (docs/permission-questions.md, Decision 12).
+    /// claim settles nothing (docs/permission-questions.md, Decision 12). Or `noUnseenCallers` where no function or
+    /// service of an import is (docs/callers.md, Decision 4).
     VacuousClaim,
     /// A permission set on the way of a `can(...).during(S)` that has no `requires`: nobody says what has to be
     /// up to use it (docs/permission-questions.md, Decision 5).
@@ -176,6 +180,7 @@ impl Code {
             | Code::NoHardRequirement
             | Code::NotFailover
             | Code::NeverConnects
+            | Code::ConnectsToFunction
             | Code::Unattached
             | Code::PermissionsNotRead
             | Code::SlaConditionUnmet

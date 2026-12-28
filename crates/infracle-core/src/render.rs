@@ -41,11 +41,17 @@ pub fn bounds_line(
     has_properties: bool,
     compromise: Option<usize>,
     with_permissions: bool,
+    with_calls: bool,
 ) -> String {
-    const COMPROMISE: &str = "routes and firewalls only, no port, egress rule or credential is read; every element is up";
+    let ways = match with_calls {
+        true => "routes, firewalls and who may send or call",
+        false => "routes and firewalls",
+    };
     // With permissions, a check reads the credentials of what is taken over.
-    const JOINED: &str = "routes and firewalls, and in a check with permissions what they allow; no port or egress rule is read; every element is up";
-    let reads = if with_permissions { JOINED } else { COMPROMISE };
+    let reads = match with_permissions {
+        true => format!("{ways}, and in a check with permissions what they allow; no port or egress rule is read; every element is up"),
+        false => format!("{ways} only, no port, egress rule or credential is read; every element is up"),
+    };
     if mode == Mode::Compromise {
         let max_set = compromise.expect("`compromise` has a largest set");
         return format!("bounds: minimal compromise sets up to size {max_set}; {reads}\n");
