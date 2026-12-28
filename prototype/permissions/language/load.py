@@ -2,8 +2,8 @@
 docs/permission-questions.md, on the P51 loader (../compute/load.py).
 
 Run: python3 prototype/permissions/language/load.py FILE.infra          every verdict of the file
-     python3 prototype/permissions/language/load.py --core [BINARY]     core.infra and join.infra
-         against the verdicts beside their checks; each mutant of semantics.py must change a verdict; with BINARY, every sentence it reads
+     python3 prototype/permissions/language/load.py --core [BINARY]     core.infra, join.infra and
+         calls.infra against the verdicts beside their checks; each mutant of semantics.py must change a verdict; with BINARY, every sentence it reads
          must get the same verdict from it, and the same list of who reaches the target. `--asked`
          leaves the rejected readings out, which take two minutes
      python3 prototype/permissions/language/load.py --today BINARY      each form that is no check, alone,
@@ -163,8 +163,18 @@ def load(path):
             for field, key in (("keepsSource", "keeps_source"), ("passthrough", "passthrough")):
                 if field in f:
                     comp[key] = f[field] == "true"
-            if comp.get("delivers_to"):
-                comp["senders"] = L.lst(f["senders"]) if "senders" in f else None
+            if "noUnseenCallers" in f:
+                comp["no_unseen_callers"] = f["noUnseenCallers"] == "true"
+            says = [x for x in ("senders", "sendersAll", "sendersUnread") if x in f]
+            if it[0] == "const" or says:
+                if f.get("sendersAll") == "true" or not says:
+                    comp["senders"] = None
+                elif "senders" in f:
+                    comp["senders"] = L.lst(f["senders"])
+                elif it[0] == "const" or "sendersAll" in f:
+                    comp["senders"] = []
+                # Who may send, written by an `override`, is the later word.
+                comp["unread"] = f.get("sendersUnread") == "true"
     for it in items:
         for table in (m.sets, m.policies, m.guardrails):
             if it[0] in ("const", "override") and it[1] in table:
@@ -186,6 +196,7 @@ def load(path):
             if may:
                 m.components[name]["caller?"] = may
     unmark(m)
+    m.calls_seen = {it[1] for it in items if it[0] in ("const", "override") and it[1] in m.accounts and it[-1].get("noUnseenCallers") == "true"}
     settle_unseen(m, items)
     m.checks = [check(x.strip()) for x in lines]
     return m
@@ -404,16 +415,16 @@ def flips(files, mutant):
     return None
 
 
-def joins(binary):
-    """join.infra by semantics.py and by the binary: (what `flips` reads of it, how many it asked the binary, failures)."""
-    path, took = os.path.join(HERE, "join.infra"), []
+def joins(name, binary):
+    """The file `name` by semantics.py and by the binary: (what `flips` reads of it, how many it asked the binary, failures)."""
+    path, took = os.path.join(HERE, name), []
     want = expectations(path)
     got = want if "--asked" in sys.argv else evaluate(path, took=took)
     bad = [f"{t}: want {v}, semantics.py gives {g}" for (t, v), (_, g) in zip(want, got) if v != g]
     asked = 0
     if binary:
         seen, errors, _ = binary_answers(binary, today_text(path))
-        bad += [f"the binary: {e}" for e in errors]
+        bad += [f"the binary on {name}: {e}" for e in errors]
         for (t, v), c in zip(want, load(path).checks):
             if readable(t):
                 asked += 1
@@ -429,8 +440,9 @@ def core(binary=None):
     got = want if asked_only else evaluate(path, took=took)
     slow = {i for i, s in enumerate(took) if s > 1}
     bad = [f"{t}: want {v}, semantics.py gives {g}" for (t, v), (_, g) in zip(want, got) if v != g]
-    join, of_join, failed = joins(binary)
-    bad += failed
+    parts = [joins(name, binary) for name in ("join.infra", "calls.infra")]
+    join, of_join = [x for x, _, _ in parts], sum(n for _, n, _ in parts)
+    bad += [x for _, _, failed in parts for x in failed]
     m = load(path)
     lang = S.Language(m)
     cans = [] if asked_only else [i for i, c in enumerate(m.checks) if c["kind"] == "can"]
@@ -440,7 +452,7 @@ def core(binary=None):
     mutants = [] if asked_only else [x for x in S.MUTANTS if x not in AGED]
     with ProcessPoolExecutor(10) as ex:
         n = len(mutants)
-        answers = list(ex.map(flips, [[(path, got, slow), join]] * n, mutants))
+        answers = list(ex.map(flips, [[(path, got, slow), *join]] * n, mutants))
     for mutant, changed in zip(mutants, answers):
         if not changed:
             bad.append(f"no check catches the reading {mutant}")
@@ -477,7 +489,7 @@ def core(binary=None):
                     bad.append(f"{t}: reached by {lang.reached_by(c)}, the binary gives {by}")
     for b in bad:
         print(f"  FAIL {b}")
-    print(f"load.py --core: {len(want) + len(join[1])} checks, {0 if asked_only else len(S.MUTANTS)} rejected readings, {asked + of_join} asked of the binary, {lists} of them with who reaches it, failures {len(bad)}")
+    print(f"load.py --core: {len(want) + sum(len(got) for _, got, _ in join)} checks, {0 if asked_only else len(S.MUTANTS)} rejected readings, {asked + of_join} asked of the binary, {lists} of them with who reaches it, failures {len(bad)}")
     return 1 if bad else 0
 
 

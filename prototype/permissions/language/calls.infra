@@ -1,0 +1,221 @@
+// P54a hand-written probes of calls through the provider (docs/callers.md, Decisions 2 to 4, and what P54a settled). Each
+// check carries the verdict derived by hand from the memo. `load.py --core` reads this file beside join.infra.
+const R: Region = { label: "r" }
+const Internet: Network = { label: "internet" }
+const Cafe: Network = { label: "a network that reaches nothing" }
+const Office: Network = { label: "an office" }
+const Priv: Network = { label: "a private subnet, to which no route leads" }
+const Open: Firewall = { label: "admits everybody", allowsAll: true }
+const Shut: Firewall = { label: "admits nobody", allows: [] }
+const Desk: Firewall = { label: "admits the office", allows: [Office] }
+const Nil: PermissionSet = { label: "may do nothing", allow: [], trusts: [] }
+
+// Decision 2. An API that anybody may call puts the request into a VPC link, which connects to what admits the link.
+const AApi: Component = { label: "api", type: "gateway", in: R, sendersAll: true, deliversTo: [ALinks] }
+const ALinks: Role = { label: "links", needs: 1 }
+const ALinkSg: Firewall = { label: "group of the link", allows: [] }
+const ALink: Component = { label: "vpc link", type: "link", in: R, attaches: [Priv], guardedBy: [ALinkSg], forwardsTo: [AApps], fulfils: [ALinks] }
+const AApps: Role = { label: "behind the link", needs: 1 }
+const AFw: Firewall = { label: "admits the link", allows: [ALinkSg] }
+const AApp: Component = { label: "app", type: "vm", in: R, attaches: [Priv], guardedBy: [AFw], fulfils: [AApps], runsAs: [ARole] }
+const ARole: PermissionSet = { label: "deletes the store", allow: [delete(AStore)], trusts: [] }
+const AStore: Component = { label: "store", type: "s3", in: R }
+const AOther: Component = { label: "another machine, which admits the link and is not behind it", type: "vm", in: R, attaches: [Priv], guardedBy: [ALinkSg2] }
+const ALinkSg2: Firewall = { label: "admits the link itself", allows: [ALink] }
+resistsCompromise(ALink, 0) // unmet
+resistsCompromise(AApp, 0) // unmet
+resistsCompromise(AOther, 1) // met
+resistsCompromise(AStore, 1).withPermissions() // unmet
+resistsCompromise(AStore, 0).withPermissions() // met
+cannot(Nil, "delete", AStore).from(Cafe).withFootholds(0) // met
+// What a relay that keeps the source shows of a call is not said, so a rule that names somebody may let it in.
+const BApi: Component = { label: "api", type: "gateway", in: R, sendersAll: true, deliversTo: [BRelays] }
+const BRelays: Role = { label: "balancers that keep the source", needs: 1 }
+const BKeep: Component = { label: "keeps it beside its own", type: "lb", in: R, attaches: [Priv], guardedBy: [Shut], forwardsTo: [BPool], keepsSource: true, fulfils: [BRelays] }
+const BPool: Role = { label: "behind it", needs: 1 }
+const BApp: Component = { label: "admits the office", type: "vm", in: R, attaches: [Priv], guardedBy: [Desk], fulfils: [BPool] }
+const BPass: Component = { label: "shows it alone", type: "lb", in: R, attaches: [Priv], guardedBy: [Shut], forwardsTo: [BPool2], passthrough: true, fulfils: [BRelays] }
+const BPool2: Role = { label: "behind that", needs: 1 }
+const BApp2: Component = { label: "admits the office", type: "vm", in: R, attaches: [Priv], guardedBy: [Desk], fulfils: [BPool2] }
+const BNone: Component = { label: "admits nobody", type: "vm", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [BPool, BPool2] }
+resistsCompromise(BApp, 0) // unmet
+resistsCompromise(BApp2, 0) // unmet
+resistsCompromise(BNone, 1) // met
+resistsCompromise(BApp2, 0).withPermissions() // unmet
+// A load balancer with a function as its target. The channel lets nobody send, and the balancer calls all the same.
+const CLb: Component = { label: "balancer", type: "lb", in: R, attaches: [Internet], guardedBy: [Open], forwardsTo: [CTg] }
+const CTg: Role = { label: "target group", needs: 1 }
+const CCall: Component = { label: "calls of the target group", type: "call", in: R, senders: [], deliversTo: [CFns], fulfils: [CTg] }
+const CFns: Role = { label: "what is called", needs: 1 }
+const CFn: Component = { label: "function", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [CFns], runsAs: [CRole] }
+const CRole: PermissionSet = { label: "deletes the store", allow: [delete(CStore)], trusts: [] }
+const CStore: Component = { label: "store", type: "s3", in: R }
+resistsCompromise(CFn, 0) // unmet
+resistsCompromise(CCall, 0) // unmet
+resistsCompromise(CFn, 1).from(Priv) // met
+resistsCompromise(CStore, 1).withPermissions() // unmet
+cannot(Nil, "delete", CStore).from(Internet).withFootholds(1) // unmet
+cannot(Nil, "delete", CStore).from(Internet).withFootholds(0) // met
+// A relay that `senders` names has no credentials.
+const DLb: Component = { label: "balancer", type: "lb", in: R, attaches: [Internet], guardedBy: [Open], forwardsTo: [DPool] }
+const DPool: Role = { label: "behind it", needs: 1 }
+const DApp: Component = { label: "app", type: "vm", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [DPool] }
+const DCall: Component = { label: "queue", type: "queue", in: R, senders: [DLb], deliversTo: [DFns] }
+const DFns: Role = { label: "readers", needs: 1 }
+const DFn: Component = { label: "function", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [DFns] }
+resistsCompromise(DFn, 0) // met
+// The firewall of the balancer still says who gets to it.
+const ELb: Component = { label: "balancer of the office", type: "lb", in: R, attaches: [Internet, Office], guardedBy: [Desk], forwardsTo: [ETg] }
+const ETg: Role = { label: "target group", needs: 1 }
+const ECall: Component = { label: "calls", type: "call", in: R, senders: [], deliversTo: [EFns], fulfils: [ETg] }
+const EFns: Role = { label: "what is called", needs: 1 }
+const EFn: Component = { label: "function", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [EFns] }
+resistsCompromise(EFn, 0) // met
+resistsCompromise(EFn, 0).from(Office) // unmet
+// Code on a relay calls what the relay forwards to, also where nobody connected to it.
+const FProxy: Component = { label: "proxy", type: "vm", in: R, attaches: [Priv], guardedBy: [Shut], forwardsTo: [FTg] }
+const FTg: Role = { label: "what it calls", needs: 1 }
+const FCall: Component = { label: "calls of the proxy", type: "call", in: R, senders: [], deliversTo: [FFns], fulfils: [FTg] }
+const FFns: Role = { label: "what is called", needs: 1 }
+const FFn: Component = { label: "function", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [FFns], runsAs: [FRole] }
+const FRole: PermissionSet = { label: "deletes the store", allow: [delete(FStore)], trusts: [] }
+const FStore: Component = { label: "store", type: "s3", in: R }
+cannot(FProxy, "delete", FStore).from(Internet).withFootholds(1) // unmet
+cannot(FProxy, "delete", FStore).from(Internet).withFootholds(0) // met
+
+// Decision 3. Somebody may send, and the state does not say who.
+const GApi: Component = { label: "route that wants a token", type: "gateway", in: R, sendersUnread: true, deliversTo: [GFns] }
+const GFns: Role = { label: "what it calls", needs: 1 }
+const GFn: Component = { label: "function", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [GFns], runsAs: [GRole] }
+const GRole: PermissionSet = { label: "deletes the store", allow: [delete(GStore)], trusts: [] }
+const GStore: Component = { label: "store", type: "s3", in: R }
+resistsCompromise(GFn, 0) // not decided
+resistsCompromise(GApi, 0) // not decided
+resistsCompromise(GStore, 0).withPermissions() // met
+resistsCompromise(GStore, 1).withPermissions() // not decided
+cannot(Nil, "delete", GStore).from(Internet).withFootholds(1) // not decided
+cannot(Nil, "delete", GStore).withFootholds(0) // met
+// Those who are read count for sure.
+const GWeb: Component = { label: "server", type: "vm", in: R, attaches: [Internet], guardedBy: [Open] }
+const G2Api: Component = { label: "a permission for one role, and one for events", type: "call", in: R, senders: [GWeb], sendersUnread: true, deliversTo: [G2Fns] }
+const G2Fns: Role = { label: "what is called", needs: 1 }
+const G2Fn: Component = { label: "function", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [G2Fns] }
+resistsCompromise(G2Fn, 0) // not decided
+resistsCompromise(G2Fn, 1) // unmet
+// The later word on who sends settles it, whichever of the three fields says it.
+const G3Api: Component = { label: "route", type: "gateway", in: R, senders: [GWeb], sendersUnread: true, deliversTo: [G3Fns] }
+const G3Fns: Role = { label: "what is called", needs: 1 }
+const G3Fn: Component = { label: "function", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [G3Fns] }
+override G3Api { sendersUnread: false }
+resistsCompromise(G3Fn, 0) // met
+resistsCompromise(G3Fn, 1) // unmet
+const G4Api: Component = { label: "route", type: "gateway", in: R, sendersUnread: true, deliversTo: [G4Fns] }
+const G4Fns: Role = { label: "what is called", needs: 1 }
+const G4Fn: Component = { label: "function", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [G4Fns] }
+override G4Api { senders: [GWeb] }
+resistsCompromise(G4Fn, 0) // met
+resistsCompromise(G4Fn, 1) // unmet
+const G5Api: Component = { label: "route", type: "gateway", in: R, senders: [], sendersUnread: true, deliversTo: [G5Fns] }
+const G5Fns: Role = { label: "what is called", needs: 1 }
+const G5Fn: Component = { label: "function", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [G5Fns] }
+override G5Api { sendersAll: true }
+resistsCompromise(G5Fn, 0) // unmet
+
+// Decision 4. A function of an import may have callers that no state shows, in a VPC or not.
+const HFn: Component = { label: "in a vpc", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], runsAs: [HRole], terraform: "aws_lambda_function.h" }
+const HRole: PermissionSet = { label: "deletes the store", allow: [delete(HStore)], trusts: [] }
+const HStore: Component = { label: "store", type: "s3", in: R }
+resistsCompromise(HFn, 0) // not decided
+resistsCompromise(HStore, 1).withPermissions() // not decided
+resistsCompromise(HStore, 0).withPermissions() // met
+cannot(Nil, "delete", HStore).withFootholds(1) // not decided
+const H2Fn: Component = { label: "on no network, and without an address", type: "function", in: R, marked: true }
+resistsCompromise(H2Fn, 0) // not decided
+const H3Fn: Component = { label: "somebody wrote it", type: "function", in: R, attaches: [Priv], guardedBy: [Shut] }
+resistsCompromise(H3Fn, 2) // met
+const H4Task: Component = { label: "a container that nobody calls", type: "container", in: R, attaches: [Priv], guardedBy: [Shut], marked: true, terraform: "aws_ecs_service.h" }
+resistsCompromise(H4Task, 2) // met
+const H5Run: Component = { label: "a container of an import that may be a service", type: "container", in: R, attaches: [Priv], guardedBy: [Shut], marked: true }
+resistsCompromise(H5Run, 0) // not decided
+const H6Fn: Component = { label: "its type was overridden, and it is a function all the same", type: "vm", in: R, attaches: [Priv], guardedBy: [Shut], terraform: "module.app.aws_lambda_function.h[\"a.b\"]" }
+resistsCompromise(H6Fn, 0) // not decided
+const H7Run: Component = { label: "a service", type: "container", in: R, attaches: [Priv], guardedBy: [Shut], terraform: "google_cloud_run_v2_service.h" }
+resistsCompromise(H7Run, 0) // not decided
+// A way in that nobody can use settles nothing.
+const H8Queue: Component = { label: "queue that nobody writes", type: "queue", in: R, senders: [], deliversTo: [H8Fns] }
+const H8Fns: Role = { label: "its reader", needs: 1 }
+const H8Fn: Component = { label: "function", type: "function", in: R, fulfils: [H8Fns], marked: true }
+resistsCompromise(H8Fn, 0) // not decided
+// A role is asked member by member.
+const H9Pair: Role = { label: "a machine, and a function on no network", needs: 1 }
+const H9Vm: Component = { label: "machine", type: "vm", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [H9Pair] }
+const H9Fn: Component = { label: "function", type: "function", in: R, fulfils: [H9Pair], marked: true }
+resistsCompromise(H9Pair, 0) // not decided
+resistsCompromise(H9Pair, 0).withPermissions() // not decided
+
+// The claim. The ways in that the model holds are all there are.
+const IFn: Component = { label: "claimed, on no network", type: "function", in: R, runsAs: [IRole], marked: true, noUnseenCallers: true }
+const IRole: PermissionSet = { label: "deletes the store", allow: [delete(IStore)], trusts: [] }
+const IStore: Component = { label: "store", type: "s3", in: R }
+resistsCompromise(IFn, 0) // met
+resistsCompromise(IStore, 1).withPermissions() // met
+cannot(Nil, "delete", IStore).withFootholds(1) // met
+const IOrg: Account = { label: "organization", noUnseenCallers: true }
+const IKid: Account = { label: "an account of it", partOf: IOrg }
+const I2Fn: Component = { label: "of a claimed account", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], account: IKid, marked: true }
+resistsCompromise(I2Fn, 0) // met
+const I3Fn: Component = { label: "but for this one", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], account: IKid, marked: true, noUnseenCallers: false }
+resistsCompromise(I3Fn, 0) // not decided
+// It says nothing of a caller that the state holds a trace of.
+const I4Api: Component = { label: "a permission for events", type: "call", in: R, senders: [], sendersUnread: true, deliversTo: [I4Fns] }
+const I4Fns: Role = { label: "what is called", needs: 1 }
+const I4Fn: Component = { label: "claimed", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [I4Fns], marked: true, noUnseenCallers: true }
+resistsCompromise(I4Fn, 0) // not decided
+// A relay that the model puts in front of a function on no network: whether it gets there is not said.
+const I5Lb: Component = { label: "gateway", type: "gateway", in: R, attaches: [Internet], guardedBy: [Open], forwardsTo: [I5Pool] }
+const I5Pool: Role = { label: "behind it", needs: 1 }
+const I5Fn: Component = { label: "claimed", type: "function", in: R, fulfils: [I5Pool], runsAs: [I5Role], marked: true, noUnseenCallers: true }
+const I5Role: PermissionSet = { label: "deletes the store", allow: [delete(I5Store)], trusts: [] }
+const I5Store: Component = { label: "store", type: "s3", in: R }
+resistsCompromise(I5Fn, 0) // not decided
+resistsCompromise(I5Store, 1).withPermissions() // not decided
+// Nor does it say to whom the function connects.
+const INet: Network = { label: "the subnet of a database" }
+const I6Web: Component = { label: "server", type: "vm", in: R, attaches: [Internet], guardedBy: [Open] }
+const I6Queue: Component = { label: "queue", type: "queue", in: R, senders: [I6Web], deliversTo: [I6Fns] }
+const I6Fns: Role = { label: "its reader", needs: 1 }
+const I6Fn: Component = { label: "claimed, on no network", type: "function", in: R, fulfils: [I6Fns], marked: true, noUnseenCallers: true }
+const I6Fw: Firewall = { label: "admits the function", allows: [I6Fn] }
+const I6Db: Component = { label: "database", type: "rdbms", in: R, attaches: [INet], guardedBy: [I6Fw] }
+resistsCompromise(I6Fn, 0) // met
+resistsCompromise(I6Fn, 1) // unmet
+resistsCompromise(I6Db, 1).withPermissions() // met
+resistsCompromise(I6Db, 2).withPermissions() // not decided
+
+// Everything in doubt is open at once: a way may need two of them.
+const JApi: Component = { label: "route that wants a token", type: "gateway", in: R, sendersUnread: true, deliversTo: [JVms] }
+const JVms: Role = { label: "what reads it", needs: 1 }
+const JVm: Component = { label: "machine on no network", type: "vm", in: R, fulfils: [JVms] }
+const JNet: Network = { label: "the subnet of another database" }
+const JFw: Firewall = { label: "admits the machine", allows: [JVm] }
+const JDb: Component = { label: "database", type: "rdbms", in: R, attaches: [JNet], guardedBy: [JFw] }
+resistsCompromise(JDb, 0).withPermissions() // met
+resistsCompromise(JDb, 1).withPermissions() // not decided
+
+// An origin that gets to no component: that anybody may use a channel does not say that no route is missing.
+const KDb: Component = { label: "database", type: "rdbms", in: R, attaches: [Priv], guardedBy: [Shut] }
+resistsCompromise(KDb, 0) // met
+resistsCompromise(KDb, 0).from(Cafe) // not decided
+resistsCompromise(HFn, 0).from(Cafe) // not decided
+// It is `unmet` all the same where a message gets there.
+resistsCompromise(AApp, 0).from(Cafe) // unmet
+
+// A relay on no network that a message gets to: nobody knows to whom it connects.
+const LApi: Component = { label: "api", type: "gateway", in: R, sendersAll: true, deliversTo: [LLinks] }
+const LLinks: Role = { label: "links", needs: 1 }
+const LLink: Component = { label: "a link whose subnets are not known", type: "link", in: R, forwardsTo: [LApps], fulfils: [LLinks] }
+const LApps: Role = { label: "behind the link", needs: 1 }
+const LFw: Firewall = { label: "admits the link", allows: [LLink] }
+const LApp: Component = { label: "app", type: "vm", in: R, attaches: [Priv], guardedBy: [LFw], fulfils: [LApps] }
+resistsCompromise(LApp, 0) // not decided
+resistsCompromise(LApp, 0).withPermissions() // not decided

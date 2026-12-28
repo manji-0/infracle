@@ -20,6 +20,7 @@ two networks reach each other when they share an ancestor, which is the local ro
 import copy
 import importlib.util
 import os
+import re
 from itertools import combinations, product
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -156,7 +157,36 @@ MUTANTS = {
     "fed-behind-a-relay-is-safe": "nobody connects to what a channel delivers to, a relay or a firewall in front of it or not",
     "fed-in-an-import-is-safe": "nobody connects to what a channel delivers to, also where an import wrote it",
     "lost-origin-is-met": "an origin that gets to no component is safe",
+    # P54a (docs/callers.md): between calls and connections, Decision 2
+    "call-stops-at-a-relay": "a message for a relay goes no further",
+    "called-relay-shows-nobody": "a relay that keeps the source shows no source of what a message brought",
+    "called-relay-shows-itself": "what a message brought to a relay shows the address of the relay alone",
+    "relay-never-calls": "a relay puts nothing into a channel that it forwards to",
+    "relay-sends-by-name": "a relay that `senders` names puts what it gets into the channel",
+    "taken-relay-does-not-call": "code on a relay does not call what the relay forwards to",
+    # Decision 3
+    "unread-is-nobody": "senders that are not read are none",
+    "unread-is-anybody": "a channel whose senders are not read is open",
+    # Decision 4
+    "callers-are-all-seen": "nobody calls a function but whom the model names",
+    "callers-in-a-vpc-are-seen": "only a function on no network may have callers that no state shows",
+    "written-function-is-in-doubt": "a function that somebody wrote may have callers that no state shows",
+    "any-container-is-called": "somebody calls a container of any kind",
+    "type-alone-says-what-is-called": "the word of `type` says what is called, and not the resource",
+    "claim-of-the-account-is-none": "`noUnseenCallers` counts on the function alone",
+    "claim-counts-where-it-is-taken-back": "`noUnseenCallers: false` on a function leaves the claim of its account",
+    "claim-settles-the-unread": "`noUnseenCallers` settles `sendersUnread` as well",
+    "claimed-function-is-connected-to": "somebody may connect to a function on no network, whatever is claimed",
+    "claim-is-about-relays-too": "a claim says that a relay in front of a function on no network does not get to it",
+    "claim-says-where-it-connects": "a function on no network that is claimed connects to nothing",
+    "each-doubt-alone": "a check is asked with one thing open at a time",
+    "open-channel-finds-the-routes": "where the origin gets to no component, a channel that anybody may use says that none is missing",
+    "message-says-where-the-relay-is": "a relay on no network that a message gets to connects to nothing",
 }
+UNSAID = "?"  # the source that a relay keeps of what a message brought
+FUNCTIONS = ("aws_lambda_function", "google_cloud_run_service", "google_cloud_run_v2_service", "google_cloudfunctions_function",
+             "google_cloudfunctions2_function")
+CALLED = ("Lambda", "CloudRun", "CloudRunGpu", "CloudRunGpuZonalRedundancy", "CloudFunctions")
 
 
 def generated(d):
@@ -177,6 +207,7 @@ class Language:
         self.loose, self.fed = set(), set()  # what is on no network: see `suppose`
         self.routes, self.outs = {}, {}
         self.near_alone, self.reached_ = False, {}
+        self.open, self.apart = set(), set()  # what is asked as open to anybody, and what nobody connects to
 
     # -- marks and worlds ---------------------------------------------------------------------------------
     def marks(self):
@@ -319,6 +350,8 @@ class Language:
         guards = self.m.components[c].get("guarded_by") or []
         if not guards:
             return None
+        if who == UNSAID:
+            return any(all_ or allows for all_, allows in map(self.m.firewalls.get, guards))
         for g in guards:
             all_, allows = self.m.firewalls[g]
             if all_:
@@ -825,6 +858,8 @@ class Language:
         """Whether a packet of `near` gets to `c`: a route, and a firewall that admits a source it shows."""
         if near == c or c in self.loose and c in self.fed:
             return False
+        if c in self.apart and (c not in self.forwarded(self.m, near) or self.x == "claim-is-about-relays-too"):
+            return False
         comp = self.m.components.get(near, {})
         sender = [] if comp.get("passthrough") and kept is not None else [near]
         seen = {x for a in self.nets(near) for b in self.nets(c) for x in self.shown(a, b)}
@@ -832,13 +867,57 @@ class Language:
 
     def started_reaches(self, c):
         """Compute that the attacker starts: on any network, behind any firewall it likes."""
-        if c in self.loose and c in self.fed or not self.nets(c):
+        if c in self.loose and c in self.fed or c in self.apart or not self.nets(c):
             return False
         guards = [self.m.firewalls[g] for g in self.m.components[c].get("guarded_by") or []]
         if not guards or any(all_ or any(a in self.m.firewalls for a in allows) and
                              self.x != "started-compute-has-no-firewall" for all_, allows in guards):
             return True
         return any(self.reached_from(n, None, c) for n in self.m.networks)
+
+    # -- calls (docs/callers.md) ---------------------------------------------------------------------------------
+    @staticmethod
+    def forwarded(w, r):
+        return {c for role in (w.components.get(r) or {}).get("forwards_to") or [] for c in w.roles[role]}
+
+    def called(self, c):
+        """A function or a service that the import wrote: the provider calls it, for whoever may. The resource says what it
+        is, and where there is none, or one of another kind, its type."""
+        d = self.m.components[c]
+        kind, fields = self.m.facts[c][:2] if hasattr(self.m, "facts") and c in self.m.facts else ("Component", {})
+        if not generated(d) and self.x != "written-function-is-in-doubt":
+            return False
+        address = fields.get("terraform", "").strip('"')
+        container = d["type"] == "container" and (self.x == "any-container-is-called" or kind == "Component" and not address)
+        word = d["type"] == "function" or container
+        if self.x == "type-alone-says-what-is-called":
+            return word
+        return word or kind.split(".")[-1] in CALLED or re.sub(r"^(module\.[^.]*(\[[^]]*\])?\.)*", "", address).split(".")[0] in FUNCTIONS
+
+    def claimed(self, c):
+        """`noUnseenCallers` on the function, or on its account or one above it unless the function says otherwise."""
+        d = self.m.components[c]
+        own = d.get("no_unseen_callers")
+        if own is not None and (own or self.x != "claim-counts-where-it-is-taken-back"):
+            return own
+        a = d.get("account")
+        while a is not None and self.x != "claim-of-the-account-is-none":
+            if a in getattr(self.m, "calls_seen", ()):
+                return True
+            a = self.m.accounts[a]
+        return False
+
+    def unnamed(self, w):
+        """What somebody may call or send to that the model does not name."""
+        unread = {c for c, d in w.components.items() if d.get("delivers_to") and d.get("unread")}
+        fed = lambda q: {c for r in w.components[q]["delivers_to"] for c in w.roles[r]}
+        if self.x == "claim-settles-the-unread":
+            unread = {q for q in unread if not any(self.called(c) and self.claimed(c) for c in fed(q))}
+        calls = {c for c in w.components if self.called(c) and not self.claimed(c)}
+        if self.x == "callers-in-a-vpc-are-seen":
+            calls = {c for c in calls if not w.components[c].get("attaches")}
+        return (unread if self.x not in ("unread-is-nobody", "unread-is-anybody") else set()) | (
+            calls if self.x != "callers-are-all-seen" else set())
 
     def reach(self, sem, held, a, c, positions, state, owned, seen=()):
         """Whether the attacker reaches the damage `a` on `c`: by a right, or as whoever runs code on it, on what
@@ -893,6 +972,8 @@ class Language:
             relays, channels = set(), {c for c in mine if w.components[c].get("delivers_to")}
             while True:
                 near = {}
+                told = {c for ch in channels for role in w.components[ch]["delivers_to"] for c in w.roles[role]}
+                told |= {c for c in self.open if self.called(c)}
                 for c, comp in w.components.items():
                     if comp.get("delivers_to"):
                         continue
@@ -909,17 +990,22 @@ class Language:
                     if comp.get("forwards_to"):
                         keeps = (comp.get("keeps_source") or comp.get("passthrough")) and self.x != "relay-forgets-the-source"
                         r2 |= {(c, frozenset({*(kept or ()), a} - {None}) if keeps else frozenset()) for a, kept in by}
+                for c in told:
+                    comp = w.components[c]
+                    if comp.get("forwards_to") and not comp.get("delivers_to") and self.x != "call-stops-at-a-relay":
+                        keeps = (comp.get("keeps_source") or comp.get("passthrough")) and self.x != "called-relay-shows-nobody"
+                        r2.add((c, frozenset({c if self.x == "called-relay-shows-itself" else UNSAID}) if keeps else frozenset()))
                 c2 = {c for c, comp in w.components.items() if comp.get("delivers_to") and (
-                    comp["senders"] is None or
+                    comp["senders"] is None or c in self.open or comp.get("unread") and self.x == "unread-is-anybody" or
+                    self.x == "relay-sends-by-name" and any(r in x for r, _ in relays for x in [w.roles.get(s, [s]) for s in comp["senders"]]) or
                     any(a in x for a in mine for x in [w.roles.get(s, [s]) for s in comp["senders"]]) or
                     (c in written and self.x != "writes-do-not-send"))}
-                c2 |= {c for ch in channels for role in w.components[ch]["delivers_to"] for c in w.roles[role]
-                       if w.components[c].get("delivers_to")}
+                calling = {r for r, _ in relays if self.x != "relay-never-calls"} | (mine if self.x != "taken-relay-does-not-call" else set())
+                c2 |= {c for c in told.union(*(self.forwarded(w, r) for r in calling)) if w.components[c].get("delivers_to")}
                 if (r2 <= relays) and (c2 <= channels):
                     break
                 relays |= r2
                 channels |= c2
-            told = {c for ch in channels for role in w.components[ch]["delivers_to"] for c in w.roles[role]}
             holes = {c for c in set(near) | told if w.compute(c) and c in exploited}
             by_hole |= holes
             mine |= holes
@@ -999,8 +1085,10 @@ class Language:
         return {c for c, comp in w.components.items() if not comp.get("attaches") and not comp.get("delivers_to")
                 and (w.compute(c) or (comp.get("forwards_to") or c in asked) and comp["type"] not in STORES)}
 
-    def suppose(self, w, asked, ask):
-        """What `ask` answers when each component that names no network may be on any. What somebody wrote as fed by a
+    def suppose(self, w, asked, ask, plain=False):
+        """What `ask` answers when anybody may send to each channel whose senders are not read, and call each function that
+        may have callers no state shows, and when each component that names no network may be on any. A check without
+        permissions (`plain`) reads a component on no network as out of reach, but for a relay that a message gets to. What somebody wrote as fed by a
         channel is entered that way, so nobody connects to it, unless something else speaks of connections: a firewall,
         or a relay in front of it or in it. What an import wrote may be called by others, which it does not say."""
         self.loose = self.unsaid(w, asked)
@@ -1013,13 +1101,31 @@ class Language:
             self.fed -= {c for c, comp in w.components.items() if generated(comp)}
         if self.x == "fed-is-in-doubt":
             self.fed = set()
+        # Nobody connects to what the provider calls. Only a relay that the model puts in front of it may.
+        if self.x != "claimed-function-is-connected-to":
+            self.apart = {c for c in self.loose if self.called(c)}
+        if self.x == "claim-says-where-it-connects":
+            self.loose -= {c for c in self.apart if self.claimed(c)}
         bare = not self.m.networks
         if bare:
             self.m.networks["somewhere"] = w.networks["somewhere"] = None
         try:
-            return ask() if self.loose else False
+            if plain:
+                sent = {c for ch in w.components.values() for r in ch.get("delivers_to") or [] for c in w.roles[r]} | set(
+                    filter(self.called, w.components))
+                self.loose = {c for c in self.loose & sent if self.forwarded(w, c) and self.x != "message-says-where-the-relay-is"}
+            doubts = self.unnamed(w)
+            if self.x == "each-doubt-alone":
+                loose = self.loose
+                for one in [{c} for c in sorted(doubts)] + [None]:
+                    self.open, self.loose = one or set(), set() if one else loose
+                    if (self.open or self.loose) and ask():
+                        return True
+                return False
+            self.open = doubts
+            return ask() if self.loose or self.open else False
         finally:
-            self.loose, self.fed = set(), set()
+            self.loose, self.fed, self.open, self.apart = set(), set(), set(), set()
             if bare:
                 del self.m.networks["somewhere"], w.networks["somewhere"]
 
@@ -1068,29 +1174,36 @@ class Language:
 
     def resists(self, check):
         w, targets = self.wide(), self.targets(check)
-        fed = {c for ch in w.components.values() for r in ch.get("delivers_to") or [] for c in w.roles[r]}
-        silent = all(not self.nets(c) and not w.components[c].get("delivers_to") and c not in fed for c in targets)
-        starts = w.positions(check["origin"])
-        lost = not any(self.carried(n, x) for n in starts for c in w.components for x in self.nets(c)) and not any(
-            comp.get("delivers_to") and comp["senders"] is None for comp in w.components.values())
         joined = check.get("permissions")
-        if not joined and (silent or lost):
-            return "not decided"
         if self.minimal_sets(check, 0):
             return "unmet"
+        start = {s for s, st in w.sets.items() if st["anyone"]}
+        doubted = lambda m, plain: self.suppose(m, targets, lambda: any(
+            self.hits(m, check, start if joined else set(), s) for k in range(check["n"] + 1)
+            for s in combinations(self.holes(m, check, start if joined else set()), k)), plain)
+        fed = {c for ch in w.components.values() for r in ch.get("delivers_to") or [] for c in w.roles[r]}
+        silent = {c for c in targets if not self.nets(c) and not w.components[c].get("delivers_to") and c not in fed}
         if not joined:
-            return "met"
+            behind = {c for r in w.components for c in self.forwarded(w, r)}
+            claimed = {c for c in targets if self.called(c) and self.claimed(c)}
+            if silent == targets and not targets & self.unnamed(w) and targets - (claimed - behind):
+                return "not decided"
+            starts = w.positions(check["origin"])
+            # In a model that somebody wrote, a channel that anybody may use says that he thought of the ways in.
+            sends = any(comp.get("delivers_to") and comp["senders"] is None for comp in w.components.values()) and not (
+                any(map(self.called, w.components)) or any(comp.get("unread") for comp in w.components.values()))
+            if self.x == "open-channel-finds-the-routes":
+                sends = any(comp.get("delivers_to") and comp["senders"] is None for comp in w.components.values())
+            if not sends and not any(self.carried(n, x) for n in starts for c in w.components for x in self.nets(c)):
+                return "not decided"
+            return "not decided" if doubted(self.without_permissions(self.wide()), True) else "met"
         if self.x == "one-attached-member-answers-for-all":
-            return "not decided" if silent and not all(w.components[c]["type"] in STORES for c in targets) else "met"
+            return "not decided" if silent == targets and not all(w.components[c]["type"] in STORES for c in targets) else "met"
         # The permissions are all that leads into a store. Of any other part on no network the model does not say
         # who connects to it, and a check that this decides is not called safe.
         if self.lost(w, check) and self.x != "lost-origin-is-met":
             return "not decided"
-        start = {s for s, st in w.sets.items() if st["anyone"]}
-        if self.x != "unattached-is-out-of-reach" and self.suppose(w, targets, lambda: any(
-                self.hits(w, check, start, s) for k in range(check["n"] + 1) for s in combinations(self.holes(w, check, start), k))):
-            return "not decided"
-        return "met"
+        return "not decided" if self.x != "unattached-is-out-of-reach" and doubted(w, False) else "met"
 
     # -- any check -----------------------------------------------------------------------------------------------
     def verdict(self, check):

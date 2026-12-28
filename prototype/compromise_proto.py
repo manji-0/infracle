@@ -134,6 +134,9 @@ def admits(target, pos):
     guards = COMPONENTS[target][1]
     if guards is None:
         return True
+    if pos == UNSAID:
+        # Nobody says whose address the packet shows, so it may be any that a rule names.
+        return any(all_ or allows for all_, allows in (FIREWALLS[fw] for fw in guards))
     for fw in guards:
         all_, allows = FIREWALLS[fw]
         if all_:
@@ -170,6 +173,11 @@ PASSTHROUGH = set()
 # components and roles, or ALL (`sendersAll: true`, or `senders` not written).
 CHANNELS = {}
 ALL = "ALL"
+# What a check is asked a second time with (docs/callers.md, Decisions 3 and 4): the channels whose senders the
+# state shows in part (`sendersUnread`), and the functions that may have callers no state shows.
+OPEN = set()
+# The source that a relay keeps when a message got to it: a call comes from somewhere in the provider.
+UNSAID = "UNSAID"
 
 
 def unpack(p):
@@ -191,7 +199,7 @@ def may_send(name, chan):
     """An origin network or a component taken over may put a message in `chan` when the channel
     lets everyone send, or names it, or names a role it is a member of. A relay never sends."""
     senders = CHANNELS[chan][0]
-    if senders == ALL:
+    if senders == ALL or chan in OPEN:
         return True
     if name in NETWORKS:
         return False
@@ -220,6 +228,15 @@ def forwards(c):
     return [m for r in COMPONENTS[c][2] for m in ROLES[r]]
 
 
+def handed(m):
+    """Where a message, or a call, puts the attacker at the component `m`: in the next channel, through a relay as if he
+    had connected to it (docs/callers.md, Decision 2), and into what runs code, at the cost of taking it over."""
+    if m in CHANNELS:
+        return [(("channel", m), False)]
+    keeps = frozenset({UNSAID}) if m in KEEPS or m in PASSTHROUGH else frozenset()
+    return ([(("relay", m, keeps), False)] if relay(m) else []) + ([(m, True)] if compromisable(m) else [])
+
+
 def edges(pos, relayed=False, kept=frozenset()):
     """Where the attacker can go from `pos`: (next position, is a compromise). From a relay it
     connects, in the relay's name, to the members of what the relay forwards to only; a member
@@ -230,11 +247,13 @@ def edges(pos, relayed=False, kept=frozenset()):
         # the consumer fetches it. A consumer that runs code can be taken over with it; a
         # consumer that is a channel carries the message on.
         for m in delivered(pos[1]):
-            if m in CHANNELS:
-                out.append((("channel", m), False))
-            elif compromisable(m):
-                out.append((m, True))
+            out += handed(m)
         return out
+    if pos in COMPONENTS and relay(pos):
+        # A relay calls what it forwards to, whoever the channel lets send. So does whoever took it over.
+        out += [(("channel", m), False) for m in forwards(pos) if m in CHANNELS]
+    if pos in NETWORKS:
+        out += [step for m in sorted(OPEN - set(CHANNELS)) for step in handed(m)]
     if not relayed:
         out += [(("channel", c), False) for c in CHANNELS if c != pos and may_send(pos, c)]
     targets = forwards(pos) if relayed else COMPONENTS
@@ -277,7 +296,9 @@ def hit_from(p, target):
     name, via, kept = unpack(p)
     if is_channel_pos(name):
         return any(m == name[1] or m in delivered(name[1]) for m in members(target))
-    pool = forwards(name) if via else [c for c in COMPONENTS if c not in CHANNELS]
+    if name in NETWORKS and OPEN & set(members(target)) - set(CHANNELS):
+        return True
+    pool = [c for c in (forwards(name) if via else COMPONENTS) if c not in CHANNELS]
     return any(m in pool and can_connect(name, m, kept, via) for m in members(target))
 
 
@@ -344,6 +365,96 @@ def both(target, origin):
     a, b = by_subsets(target, origin), by_paths(target, origin)
     assert a == b, (target, origin, a, b)
     return fmt(a)
+
+
+def asked(target, origin, n, doubts):
+    """A check with something in it that the state shows in part, or not at all: asked with it closed and with it open."""
+    closed = by_subsets(target, origin)
+    if any(len(s) <= n for s in closed):
+        return "unmet"
+    OPEN.update(doubts)
+    both(target, origin)
+    opened = by_subsets(target, origin)
+    OPEN.clear()
+    return "not decided" if any(len(s) <= n for s in opened) else "met"
+
+
+def calls():
+    """P54a (docs/callers.md, Decisions 2 to 4), on the shop: an API with a VPC link, and a load balancer that calls a
+    function. `Fn` is a function in the VPC whose firewall admits nobody, and which may enter the audit log."""
+    COMPONENTS["Fn"] = (["PrivateA"], ["FnSg"], None, "function")
+    COMPONENTS["Call"] = ([], None, None, "call")
+    COMPONENTS["Api"] = ([], None, None, "gateway")
+    COMPONENTS["Link"] = (["PrivateA"], ["LinkSg"], ["Behind"], "link")
+    COMPONENTS["Lb"] = (["PublicA"], ["AlbSg"], ["Tg"], "lb")
+    COMPONENTS["App"] = (["PrivateA"], ["AppLinkSg"], None, "vm")
+    ROLES.update({"Fns": ["Fn"], "Links": ["Link"], "Behind": ["App"], "Tg": ["Call"]})
+    FIREWALLS.update({"FnSg": (False, []), "LinkSg": (False, []), "AppLinkSg": (False, ["LinkSg"]),
+                      "AuditSg": (False, ["FnSg"])})
+    CHANNELS.update({"Call": ([], ["Fns"]), "Api": (ALL, ["Links"])})
+
+    def expect(label, target, want, origin="Internet"):
+        got = both(target, origin)
+        print(f"variant call, {label}: {target} from {origin}: {got}")
+        assert got == want, got
+    # The API puts the request into the link, which connects to what admits the link.
+    expect("an API with a VPC link", "App", "{}")
+    expect("an API with a VPC link", "Link", "{}")
+    CHANNELS["Api"] = ([], ["Links"])
+    expect("an API that nobody may call", "App", "none")
+    CHANNELS["Api"] = (ALL, ["Links"])
+    # What a relay that keeps the source shows of a call is not said. A rule that names somebody may let it in; one that
+    # names nobody does not.
+    for label, table in (("keepsSource", KEEPS), ("passthrough", PASSTHROUGH)):
+        table.add("Link")
+        FIREWALLS["AppLinkSg"] = (False, ["CorpLan"])
+        expect(f"a link with {label}, the app allows the office", "App", "{}")
+        FIREWALLS["AppLinkSg"] = (False, [])
+        expect(f"a link with {label}, the app allows nobody", "App", "none")
+        table.clear()
+    FIREWALLS["AppLinkSg"] = (False, ["CorpLan"])
+    expect("a plain link, the app allows the office", "App", "none")
+    FIREWALLS["AppLinkSg"] = (False, ["LinkSg"])
+    # The balancer calls the function, though the channel lets nobody send. The firewall of the balancer still counts.
+    expect("a balancer with a function behind it", "Fn", "{}")
+    expect("a balancer with a function behind it", "Audit", "{Fn}")
+    COMPONENTS["Lb"] = (["PublicA"], ["BastionSg"], ["Tg"], "lb")
+    expect("the balancer admits the office alone", "Fn", "none")
+    expect("the balancer admits the office alone", "Fn", "{}", "CorpLan")
+    # Named as a sender it still sends nothing.
+    COMPONENTS["Lb"] = (["PublicA"], ["AlbSg"], ["AppRole"], "lb")
+    CHANNELS["Call"] = (["Lb"], ["Fns"])
+    expect("the balancer as a sender", "Fn", "none")
+    # A proxy that was taken over by a message calls what it forwards to: nobody connects to it.
+    CHANNELS["Call"] = ([], ["Fns"])
+    COMPONENTS["Lb"] = (["PrivateA"], ["FnSg"], ["Tg"], "vm")
+    COMPONENTS["Jobs"] = ([], None, None, "queue")
+    ROLES["Proxies"] = ["Lb"]
+    CHANNELS["Jobs"] = (["AppA"], ["Proxies"])
+    expect("a proxy that reads a queue", "Fn", "{AppA}")
+    del CHANNELS["Jobs"], COMPONENTS["Jobs"], ROLES["Proxies"], COMPONENTS["Lb"]
+    # Decisions 3 and 4: closed, then open.
+    for label, target, n, doubts, want in (
+            ("the senders are unread", "Fn", 0, {"Call"}, "not decided"),
+            ("the senders are unread", "Call", 0, {"Call"}, "not decided"),
+            ("the senders are unread", "Audit", 0, {"Call"}, "met"),
+            ("the senders are unread", "Audit", 1, {"Call"}, "not decided"),
+            ("callers that no state shows", "Fn", 0, {"Fn"}, "not decided"),
+            ("callers that no state shows", "Audit", 0, {"Fn"}, "met"),
+            ("callers that no state shows", "Audit", 1, {"Fn"}, "not decided"),
+            ("callers that no state shows", "Bastion", 3, {"Fn"}, "met"),
+            ("nothing in doubt", "Fn", 3, set(), "met")):
+        got = asked(target, "Internet", n, doubts)
+        print(f"variant call, {label}: resistsCompromise({target}, {n}).from(Internet): {got}")
+        assert got == want, (label, target, got)
+    for c in ("Fn", "Call", "Api", "Link", "App"):
+        del COMPONENTS[c]
+    for r in ("Fns", "Links", "Behind", "Tg"):
+        del ROLES[r]
+    for f in ("FnSg", "LinkSg", "AppLinkSg"):
+        del FIREWALLS[f]
+    FIREWALLS["AuditSg"] = (False, ["BastionSg"])
+    CHANNELS.clear()
 
 
 def variants():
@@ -498,6 +609,7 @@ def variants():
         del ROLES[r]
     del FIREWALLS["WorkerSg"]
     CHANNELS.clear()
+    calls()
 
 
 # ---- a second model, not from the doc: python3 prototype/compromise_proto.py office --------------

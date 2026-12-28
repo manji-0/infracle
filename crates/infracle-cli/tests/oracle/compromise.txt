@@ -24,3 +24,26 @@ variant channel, no sender: Workers from Internet: none
 variant channel, only the relay may send: Workers from Internet: none
 variant channel chain: Workers from Internet: {AppA}, {AppC}
 variant channel, two hops: Audit2 from Internet: {AppA, W1}, {AppA, W2}, {AppC, W1}, {AppC, W2}
+variant call, an API with a VPC link: App from Internet: {}
+variant call, an API with a VPC link: Link from Internet: {}
+variant call, an API that nobody may call: App from Internet: none
+variant call, a link with keepsSource, the app allows the office: App from Internet: {}
+variant call, a link with keepsSource, the app allows nobody: App from Internet: none
+variant call, a link with passthrough, the app allows the office: App from Internet: {}
+variant call, a link with passthrough, the app allows nobody: App from Internet: none
+variant call, a plain link, the app allows the office: App from Internet: none
+variant call, a balancer with a function behind it: Fn from Internet: {}
+variant call, a balancer with a function behind it: Audit from Internet: {Fn}
+variant call, the balancer admits the office alone: Fn from Internet: none
+variant call, the balancer admits the office alone: Fn from CorpLan: {}
+variant call, the balancer as a sender: Fn from Internet: none
+variant call, a proxy that reads a queue: Fn from Internet: {AppA}
+variant call, the senders are unread: resistsCompromise(Fn, 0).from(Internet): not decided
+variant call, the senders are unread: resistsCompromise(Call, 0).from(Internet): not decided
+variant call, the senders are unread: resistsCompromise(Audit, 0).from(Internet): met
+variant call, the senders are unread: resistsCompromise(Audit, 1).from(Internet): not decided
+variant call, callers that no state shows: resistsCompromise(Fn, 0).from(Internet): not decided
+variant call, callers that no state shows: resistsCompromise(Audit, 0).from(Internet): met
+variant call, callers that no state shows: resistsCompromise(Audit, 1).from(Internet): not decided
+variant call, callers that no state shows: resistsCompromise(Bastion, 3).from(Internet): met
+variant call, nothing in doubt: resistsCompromise(Fn, 3).from(Internet): met
