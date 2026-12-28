@@ -174,7 +174,7 @@ class Language:
         self.settled, self.doubts = None, set()  # what an outage leaves unknown: see `known`
         self.loose, self.fed = set(), set()  # what is on no network: see `suppose`
         self.routes, self.outs = {}, {}
-        self.near_alone = False
+        self.near_alone, self.reached_ = False, {}
 
     # -- marks and worlds ---------------------------------------------------------------------------------
     def marks(self):
@@ -814,6 +814,12 @@ class Language:
         return [who] if who in self.m.networks else self.m.components[who].get("attaches") or []
 
     def reached_from(self, near, kept, c):
+        key = (near, kept is None, frozenset(kept or ()), c, frozenset(self.loose))
+        if key not in self.reached_:
+            self.reached_[key] = self.reaches_from(near, kept, c)
+        return self.reached_[key]
+
+    def reaches_from(self, near, kept, c):
         """Whether a packet of `near` gets to `c`: a route, and a firewall that admits a source it shows."""
         if near == c or c in self.loose and c in self.fed:
             return False
@@ -839,7 +845,7 @@ class Language:
             return True
         if c in owned and self.x != "owner-does-nothing-to-it":
             return True
-        comp = self.m.components[c]
+        comp = sem.m.components[c]
         keys = [k for k, _ in comp.get("encrypted_with") or []]
         behind = {"write": comp.get("code_from", ()) if self.x != "code-on-a-source-is-not-its-code" else (), "delete": keys}.get(a, ())
         if any(self.reach(sem, held, a, x, positions, state, owned, seen + (c,)) for x in behind if x not in seen + (c,)):
@@ -867,14 +873,14 @@ class Language:
                 positions |= {x for n in self.nets(c) for x in self.out(n)} or set(w.positions(None))
             if self.x == "sends-from-anywhere" or started:
                 positions |= set(w.positions(None))
-            positions = sorted(positions)
+            positions = self.unlike(w, positions)
             gained = {s for c in owned for s in w.components[c]["runs_as"]}
             now, state, _ = sem.closure(held | gained, positions)
             reach = lambda a, c: self.reach(sem, now, a, c, positions, state, owned)
             if self.x != "owned-gives-runs-as-alone":
                 now |= {s for c, comp in w.components.items() if comp.get("unlocks") and reach("read", c) for s in comp["unlocks"]}
             written = {c for c in w.components if reach("write", c)}
-            started = started or self.x != "pass-starts-nowhere" and any(
+            before, started = started, started or self.x != "pass-starts-nowhere" and any(
                 sem.permits(s, "pass", t, positions, state) for s in now for t in w.sets)
             sourced = {c for c in written - by_hole - set(first) if not any(
                 sem.does(who, "write", c, positions, state) for who in [*now, C.D.OUTSIDER])}
@@ -915,10 +921,26 @@ class Language:
             holes = {c for c in set(near) | told if w.compute(c) and c in exploited}
             by_hole |= holes
             mine |= holes
-            if mine == owned and now == held:
+            if mine == owned and now == held and started == before:
                 return dict(sem=sem, held=held, state=state, positions=positions, owned=owned, by_hole=by_hole & set(exploited),
                             near=set(near) | told | channels, started=started)
             owned, held = mine, now
+
+    def unlike(self, w, positions):
+        """`positions`, or with `near_alone` one of all that no condition of the model tells apart: a file with fifty
+        networks asks of two or three. The oracle asks of each."""
+        if not self.near_alone:
+            return sorted(positions)
+        if not hasattr(self, "named_nets"):
+            m = self.m
+            lists = [d.get(f) for t in (m.sets, m.policies, m.guardrails, m.components) for d in t.values()
+                     for f in ("allow", "deny", "ceiling", "admits")]
+            text = " ".join(str(st["conds"]) for xs in lists for st in xs or ())
+            self.named_nets = [n for n in sorted(m.networks) if f"'{n}'" in text]
+        kinds = {}
+        for p in sorted(positions):
+            kinds.setdefault(tuple(p != ELSEWHERE and n in self.above(p) for n in self.named_nets), p)
+        return sorted(kinds.values())
 
     def compute(self, w):
         return sorted(c for c in w.components if w.compute(c))
@@ -931,6 +953,8 @@ class Language:
 
     def in_hands(self, w, who):
         """A component as the subject is the attacker's, whatever its kind."""
+        if isinstance(who, list):  # the reading "subjects-together"
+            return [c for x in who for c in self.in_hands(w, x)]
         return [who] if who in w.components and (w.compute(who) or self.x != "only-compute-subjects-act") else []
 
     def goals(self, w, check, who, start, holes):

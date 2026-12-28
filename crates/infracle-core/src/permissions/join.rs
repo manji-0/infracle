@@ -1779,13 +1779,19 @@ impl Story<'_, '_> {
                 false => names.join(", "),
             }
         };
-        let mut taken = Vec::new();
+        let mut taken = BTreeSet::new();
         let mut loose = BTreeSet::new();
         for &f in &self.order {
             let body = self.body(f);
             match self.r.facts[f as usize] {
+                // To write compute is to run code on it, also where that is the end of the chain.
                 Fact::Owned(c) if self.rule(f).is_some() && !body.contains(&Fact::Hole(c)) => {
-                    taken.push(c)
+                    taken.insert(c);
+                }
+                Fact::Does(Action::Write, c)
+                    if m.component(c).compromisable && body.first() != Some(&Fact::Owned(c)) =>
+                {
+                    taken.insert(c);
                 }
                 _ => {}
             }
@@ -1817,7 +1823,7 @@ impl Story<'_, '_> {
         if !taken.is_empty() {
             head.push(format!(
                 "runs the attacker's code without a hole: {}",
-                names(taken)
+                names(taken.into_iter().collect())
             ));
         }
         let held = self
