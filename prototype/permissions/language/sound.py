@@ -10,6 +10,9 @@ denies everything. `met` where it says no is a failure.
 A `can` that is never `met` would pass, so each class has to be: the draw makes most states one
 mistake away from allowing the deed, and the check fails when a class that some state allows is never `met`.
 
+`aws-word` and `gcp-word` draw states that hold the guardrails and the policies of resources in part, with an account that
+says that no denial is missing which no state shows. `met` over a denial of which the state holds a trace is a failure.
+
 The rules used, with the pages:
   a request is allowed by a policy, no Deny, every service control policy level and the boundary
     https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html
@@ -20,7 +23,7 @@ The rules used, with the pages:
   a deny policy of Google Cloud goes first, and an exception takes a principal or a permission out
     https://cloud.google.com/iam/docs/deny-overview
 
-Run: python3 prototype/permissions/language/sound.py BINARY [--seeds N] [--first N] [--cloud aws|gcp] [--jobs N] [--keep DIR] [--why 'KIND DEED']
+Run: python3 prototype/permissions/language/sound.py BINARY [--seeds N] [--first N] [--cloud aws|gcp|aws-word|gcp-word] [--jobs N] [--keep DIR] [--why 'KIND DEED']
 """
 import concurrent.futures as cf
 import collections
@@ -760,14 +763,58 @@ def override(name, fields):
     return f"override {name} {{ {fields} }}"
 
 
-def one_aws(binary, tmp, seed):
+def claimed(text, *labels):
+    """`noUnseenDenials` on the accounts of these labels."""
+    found = re.findall(r'^const (\w+): Account = \{ label: "([^"]*)"', text, re.M)
+    return [override(name, "noUnseenDenials: true") for name, label in found if label in labels]
+
+
+def lose(rng, resource, key):
+    """An attribute that a refresh would show, or that nobody can read."""
+    lost = json.loads(json.dumps(resource))
+    lost["values"][key] = rng.choice([None, "{oops"]) if key != "rules" else None
+    return lost
+
+
+def traces(seed):
+    """`aws(seed)` with the organization in the state itself and not whole. The model then says that no denial is missing
+    that no state shows (Decision 12). That is true: each policy that may deny leaves a trace, be it the policy, its
+    attachment or a list with its id, and each policy of a resource is there, perhaps unread."""
     resources, org, sc = aws(seed)
+    rng = random.Random(f"traces {seed}")
+    if org is None:
+        org, sc["scps"] = [], [[doc({"Effect": "Allow", "Action": "*", "Resource": "*"})]] * 3
+    part = lambda r, key: r["values"].get(key)
+    full = {part(r, "id") for r in org if r["type"] == "aws_organizations_policy" and '"NotAction"' not in part(r, "content")
+            and '"Deny"' not in part(r, "content") and '"Action": "*"' in part(r, "content")}
+    kept = []
+    for r in org:
+        if r["type"] == "aws_organizations_policies_for_target":
+            r["values"]["ids"] = ["p-FullAWSAccess" if i in full else i for i in part(r, "ids")]
+        elif part(r, "id") in full or part(r, "policy_id") in full:
+            continue
+        kept.append(r)
+    ids = {part(r, "id") for r in kept if r["type"] == "aws_organizations_policy"}
+    shows = lambda r, i: i in (part(r, "id"), part(r, "policy_id")) or i in (part(r, "ids") or [])
+    if rng.random() < 0.8:
+        for r in rng.sample(kept, rng.randint(0, len(kept))):
+            rest = [x for x in kept if x is not r]
+            if all(any(shows(x, i) for x in rest) for i in ids):
+                kept = rest
+    kept = [lose(rng, r, "content") if r["type"] == "aws_organizations_policy" and rng.random() < 0.15 else r for r in kept]
+    holds = ("aws_sqs_queue", "aws_sns_topic", "aws_secretsmanager_secret", "aws_s3_bucket", "aws_kms_key", "aws_dynamodb_resource_policy")
+    resources = [lose(rng, r, "policy") if r["type"] in holds and part(r, "policy") and rng.random() < 0.3 else r for r in resources]
+    return resources + kept, sc
+
+
+def one_aws(binary, tmp, seed, word=False):
+    resources, org, sc = aws(seed) if not word else (lambda x: (x[0], None, x[1]))(traces(seed))
     who = {f"aws_iam_{s['kind']}.{n}": n for n, s in sc["sets"].items()}
     what = {ADDRESS[k]: k for k in sc["things"]}
 
     def claims(text, names_):
-        out = []
-        policies = re.search(r"^const (UnreadPolicies\w*): ", text, re.M)
+        out = claimed(text, A, B) if word else []
+        policies = not word and re.search(r"^const (UnreadPolicies\w*): ", text, re.M)
         if policies and "function" in sc["things"] and not sc["things"]["function"]["unseen"]:
             out.append(override(policies[1], "deny: []"))
         # It says nothing of a Deny that the state shows and that is read in part.
@@ -779,18 +826,35 @@ def one_aws(binary, tmp, seed):
         return out
     questions = [(w, d, t) for w in who for t, k in what.items() for d in DOES[k]]
     got, probe = ask(binary, tmp, f"aws-{seed}", resources, org, claims, questions)
+    if word:  # what nobody has seen denies nothing, but for the attached policies, which the word leaves open
+        for t in sc["things"]:
+            sc["things"][t]["unseen"] = t == "bucket" and sc["things"][t]["unseen"]
     truth = Aws(sc)
     return [((what[t], d), v, truth.can(who[w], d, what[t]), f"{who[w]} {d} {what[t]}", probe) for (w, d, t), v in got.items()]
 
 
-def one_gcp(binary, tmp, seed):
+def one_gcp(binary, tmp, seed, word=False):
     resources, guards, sc = gcp(seed)
+    if word:
+        # The same: a deny policy is there, perhaps without its rules, or without what says where the project lies.
+        rng = random.Random(f"traces {seed}")
+        resources = [lose(rng, r, "rules") if r["type"] == "google_iam_deny_policy" and rng.random() < 0.2 else r
+                     for r in resources + (guards or []) if r["type"] not in ("google_project", "google_folder") or rng.random() < 0.8]
+        guards, sc["shown"] = None, True
     who = {"google_service_account.atk": "atk", "google_service_account.mid": "mid", "user:ann@example.com": "ann"}
     what = {G_ADDRESS[k]: k for k in sc["in"]}
     questions = [(w, d, t) for w in who for t, k in what.items() for d in G_DOES[k]]
-    got, probe = ask(binary, tmp, f"gcp-{seed}", resources, guards, lambda text, names_: [], questions)
+    got, probe = ask(binary, tmp, f"gcp-{seed}", resources, guards, lambda text, names_: claimed(text, P) if word else [], questions)
     truth = Google(sc)
     return [((what[t], d), v, truth.can(who[w], d, what[t]), f"{who[w]} {d} {what[t]}", probe) for (w, d, t), v in got.items()]
+
+
+def aws_word(binary, tmp, seed):
+    return one_aws(binary, tmp, seed, True)
+
+
+def gcp_word(binary, tmp, seed):
+    return one_gcp(binary, tmp, seed, True)
 
 
 def main():
@@ -800,7 +864,7 @@ def main():
     keep = take("--keep", "")
     tmp = keep or tempfile.mkdtemp(prefix="p52b-sound")
     os.makedirs(tmp, exist_ok=True)
-    worlds = {"aws": one_aws, "gcp": one_gcp}
+    worlds = {"aws": one_aws, "gcp": one_gcp, "aws-word": aws_word, "gcp-word": gcp_word}
     bad = 0
     for name in [cloud] if cloud else list(worlds):
         with cf.ProcessPoolExecutor(int(take("--jobs", 14))) as ex:
@@ -841,6 +905,7 @@ def main():
 # Classes that no state can prove today, each with the reason in docs/permission-questions.md.
 UNDECIDED = {"gcp": {("bucket", "write"): "to replace an object takes `storage.objects.delete` as well",
                      ("key", "delete"): "a key goes one version at a time"}}
+UNDECIDED["gcp-word"] = UNDECIDED["gcp"]
 
 
 if __name__ == "__main__":

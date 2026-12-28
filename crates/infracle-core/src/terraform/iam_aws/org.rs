@@ -663,17 +663,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         if master == account {
             return true;
         }
-        let mut path = vec![account];
-        while let Some(up) = path.last().and_then(|at| org.parent.get(at)) {
-            if path.contains(up) {
-                return false;
-            }
-            path.push(up);
-        }
-        let is_root = |id: &&str| org.roots.contains(id);
-        if org.unplaced.contains(account) || !path.last().is_some_and(is_root) {
+        let Some(path) = self.path_to_root(account) else {
             return false;
-        }
+        };
         if path.iter().any(|at| org.lacking.contains(at)) {
             return false;
         }
@@ -681,6 +673,60 @@ impl<'p, 'a> Reading<'p, 'a> {
             || path
                 .iter()
                 .all(|at| [SCP, RCP].iter().all(|ty| self.lists(at, ty)))
+    }
+
+    /// Whether the state holds a trace of a guardrail that may bind `account` or what is in it, and does not say what
+    /// it denies or whom it binds. Such a one is not among those that no state shows.
+    pub(super) fn shows_a_guardrail(&self, account: &str) -> bool {
+        const FULL: [&str; 2] = [FULL_ACCESS, "p-RCPFullAWSAccess"];
+        let policies = self.ids.of_type("aws_organizations_policy");
+        let attached = self.ids.of_type("aws_organizations_policy_attachment");
+        let denies = |id: Option<&str>| {
+            let of = policies.iter().find(|p| p.attrs.text("id") == id);
+            let ty = of.and_then(|p| p.attrs.text("type"));
+            !id.is_some_and(|id| FULL.contains(&id)) && ty.is_none_or(|ty| [SCP, RCP].contains(&ty))
+        };
+        let loose = policies.iter().any(|p| {
+            let id = p.attrs.text("id");
+            let mut all = attached.iter();
+            denies(id) && (id.is_none() || !all.any(|a| a.attrs.text("policy_id") == id))
+        });
+        if loose {
+            return true;
+        }
+        let path = self.path_to_root(account);
+        // What is attached at a level is read once the level is known to lie above the account.
+        let above = |at: Option<&str>| match (&path, at) {
+            (Some(path), Some(at)) => path.contains(&at),
+            _ => true,
+        };
+        let lacks = self.org.as_ref().is_some_and(|org| {
+            org.lost && path.is_some() || org.lacking.iter().any(|at| above(Some(at)))
+        });
+        let unplaced = path.is_none() && attached.iter().any(|a| denies(a.attrs.text("policy_id")));
+        let lists = self.ids.of_type("aws_organizations_policies_for_target");
+        let listed = lists.iter().any(|d| {
+            let (at, ty) = (d.attrs.text("target_id"), d.attrs.text("filter"));
+            let known = at.zip(ty).is_some_and(|(at, ty)| self.lists(at, ty));
+            ty.is_none_or(|ty| [SCP, RCP].contains(&ty)) && above(at) && !known
+        });
+        lacks || unplaced || listed
+    }
+
+    /// `account` and the levels above it, up to a root of the organization, when the state gives each of them and the
+    /// management account.
+    fn path_to_root(&self, account: &str) -> Option<Vec<&str>> {
+        let org = self.org.as_ref()?;
+        org.master?;
+        let mut path = vec![*org.parent.get_key_value(account)?.0];
+        while let Some(up) = path.last().and_then(|at| org.parent.get(at)) {
+            if path.contains(up) {
+                return None;
+            }
+            path.push(up);
+        }
+        let is_root = path.last().is_some_and(|at| org.roots.contains(at));
+        (is_root && !org.unplaced.contains(account)).then_some(path)
     }
 
     /// Whether the state lists what is attached of the type at the level, and holds each with its attachment.

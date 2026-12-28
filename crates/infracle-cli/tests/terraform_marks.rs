@@ -1066,10 +1066,10 @@ fn a_policy_that_the_state_does_not_show_may_hold_a_deny() {
         json!({"multi_region": true}),
     );
     let write = "write(SqsQueueJobs).uncertain()";
-    import(vec![queue]).has("UnreadPolicies", "deny", write);
+    import(vec![queue]).has("UnreadPolicyOfSqsQueueJobs", "deny", write);
     for key in [hidden, wide] {
         import(vec![key]).is(
-            "UnreadPolicies",
+            "UnreadPolicyOfKmsKeyMain",
             "deny",
             &[
                 "read(KmsKeyMain).uncertain()",
@@ -2116,23 +2116,230 @@ fn the_import_says_where_the_denials_lie_that_no_state_shows() {
     got.is("UnreadGuardrails3", "unseenIn", &["AwsAccount222222222222"]);
 }
 
-/// The ARN of a bucket names no account, and here its policy is not shown: no account can say that nothing denies.
+/// A policy that the state holds, or that a refresh would show, is nothing that no state shows: the word of an account
+/// that no denial is missing does not settle it.
 #[test]
-fn a_policy_of_no_known_account_is_settled_by_no_account() {
-    let bucket = res(
-        "aws_s3_bucket.lost",
-        json!({"arn": "arn:aws:s3:::lost", "bucket": "lost", "region": R}),
+fn a_policy_that_the_state_holds_unread_is_settled_by_no_account() {
+    let unread = |r: Value, base: &str| {
+        let got = import(vec![function(), r]);
+        got.is("UnreadPolicies", "unseenIn", &["AwsAccount111111111111"]);
+        let own = got.field("UnreadPolicies", "deny").unwrap();
+        assert!(
+            own.iter().all(|i| i.contains("(LambdaFunctionWorker)")),
+            "{own:?}"
+        );
+        assert!(got.declares(base), "no {base} in\n{}", got.text);
+        assert_eq!(got.field(base, "unseenIn"), None, "{}", got.text);
+    };
+    unread(queue("{oops"), "UnreadPolicyOfSqsQueueJobs");
+    let mut hidden = queue("");
+    hidden["values"].as_object_mut().unwrap().remove("policy");
+    unread(hidden, "UnreadPolicyOfSqsQueueJobs");
+    let bucket = json!({"arn": "arn:aws:s3:::lost", "bucket": "lost", "region": R});
+    unread(
+        res("aws_s3_bucket.lost", bucket),
+        "UnreadPolicyOfS3BucketLost",
     );
-    for all in [
-        vec![function(), bucket.clone()],
-        vec![bucket.clone(), function()],
-    ] {
-        let got = import(all);
-        let both = "read(LambdaFunctionWorker, S3BucketLost).uncertain()";
-        got.has("UnreadPolicies", "deny", both);
-        let unseen = got.field("UnreadPolicies", "unseenIn");
-        assert_eq!(unseen, None, "{}", got.text);
+    // Whom a key lets in is not known either, and nobody has said so.
+    let mut hidden = key(json!([]));
+    hidden["values"].as_object_mut().unwrap().remove("policy");
+    unread(hidden, "UnreadPolicyOfKmsKeyMain");
+    let wide = with(
+        key(json!([everything_to_the_account()])),
+        json!({"multi_region": true}),
+    );
+    unread(wide, "UnreadPolicyOfKmsKeyMain");
+}
+
+fn repository() -> Value {
+    let arn = arn("ecr", "repository/r");
+    res(
+        "aws_ecr_repository.r",
+        json!({"id": "r", "name": "r", "arn": arn, "registry_id": A, "region": R, "image_tag_mutability": "MUTABLE",
+               "encryption_configuration": []}),
+    )
+}
+
+/// No attribute of a repository shows its policy, so one that no resource holds lies outside the state. One that is
+/// there and is not read does not. The policy of the registry counts for each repository.
+#[test]
+fn the_policy_of_a_repository_lies_outside_until_a_resource_holds_it() {
+    let policy = |tf: &str, text: Value| {
+        res(
+            tf,
+            json!({"id": "r", "repository": "r", "registry_id": A, "region": R, "policy": text}),
+        )
+    };
+    let own = "aws_ecr_repository_policy.r";
+    let registry = "aws_ecr_registry_policy.r";
+    let outside = [vec![], vec![policy(own, json!(doc(json!([]))))]];
+    for more in outside {
+        let got = import([vec![repository()], more].concat());
+        got.is("UnreadPolicies", "unseenIn", &["AwsAccount111111111111"]);
+        got.has(
+            "UnreadPolicies",
+            "deny",
+            "delete(EcrRepositoryR).uncertain()",
+        );
+        assert!(
+            !got.declares("UnreadPolicyOfEcrRepositoryR"),
+            "{}",
+            got.text
+        );
     }
+    let bad = [
+        vec![policy(own, json!("{oops"))],
+        vec![policy(own, json!(null))],
+        vec![
+            policy(registry, json!("{oops")),
+            policy(own, json!(doc(json!([])))),
+        ],
+    ];
+    for more in bad {
+        let got = import([vec![repository()], more].concat());
+        got.has(
+            "UnreadPolicyOfEcrRepositoryR",
+            "deny",
+            "delete(EcrRepositoryR).uncertain()",
+        );
+        assert_eq!(
+            got.field("UnreadPolicyOfEcrRepositoryR", "unseenIn"),
+            None,
+            "{}",
+            got.text
+        );
+    }
+    let both = vec![
+        repository(),
+        policy(own, json!(doc(json!([])))),
+        policy(registry, json!(doc(json!([])))),
+    ];
+    let got = import(both);
+    assert!(!got.declares("UnreadPolicies"), "{}", got.text);
+    assert!(
+        !got.declares("UnreadPolicyOfEcrRepositoryR"),
+        "{}",
+        got.text
+    );
+}
+
+/// The state holds a trace of a service control policy that it does not say the reach or the content of. The word that
+/// no denial is missing which no state shows is not about that one.
+#[test]
+fn a_trace_of_an_organization_policy_is_settled_by_no_account() {
+    let own = || [vec![db()], atk(json!([allow("rds:DeleteDBInstance", "*")]))].concat();
+    let policy = |ty: &str, content: Value| {
+        res(
+            "aws_organizations_policy.x",
+            json!({"id": "p-x", "name": "x", "type": ty, "content": content}),
+        )
+    };
+    let at = |id: &str, target: &str| {
+        res(
+            "aws_organizations_policy_attachment.x",
+            json!({"id": format!("{target}:{id}"), "policy_id": id, "target_id": target}),
+        )
+    };
+    let listed = |target: &str, ids: Value| {
+        json!({"address": "data.aws_organizations_policies_for_target.x", "mode": "data",
+               "type": "aws_organizations_policies_for_target", "name": "x", "schema_version": 0,
+               "values": {"id": target, "target_id": target, "filter": "SERVICE_CONTROL_POLICY", "ids": ids}})
+    };
+    let scp = "SERVICE_CONTROL_POLICY";
+    let no = json!(doc(json!([deny("rds:*", "*")])));
+    let list = json!(doc(json!([allow("s3:*", "*")])));
+    let settled = |more: Vec<Value>| {
+        let got = import([own(), more].concat());
+        got.is("UnreadGuardrails", "deny", &["any(\"*\").uncertain()"]);
+        got.field("UnreadGuardrails", "unseenIn").is_some()
+    };
+    let org = || organization(false);
+    // No trace, one of a kind that denies nothing, and one that is read or binds another account.
+    assert!(settled(vec![]));
+    assert!(settled(vec![
+        policy("TAG_POLICY", json!("{}")),
+        at("p-x", A)
+    ]));
+    assert!(settled(vec![listed(A, json!(["p-FullAWSAccess"]))]));
+    assert!(settled(org()));
+    assert!(settled(
+        [org(), vec![policy(scp, no.clone()), at("p-x", A)]].concat()
+    ));
+    let traces = [
+        vec![policy(scp, no.clone()), at("p-x", A)],
+        vec![policy(scp, no.clone()), at("p-x", "ou-zzzz-aaaa1111")],
+        vec![policy(scp, no.clone())],
+        vec![at("p-x", A)],
+        vec![listed(A, json!(["p-FullAWSAccess", "p-x"]))],
+        vec![listed(A, json!(null))],
+        [org(), vec![at("p-x", A)]].concat(),
+        [org(), vec![policy(scp, json!("{oops")), at("p-x", A)]].concat(),
+        [org(), vec![policy(scp, json!(null)), at("p-x", A)]].concat(),
+        [org(), vec![policy(scp, list), at("p-x", A)]].concat(),
+        [org(), vec![policy(scp, no), at("p-x", "ou-zzzz-aaaa1111")]].concat(),
+        [
+            org(),
+            vec![listed("r-ex12", json!(["p-FullAWSAccess", "p-x"]))],
+        ]
+        .concat(),
+    ];
+    for (i, more) in traces.into_iter().enumerate() {
+        assert!(!settled(more), "trace {i}");
+    }
+}
+
+/// The import reads no access boundary and no perimeter. One that the state itself holds is no less a limit than one of
+/// the states of the organization.
+#[test]
+fn a_limit_of_google_cloud_that_is_not_read_is_settled_by_nobody() {
+    let project = res(
+        "google_project.p",
+        json!({"id": format!("projects/{P}"), "project_id": P, "name": P, "number": "123456789012", "org_id": "999", "folder_id": ""}),
+    );
+    let own = |more: Vec<Value>| {
+        [
+            vec![
+                project.clone(),
+                sql(),
+                account(json!({})),
+                member(ADMIN, json!({})),
+            ],
+            more,
+        ]
+        .concat()
+    };
+    let alone = import(own(vec![]));
+    alone.is("UnreadGuardrails", "unseenIn", &["GcpProjectShopProd"]);
+    for tf in [
+        "google_access_context_manager_service_perimeter.x",
+        "google_iam_principal_access_boundary_policy.x",
+    ] {
+        let limit = res(tf, json!({"name": "x"}));
+        let got = import(own(vec![limit.clone()]));
+        assert_eq!(
+            got.field("UnreadGuardrails", "unseenIn"),
+            None,
+            "{}",
+            got.text
+        );
+        let given = import_with(&own(vec![limit]), Some(&[]));
+        assert!(given.declares("UnreadGuardrails"), "{}", given.text);
+    }
+}
+
+/// A deny policy of which the state does not show the rules may deny everything it can.
+#[test]
+fn a_deny_policy_without_its_rules_is_a_marked_deny() {
+    let mut policy = denied(json!({}));
+    policy["values"].as_object_mut().unwrap().remove("rules");
+    let got = import(vec![
+        sql(),
+        account(json!({})),
+        member(ADMIN, json!({})),
+        policy,
+    ]);
+    got.has("UnreadDenyD", "deny", &format!("delete({SQL}).uncertain()"));
+    assert_eq!(got.field("UnreadDenyD", "unseenIn"), None, "{}", got.text);
 }
 
 #[test]

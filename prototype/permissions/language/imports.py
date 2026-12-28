@@ -109,6 +109,15 @@ def bucket(policy="", versioning=None):
 
 KMS_ROOT = {"Effect": "Allow", "Principal": ROOT, "Action": "kms:*", "Resource": "*"}
 ORG = [[doc(FULL)], [doc(FULL)], [doc(FULL)]]
+WORD = f"override AwsAccount{A} {{ noUnseenDenials: true }}"
+ATTACHED = res("aws_organizations_policy_attachment", "x", id=f"{A}:p-x", policy_id="p-x", target_id=A)
+NO_RDS = res("aws_organizations_policy", "x", id="p-x", name="x", type="SERVICE_CONTROL_POLICY", content=json.dumps(doc(deny("rds:*"))))
+
+
+def with_policy(resource, text):
+    return dict(resource, values=dict(resource["values"], policy=text))
+
+
 DELETE = grant("db", "delete")
 MINE = f"override S3BucketData {{ account: AwsAccount{A} }}"
 MID = f"arn:aws:iam::{A}:role/mid"
@@ -186,6 +195,15 @@ AWS = [
      "yes, unless the policy of the function denies it"),
     ("function-policy-settled", [FUNCTION, *role("mid"), *role("atk", grant("function", "write"))], ORG, ["override UnreadPolicies { deny: [] }"],
      (ROLE, "write", FN), "met", "", "yes, as the model says"),
+    # The model says that no denial is missing which no state shows. The state holds a trace of each of these.
+    ("word", [FUNCTION, DB, *role("mid"), *role("atk", grant("function", "write"))], None, [WORD], (ROLE, "write", FN), "met", "", "yes, as the model says"),
+    ("word-policy-unread", [with_policy(QUEUE, "{oops"), *role("atk", grant("queue", "delete"))], None, [WORD], (ROLE, "delete", "SqsQueueJobs"),
+     "not decided", "UnreadPolicyOfSqsQueueJobs", "unless the policy that nobody can read denies it"),
+    ("word-key-unread", [with_policy(key(KMS_ROOT), None), *role("atk", grant("key", "delete"))], None, [WORD], (ROLE, "delete", "KmsKeyMain"),
+     "not decided", "UnreadPolicyOfKmsKeyMain", "yes, if the policy of the key lets it"),
+    ("word-attachment", [DB, *role("atk", DELETE), ATTACHED], None, [WORD], (ROLE, "delete", DBI), "not decided", "UnreadGuardrails",
+     "unless the policy that is attached denies it"),
+    ("word-scp-in-no-known-place", [DB, *role("atk", DELETE), ATTACHED, NO_RDS], None, [WORD], (ROLE, "delete", DBI), "not decided", "UnreadGuardrails", "no"),
     ("prefix", [*bucket(), *role("atk", dict(grant("bucket", "read"), Resource="arn:aws:s3:::data/public/*"))], ORG, [MINE], (ROLE, "read", "S3BucketData"),
      "not decided", "IamRoleAtk.allow", "one prefix of it"),
     ("bucket", [*bucket(), *role("atk", grant("bucket", "read"))], ORG, [MINE], (ROLE, "read", "S3BucketData"), "met", "", "yes"),
@@ -289,6 +307,9 @@ GOOGLE = [(name, [PROJECT, SQL, *resources], guards, claims, (SA, "delete", GDB)
     ("gcp-perimeter", [account("atk"), member(ADMIN)],
      [res("google_access_context_manager_service_perimeter", "x", "google", name="accessPolicies/1/servicePerimeters/x")], [], "not decided",
      "UnreadGuardrails", "yes, if the perimeter lets it"),
+    ("gcp-perimeter-in-the-state", [account("atk"), member(ADMIN),
+                                    res("google_access_context_manager_service_perimeter", "x", "google", name="accessPolicies/1/servicePerimeters/x")], [], [],
+     "not decided", "UnreadGuardrails", "yes, if the perimeter lets it"),
     ("gcp-expired", [account("atk"), member(ADMIN, condition=ENDED)], [], [], "not decided", "ServiceAccountAtk.allow", "no: the grant ended in 2020"),
     ("gcp-deny", [account("atk"), member(ADMIN), denies(denial_condition=[{"title": "t", "expression": f'resource.matchTag("{W.ORG}/env", "prod")'}])], [], [],
      "not decided", "UnreadDeny", "no, if the project has the tag"),

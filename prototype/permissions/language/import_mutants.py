@@ -45,6 +45,18 @@ MORE = {
     "a barred set has no mark": ("render.rs", "*hold == Hold::Proven", "*hold != Hold::Assumed"),
     "a grant on a topic consumes": ("iam_gcp/marks.rs", "if on_topic && ", "if false && on_topic && "),
     "to empty a queue is to delete it": ("iam_actions.rs", 'row("sqs:PurgeQueue", Delete, Queue, Page, No)', 'row("sqs:PurgeQueue", Delete, Queue, Page, Alone)'),
+    "a trace: a policy that the state holds is unseen": ("iam_aws/marks.rs", "_ if !outside => Unseen::No,", "_ if false => Unseen::No,"),
+    "a trace: any organization is unseen": ("iam_aws/marks.rs", "match traced {", "match false && traced {"),
+    "a trace: a policy attached nowhere": ("iam_aws/org.rs", "if loose {", "if false && loose {"),
+    "a trace: a level that lacks one": ("iam_aws/org.rs", "lacks || unplaced || listed", "false && lacks || unplaced || listed"),
+    "a trace: an attachment in no known place": ("iam_aws/org.rs", "lacks || unplaced || listed", "lacks || false && unplaced || listed"),
+    "a trace: a list with an unknown policy": ("iam_aws/org.rs", "lacks || unplaced || listed", "lacks || unplaced || false && listed"),
+    "a trace: a registry policy that nobody shows": ("iam_aws/resource.rs", "&& !has_registry_policy(self.ids, r)", "&& false && !has_registry_policy(self.ids, r)"),
+    "a trace: a policy resource that is not read": ("iam_aws/resource.rs", "!all.any(|p| is_part_of(p, r))", "true || !all.any(|p| is_part_of(p, r))"),
+    "a trace: a limit of Google Cloud is unseen": ("iam_gcp/marks.rs", "unseen: match self.ids.google_limits {", "unseen: match false && self.ids.google_limits {"),
+    "a trace: a limit beside the states of the organization": ("build.rs", "state.google_limits || state.resources.iter().any(is_google_limit)",
+                                                              "state.google_limits || false && state.resources.iter().any(is_google_limit)"),
+    "a trace: a deny policy without rules": ("iam_gcp/deny.rs", 'if !r.attrs.has("rules") {', 'if false && !r.attrs.has("rules") {'),
     "seven assumed deeds make a proven any": ("iam_sets.rs", ".fold(Proof::Proven, |a, b| a.and(*b));", ".fold(Proof::Proven, |a, _| a);"),
 }
 FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}

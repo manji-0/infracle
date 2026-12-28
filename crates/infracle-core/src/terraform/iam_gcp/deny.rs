@@ -224,6 +224,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             );
             self.doubt_rule(dropped, r, None, vec![p.clone()], None, &[]);
         }
+        if !r.attrs.has("rules") {
+            let dropped = self.notes.denies(
+                &r.address,
+                "the state does not show its rules; the deny policy is not read",
+            );
+            let projects = self.projects_under(&scope);
+            self.doubt_rule(dropped, r, None, projects, None, &[]);
+        }
         for (i, rule) in r.attrs.blocks("rules").into_iter().enumerate() {
             let Some(dr) = rule.blocks("deny_rule").into_iter().next() else {
                 continue;

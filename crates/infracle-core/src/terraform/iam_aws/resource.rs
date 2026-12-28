@@ -272,6 +272,23 @@ pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
     out
 }
 
+/// Whether the policy of `r` lies outside the state: no attribute of its type shows one, and no resource holds one.
+fn shows_no_policy(ids: &Ids<'_>, r: &Resource) -> bool {
+    let holders: &[&str] = match r.tf_type.as_str() {
+        "aws_dynamodb_table" => &["aws_dynamodb_resource_policy"],
+        images::ECR => &["aws_ecr_repository_policy", "aws_ecr_registry_policy"],
+        images::ECR_PUBLIC => &["aws_ecrpublic_repository_policy"],
+        _ => return false,
+    };
+    let mut all = holders.iter().flat_map(|ty| ids.of_type(ty));
+    !all.any(|p| is_part_of(p, r))
+}
+
+fn has_registry_policy(ids: &Ids<'_>, repository: &Resource) -> bool {
+    let mut all = ids.of_type("aws_ecr_registry_policy").iter();
+    all.any(|p| is_part_of(p, repository))
+}
+
 /// Whether the bucket's policy lets its access points decide: an `Allow` whose condition is on the
 /// access point a request came through (Decision 3).
 pub(super) fn delegates(ids: &Ids<'_>, bucket: &Resource) -> bool {
@@ -469,7 +486,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 } else {
                     Dropped::without_note("a policy that is not in the state may hold a Deny")
                 };
-                self.doubt_policy(dropped, address);
+                let outside = shows_no_policy(self.ids, r);
+                self.doubt_policy(dropped, address, outside);
+            } else if r.tf_type == images::ECR && !has_registry_policy(self.ids, r) {
+                let dropped = Dropped::without_note(
+                    "the registry policy counts for each repository, and no attribute of one shows it",
+                );
+                self.doubt_policy(dropped, address, true);
             }
             self.resource_policies.insert(address, policy);
         }

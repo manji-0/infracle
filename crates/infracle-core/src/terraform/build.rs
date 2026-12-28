@@ -23,7 +23,7 @@ use super::skeleton::{
     Assumed, Decl, DeclName, Field, Fulfil, Hold, Identity, Kind, NotModeled, Place, Preset,
     RouteEntry, RouteKey, Skeleton, Stand, Target, Ty, Wrap,
 };
-use super::state::{Address, Resource, State};
+use super::state::{is_google_limit, Address, Resource, State};
 use infracle_syntax::escape;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -141,8 +141,8 @@ pub struct Ids<'a> {
     by_type: HashMap<&'a str, Vec<&'a Resource>>,
     /// The states with its guardrails are read beside it.
     pub(super) guardrails: bool,
-    /// The same, and none of them holds a limit of Google Cloud that is not read.
-    pub(super) google_guardrails: bool,
+    /// This state or one of those holds a limit of Google Cloud that is not read.
+    pub(super) google_limits: bool,
     pub(super) unmarked: bool,
 }
 
@@ -172,7 +172,7 @@ impl<'a> Ids<'a> {
             by_id: HashMap::new(),
             by_type: HashMap::new(),
             guardrails: state.guardrails,
-            google_guardrails: state.guardrails && !state.google_limits,
+            google_limits: state.google_limits || state.resources.iter().any(is_google_limit),
             unmarked: state.unmarked,
         };
         for r in &state.resources {

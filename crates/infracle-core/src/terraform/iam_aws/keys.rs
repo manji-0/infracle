@@ -176,7 +176,7 @@ impl<'a> Reading<'_, 'a> {
                      they let in is not proved, so every set whose own policies allow the key is \
                      read as reaching it",
                 );
-                self.doubt_policy(dropped, key);
+                self.doubt_policy(dropped, key, false);
                 continue;
             }
             if self.unknown_policy.contains(key) {

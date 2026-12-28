@@ -331,6 +331,10 @@ const GOOGLE_LIMITS: &[&str] = &[
     "google_access_context_manager_service_perimeter_resource",
 ];
 
+pub(super) fn is_google_limit(r: &Resource) -> bool {
+    GOOGLE_LIMITS.contains(&r.tf_type.as_str())
+}
+
 /// Whether a resource of a state given with `--guardrails` is read: a guardrail type, or the IAM
 /// of its principals and of its organization, folders and projects, read with the import's
 /// rules, since who it lets lift a guardrail matters (Decisions 5, 13). The IAM of a resource
@@ -397,8 +401,7 @@ impl State {
     pub fn add_guardrails(&mut self, other: State, module: &str) -> Merged {
         let mut merged = Merged::default();
         self.guardrails = true;
-        let limits = |r: &Resource| GOOGLE_LIMITS.contains(&r.tf_type.as_str());
-        self.google_limits |= other.resources.iter().any(limits);
+        self.google_limits |= other.resources.iter().any(is_google_limit);
         let taken: BTreeSet<(&str, &str)> = self
             .resources
             .iter()

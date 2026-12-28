@@ -293,7 +293,9 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     /// The resource policy of `address` is not read, or its denies are not: it may deny anybody what is done on it.
-    pub(super) fn doubt_policy(&mut self, dropped: Dropped, address: &Address) {
+    /// `outside`: nothing in the state holds one or would show it after a refresh, so that an account may say that
+    /// there is none. Any other has a declaration of its own, which that does not settle.
+    pub(super) fn doubt_policy(&mut self, dropped: Dropped, address: &Address, outside: bool) {
         let target = Grantee::Decl(Identity::Resource(address.clone()));
         let deeds = self.deeds_on(address);
         let declared = self.declared.iter().find(|d| d.address == address);
@@ -301,12 +303,23 @@ impl<'p, 'a> Reading<'p, 'a> {
             .and_then(|d| Self::arn_account(d.arn))
             .filter(|a| !a.is_empty());
         let unseen = match home {
+            _ if !outside => Unseen::No,
             Some(home) => Unseen::In(vec![self.account(home)]),
             None => Unseen::Nowhere,
         };
+        let (base, label) = match outside {
+            true => (
+                "UnreadPolicies".to_string(),
+                "resource policies that the state does not show".to_string(),
+            ),
+            false => (
+                format!("UnreadPolicyOf{}", base_name(self.resource(address))),
+                format!("the policy of {address}, which the state should hold and is not read"),
+            ),
+        };
         self.outside.doubt(Unread {
-            base: "UnreadPolicies".to_string(),
-            label: "resource policies that the state does not show".to_string(),
+            base,
+            label,
             deny: deeds
                 .into_iter()
                 .map(|d| dropped.on(d, target.clone()))
@@ -329,7 +342,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect();
         for address in all {
             let dropped = Dropped::without_note("no attribute of the resource holds its policy");
-            self.doubt_policy(dropped, address);
+            self.doubt_policy(dropped, address, true);
         }
     }
 
@@ -429,10 +442,17 @@ impl<'p, 'a> Reading<'p, 'a> {
             if self.is_settled(account) {
                 continue;
             }
+            // A trace of one is no denial that no state shows.
+            let traced = self.shows_a_guardrail(account);
+            let unseen = |home: &Identity| match traced {
+                true => Unseen::No,
+                false => Unseen::In(vec![home.clone()]),
+            };
             let dropped =
                 Dropped::without_note("the organization of the account is not in the state");
             let any = || dropped.on(Deed::Any, Grantee::Pattern("*".to_string()));
             let home = self.account(account);
+            let (scp, rcp) = (unseen(&home), unseen(&home));
             let abroad = homes.iter().any(|h| match h {
                 Some(h) => *h != home && !matches!(h, Identity::Scope(k) if k == derived),
                 None => true,
@@ -443,7 +463,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 deny: vec![any()],
                 bounds: vec![Grantee::Decl(home.clone())],
                 over: Vec::new(),
-                unseen: Unseen::In(vec![home.clone()]),
+                unseen: scp,
             });
             if abroad {
                 self.outside.doubt(Unread {
@@ -452,7 +472,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     deny: vec![any()],
                     bounds: vec![Grantee::Pattern("*".to_string())],
                     over: vec![home.clone()],
-                    unseen: Unseen::In(vec![home]),
+                    unseen: rcp,
                 });
             }
         }

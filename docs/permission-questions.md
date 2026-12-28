@@ -331,7 +331,7 @@ It only grows with each component that may be exploited, so the search for minim
 
 The user decided on 2026-12-28 that there is to be a short way to write "no denial is missing that the state does not show". Until then each `UnreadGuardrails` and `UnreadPolicies` takes an `override` of its own. A state of three accounts has up to seven of them, and their names shift when an account is added.
 
-What it may settle is narrow: a denial that lies **wholly outside** the state, where a state never shows it. Those are the service control policies, the resource control policies, the deny policies and perimeters of `UnreadGuardrails`, and the resource policies of `UnreadPolicies`. It does not settle a policy that another state may attach to a user or a role (`UnreadAttachmentsOf...`, open question 2 of P52b), or a Deny that the state shows and the import reads in part (`UnreadDeny...`, `UnreadTrusts`, `UnreadKeyOf...`, `Unread<policy>` of an organization, a marked `deny` of a set or a `Policy`).
+What it may settle is narrow: a denial that lies **wholly outside** the state, where a state never shows it. Those are the service control policies, the resource control policies, the deny policies and perimeters of `UnreadGuardrails`, and the policies of functions, build projects, repositories and tables of `UnreadPolicies`. It does not settle a policy that another state may attach to a user or a role (`UnreadAttachmentsOf...`, open question 2 of P52b), or a Deny that the state shows and the import reads in part (`UnreadDeny...`, `UnreadTrusts`, `UnreadKeyOf...`, `Unread<policy>` of an organization, a marked `deny` of a set or a `Policy`).
 
 | Option | Effect | Cost |
 |---|---|---|
@@ -343,7 +343,8 @@ What it may settle is narrow: a denial that lies **wholly outside** the state, w
 **Recommended and taken: (d).** (The user asked for the short form and left its shape open. The shape is for the user to confirm.)
 
 - **It is said for each account.** A service control policy binds an account, and whoever knows that there is none knows it of an account or of an organization. One claim for a whole model would cover the account that is added next year. `noUnseenDenials` on an `Account` counts for every account below it (`partOf`), so an organization, a folder and a project work alike.
-- **It settles a declaration when every account in `unseenIn` is claimed.** `UnreadPolicies` is one declaration for the functions of all accounts, so with one account claimed of two it stays as it is.
+- **It settles a declaration when every account in `unseenIn` is claimed.** `UnreadPolicies` is one declaration for the components of all accounts, so with one account claimed of two it stays as it is.
+- **A trace in the state is not settled.** Where the state holds a part of what may deny, the claim leaves it ([A trace in the state](#a-trace-in-the-state)).
 - **The kind is recorded and not guessed.** Only a guardrail with `unseenIn` is settled, and the import writes that field on the two kinds above. No name or label is read. A guardrail of a state read with `--guardrails` has no such field, and one that is hand-written has it only when its author writes it.
 - **It means `override X { deny: [] }` for each declaration it settles,** in `can`, `cannot`, `compromise` and `drift`. A `deny` that an `override` writes itself is the later word, and the claim does not touch it.
 - **A verdict says that it relies on it.** A `can` prints, for each account, which declarations it took as denying nothing, and only those that it needs.
@@ -603,7 +604,7 @@ Branch `p52c-impl`, 2026-12-28: `can(X, "deed", T)` with `.from(N)`, and `noUnse
 
 ### Corrections of this memo by P52c
 
-The first seven follow the memo to a false `met`. `load.py --core` and `imports.py` have a case for each. The eighth was a mistake of the code.
+The first seven follow the memo to a false `met`. A ninth kind, of the short form, is in [A trace in the state](#a-trace-in-the-state). `load.py --core` and `imports.py` have a case for each. The eighth was a mistake of the code.
 
 1. **A plain key beside a `caller(K)`.** `encryptedWith: [K, caller(L)]` asks nobody for a key in `cannot`, since the data may be under `K` alone. It may be under `L` as well. `can` rests on `which key the data of X is under` (`Mixed` in `core.infra`).
 2. **An imported firewall or network proves no route.** Decision 4 says that "the routes and a firewall that is written must lead from the place to the target". The import writes who may connect and not to which port, and reads no network ACL. A login behind a group that opens port 22 alone was `met` (`login-behind-another-port` in `imports.py`). So only what somebody wrote by hand proves a route. A firewall, network, link or hop of the import does not, be it a network at either end, above one of them or on the way. A database that is attached to several networks has to be reached on each, and a firewall that is behind a NAT has to admit the NAT.
@@ -649,7 +650,27 @@ The language server answers the model of 200 sets with five `can` in 0.035 s. Wi
 
 `noUnseenDenials: true` on an `Account` is [Decision 12](#decision-12-the-short-way-to-say-that-no-denial-is-missing). `short.py` compares it with an `override` of each guardrail on random states of both clouds: 12,000 states, with part of the accounts claimed, some of them by the organization or folder above. Every `can` and `cannot` has the same verdict and rests on the same things, listed in any order, and `drift` says the same. `import --check` reads the generated file, which neither form touches, so it passes for both.
 
-On the tracked states the claim settles what [the overrides did](#what-can-would-decide-of-the-tracked-states): 158 of the 265 questions that are not `unmet`.
+On the tracked states the claim settles 138 of the 265 questions that are not `unmet`, and 142 once attached policies are settled too. [The overrides of P52b](#what-can-would-decide-of-the-tracked-states) settled 158 and 164. The 20 that are left are on queues and topics of states with `policy: null`, which nobody refreshed. A refresh settles them.
+
+### A trace in the state
+
+<!-- constrained-by #decision-12-the-short-way-to-say-that-no-denial-is-missing -->
+<!-- constrained-by ./guardrail-import.md#decision-3-which-accounts-an-attachment-binds -->
+
+The first version put `unseenIn` on every `UnreadGuardrails` and `UnreadPolicies`. In P52b these stood for more than what no state shows, and the review of P52c found that the claim gave a false `met` in each of these cases:
+
+| What the state holds | What the import did with it | Now |
+|---|---|---|
+| A service control policy that denies the deed, attached to the account, without the management account of the organization | The import binds nobody on a guess, with a note | `UnreadGuardrails` without `unseenIn` |
+| An attachment of a policy that is in no state, a policy without its content or without an attachment, a list with an id that is not read | The same | The same |
+| An access boundary or a perimeter of Google Cloud | Not read | The same. Beside `--guardrails` it was no doubt at all, so `can` was `met` without any claim. That mistake is of P52b |
+| A policy of a queue, a topic, a secret, a bucket, a table or a repository that is not valid, or that nobody refreshed | `UnreadPolicies` | `UnreadPolicyOf<component>` |
+| A key whose policy is not known, or a multi-Region key. Whom it lets in is not known either, and the policy in the state may leave the subject out | `UnreadPolicies` | `UnreadPolicyOf<key>` |
+| A Google Cloud deny policy without its rules | Nothing | `UnreadDeny<policy>` |
+
+`unseenIn` stays on `UnreadGuardrails` when the state holds no trace of such a policy, or places the account and reads each policy above it. It stays on `UnreadPolicies` for the kinds whose policy no attribute shows, as long as no resource holds one. The policy of an ECR registry counts for each of its repositories, so where it is not in the state it is a doubt as well. P52b missed that one.
+
+`sound.py --cloud aws-word` and `gcp-word` draw such states. The binary before the correction gave 298 false `met` in 37,419 questions, the one after it none.
 
 ### Checks of P52c
 
