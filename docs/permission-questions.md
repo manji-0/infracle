@@ -794,6 +794,8 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 
 6. **`pass` starts compute.** `cannot` holds the set that is passed and is done, since it sends from everywhere. Here the attacker sends from places, and who may pass a set starts the machine where he likes: on every network and behind every firewall. So he sends from everywhere, connects from every network, and to what admits a firewall (`ODev`, `pass-starts-nowhere`, `started-compute-has-no-firewall`). This is the widest rule of the join. The model does not say in which networks a set may start compute.
 
+7. **A component as the subject** is in the attacker's hands whatever its kind. A workflow that is no compute has its place and its messages as well (`IFlow`, `YApp`, `only-compute-subjects-act`). For the same reason a pattern asks about every component of which it matches all sets. Without footholds a component with one set is as good as that set and is left out ([Decision 6](#decision-6-a-pattern-as-the-subject-and-who-can-reach-x)). With them it has a network, which the set has not (`component-behind-its-set`).
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
