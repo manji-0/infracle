@@ -159,6 +159,15 @@ const UeStore: Component = { label: "store", type: "s3", in: R }
 const UeRole: PermissionSet = { label: "deletes the store", allow: [delete(UeStore)], trusts: [] }
 const UeRun: Component = { label: "service of an import that reads the queue", type: "container", in: R, fulfils: [UWorkers], runsAs: [UeRole], marked: true }
 cannot(Nil, "delete", UeStore).from(Internet).withFootholds(1) // not decided
+const UgStore: Component = { label: "store", type: "s3", in: R }
+const UgRole: PermissionSet = { label: "deletes the store", allow: [delete(UgStore)], trusts: [] }
+const UgRun: Component = { label: "service that has the address of a resource", type: "container", in: R, fulfils: [UWorkers], runsAs: [UgRole], terraform: "google_cloud_run_v2_service.ug" }
+cannot(Nil, "delete", UgStore).from(Internet).withFootholds(1) // not decided
+// What forwards requests is connected to.
+const UhStore: Component = { label: "store", type: "s3", in: R }
+const UhRole: PermissionSet = { label: "deletes the store", allow: [delete(UhStore)], trusts: [] }
+const UhProxy: Component = { label: "proxy that reads the queue as well", type: "vm", in: R, fulfils: [UWorkers], forwardsTo: [UbPool], runsAs: [UhRole] }
+cannot(Nil, "delete", UhStore).from(Internet).withFootholds(1) // not decided
 
 // What everybody holds, the attacker holds from the start.
 const VBoard: Component = { label: "public page", type: "s3", in: R }
