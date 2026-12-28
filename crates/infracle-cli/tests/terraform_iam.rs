@@ -2380,8 +2380,54 @@ fn a_condition_that_is_not_read_drops_from_an_allow_and_drops_a_deny() {
     assert!(has_note(&out, "aws:sourcevpc"), "{out}");
 }
 
+/// The public addresses of a condition are no network of the model, also where a security group admits the same ones: that
+/// makes a component of them.
 #[test]
-fn source_ip_is_read_only_for_a_network_of_that_cidr_and_passed_to_service_never() {
+fn source_ip_is_not_read_beside_a_security_group_that_admits_the_same_addresses() {
+    let mut state = state_at(AWS);
+    let mut group = state_at("prototype/terraform/qsecure.tfstate.json");
+    let is_batch = |r: &Value| r["address"] == "aws_security_group.batch";
+    let group = resources(&mut group)
+        .iter()
+        .find(|r| is_batch(r))
+        .unwrap()
+        .clone();
+    resources(&mut state).push(group);
+    role_policy(
+        &mut state,
+        "batch",
+        json!([
+            with(
+                allow("sqs:SendMessage", JOBS),
+                "Condition",
+                json!({"IpAddress": {"aws:SourceIp": "198.51.100.0/24"}})
+            ),
+            with(
+                deny("sqs:DeleteQueue", JOBS),
+                "Condition",
+                json!({"NotIpAddress": {"aws:SourceIp": "198.51.100.0/24"}})
+            )
+        ]),
+    );
+    let out = import_of(&state);
+    assert!(
+        out.contains("const External198_51_100_0_24: Component"),
+        "{out}"
+    );
+    assert!(!out.contains("rom(External"), "{out}");
+    let batch = set_of(&out, "IamRoleBatch");
+    assert!(
+        batch
+            .allow
+            .iter()
+            .any(|a| a.starts_with("write(SqsQueueJobs)")),
+        "{out}"
+    );
+    assert!(has_note(&out, "aws:sourceip"), "{out}");
+}
+
+#[test]
+fn source_ip_and_passed_to_service_are_no_network() {
     let out = import_of(&state_at(AWS));
     assert_eq!(
         set_of(&out, "IamRolePartner").allow,

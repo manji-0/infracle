@@ -76,7 +76,7 @@ A statement is `action(target, ...)` followed by zero or more conditions:
 
 - **Targets:** a name or a pattern. A name is a component, a role (its members, at any depth) or a permission set, and must be of a kind the action applies to (`WrongKind` otherwise; `any` takes both kinds). A pattern is a string with `*` (any run of characters, the empty run included) and `?` (one character), matched case-sensitively against the **declaration names** of the kinds the action applies to: `read("Orders*")` matches the components whose names start with `Orders`; `assume("*")` matches every permission set. The matcher is the one `terraform/iam.rs` uses for resources.
 - **Conditions** (all must hold, as the keys of an IAM `Condition` block):
-  - `.from(N, ...)`: the request comes from `N` or a network that is `partOf` it, at any depth (`aws:SourceVpc`, `aws:SourceIp` on a CIDR the model names).
+  - `.from(N, ...)`: the request comes from `N` or a network that is `partOf` it, at any depth (`aws:SourceVpc`).
   - `.notFrom(N, ...)`: the request comes from none of them, nor from their parts. A request from [elsewhere](#where-the-attacker-sends-from) is from none of them.
 - **Nothing else.** There is no `NotAction`, `NotResource`, tag or time condition in P44 ([left out](#left-out-of-p44)).
 

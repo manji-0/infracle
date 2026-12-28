@@ -204,7 +204,7 @@ P44 conditions are the source network only (`.from`, `.notFrom`). Each condition
 | `aws:SourceVpc` with `StringEquals` or `StringLike`, value the `id` of an `aws_vpc` in the state | `.from(Vpc<Name>)`. Several values: `.from(A, B)` |
 | The same with `StringNotEquals` or `StringNotLike` | `.notFrom(Vpc<Name>)`. This is the common guardrail "deny unless through our endpoint". AWS leaves the key out of the request when no endpoint is used, a negated operator is then true, and a request from `elsewhere` is "from none of them" in P44. The two agree |
 | `aws:SourceVpce`, value the `id` of an `aws_vpc_endpoint` in the state | As `aws:SourceVpc`, with the endpoint's VPC (*inference*: an endpoint is reached from its VPC; peered or TGW-attached VPCs are not added) |
-| `aws:SourceIp` with `IpAddress` / `NotIpAddress` | `.from(N)` / `.notFrom(N)` only when the generated model declares a network whose CIDR is exactly the value (an S2a external source `External<CIDR>`). Otherwise not read. The key holds a **public** address, so a request from a private subnet arrives with its NAT's address, and the model ties no VPC or subnet to it. A SourceIp condition never maps to a VPC |
+| `aws:SourceIp` with `IpAddress` / `NotIpAddress` | Not read, as the keys below. The key holds a **public** address, so a request from a private subnet arrives with its NAT's address, and the model ties no VPC or subnet to it. Until 2026-12-28 a value that a security group of the state admits too was written as `.from(External<CIDR>)`. That is a component and no network, so `check` refused the file. A network of these addresses would not do either: when they are those of the user's own NAT, a `cannot` from the VPC behind it would be `met`, although its requests show them |
 | `iam:PassedToService` | With `StringEquals` or `StringLike`, `pass(T)` only for a role whose trust names a matching service, and otherwise nothing for that role, with a note; with any other operator, no `pass`. Under every operator but the `…IfExists` ones and those qualified by `ForAllValues`, the statement also gives nothing for any action but `iam:PassRole` (P47 Decision 11, [Implemented](./grant-scope.md#implemented)) |
 | A value naming nothing in the state, `...IfExists` operators, and every other key (`aws:PrincipalOrgID`, `aws:MultiFactorAuthPresent`, tags, time, `aws:ViaAWSService`) | Not read, as in S3b: an `Allow` keeps its other conditions and loses this one; a `Deny` with it is dropped. One `// note:` per statement, naming the keys in lower case and name order |
 | GCP `condition` (CEL) | Not read, as in S3c: the grant counts, with a `// note:` naming the condition's `title` |
@@ -378,7 +378,7 @@ Alternatives:
 
 ### Decision D-conditions: which conditions become `.from`
 
-**Recommended: the table in [Conditions](#conditions).** `aws:SourceVpc` and `aws:SourceVpce` map to the VPC. `aws:SourceIp` maps only to a network the model declares with that exact CIDR. Every other condition is not read: an allow loses it, a deny is dropped. GCP conditions are not read.
+**Recommended: the table in [Conditions](#conditions).** `aws:SourceVpc` and `aws:SourceVpce` map to the VPC. `aws:SourceIp` is not read. Every other condition is not read: an allow loses it, a deny is dropped. GCP conditions are not read.
 
 In the fixture, deployer's `iam:PassRole` is limited to the VPC, and app's deny on `sqs:SendMessage` binds outside it. Every `.from(Corp)` verdict rests on these two.
 

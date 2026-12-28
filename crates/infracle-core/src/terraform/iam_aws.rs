@@ -636,7 +636,6 @@ type Unmodeled = (BTreeSet<String>, BTreeSet<String>);
 enum Key {
     Vpc,
     Endpoint,
-    SourceIp,
 }
 
 impl<'p, 'a> Reading<'p, 'a> {
@@ -1819,7 +1818,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             let key = match c.key.as_str() {
                 "aws:sourcevpc" => Key::Vpc,
                 "aws:sourcevpce" => Key::Endpoint,
-                "aws:sourceip" => Key::SourceIp,
                 _ => {
                     unread.insert(c.key.clone());
                     continue;
@@ -1828,8 +1826,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             let negated = match (&key, c.operator.as_str()) {
                 (Key::Vpc | Key::Endpoint, "StringEquals" | "StringLike") => Some(false),
                 (Key::Vpc | Key::Endpoint, "StringNotEquals" | "StringNotLike") => Some(true),
-                (Key::SourceIp, "IpAddress") => Some(false),
-                (Key::SourceIp, "NotIpAddress") => Some(true),
                 _ => None,
             };
             let networks: Option<Vec<Identity>> =
@@ -1849,8 +1845,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         (read, unread.into_iter().collect())
     }
 
-    /// The network a condition value names: the VPC of that id, the VPC of an endpoint, or a
-    /// network the file declares with exactly that CIDR.
+    /// The network a condition value names: the VPC of that id, or the VPC of an endpoint. The addresses of
+    /// `aws:SourceIp` name none: they are public, and the state does not say whose requests show them.
     fn network(&self, key: &Key, value: &str) -> Option<Identity> {
         let vpc = |id: &str| -> Option<Identity> {
             let r = self.ids.by_id(id).filter(|r| r.tf_type == "aws_vpc")?;
@@ -1866,10 +1862,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .by_id(value)
                     .filter(|r| r.tf_type == "aws_vpc_endpoint")?;
                 vpc(e.attrs.text("vpc_id")?)
-            }
-            Key::SourceIp => {
-                let external = Identity::External(value.to_string());
-                self.p.has_identity(&external).then_some(external)
             }
         }
     }
