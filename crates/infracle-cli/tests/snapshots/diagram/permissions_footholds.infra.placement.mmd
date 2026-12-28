@@ -1,0 +1,21 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph Tokyo["Tokyo<br/>東京"]
+    subgraph Az1["Az1<br/>1a"]
+      Web["Web<br/>web server<br/>fulfils Front"]
+      Orders["Orders<br/>orders<br/>fulfils Data"]
+    end
+    Nightly["Nightly<br/>nightly job<br/>fulfils Front"]
+    Backups["Backups<br/>backups<br/>fulfils Data"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  Vpc{{"Vpc<br/>vpc"}}
+  Public{{"Public<br/>public subnet"}}
+  Private{{"Private<br/>private subnet"}}
+  Web ~~~ Orders
+  Nightly ~~~ Backups
+  Internet ~~~ Vpc
+  Vpc ~~~ Public
+  Public ~~~ Private
+  classDef spof stroke:#c00,stroke-width:3px

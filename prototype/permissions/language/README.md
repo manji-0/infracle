@@ -25,6 +25,31 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `share.py` | How much `can` would decide of the tracked states, and how much once the user settles what no state shows | `python3 prototype/permissions/language/share.py B [STATE ...]` |
 | `notes.py`, `data/notes.txt` | Which way each note of the import errs. With files, it sorts their notes | `python3 prototype/permissions/language/notes.py [FILE.infra ...]` |
 
+## Results with P52e (2026-12-28)
+
+`R` is the binary of `7e873b8`.
+
+| Command | Result |
+|---|---|
+| `load.py --core B` | 235 checks, 61 of them in `join.infra`, 98 rejected readings, all asked of the binary, 15 with who reaches the target, failures 0. It takes four minutes |
+| `load.py --today B` | 14 forms refused, failures 0 |
+| `joined.py B 1500 88000` on the last code; before it, 1200 from 5000, 600 from 31000, 250 from 777 | differences 0 and nothing untried; the run of 1200 had one report, from a relation that was drawn too wide (below) |
+| `joined.py B 100 9000 --readings`, `joined.py B 400 9100` with `--reading` for those that the first did not reach | each rejected reading of the join changes a verdict but `attached-network-alone` and `both-with-holes-of-its-own`, which `join.infra` holds alone |
+| `mutants.py 'join: *'` | 69 mistakes. The first run of 64 left 3 unseen; two got a test, and the third showed a test that asked a model with an error and so saw nothing. Those and 5 more were run again: unseen 0 |
+| `mutants.py` with the names of P52a | 34 mistakes, unseen 0. Those in `can` were not run again |
+| `import_mutants.py` | @IMPORT@ |
+| `../perf/smt2_check.py z3 B Z3` on 250 models of `joined.py`, `join.infra` and the sample, `Z3` 5.5.0 | 98,358 queries in 10,870 files, files where z3 differs 0 |
+| `marks.py models R B`, `marks.py states R B` | 1,869 models, 4,623 files of `--smt2`, and 30 states: differing 0. Models with the new methods are left out |
+| `oracle.py B 1500 760001`, `oracle.py B 1500 760002 --can`, `oracle.py B 300 710002 --forms`, `alone.py B 400 710004`, `during.py B 300 710005` | differences 0. `policy-is-detached` was tried in none of the first and `any-key-is-enough` in none of the second, so both exit with 1. The first tried it in no other run either |
+| `imports.py B`; `sound.py B` with 300 states of `aws` from 71000000 and of `gcp` from 72000000 | 76 cases, failures 0; 13,897 questions, wrong 0 |
+| `checks.py` of `../p47`, `../guardrails`, `../templates`, `../compute`, `../datastores` | failures 0 |
+
+`joined.py` found one mistake in the code: compute that is written as the last step of a chain was not named as running the attacker's code. It found two in `semantics.py`: a plain `resistsCompromise` read `codeFrom` and `encryptedWith`, which made it `unmet` too often, and the closure stopped one round too early after a `pass`, which made a check `met` too often. The binary was right in both.
+
+The relation "one thing more never helps the defender" was wrong for two checks with one more `runsAs`, and is now told by what the check asks: a component leaves a pattern of which it no longer matches every set, and `"hold"` with a pattern leaves out what is held from the start.
+
+`oracle.py` asks the join as it is now: one component that runs as all the attacker holds. Before, it ran as the sets of what is taken over, which leaves out the logins of it.
+
 ## Results with P52d (2026-12-28)
 
 `R` is the binary of `c583962`.
