@@ -268,6 +268,10 @@ const COMPONENT: &[FieldSpec] = &[
     relation("deliversTo", &[Root::Role], &[]),
     relation("senders", &[Root::Component, Root::Role], &[]),
     field("sendersAll", Shape::Flag),
+    // Somebody may send whom the state does not name (docs/callers.md, Decision 3).
+    field("sendersUnread", Shape::Flag),
+    // The user's word that the model names whoever calls it (docs/callers.md, Decision 4).
+    field("noUnseenCallers", Shape::Flag),
     field("compromisable", Shape::Flag),
     relation("runsAs", &[Root::PermissionSet], &["uncertain"]),
     field("shareable", Shape::Flag),
@@ -425,6 +429,8 @@ const ACCOUNT: &[FieldSpec] = &[
     relation("partOf", &[Root::Account], &[]),
     // The user's word that no denial is missing there (docs/permission-questions.md, Decision 12).
     field("noUnseenDenials", Shape::Flag),
+    // The same for whoever calls a function or a service there (docs/callers.md, Decision 4).
+    field("noUnseenCallers", Shape::Flag),
     field("terraform", Shape::Text),
 ];
 

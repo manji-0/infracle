@@ -194,6 +194,12 @@ pub struct Component {
     pub delivers_to: Vec<RoleId>,
     /// Who may put a message in it, when it is a channel (`senders`, `sendersAll`).
     pub senders: Senders,
+    /// Somebody may put a message in it whom `senders` does not name (`sendersUnread`, docs/callers.md,
+    /// Decision 3), and no `override` says otherwise. A check that this changes is not decided.
+    pub senders_unread: bool,
+    /// `noUnseenCallers`: whether the model names whoever calls it. `None` leaves it to its account
+    /// ([`Model::may_have_unseen_callers`]).
+    pub no_unseen_callers: Option<bool>,
     /// An attacker who connects to it can take it over (docs/compromise.md, Component roles): it
     /// runs code (`type` "vm", "container" or "function"), unless `compromisable` says otherwise.
     pub compromisable: bool,
@@ -350,6 +356,9 @@ pub struct Account {
     /// `noUnseenDenials: true`: nothing denies in it, or in an account below it, that the state does not
     /// show (docs/permission-questions.md, Decision 12).
     pub no_unseen_denials: bool,
+    /// `noUnseenCallers: true`: nobody calls a function or a service in it, or in an account below it, whom the
+    /// model does not name (docs/callers.md, Decision 4).
+    pub no_unseen_callers: bool,
     pub terraform: Option<TerraformRef>,
 }
 
@@ -1811,9 +1820,75 @@ impl Model {
 
     /// The account that says that no denial is missing in `a`: `a` itself, or the nearest above it.
     pub fn no_unseen_denials(&self, a: AccountId) -> Option<AccountId> {
+        self.says(a, |a| a.no_unseen_denials)
+    }
+
+    /// `a`, or the nearest account above it, of which `claim` holds.
+    fn says(&self, a: AccountId, claim: impl Fn(&Account) -> bool) -> Option<AccountId> {
         let above = std::iter::successors(Some(a), |&a| self.account(a).part_of);
         let mut above = above.take(self.accounts.len());
-        above.find(|&a| self.account(a).no_unseen_denials)
+        above.find(|&a| claim(self.account(a)))
+    }
+
+    /// Whether `x` is a function or a service that the import wrote: the provider calls it for whoever may, and nobody
+    /// connects to it (docs/callers.md, Decision 4). The resource of its address says so, whatever an `override` makes of
+    /// its `type`, then its own type and what this extends. A container of an import that names neither may be a service.
+    pub fn is_called(&self, x: ComponentId) -> bool {
+        const RESOURCES: [&str; 5] = [
+            "aws_lambda_function",
+            "google_cloud_run_service",
+            "google_cloud_run_v2_service",
+            "google_cloudfunctions_function",
+            "google_cloudfunctions2_function",
+        ];
+        const TYPES: [&str; 5] = [
+            "aws.Lambda",
+            "gcp.CloudRun",
+            "gcp.CloudRunGpu",
+            "gcp.CloudRunGpuZonalRedundancy",
+            "gcp.CloudFunctions",
+        ];
+        let c = self.component(x);
+        if c.terraform.is_none() && !c.marked {
+            return false;
+        }
+        let mut names: Vec<&str> = Vec::new();
+        let mut at = self.types.get(&c.name);
+        while let Some(entry) = at.and_then(|k| self.registry.types.get(k)) {
+            names.push(&entry.name);
+            at = entry.parent.as_ref();
+        }
+        match &c.terraform {
+            Some(t) => {
+                let address = crate::terraform::state::Address::new(&t.address);
+                if RESOURCES.contains(&address.tf_type()) {
+                    return true;
+                }
+            }
+            None if c.ty.as_deref() == Some("container") && !names.contains(&"aws.EcsTask") => {
+                return true;
+            }
+            None => {}
+        }
+        c.ty.as_deref() == Some("function") || names.iter().any(|n| TYPES.contains(n))
+    }
+
+    /// Whether somebody may call `x` whom the model does not name: it [is called](Self::is_called), and neither it nor
+    /// its account says that there is nobody. What `x` says itself counts first.
+    pub fn may_have_unseen_callers(&self, x: ComponentId) -> bool {
+        let c = self.component(x);
+        let settled = c.no_unseen_callers.unwrap_or_else(|| {
+            c.account
+                .and_then(|a| self.says(a, |a| a.no_unseen_callers))
+                .is_some()
+        });
+        !settled && self.is_called(x)
+    }
+
+    /// Whether some part of the model is called by the provider, or lets somebody send whom it does not name.
+    pub fn reads_calls(&self) -> bool {
+        let mut all = (0..self.components.len() as u32).map(ComponentId);
+        all.any(|x| self.component(x).senders_unread || self.is_called(x))
     }
 
     /// Whether account `x` is `a` or below it by `partOf`, at any depth (`within(a)`).

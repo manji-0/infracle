@@ -65,7 +65,7 @@ impl Resolver {
         let name = comp.name.clone();
         let is_channel = span_of("deliversTo").is_some();
         let mut found: Vec<(Span, String)> = Vec::new();
-        for field in ["senders", "sendersAll"] {
+        for field in ["senders", "sendersAll", "sendersUnread"] {
             if let (Some(span), false) = (span_of(field), is_channel) {
                 found.push((
                     span,
@@ -73,10 +73,18 @@ impl Resolver {
                 ));
             }
         }
-        if let (true, Some(span)) = (
-            is_channel && comp.senders == Senders::All,
-            span_of("senders"),
-        ) {
+        let everyone = is_channel && comp.senders == Senders::All;
+        // Beside `sendersUnread` the import writes the senders it knows. That an `override` lets everyone send is then the
+        // later word on both.
+        let settled =
+            span_of("sendersUnread").is_some() && self.is_later(c.id.span, &["sendersAll"], "senders");
+        if let (true, true, Some(span)) = (everyone, comp.senders_unread, span_of("sendersUnread")) {
+            found.push((
+                span,
+                format!("component `{name}` has `sendersUnread: true` and `sendersAll: true`; everyone may send, so nobody is left whom the state does not name"),
+            ));
+        }
+        if let (true, Some(span)) = (everyone && !settled, span_of("senders")) {
             found.push((
                 span,
                 format!("component `{name}` has `senders` and `sendersAll: true`; everyone may send, so `senders` says nothing"),

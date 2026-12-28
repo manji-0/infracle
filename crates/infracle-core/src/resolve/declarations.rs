@@ -309,6 +309,22 @@ impl Resolver {
         }
     }
 
+    /// Whether an `override` of the declaration whose name is at `span` writes one of `fields` after the last word on
+    /// `than`: a later file of the chain, or the first where the base alone writes `than`.
+    pub(super) fn is_later(&self, span: Span, fields: &[&str], than: &str) -> bool {
+        let clauses = self.model.field_overrides.get(&span).map(|o| &o.clauses);
+        let clauses = clauses.into_iter().flatten().rev();
+        for clause in clauses {
+            if clause.fields.iter().any(|f| f == than) {
+                return false;
+            }
+            if clause.fields.iter().any(|f| fields.contains(&f.as_str())) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// The guardrail of a node, one that is read or one that stands for those no state shows.
     pub(super) fn guardrail_mut(&mut self, node: Node) -> Option<&mut Guardrail> {
         match node {
@@ -396,12 +412,17 @@ impl Resolver {
                     keeps_source: self.flag(c, "keepsSource") == Some(true),
                     passthrough: self.flag(c, "passthrough") == Some(true),
                     delivers_to: Vec::new(),
-                    // `sendersAll: false` alone is written: nobody sends.
+                    // `sendersAll: false` alone is written: nobody sends. So is `sendersUnread`, which says that the
+                    // state names nobody.
                     senders: match self.flag(c, "sendersAll") {
                         Some(true) => Senders::All,
                         Some(false) => Senders::Named(Vec::new()),
+                        None if c.get("sendersUnread").is_some() => Senders::Named(Vec::new()),
                         None => Senders::Unwritten,
                     },
+                    senders_unread: self.flag(c, "sendersUnread") == Some(true)
+                        && !self.is_later(span, &["senders", "sendersAll"], "sendersUnread"),
+                    no_unseen_callers: self.flag(c, "noUnseenCallers"),
                     compromisable,
                     untyped,
                     runs_as: Vec::new(),
@@ -687,6 +708,7 @@ impl Resolver {
                     span,
                     part_of: None,
                     no_unseen_denials: self.flag(c, "noUnseenDenials") == Some(true),
+                    no_unseen_callers: self.flag(c, "noUnseenCallers") == Some(true),
                     terraform: self.terraform(c, &name),
                 };
                 self.model.accounts.push(account);

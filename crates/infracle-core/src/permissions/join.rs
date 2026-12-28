@@ -18,7 +18,7 @@ use super::{
     Position as Place,
 };
 use crate::check::STORES;
-use crate::compromise::{Attack, Kept, Position, NO_REACH};
+use crate::compromise::{unnamed, unsaid, Attack, Kept, Position, NO_REACH};
 use crate::ids::*;
 use crate::model::*;
 use crate::network::sent_from;
@@ -36,6 +36,9 @@ enum Fact {
     Near(ComponentId),
     /// The component can be exploited: an assumption, which no rule gives.
     Hole(ComponentId),
+    /// Anybody may send to the channel, or call the component: an assumption, as a hole is, of what the model leaves
+    /// open (docs/callers.md, Decisions 3 and 4).
+    Open(ComponentId),
     /// His code runs on the component.
     Owned(ComponentId),
     /// He starts compute of his own, by a `pass`.
@@ -435,6 +438,15 @@ impl<'m> Rules<'m> {
                 let hole = self.fact(hole);
                 self.come(hole);
             }
+            Fact::Open(c) => {
+                if m.component(c).senders_unread {
+                    let at = self.at(Position::Channel(c));
+                    self.rule(at, &[f], Note::None);
+                }
+                if m.is_called(c) {
+                    self.hand_to(f, c);
+                }
+            }
             Fact::Owned(c) => self.expand_owned(c),
             Fact::Started => {
                 for (k, place) in self.places.all() {
@@ -481,15 +493,13 @@ impl<'m> Rules<'m> {
 
     fn expand_position(&mut self, f: Fact, p: Position) {
         let m = self.m;
-        let sender = match p {
+        match p {
             Position::Origin(n) => {
                 for (k, place) in self.places.from(&[n]) {
                     self.rule(Fact::Place(k), &[f], Note::From(place));
                 }
-                Some(None)
             }
-            Position::Owned(c) => Some(Some(c)),
-            Position::Relay(..) => None,
+            Position::Owned(_) | Position::Relay(..) => {}
             Position::Channel(ch) => {
                 for x in m
                     .component(ch)
@@ -497,22 +507,14 @@ impl<'m> Rules<'m> {
                     .iter()
                     .flat_map(|&r| m.flat_members(r))
                 {
-                    let to = match self.attack.is_channel(x) {
-                        true => self.at(Position::Channel(x)),
-                        false => Fact::Near(x),
-                    };
-                    self.rule(to, &[f], Note::None);
+                    self.hand_to(f, x);
                 }
                 return;
             }
-        };
-        if let Some(from) = sender {
-            for ch in self.attack.channels().to_vec() {
-                if Some(ch) != from && self.attack.may_send(ch, from) {
-                    let to = self.at(Position::Channel(ch));
-                    self.rule(to, &[f], Note::None);
-                }
-            }
+        }
+        for ch in self.attack.sends(&p) {
+            let to = self.at(Position::Channel(ch));
+            self.rule(to, &[f], Note::None);
         }
         for (x, relay) in self.attack.connected(&p) {
             self.rule(Fact::Near(x), &[f], Note::None);
@@ -520,6 +522,17 @@ impl<'m> Rules<'m> {
                 let relay = self.at(relay);
                 self.rule(relay, &[f], Note::None);
             }
+        }
+    }
+
+    /// What it gives that a message of his, or a call, gets to `x`.
+    fn hand_to(&mut self, f: Fact, x: ComponentId) {
+        if self.attack.is_entered(x) {
+            self.rule(Fact::Near(x), &[f], Note::None);
+        }
+        if let Some(through) = self.attack.through(x) {
+            let to = self.at(through);
+            self.rule(to, &[f], Note::None);
         }
     }
 
@@ -891,6 +904,15 @@ struct Asked {
 }
 
 impl Asked {
+    /// The same question where anybody may send to, or call, each of `open`.
+    fn with<'a>(&self, open: impl IntoIterator<Item = &'a ComponentId>) -> Asked {
+        let open = open.into_iter().map(|&c| Fact::Open(c));
+        Asked {
+            start: self.start.iter().copied().chain(open).collect(),
+            goals: self.goals.clone(),
+        }
+    }
+
     /// `X` of a `cannot` with footholds, sending and connecting from `origin`, or from every place.
     fn of_cannot(r: &mut Rules, holder: Holder, check: &CannotCheck) -> Asked {
         let m = r.m;
@@ -951,6 +973,12 @@ impl<'m> Rules<'m> {
         if origin.is_none() {
             out.push(Fact::Place(self.places.class(Place::Elsewhere)));
             if m.networks.is_empty() {
+                // Nor does anybody need one to send where everybody may.
+                for ch in self.attack.channels().to_vec() {
+                    if self.attack.may_send(ch, None) {
+                        out.push(self.at(Position::Channel(ch)));
+                    }
+                }
                 // No network to stand on: what may be anywhere and admits everybody admits him.
                 for x in (0..m.components.len() as u32).map(ComponentId) {
                     if self.attack.admits_started(x) {
@@ -1211,6 +1239,8 @@ pub(crate) struct Joined<'m> {
     rules: Rules<'m>,
     /// By the components on no network that are read as on any, the rules of the model where they are.
     loose: HashMap<Vec<ComponentId>, Rules<'m>>,
+    /// Where somebody may send or call whom the model does not name.
+    unnamed: Vec<ComponentId>,
     /// The SMT-LIB files, when asked for: `(name, text)`.
     smt: Option<Files>,
     stop: Stop,
@@ -1273,8 +1303,18 @@ fn subjects_of(m: &Model, check: &CannotCheck) -> Vec<Holder> {
     }
 }
 
+/// What a way to the goals uses that the model leaves open: whom somebody may send to or call, and the components on no
+/// network that connect or are connected to.
+#[derive(Default)]
+struct Used {
+    open: BTreeSet<ComponentId>,
+    loose: BTreeSet<ComponentId>,
+}
+
 /// The end of the name of a file that asks the rules where what names no network may be on any.
 const UNATTACHED: &str = "-unattached";
+/// The same where anybody may send or call besides, for somebody whom the model does not name.
+const OPEN: &str = "-open";
 
 /// What a joined check comes to.
 pub(crate) enum Outcome {
@@ -1292,6 +1332,11 @@ impl<'m> Joined<'m> {
             rules: Rules::new(Rc::clone(&t), Attack::new(m)),
             t,
             loose: HashMap::new(),
+            unnamed: {
+                let mut unnamed: Vec<ComponentId> = unnamed(m).into_iter().collect();
+                unnamed.sort_unstable();
+                unnamed
+            },
             smt: smt.then(Vec::new),
             stop: stop.clone(),
         }
@@ -1316,19 +1361,57 @@ impl<'m> Joined<'m> {
         .collect()
     }
 
-    /// The rules of the model where what names no network may be on any, for a check that names `named`; none when each
-    /// says where it is.
-    fn supposing(&mut self, named: &[ComponentId]) -> Option<(&mut Rules<'m>, &mut Option<Files>)> {
+    /// What a check that names `named` and that at most `most` holes do not reach rests on: the parts of which the model
+    /// leaves something open, so that he comes to its goals when it is so. None when he does not even then, or when the
+    /// model leaves nothing open. `asked` writes the question for the rules it is given, and `file` is its file.
+    ///
+    /// The rules are those of the model where what names no network may be on any. Every rule only adds, so with all of
+    /// [`Joined::unnamed`] open as well they are the widest reading, and that is asked first. Of what the way there uses,
+    /// each that can be closed again is left out.
+    fn rests_on(
+        &mut self,
+        named: &[ComponentId],
+        asked: impl Fn(&mut Rules<'m>) -> Asked,
+        most: usize,
+        file: String,
+    ) -> Result<Option<String>, Stopped> {
         let loose = self.unsaid(named);
-        if loose.is_empty() {
-            return None;
+        if loose.is_empty() && self.unnamed.is_empty() {
+            return Ok(None);
         }
-        let (m, t) = (self.m, &self.t);
+        let (m, t, stop) = (self.m, &self.t, &self.stop);
         let rules = self.loose.entry(loose.clone()).or_insert_with(|| {
             let attack = Attack::anywhere(m, loose.into_iter().collect());
             Rules::new(Rc::clone(t), attack)
         });
-        Some((rules, &mut self.smt))
+        let asked = asked(rules);
+        let wide = asked.with(&self.unnamed);
+        let found = rules.search(&wide, most, true, stop)?;
+        let end = match self.unnamed.is_empty() {
+            true => UNATTACHED,
+            false => OPEN,
+        };
+        let q = Question {
+            name: file + end,
+            asked: &wide,
+            most,
+            answer: !found.is_empty(),
+        };
+        write(&mut self.smt, rules, q, stop)?;
+        let Some(set) = found.first() else {
+            return Ok(None);
+        };
+        let mut used = rules.explain(&wide, set).1;
+        let mut needed = 0;
+        while let Some(&x) = used.open.iter().nth(needed) {
+            let fewer = asked.with(used.open.iter().filter(|&&y| y != x));
+            match rules.search(&fewer, most, true, stop)?.first() {
+                // What was needed among more is needed still, so it is still the first.
+                Some(set) => used = rules.explain(&fewer, set).1,
+                None => needed += 1,
+            }
+        }
+        Ok(Some(unsaid(m, &used.open, &used.loose)))
     }
 
     /// The components that the attacker of some check connects to when every hole is open. What only a message reaches is
@@ -1423,22 +1506,9 @@ impl<'m> Joined<'m> {
                 Holder::Component(c) => vec![c],
                 Holder::Set(_) => Vec::new(),
             };
-            let Some((rules, files)) = self.supposing(&named) else {
-                continue;
-            };
-            let asked = Asked::of_cannot(rules, holder, check);
-            let found = rules.search(&asked, most, true, &stop)?;
-            let name = file(holder) + UNATTACHED;
-            let q = Question {
-                name,
-                asked: &asked,
-                most,
-                answer: !found.is_empty(),
-            };
-            write(files, rules, q, &stop)?;
-            if let Some(set) = found.first() {
-                let loose = rules.explain(&asked, set).1;
-                return Ok(CannotVerdict::NotDecided(on_no_network(m, &loose)));
+            let asked = |r: &mut Rules<'m>| Asked::of_cannot(r, holder, check);
+            if let Some(why) = self.rests_on(&named, asked, most, file(holder))? {
+                return Ok(CannotVerdict::NotDecided(why));
             }
         }
         Ok(CannotVerdict::Met)
@@ -1474,46 +1544,21 @@ impl<'m> Joined<'m> {
         if self.lost(Some(check.origin)) {
             return Ok((sets, Outcome::NotDecided(NO_REACH.to_string())));
         }
-        if let Some((rules, files)) = self.supposing(&members(m, check.target)) {
-            let asked = Asked::of_resists(rules, check);
-            let found = rules.search(&asked, n, true, &stop)?;
-            let name = file + UNATTACHED;
-            let q = Question {
-                name,
-                asked: &asked,
-                most: n,
-                answer: !found.is_empty(),
-            };
-            write(files, rules, q, &stop)?;
-            if let Some(set) = found.first() {
-                let loose = rules.explain(&asked, set).1;
-                return Ok((sets, Outcome::NotDecided(on_no_network(m, &loose))));
-            }
-        }
-        Ok((sets, Outcome::Met))
+        let asked = |r: &mut Rules<'m>| Asked::of_resists(r, check);
+        Ok(
+            match self.rests_on(&members(m, check.target), asked, n, file)? {
+                Some(why) => (sets, Outcome::NotDecided(why)),
+                None => (sets, Outcome::Met),
+            },
+        )
     }
-}
-
-/// Why a check that may rest on a missing `attaches` is not decided.
-fn on_no_network(m: &Model, loose: &BTreeSet<ComponentId>) -> String {
-    let mut names: Vec<&str> = loose
-        .iter()
-        .map(|&c| m.component(c).name.as_str())
-        .collect();
-    names.sort_unstable();
-    let verb = if names.len() == 1 {
-        "attaches"
-    } else {
-        "attach"
-    };
-    format!("{} {verb} to no network", names.join(", "))
 }
 
 impl Rules<'_> {
     /// How the attacker of `asked` comes to its goals with exactly the holes `set`: the lines of the chain, and the
-    /// components on no network whose connections it uses. Each fact is explained by the first rule that gave it, whose
+    /// what it uses that the model leaves open. Each fact is explained by the first rule that gave it, whose
     /// body came before it, so the lines are in an order in which each step can be done.
-    fn explain(&self, asked: &Asked, set: &[ComponentId]) -> (Vec<String>, BTreeSet<ComponentId>) {
+    fn explain(&self, asked: &Asked, set: &[ComponentId]) -> (Vec<String>, Used) {
         let mut run = Run {
             on: vec![false; self.facts.len()],
             left: self.rules.iter().map(|r| r.body.len() as u32).collect(),
@@ -1770,8 +1815,8 @@ impl Story<'_, '_> {
         }
     }
 
-    /// The holes, the components that run his code without one, and the chain; and what it uses that names no network.
-    fn finish(mut self, set: &[ComponentId]) -> (Vec<String>, BTreeSet<ComponentId>) {
+    /// The holes, the components that run his code without one, and the chain; and what it uses that the model leaves open.
+    fn finish(mut self, set: &[ComponentId]) -> (Vec<String>, Used) {
         let m = self.r.m;
         let names = |cs: Vec<ComponentId>| {
             let mut names: Vec<&str> = cs.iter().map(|&c| m.component(c).name.as_str()).collect();
@@ -1782,10 +1827,13 @@ impl Story<'_, '_> {
             }
         };
         let mut taken = BTreeSet::new();
-        let mut loose = BTreeSet::new();
+        let mut used = Used::default();
         for &f in &self.order {
             let body = self.body(f);
             match self.r.facts[f as usize] {
+                Fact::Open(c) => {
+                    used.open.insert(c);
+                }
                 // To write compute is to run code on it, also where that is the end of the chain.
                 Fact::Owned(c) if self.rule(f).is_some() && !body.contains(&Fact::Hole(c)) => {
                     taken.insert(c);
@@ -1814,7 +1862,7 @@ impl Story<'_, '_> {
                 _ => None,
             });
             if to.is_some() {
-                loose.extend(
+                used.loose.extend(
                     to.into_iter()
                         .chain(from)
                         .filter(|&c| self.r.attack.is_loose(c)),
@@ -1838,6 +1886,6 @@ impl Story<'_, '_> {
         let held = held.collect();
         super::print_creates(m, &mut self.lines, &held);
         head.append(&mut self.lines);
-        (head, loose)
+        (head, used)
     }
 }
