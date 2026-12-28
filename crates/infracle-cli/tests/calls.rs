@@ -589,7 +589,7 @@ fn a_warning_stays_true_of_what_is_called() {
     let to_vm = format!("{FN}{link}{vm}resistsCompromise(Vm, 0)");
     assert_eq!(
         unattached(&to_vm),
-        ["`VpcLink` attaches no network, so nobody knows to whom it passes on what a message brings, and a check that this decides is not decided; write `attaches`"]
+        ["`VpcLink` attaches no network, so nobody knows who connects to it, or to whom it passes on what a message brings, and a check that this decides is not decided; write `attaches`"]
     );
     let to_vm = to_vm.edit(
         "attaches: [Priv], guardedBy: [Shut], fulfils: [Tg]",
@@ -599,11 +599,16 @@ fn a_warning_stays_true_of_what_is_called() {
         asked(&to_vm),
         ["not decided (VpcLink attaches to no network)"]
     );
-    // One that only calls needs none.
+    // Nor does anybody know who connects to one that only calls, which matters where no message gets to it.
     let calls = call.edit("senders: [Lb]", "senders: []");
     let calls = format!("{FN}{link}{calls}{check}");
-    assert!(unattached(&calls).is_empty());
     assert_eq!(asked(&calls), ["unmet"]);
+    let shut = calls.edit("sendersAll: true", "senders: []");
+    assert_eq!(
+        asked(&shut),
+        ["not decided (VpcLink attaches to no network)"]
+    );
+    assert_eq!(unattached(&shut).len(), 1);
 
     // A claim that settles nothing.
     let vacuous = |text: &str| diagnosed(&run("check", text), "VacuousClaim");

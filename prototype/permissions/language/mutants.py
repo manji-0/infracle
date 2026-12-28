@@ -188,7 +188,7 @@ CAN = {
     "claim: `drift` reports it": ("terraform/drift.rs", "claimed: match g.taken.is_empty() {", "claimed: match g.taken.is_empty() || true {"),
     "claim: the import says it of attachments": ("terraform/iam_aws/marks.rs", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::No,", "bounds: vec![Grantee::Decl(Identity::Resource(set.clone()))],\n            over: Vec::new(),\n            unseen: Unseen::In(vec![Identity::Resource(set.clone())]),"),
     "claim: a policy of no account is of the others": ("terraform/iam_sets.rs", "_ => *self = Unseen::Nowhere,", "(Unseen::Nowhere, x) => *self = x,\n            _ => {}"),
-    "claim: no warning": (M, "vacuous.map(warn).collect()", "vacuous.map(warn).take(0).collect()"),
+    "claim: no warning": (M, "vacuous.map(warn).chain(claims_of_callers(model)).collect()", "vacuous.map(warn).take(0).chain(claims_of_callers(model)).collect()"),
     # The readers of a check.
     "reader: `drift` does not see that a `can` asks": (L, "            || !self.can.is_empty()\n", ""),
     "reader: a store in a `can` is an orphan": (C, "Access::Do(_, Data::Component(c)) => Some(c),", "Access::Do(_, Data::Component(c)) if false => Some(c),"),
@@ -329,8 +329,8 @@ JOIN = {
     "join: one on no network is out of reach": (J, "                && (c.compromisable || !c.forwards_to.is_empty() || named.contains(&x))", "                && named.contains(&x)"),
     "join: a target on no network is out of reach": (J, "                && (c.compromisable || !c.forwards_to.is_empty() || named.contains(&x))", "                && (c.compromisable || !c.forwards_to.is_empty())"),
     "join: a store on no network is in doubt": (J, "                && needs_a_network(c)\n", ""),
-    "join: what a channel feeds is in doubt": (W, "            true if self.by_message_alone(x) => Vec::new(),\n", ""),
-    "join: what a channel feeds is safe behind a relay": (W, "            && !model.components.iter().any(behind)\n", ""),
+    "join: what a channel feeds is in doubt": (W, "        !self.by_message_alone(x)\n", "        true\n"),
+    "join: what a channel feeds is safe behind a relay": (W, "            && !self.is_behind(x)\n", ""),
     "join: what a channel feeds is safe behind a firewall": (W, "            && c.guarded_by.is_empty()\n            && c.forwards_to", "            && c.forwards_to"),
     "join: what a channel feeds is safe when it relays": (W, "            && c.forwards_to.is_empty()\n", ""),
     "join: what a channel feeds is safe in an import with an address": (W, "            && c.terraform.is_none()\n", ""),
@@ -358,6 +358,58 @@ JOIN = {
     "join: a warning that a subject never connects": (W, "model.component(x).compromisable || subjects.contains(&x)", "model.component(x).compromisable || subjects.contains(&x) && false"),
     "join: a warning that a component without a set does nothing": (M, "runs_as.is_empty() && check.footholds.is_none()", "runs_as.is_empty()"),
 }
+
+# Calls through the provider (docs/callers.md, Implemented (P54a)), in the plain check and in the joined one.
+MODEL = "model.rs"
+CALLS = {
+    # Decision 2
+    "calls: a message for a relay goes no further": (W, "        (!comp.forwards_to.is_empty())\n            .then(", "        (!comp.forwards_to.is_empty() && self.channels.is_empty())\n            .then("),
+    "calls: a relay that keeps the source shows nobody": (W, "keeps.then_some(Actor::Unsaid)", "(keeps && false).then_some(Actor::Unsaid)"),
+    "calls: a relay that passes through shows nobody": (W, "        let keeps = comp.keeps_source || comp.passthrough;\n        (!comp", "        let keeps = comp.keeps_source;\n        (!comp"),
+    "calls: what a message brought is let in nowhere": (W, "return rules.any(|fw| fw.allows_all || !fw.allows.is_empty());", "return rules.any(|fw| fw.allows_all);"),
+    "calls: what a message brought is let in everywhere": (W, "return rules.any(|fw| fw.allows_all || !fw.allows.is_empty());", "return rules.next().is_some();"),
+    "calls: a relay never calls": (W, "Position::Relay(r, _) => self.calls(*r, ch),", "Position::Relay(r, _) => self.calls(*r, ch) && false,"),
+    "calls: a relay sends where it is named": (W, "Position::Relay(r, _) => self.calls(*r, ch),", "Position::Relay(r, _) => self.may_send(ch, Some(*r)),"),
+    "calls: code on a relay does not call": (W, "named.contains(&x) || self.calls(x, ch)", "named.contains(&x)"),
+    "calls: a function that sends on is not run": (W, "!self.is_channel(m) || self.model.component(m).compromisable", "!self.is_channel(m)"),
+    "calls: one that sends on is not run in a plain check": (W, "if self.model.component(m).compromisable {\n            out.push(Position::Owned(m));", "if self.model.component(m).compromisable && !self.is_channel(m) {\n            out.push(Position::Owned(m));"),
+    "calls: without a network nobody sends": (J, "if self.attack.may_send(ch, None) {", "if self.attack.may_send(ch, None) && false {"),
+    # Decision 3
+    "calls: unread senders are nobody": (W, "c.senders_unread && !c.delivers_to.is_empty() || model", "model"),
+    "calls: unread senders are open": (W, "        self.opened.contains(&ch)\n", "        self.opened.contains(&ch)\n            || self.model.component(ch).senders_unread\n"),
+    "calls: an unread channel opens nothing in a joined check": (J, "if m.component(c).senders_unread {", "if m.component(c).senders_unread && false {"),
+    # Decision 4
+    "calls: nobody calls but whom the model names": (W, "|| model.may_have_unseen_callers(x)", ""),
+    "calls: a function that is called opens nothing in a joined check": (J, "if m.is_called(c) {", "if m.is_called(c) && false {"),
+    "calls: the address says nothing": (MODEL, "if RESOURCES.contains(&address.tf_type()) {", "if RESOURCES.contains(&address.tf_type()) && false {"),
+    "calls: a container without an address is not called": (MODEL, 'None if c.ty.as_deref() == Some("container") &&', 'None if c.ty.as_deref() == Some("no container") &&'),
+    "calls: a task is called": (MODEL, '!names.contains(&"aws.EcsTask")', '!names.contains(&"no type")'),
+    "calls: a function that somebody wrote is called": (MODEL, "if c.terraform.is_none() && !c.marked {", "if c.terraform.is_none() && !c.marked && c.marked {"),
+    "calls: the account claims nothing": (MODEL, ".and_then(|a| self.says(a, |a| a.no_unseen_callers))", ".and_then(|a| self.says(a, |a| a.no_unseen_callers && false))"),
+    "calls: an account above claims nothing": (MODEL, ".and_then(|a| self.says(a, |a| a.no_unseen_callers))", ".filter(|&a| self.account(a).no_unseen_callers)"),
+    "calls: a function takes no claim back": (MODEL, "c.no_unseen_callers.unwrap_or_else(|| {", "c.no_unseen_callers.filter(|&x| x).unwrap_or_else(|| {"),
+    "calls: a claim settles unread senders": (W, "c.senders_unread && !c.delivers_to.is_empty() || model", "c.senders_unread && !c.delivers_to.is_empty() && !c.delivers_to.iter().any(|&r| model.flat_members(r).iter().any(|&m| model.is_called(m) && !model.may_have_unseen_callers(m))) || model"),
+    "calls: somebody connects to a function on no network": (W, "                _ => false,\n            };\n        }\n        !self.by_message_alone(x)", "                _ => true,\n            };\n        }\n        !self.by_message_alone(x)"),
+    "calls: a relay does not get to a function on no network": (W, "Some(Actor::Component(r)) => self.behind.get(&r).is_some_and(|m| m.contains(&x)),", "Some(Actor::Component(r)) => self.behind.get(&r).is_some_and(|m| m.contains(&x) && false),"),
+    # the wide question and its reason
+    "calls: an open channel finds the routes of an import": (W, "if sends && !self.model.reads_calls() {", "if sends {"),
+    "calls: an open channel finds no route": (W, "if sends && !self.model.reads_calls() {", "if sends && false {"),
+    "calls: a function that is claimed is lost": (W, "            && !(members.iter().all(called) && !members.is_empty())\n", ""),
+    "calls: a target on no network hides who may call it": (W, "            && !members.iter().any(|&m| model.may_have_unseen_callers(m))\n", ""),
+    "calls: a relay that a message gets to is out of reach": (W, "        let loose: HashSet<ComponentId> = lost.map(|(&x, _)| x).collect();", "        let loose: HashSet<ComponentId> = lost.map(|(&x, _)| x).take(0).collect();"),
+    "calls: a plain reason names all that is open": (W, "            if wide.way(target, origin, n)?.is_some() {", "            if wide.way(target, origin, n)?.is_some() && false {"),
+    "calls: a joined reason names all that is open": (J, "Some(set) => used = rules.explain(&fewer, set).1,", "Some(_) => needed += 1,"),
+    "calls: a reason names a part twice": (W, "loose.iter().filter(|c| !opened.contains(c))", "loose.iter().filter(|c| !opened.contains(c) || true)"),
+    "calls: one hole more in the wide question": (W, "let Some(way) = wide.way(target, origin, n)? else {", "let Some(way) = wide.way(target, origin, n + 1)? else {"),
+    "calls: a set that is not minimal is a candidate no more": (W, "!leads.contains(*c) && (free.hits || !free.near.is_disjoint(&leads))", "!leads.contains(*c) && free.hits"),
+    # warnings and readers
+    "calls: no warning of a relay that connects to a function": (W, "            .chain(self.connects_to_functions())\n", ""),
+    "calls: a relay that is told though it calls": (W, "function(x) && !called.contains(&x)", "function(x)"),
+    "calls: a sender that is a relay never sends": (W, "let sends = |&x: &ComponentId| acts(x) || self.calls(x, ch);", "let sends = |&x: &ComponentId| acts(x);"),
+    "calls: a claim that settles nothing is not told": (M, ".chain(claims_of_callers(model))", ""),
+    "calls: `drift` does not compare unread senders": ("terraform/drift.rs", "if self.unread != state.unread && !settled {", "if self.unread != state.unread && !settled && false {"),
+}
+JOIN |= CALLS
 
 FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
 
@@ -412,7 +464,7 @@ def seen(name, file, code, mistake, dst):
         return by
     can = [("infracle-cli", ["--test", "can", "--test", "lsp_verify", "--test", "terraform_marks", "--", "--skip", "a_new_run", "--skip", "sample"])]
     during = [("infracle-cli", ["--test", "can_during", "--test", "lsp_verify"]), ("infracle-core", ["--lib", "every_field"])]
-    joined = [("infracle-cli", ["--test", "joined", "--test", "samples"])]
+    joined = [("infracle-cli", ["--test", "joined", "--test", "samples", "--test", "calls"])]
     for package, tests in joined if name in JOIN else during if name in DURING else can if name in CAN else (("infracle-core", ["--lib", "each"]),
                            ("infracle-cli", ["--test", "permission_questions", "--test", "samples", "--test", "lsp_variants", "--", "--skip",
                                              "renaming_every_name_of_the_variants"])):

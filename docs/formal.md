@@ -535,8 +535,8 @@ From a component `x` that was connected to, the attacker can advance to the next
 
 A channel (S3, a component with `deliversTo`) is entered by permission, not by connection. Paths and firewalls are not read.
 
-- Positions that can send: if `sendersAll: true`, or neither `senders` nor `sendersAll` is written (`UnrestrictedChannel`), all `Origin(n)` and `Owned(x)`. If `senders` is written, the `Owned(x)` where `x` is named in `senders` or is a member of a role in `senders`. `Relay` and `Channel` do not send. The implementation is `compromise.rs:418` `may_send`.
-- From `Channel(c)`, for each member `m` of the roles in `c`'s `deliversTo`, advance to `Channel(m)` if `m` is a channel, and to `Owned(m)` if it can be taken over. For any other `m`, the message only arrives.
+- Positions that can send: if `sendersAll: true`, or neither `senders` nor `sendersAll` is written (`UnrestrictedChannel`), all `Origin(n)` and `Owned(x)`. If `senders` is written, the `Owned(x)` where `x` is named in `senders` or is a member of a role in `senders`. `Relay(c, K)` and `Owned(c)` also send to each channel in a role of `c`'s `forwardsTo` (P54a). `Channel` does not send. The implementation is `compromise.rs:418` `may_send`.
+- From `Channel(c)`, for each member `m` of the roles in `c`'s `deliversTo`, advance to `Channel(m)` if `m` is a channel, to `Relay(m, K)` if it is a relay (`K` is a source that the model does not name when `m` is `keepsSource` or `passthrough`, else empty), and to `Owned(m)` if it can be taken over. For any other `m`, the message only arrives.
 - The target is reached if some position can connect to the target (to any member, for a role), or a `Channel(c)` exists and the target is `c` itself or a destination `c` delivers to.
 
 Let `A` be the set of components that may be taken over. `closure(A)` is the set of all positions reachable from `Origin(origin)`, advancing to `Owned(c)` only when `c ∈ A`. `hit(A)` means that some position in `closure(A)` can connect to the target (to any member, for a role). A minimal compromise set is an `A` that satisfies `hit(A)` where no proper subset does.
@@ -546,7 +546,8 @@ The verdict of `resistsCompromise(T, n)` is:
 | Condition | Verdict |
 |---|---|
 | the target (all members, for a role) has no `attaches` and none is a channel | `not decided` (`the target attaches to no network`) |
-| the origin reaches no component by path (firewalls are not looked at) and the origin can send to no channel | `not decided` (`the origin reaches no component`) |
+| the origin reaches no component by path (firewalls are not looked at) and the origin can send to no channel, or the model has an imported function or unread senders | `not decided` (`the origin reaches no component`) |
+| no set of size at most `n`, but there is one when all that the model leaves open is open ([callers.md](./callers.md#implemented-p54a)) | `not decided`, with the names |
 | no minimal compromise set of size at most `n` | met |
 | otherwise | unmet |
 
@@ -554,13 +555,14 @@ The size limit examined is `max(--max-set, n)`. The default of `--max-set` is 3.
 
 **Procedure and the properties it relies on.**
 
-1. Narrow the candidates to the `c` of the `Owned(c)` that appear in `closure(all that can be taken over)`, and sort them by name.
-2. For sizes from 0 up to the limit, try combinations of candidates in order. Skip combinations that contain a set already found. For each combination, build `closure` and check `hit`.
+1. For the origin and for each `Owned(c)` in `closure(all that can be taken over)`, compute what is reached from it alone with `A = ∅`: whether it hits, and the set `near` of the `c'` whose `Owned(c')` is one step away. The next positions do not read `A`, so `closure(A)` is the union of these over the origin and each `c ∈ A` that is entered.
+2. Narrow the candidates to those from which some chain of `near` leads to a hit, and sort them by name.
+3. For sizes from 0 up to the limit, try combinations of candidates in order. Skip combinations that contain a set already found. For each combination, follow `near` within it and check whether one that is entered hits.
 
 The procedure relies on two properties.
 
 - Monotonicity of the closure: if `A ⊆ B` then `closure(A) ⊆ closure(B)`. This holds by the shape of the code, because the computation of the next positions does not read `A`, and `A` only decides whether to advance to `Owned`. `hit` is also monotone.
-- Narrowing loses no sets: suppose a minimal compromise set `A` contains a `c` that does not appear in `closure(all that can be taken over)`. By monotonicity, `closure(A) ⊆ closure(all)`, so `Owned(c)` does not appear in `closure(A)`. Removing `c` does not change the closure, so `A` is not minimal.
+- Narrowing loses no sets: suppose a minimal compromise set `A` contains a `c` that does not appear in `closure(all that can be taken over)`. By monotonicity, `closure(A) ⊆ closure(all)`, so `Owned(c)` does not appear in `closure(A)`. Removing `c` does not change the closure, so `A` is not minimal. The same holds for a `c` from which no chain leads to a hit: a hit in `closure(A)` is on a chain without `c`.
 
 That the enumeration returns exactly the minimal sets follows the same argument as [cut sets and tolerates](#cut-sets-and-tolerates).
 

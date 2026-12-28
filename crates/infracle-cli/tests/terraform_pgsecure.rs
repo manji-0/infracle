@@ -294,7 +294,7 @@ const VERDICTS: [&str; 11] = [
     "resistsCompromise(CloudRunV2ServiceWorker, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {PrincipalOpsExample}",
     "resistsCompromise(CloudRunV2ServiceIntake, 0) from Internet: unmet  sets: {}",
     "resistsCompromise(Cloudfunctions2FunctionNotifier, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}",
-    "resistsCompromise(Cloudfunctions2FunctionPartnerSync, 0) from Internet: met  sets: {PrincipalSyncPartnerProject}",
+    "resistsCompromise(Cloudfunctions2FunctionPartnerSync, 0) from Internet: not decided (Cloudfunctions2FunctionPartnerSync may have callers that the model does not name)  sets: {PrincipalSyncPartnerProject}",
     "resistsCompromise(PubsubTopicAudit, 1) from Internet: not decided (the target attaches to no network)  sets: (none)",
     "resistsCompromise(PubsubTopicJobsDead, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppB}, {PrincipalOpsExample}",
 ];
@@ -447,7 +447,7 @@ fn a_topic_writes_its_senders_by_name_and_the_readers_of_its_subscriptions() {
 #[test]
 fn a_service_a_topic_delivers_to_is_decided_though_it_attaches_to_no_network() {
     // `worker` is reached by the topic only: its check has an answer (docs/compromise.md, Additions
-    // to S3a). Without the topic's delivery it has none.
+    // to S3a). Without the topic's delivery it rests on who else calls it (docs/callers.md, Decision 4).
     let out = import_of(&pgsecure_state());
     let worker = |text: &str| {
         let dir = tempfile::tempdir().unwrap();
@@ -471,7 +471,9 @@ fn a_service_a_topic_delivers_to_is_decided_though_it_attaches_to_no_network() {
     );
     assert_ne!(cut, out);
     assert!(
-        worker(&cut).contains(": not decided (the target attaches to no network)"),
+        worker(&cut).contains(
+            ": not decided (CloudRunV2ServiceWorker may have callers that the model does not name)"
+        ),
         "{}",
         worker(&cut)
     );

@@ -43,10 +43,7 @@ pub fn bounds_line(
     with_permissions: bool,
     with_calls: bool,
 ) -> String {
-    let ways = match with_calls {
-        true => "routes, firewalls and who may send or call",
-        false => "routes and firewalls",
-    };
+    let ways = ways_in(with_calls);
     // With permissions, a check reads the credentials of what is taken over.
     let reads = match with_permissions {
         true => format!("{ways}, and in a check with permissions what they allow; no port or egress rule is read; every element is up"),
@@ -1185,8 +1182,14 @@ pub const CAN_BOUNDS: &str = "; can: by the rights the model writes, not that th
 /// What it adds for a `can(...).during(S)`: where what is up is read generously.
 pub const DURING_BOUNDS: &str = "; during: what is degraded counts as up, and a standby as soon as the primary is down, before `switchover` has passed";
 
-/// What it adds for a `cannot` with footholds, which reads the network as well.
-pub const FOOTHOLDS_BOUNDS: &str = "; with footholds: connections by routes and firewalls, no port or egress rule is read; every element is up";
+/// What the checks that read the network go by: with functions of an import or senders that are not read, also by who may
+/// send to a channel or call a function (docs/callers.md, Implemented (P54a)).
+fn ways_in(with_calls: bool) -> &'static str {
+    match with_calls {
+        true => "routes, firewalls and who may send or call",
+        false => "routes and firewalls",
+    }
+}
 
 /// What the `bounds:` line adds for the permissions of `model`.
 pub fn permissions_bounds(model: &Model) -> String {
@@ -1194,7 +1197,11 @@ pub fn permissions_bounds(model: &Model) -> String {
     let during = model.can.iter().any(|c| c.during.is_some());
     let during = if during { DURING_BOUNDS } else { "" };
     let footholds = model.cannot.iter().any(|c| c.footholds.is_some());
-    let footholds = if footholds { FOOTHOLDS_BOUNDS } else { "" };
+    // A `cannot` with footholds reads the network as well.
+    let footholds = match footholds {
+        true => format!("; with footholds: connections by {}, no port or egress rule is read; every element is up", ways_in(model.reads_calls())),
+        false => String::new(),
+    };
     format!("{PERMISSIONS_BOUNDS}{can}{during}{footholds}")
 }
 

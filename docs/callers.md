@@ -6,7 +6,7 @@
 <!-- constrained-by ./permission-questions.md#departures-from-decisions-9-and-10 -->
 <!-- constrained-by ./data-policies.md#decision-8-a-functions-resource-policy -->
 
-Status: **the user took every recommended Decision (2026-12-29). No stage is implemented yet.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
+Status: **the user took every recommended Decision (2026-12-29). P54a is [implemented](#implemented-p54a), with departures to confirm.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
 
 A function in a VPC with a function URL that is open to everybody counts as out of reach. `resistsCompromise` and `cannot(...).withFootholds(n)` are `met` where an attacker needs no takeover at all. The import does not read the URL, and the way to write it by hand that the documentation advised gives the same wrong `met`.
 
@@ -199,6 +199,52 @@ The same mistake exists there. The import writes a note, `that path is not model
 - **Availability of an API.** The channels have no figure, as the queues have none, and nothing `requires` them. An API as a part that can fail needs the `ApiGateway` preset and an entry role, as load balancers got in P21. That is a stage of its own.
 - **CloudFront, AppSync, Cognito triggers, S3 events, EventBridge rules, VPC Lattice.** Each needs a permission on the function, so it shows up as `sendersUnread` or `sendersAll` by Decision 5, and never silently.
 - **What an API's own code does to a request**, such as a web application firewall or a throttle.
+
+## Implemented (P54a)
+
+<!-- derived-from #decision-2-between-calls-and-connections -->
+<!-- derived-from #decision-3-a-caller-that-the-state-shows-in-part -->
+<!-- derived-from #decision-4-a-caller-that-no-state-shows -->
+<!-- constrained-by ./permission-questions.md#departures-from-decisions-9-and-10 -->
+
+Branch `p54a-impl`, 2026-12-29: `sendersUnread`, `noUnseenCallers`, and Decisions 2, 3 and 4 in `resistsCompromise`, with permissions or without, and in `cannot(...).withFootholds(n)`. How to write them is in [language-reference.md](./language-reference.md#calls-through-the-provider), what is printed in [cli-reference.md](./cli-reference.md#compromise).
+
+**One wide question.** A check that no set of takeovers reaches is asked again with all open at once: each channel with `sendersUnread`, each function that may have unseen callers, and each part on no network (P52e). Every rule only adds, so this is the widest reading. If the attacker now arrives, the check is `not decided`. Of what his way uses, each channel and function that can be closed again is left out, so the check changes with all that are named and with no fewer.
+
+**Order of the reasons.** `unmet` comes first, then `the target attaches to no network` and `the origin reaches no component`, then the doubts. A target that may have unseen callers is named for them, not for its missing network.
+
+**What is called.** An imported part (`terraform`, or `marked`) is, when its address is a Lambda function, a Cloud Run service or a Cloud Run function. The address wins over a `type` that an `override` gives. Without such an address its type decides: `"function"`, or one that extends `aws.Lambda`, `gcp.CloudRun` or `gcp.CloudFunctions`. A `marked` container that names no resource is called too, unless it is an `aws.EcsTask`, since the model does not say what it is.
+
+### Departures from this memo
+
+Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra) or [`calls.rs`](../crates/infracle-cli/tests/calls.rs). The user is to confirm them. Without any of the first four a check says `met` wrongly.
+
+1. **A relay that keeps the source, entered by a message.** Decision 2 says "as if he had connected to it", but a message has no address in the model. With `passthrough` nothing behind the relay would then admit him. The source is read as one that the model does not name: a firewall with `allowsAll` or a non-empty `allows` admits it, one with `allows: []` does not.
+2. **An open channel no longer ends `the origin reaches no component` in an import** (S3a). One queue that anybody may send to, with no bearing on the target, turned `not decided` into `met`. That is against the rule of the [findings](#findings). It changes a sixth tracked check, which the memo did not count: `resistsCompromise(DbInstanceOrders, 1).from(Cidr192_168_0_0_16)` of `qsecure`, from `met` to `not decided`. A model with no imported function and no `sendersUnread` keeps its answer.
+3. **Without any network, a `cannot` with footholds sends to open channels.** `cannot(Nil, "delete", Store).withFootholds(1)` was `met` beside an open API whose function may delete the store, when the model declares no `Network`. This also changes models without a new word.
+4. **A channel that can be taken over is.** A function with a `deliversTo` of its own was a channel only: a message to it passed on, and never ran its code. This also changes models without a new word.
+5. **Code on a relay calls what the relay forwards to,** whatever `senders` says. The memo speaks of the relay alone.
+6. **`noUnseenCallers: false` on a function** takes it out of the claim of its account.
+7. **The claim does not say to whom a function connects.** One without `attaches` that is taken over by a known caller may stand on any network, so it can still be `not decided (Fn attaches to no network)`.
+8. **A relay that a message gets to and that has no `attaches`** makes the plain check `not decided` too. P52e has this doubt in the joined checks alone.
+9. **`override X { sendersAll: true }`** over a generated `senders` beside `sendersUnread` is taken as the later word, and is no `InvalidClause`.
+10. **The detour of P52e settles nothing any more.** A network with nothing leading to it says who connects to a function, and not who calls it.
+
+### Limits of P54a
+
+- A hand-written function is asked by what the model writes alone. A plain check with an unattached hand-written part that nothing calls is still read as out of reach, with the warning `Unattached`.
+- **One case in which one caller more turns `not decided` into `met`:** a part that somebody wrote by hand, on no network and with nothing said of how it is entered, gets its first channel. That is the rule of [S3b](./compromise.md#additions-to-s3a) and P52e. The other is `the origin reaches no component`, which a new relay on a network that the origin reaches ends, and in a hand-written model a new open channel.
+- With `sendersUnread` the model says that somebody may send, and not whether that takes a takeover. The check is asked with nobody and with anybody.
+- The import writes neither field yet: P54b.
+
+### Checked
+
+- **By hand:** 67 checks in `calls.infra` and 23 variants of the shop in `compromise_proto.py`, written from this memo before the code. Each of 22 rejected readings changes one of them.
+- **At random:** `joined.py` draws functions of an import and by hand, on a network and on none, APIs, relays that a message gets to, relays that call, unread senders and claims. `semantics.py` tries every set of holes. Compared are the verdicts, the minimal sets, each step of the chain, and the names of a reason: the check changes with those alone, and with one fewer it does not.
+- **The rule of the findings:** one more channel, sender, relay, `sendersUnread` or mark, or one claim fewer, moves no verdict toward `met`, but for the two cases above, which are counted.
+- **Mistakes planted in the code:** `mutants.py 'calls: *'`.
+
+The commands and results are in [the README](../prototype/permissions/language/README.md#results-with-p54a-2026-12-29).
 
 ## Stages
 

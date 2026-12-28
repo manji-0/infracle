@@ -423,12 +423,14 @@ impl<'m> Attack<'m> {
         Ok(Some(unsaid(model, &opened, &loose)))
     }
 
-    /// Whether `x` is a relay on no network that a message gets to, and that connects to one of `to`.
+    /// Whether `x` is a relay on no network that a message gets to: the model speaks of who uses it, and not of where it is.
     fn is_sent_astray(&self, x: ComponentId, to: &HashSet<ComponentId>) -> bool {
-        self.model.component(x).attaches.is_empty()
+        let comp = self.model.component(x);
+        comp.attaches.is_empty()
             && !self.is_channel(x)
+            && crate::permissions::join::needs_a_network(comp)
             && (self.is_fed(x) || self.called.contains(&x))
-            && to.iter().any(|&m| !self.is_channel(m))
+            && !to.is_empty()
     }
 
     /// Reads each of `opened` as open to anybody, and each of `loose` as on every network.
@@ -785,9 +787,9 @@ impl<'m> Attack<'m> {
                 by_message.extend(model.flat_members(r));
             }
         }
-        let goes_on = |x: ComponentId| {
+        let astray = |x: ComponentId| {
             let to = self.behind.get(&x);
-            to.is_some_and(|to| to.iter().any(|&m| !self.is_channel(m)))
+            to.is_some_and(|to| self.is_sent_astray(x, to))
         };
         wanted
             .into_iter()
@@ -795,12 +797,12 @@ impl<'m> Attack<'m> {
                 let c = model.component(x);
                 let entered = by_message.contains(&x)
                     || self.called.contains(&x) && c.guarded_by.is_empty();
-                c.attaches.is_empty() && !self.is_channel(x) && (!entered || goes_on(x))
+                c.attaches.is_empty() && !self.is_channel(x) && (!entered || astray(x))
             })
             .map(|x| {
                 let comp = model.component(x);
                 let read = match (joins, crate::permissions::join::needs_a_network(comp)) {
-                    (false, _) if by_message.contains(&x) => "so nobody knows to whom it passes on what a message brings, and a check that this decides is not decided",
+                    (false, _) if by_message.contains(&x) => "so nobody knows who connects to it, or to whom it passes on what a message brings, and a check that this decides is not decided",
                     (false, _) if self.called.contains(&x) => "so the compromise checks read it as connecting to nothing",
                     (false, _) => "so nothing connects to it or through it and the compromise checks read it as out of reach",
                     (true, false) => "so nothing connects to it or through it and a check that reads no permissions counts it as out of reach",
@@ -882,7 +884,7 @@ impl<'m> Attack<'m> {
     /// reached.
     fn handed(&self, m: ComponentId) -> Vec<Position> {
         let mut out: Vec<Position> = self.through(m).into_iter().collect();
-        if self.model.component(m).compromisable && self.is_entered(m) {
+        if self.model.component(m).compromisable {
             out.push(Position::Owned(m));
         }
         out
@@ -902,8 +904,8 @@ impl<'m> Attack<'m> {
 
     /// Whether a message to `m` can be followed by a takeover of it.
     pub(crate) fn is_entered(&self, m: ComponentId) -> bool {
-        // What somebody reads a queue for runs elsewhere. A function that sends on runs too.
-        !self.is_channel(m) || self.called.contains(&m)
+        // A queue has nothing to take over. A function that sends on does.
+        !self.is_channel(m) || self.model.component(m).compromisable
     }
 
     /// Where a message in channel `ch` goes: the members of the roles it delivers to.

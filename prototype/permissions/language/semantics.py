@@ -207,6 +207,7 @@ class Language:
         self.loose, self.fed = set(), set()  # what is on no network: see `suppose`
         self.routes, self.outs = {}, {}
         self.near_alone, self.reached_ = False, {}
+        self.only = None  # what is asked alone of it all, to test the names of a reason: (open, on any network)
         self.open, self.apart = set(), set()  # what is asked as open to anybody, and what nobody connects to
 
     # -- marks and worlds ---------------------------------------------------------------------------------
@@ -950,8 +951,8 @@ class Language:
             for c in owned:
                 if self.x == "position-not-gained" or self.x == "code-from-gives-no-place" and c in sourced:
                     continue
-                # a component on no network that the model names may be anywhere
-                positions |= {x for n in self.nets(c) for x in self.out(n)} or set(w.positions(None))
+                # a component on no network that the model names may be anywhere, also when it is read as on any of them
+                positions |= {x for n in self.nets(c) for x in self.out(n)} if self.nets(c) and c not in self.loose else set(w.positions(None))
             if self.x == "sends-from-anywhere" or started:
                 positions |= set(w.positions(None))
             positions = self.unlike(w, positions)
@@ -1115,6 +1116,8 @@ class Language:
                     filter(self.called, w.components))
                 self.loose = {c for c in self.loose & sent if self.forwarded(w, c) and self.x != "message-says-where-the-relay-is"}
             doubts = self.unnamed(w)
+            if self.only:
+                doubts, self.loose = doubts & self.only[0], self.loose & (self.only[0] | self.only[1])
             if self.x == "each-doubt-alone":
                 loose = self.loose
                 for one in [{c} for c in sorted(doubts)] + [None]:
@@ -1141,6 +1144,23 @@ class Language:
             if self.x != "unattached-is-out-of-reach" and self.suppose(w, asked, lambda: self.joined(w, check, who, self.start(w, who))):
                 return "not decided"
         return "met"
+
+    def needs(self, check, who, opened, loose):
+        """Whether the check changes when `opened` alone is open to anybody, and `opened` and `loose` alone may be on any
+        network; None for the second is all that names no network."""
+        w = self.wide()
+        self.only = (set(opened), set(w.components) if loose is None else set(loose))
+        try:
+            if check["kind"] == "cannot":
+                return self.suppose(w, self.in_hands(w, who), lambda: self.joined(w, check, who, self.start(w, who)))
+            targets, plain = self.targets(check), not check.get("permissions")
+            if plain:
+                w = self.without_permissions(w)
+            start = set() if plain else {s for s, st in w.sets.items() if st["anyone"]}
+            return self.suppose(w, targets, lambda: any(self.hits(w, check, start, s) for k in range(check["n"] + 1)
+                                                        for s in combinations(self.holes(w, check, start), k)), plain)
+        finally:
+            self.only = None
 
     def hits(self, w, check, start, holes):
         """`resistsCompromise`: a connection to a member, or a right on it."""

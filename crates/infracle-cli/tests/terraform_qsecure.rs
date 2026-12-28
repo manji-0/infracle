@@ -335,17 +335,18 @@ fn the_channels_part_is_the_block_of_the_document() {
 
 /// The verdicts of the S3b column of the table of S3b example. P48 (docs/managed-templates.md,
 /// Decision 2): reporter's managed policies are in the generated table, so it sends to no channel,
-/// and the cut sets that reached a function through one of its sends are gone; no verdict changes.
+/// and the cut sets that reached a function through one of its sends are gone; no verdict changes. P54a (docs/callers.md): who else calls a function is not in the
+/// state, and that anybody may send to `open` finds no route from the premises.
 const VERDICTS: [&str; 10] = [
     "resistsCompromise(DbInstanceOrders, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppC}, {External198_51_100_0_24, InstanceBatch, InstanceReports}",
-    "resistsCompromise(DbInstanceOrders, 1) from Cidr192_168_0_0_16: met  sets: (none)",
+    "resistsCompromise(DbInstanceOrders, 1) from Cidr192_168_0_0_16: not decided (the origin reaches no component)  sets: (none)",
     "resistsCompromise(InstanceBatch, 1) from Internet: unmet  sets: {External198_51_100_0_24}",
     "resistsCompromise(LambdaFunctionWorker, 1) from Internet: unmet  sets: {InstanceAppA}, {InstanceAppC}",
-    "resistsCompromise(LambdaFunctionReporter, 1) from Internet: met  sets: {InstanceAppA, InstanceReports}, {InstanceAppA, LambdaFunctionWorker}, {InstanceAppC, InstanceReports}, {InstanceAppC, LambdaFunctionWorker}, {External198_51_100_0_24, InstanceBatch, InstanceReports}, {External198_51_100_0_24, InstanceBatch, LambdaFunctionNotifier}",
-    "resistsCompromise(LambdaFunctionAuditor, 1) from Internet: met  sets: {External198_51_100_0_24, InstanceBatch}, {InstanceAppA, InstanceReports}, {InstanceAppC, InstanceReports}",
-    "resistsCompromise(LambdaFunctionNotifier, 1) from Internet: met  sets: {External198_51_100_0_24, InstanceBatch}",
+    "resistsCompromise(LambdaFunctionReporter, 1) from Internet: not decided (LambdaFunctionReporter may have callers that the model does not name)  sets: {InstanceAppA, InstanceReports}, {InstanceAppA, LambdaFunctionWorker}, {InstanceAppC, InstanceReports}, {InstanceAppC, LambdaFunctionWorker}, {External198_51_100_0_24, InstanceBatch, InstanceReports}, {External198_51_100_0_24, InstanceBatch, LambdaFunctionNotifier}",
+    "resistsCompromise(LambdaFunctionAuditor, 1) from Internet: not decided (LambdaFunctionAuditor may have callers that the model does not name)  sets: {External198_51_100_0_24, InstanceBatch}, {InstanceAppA, InstanceReports}, {InstanceAppC, InstanceReports}",
+    "resistsCompromise(LambdaFunctionNotifier, 1) from Internet: not decided (LambdaFunctionNotifier may have callers that the model does not name)  sets: {External198_51_100_0_24, InstanceBatch}",
     "resistsCompromise(LambdaFunctionIntake, 0) from Internet: unmet  sets: {}",
-    "resistsCompromise(LambdaFunctionPartnerSync, 0) from Internet: met  sets: {Account444455556666}, {InstanceAppA, InstanceReports}, {InstanceAppC, InstanceReports}, {External198_51_100_0_24, InstanceBatch, InstanceReports}",
+    "resistsCompromise(LambdaFunctionPartnerSync, 0) from Internet: not decided (LambdaFunctionPartnerSync may have callers that the model does not name)  sets: {Account444455556666}, {InstanceAppA, InstanceReports}, {InstanceAppC, InstanceReports}, {External198_51_100_0_24, InstanceBatch, InstanceReports}",
     "resistsCompromise(SqsQueueOrphan, 1) from Internet: not decided (the target attaches to no network)  sets: (none)",
 ];
 
@@ -398,7 +399,8 @@ fn compromise_gives_the_verdicts_of_the_example() {
 #[test]
 fn a_function_a_channel_delivers_to_is_decided_though_it_attaches_to_no_network() {
     // `notifier` is outside the VPC and is reached by the topic only: its check has an answer
-    // (docs/compromise.md, Additions to S3a). Without the topic's delivery it has none.
+    // (docs/compromise.md, Additions to S3a), once somebody says that nobody else calls it. Where that is not said it is what
+    // the check rests on, with the topic's delivery or without.
     let out = import_of(&qsecure_state());
     assert!(!decl_line(&out, "LambdaFunctionNotifier").contains("attaches"));
     let notifier = |text: &str| {
@@ -413,17 +415,24 @@ fn a_function_a_channel_delivers_to_is_decided_though_it_attaches_to_no_network(
         let run = infracle(&["compromise", &dir.path().display().to_string()]);
         verdict_lines(&run.stdout).remove(0)
     };
-    assert!(notifier(&out).contains(": met  sets: "));
+    let claimed = |text: &str| {
+        let account = "const AwsAccount111122223333: Account = { ";
+        assert_eq!(text.matches(account).count(), 1);
+        text.replace(account, &format!("{account}noUnseenCallers: true, "))
+    };
+    let callers =
+        "not decided (LambdaFunctionNotifier may have callers that the model does not name)";
+    assert!(notifier(&out).contains(callers), "{}", notifier(&out));
+    let settled = notifier(&claimed(&out));
+    assert!(settled.contains(": met  sets: {"), "{settled}");
     let cut = out.replace(
         "fulfils: [SnsTopicOrdersReaders], runsAs: [IamRoleNotifier], account:",
         "runsAs: [IamRoleNotifier], account:",
     );
     assert_ne!(cut, out);
-    assert!(
-        notifier(&cut).contains(": not decided (the target attaches to no network)"),
-        "{}",
-        notifier(&cut)
-    );
+    assert!(notifier(&cut).contains(callers), "{}", notifier(&cut));
+    let settled = notifier(&claimed(&cut));
+    assert!(settled.contains(": met  sets: (none)"), "{settled}");
 }
 
 #[test]

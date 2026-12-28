@@ -14,12 +14,18 @@ relays that keep the source or pass it through, and channels. What must hold:
   chain      the holes that are printed are as few as can be, and each line of the chain is one that the rules allow with
              these holes, once the lines before it are; the last one is the target; the components named as run without a
              hole are those the chain takes over so
-  doubt      a `not decided` names components that no network has
+  doubt      a `not decided` names components that no network has; with what it names alone open the check is unmet, and
+             with one channel or function fewer it is not
   more       a target that n holes reach is reached with n + 1
   plain      a `resistsCompromise` that is unmet is unmet with permissions
   zero       a `cannot` that is unmet, with `.from` or without, is unmet with footholds 0
   bare       without a set the minimal sets with and without permissions are the same
   grown      one statement that allows, one `runsAs` or one network more never makes an unmet check met
+  toward     one more channel, sender, relay, `sendersUnread` or mark of an import, or one claim fewer, never moves a
+             verdict toward `met`, but for the two cases that `EXEMPT` counts (docs/callers.md, Implemented (P54a))
+
+Most models have what docs/callers.md adds: functions of an import on a network or on none, APIs, relays that a message gets
+to, relays that call, senders that are not read, and claims.
 
 `--readings` counts for each rejected reading of the join, or `--reading NAME` for one, the models in which it changes a verdict.
 """
@@ -108,7 +114,90 @@ def model(rng):
             m.components["Lb"] = {**blank("alb", ["Internet", "Cell"]), "forwards_to": ["Pool"], rng.choice(["keeps_source", "keeps_source", "passthrough", "plain"]): True}
     for x, (kind, a, b) in links.items():
         extra.append(f'const {x}: Link = {{ label: "l"' + (f', type: "{kind}"' if kind else "") + f", between: [{a}, {b}] }}")
+    if rng.random() < 0.75:
+        calls(rng, m)
     return m, more, extra
+
+
+def written(comp, fields):
+    """`comp` with `fields` as text, which `R.text` does not know."""
+    comp.setdefault("says", {}).update(fields)
+    return comp
+
+
+def calls(rng, m):
+    """Functions, and what calls them."""
+    nets, before = sorted(m.networks), sorted(m.components)
+    account = lambda: rng.choice([None, *sorted(m.accounts)])
+    guard = lambda: rng.choice([["Shut"], ["Shut"], ["FwA"], ["FwB"], []])
+    m.firewalls["Shut"] = (False, [])
+    fns = [f"Lam{i}" for i in range(rng.choice([1, 1, 2]))]
+    m.roles["Lams"] = list(fns)
+    for f in fns:
+        on = rng.random() < 0.55
+        kind = rng.choice(["function", "function", "function", "container", "vm"])
+        comp = m.components[f] = {**blank(kind, [rng.choice(nets)] if on else []), "account": account()}
+        comp["guarded_by"] = guard() if on or rng.random() < 0.15 else []
+        if m.sets and rng.random() < 0.7:
+            comp["runs_as"] = [rng.choice(sorted(m.sets))]
+        made = {"function": "aws_lambda_function", "container": rng.choice(["google_cloud_run_v2_service", "aws_ecs_service", "google_cloud_run_v2_job"]),
+                "vm": rng.choice(["aws_lambda_function", "aws_instance"])}[kind]
+        how = rng.choice(["marked", "address", "both", "both", "hand"])
+        if how in ("marked", "both"):
+            written(comp, {"marked": "true"})
+        if how in ("address", "both"):
+            written(comp, {"terraform": f'"{made}.{f.lower()}"'})
+        if how != "hand" and rng.random() < 0.35:
+            written(comp, {"noUnseenCallers": rng.choice(["true", "true", "false"])})
+    m.calls_seen = {a for a in m.accounts if rng.random() < 0.35}
+
+    def senders(comp):
+        comp["senders"] = rng.choice([None, [], [], rng.sample(before + fns, 1), rng.sample([*before, "Lams"], 2)])
+        if comp["senders"] is not None and rng.random() < 0.35:
+            written(comp, {"sendersUnread": "true"})
+        return comp
+    relay = lambda to, nets: {**blank("alb", nets), "forwards_to": to, "guarded_by": guard(), rng.choice(["keeps_source", "passthrough", "plain", "plain"]): True}
+    olds = sorted(set(m.roles) - {"Lams"})
+    if rng.random() < 0.6:  # what is behind a relay on a network
+        behind = ["Lams"] if rng.random() < 0.3 or not olds else [rng.choice(olds)]
+        m.roles["Taps"] = ["Tap"]
+        m.components["Tap"] = relay(behind, [rng.choice(nets)] if rng.random() < 0.75 else [])
+    ways = ["Lams"] + [r for r in ("Taps",) if r in m.roles]
+    for q in ["Api"] + ["Hook"] * (rng.random() < 0.4):
+        if rng.random() < 0.8:
+            m.components[q] = senders({**blank("gateway", []), "delivers_to": rng.sample(ways + olds[:1], 1)})
+    if rng.random() < 0.6:  # a balancer with a channel behind it
+        m.components["Call"] = senders({**blank("call", []), "delivers_to": [rng.choice(ways)]})
+        if rng.random() < 0.6:
+            m.components["Call"]["senders"] = []
+        m.roles["Tg"] = ["Call"] + rng.sample(before, 1) * (rng.random() < 0.3)
+        m.components["Bal"] = relay(["Tg"], [rng.choice(nets)] if rng.random() < 0.85 else [])
+        m.components["Bal"]["guarded_by"] = rng.choice([["FwB"], ["FwA"], []])
+        if rng.random() < 0.3:
+            m.components["Call"]["senders"] = ["Bal"]
+        if rng.random() < 0.4:  # a machine that passes on, which code can run on
+            m.components["Bal"].update(type="vm", guarded_by=rng.choice([["FwB"], []]))
+    if m.sets and rng.random() < 0.25:  # two functions, each with the right to what the other may not touch
+        shape = m.sets[sorted(m.sets)[0]]
+        plain = {"account": None, "anyone": False, "created_by": [], "policies": [], "deny": [], "trust_accounts": [], "allow": [], "trusts": []}
+        blankset = lambda **k: {**copy.deepcopy(shape), **{x: v for x, v in plain.items() if x in shape}, **k}
+        m.sets.setdefault("Nobody", blankset())
+        for i in "PQ":
+            m.components[f"Box{i}"] = blank("s3", [])
+            m.sets[f"Runs{i}"] = blankset(allow=[{"action": "delete", "targets": [(f"Box{i}", False)], "conds": []}])
+            m.roles[f"Two{i}"] = [f"Lam{i}"]
+            fn = m.components[f"Lam{i}"] = {**blank("function", [rng.choice(nets)] if rng.random() < 0.7 else []), "guarded_by": ["Shut"],
+                                            "runs_as": [f"Runs{i}"], "account": account()}
+            if rng.random() < 0.6:
+                written(fn, {"marked": "true"})
+            else:
+                m.components[f"Api{i}"] = written({**blank("gateway", []), "delivers_to": [f"Two{i}"], "senders": []}, {"sendersUnread": "true"})
+    if rng.random() < 0.1:  # a function that sends on, as an `override` may say
+        senders(m.components[fns[0]])["delivers_to"] = [rng.choice(olds or ways)]
+    for r, cs in m.roles.items():
+        for c in cs:
+            comp = m.components[c]
+            comp["roles"] = [*comp["roles"], r] if r not in comp["roles"] else comp["roles"]
 
 
 def ancestors(m, n):
@@ -126,12 +215,16 @@ def blank(kind, nets):
 def text(m, more, extra, checks):
     out = []
     for line in R.text(m, []).splitlines():
+        a = re.match(r"const (\w+): Account = ", line)
+        if a and a.group(1) in getattr(m, "calls_seen", ()):
+            line = line[:-2] + ", noUnseenCallers: true }"
         n = re.match(r"const (\w+): Network = ", line)
         c = re.match(r"const (\w+): Component = ", line)
         if n:
             line = line[:-2] + more.get(n.group(1), "") + " }"
         if c:
             comp = m.components[c.group(1)]
+            line = line[:-2] + "".join(f", {k}: {v}" for k, v in comp.get("says", {}).items()) + " }"
             for key, field in (("keeps_source", "keepsSource"), ("passthrough", "passthrough")):
                 if comp.get(key):
                     line = line[:-2] + f", {field}: true }}"
@@ -200,7 +293,7 @@ class Replay:
     def meet(self, c, kept, exploited):
         comp = self.w.components[c]
         self.near.add(c)
-        if comp.get("forwards_to"):
+        if comp.get("forwards_to") and not comp.get("delivers_to"):
             keeps = comp.get("keeps_source") or comp.get("passthrough")
             self.relays.setdefault(c, []).append(frozenset(kept) if keeps else frozenset())
         return not exploited or self.exploit(c)
@@ -254,9 +347,15 @@ class Replay:
         m = re.match(r"^(\w+) forwards to (\w+)$", line)
         if m:
             r, c = m.groups()
+            if w.components[c].get("delivers_to"):
+                self.channels.add(c)
+                self.count["chain: a relay calls"] += 1
+                self.count["chain: code on a relay calls"] += r not in self.relays
+                return (r in self.relays or r in self.owned) and c in l.forwarded(w, r)
             for kept in self.relays.get(r, ()):
                 if self.member(w.components[r]["forwards_to"], c) and l.reached_from(r, kept, c):
                     self.count["chain: through a relay by a source it kept"] += not l.reached_from(r, frozenset(), c)
+                    self.count["chain: by a source that a message does not say"] += S.UNSAID in kept and not l.reached_from(r, frozenset(kept) - {S.UNSAID}, c)
                     return self.meet(c, {*kept, r}, exploited)
             return False
         m = re.match(r"^(\w+) puts a message in (\w+)$", line)
@@ -265,15 +364,19 @@ class Replay:
             named = w.components[q]["senders"]
             self.channels.add(q)
             return bool(w.components[q].get("delivers_to")) and (
-                named is None and (x in self.on or x in self.owned) or x in self.owned and any(x in w.roles.get(s, [s]) for s in named or ()))
+                named is None and (x in self.on or x in self.owned) or x in self.owned and q in l.forwarded(w, x) or x in self.owned and any(x in w.roles.get(s, [s]) for s in named or ()))
         m = re.match(r"^(\w+) delivers to (\w+)$", line)
         if m:
             q, c = m.groups()
             if q not in self.channels or not self.member(w.components[q]["delivers_to"], c):
                 return False
+            comp = w.components[c]
             self.near.add(c)
-            if w.components[c].get("delivers_to"):
+            if comp.get("delivers_to"):
                 self.channels.add(c)
+            elif comp.get("forwards_to"):
+                self.count["chain: a message for a relay"] += 1
+                self.relays.setdefault(c, []).append(frozenset({S.UNSAID} if comp.get("keeps_source") or comp.get("passthrough") else ()))
             self.count["chain: a message"] += 1
             return not exploited or self.exploit(c)
         m = re.match(r"^(\w+) runs as (.*)$", line)
@@ -415,6 +518,10 @@ def questions(rng, m):
     if "Vault" in m.components:
         out[0] = {"kind": "cannot", "origin": rng.choice([None, "Internet"]), "footholds": rng.choice([1, 2, 3]), "subject": "Nobody",
                   "subject_is_pattern": False, "action": "delete", "target": "Vault", "target_is_pattern": False}
+    if "BoxP" in m.components:
+        deeds = [{"action": "delete", "target": f"Box{i}", "target_is_pattern": False} for i in "PQ"]
+        out[1] = {"kind": "cannot", "origin": rng.choice([None, "Internet"]), "footholds": rng.choice([1, 2, 2, 3]), "subject": "Nobody",
+                  "subject_is_pattern": False, "both": deeds}
     for i in range(3):
         t = "Vault" if i == 0 and "Vault" in m.components else rng.choice(comps + sorted(m.roles))
         out.append({"kind": "resistsCompromise", "action": "any", "target": t, "target_is_pattern": False, "n": rng.choice([0, 1, 1, 2]),
@@ -455,6 +562,82 @@ def grown(rng, m):
         x = rng.choice(on)
         g.components[x]["attaches"] = sorted({*g.components[x]["attaches"], rng.choice(sorted(g.networks))})
     return g, kind, x
+
+
+def called_more(rng, m):
+    """A copy with one way more to call or to send, or one claim fewer: (the copy, what)."""
+    g = copy.deepcopy(m)
+    g.calls_seen = set(getattr(m, "calls_seen", ()))
+    comps = sorted(g.components)
+    channels = [c for c in comps if g.components[c].get("delivers_to")]
+    says = lambda k, v: [c for c in comps if g.components[c].get("says", {}).get(k) == v]
+    ways = ["channel"] * bool(g.roles) + ["sender", "unread", "relay calls"] * bool(channels) + ["relay"] * bool(g.roles)
+    ways += ["claim gone"] * bool(says("noUnseenCallers", "true")) + ["claim of an account gone"] * 3 * bool(g.calls_seen)
+    fns = [c for c in comps if g.components[c]["type"] == "function" and not g.components[c].get("says", {}).get("marked")]
+    ways += ["marked"] * bool(fns)
+    if not ways:
+        return g, None
+    kind = rng.choice(ways)
+    if kind == "channel":
+        g.components["Zc"] = {**blank("gateway", []), "delivers_to": [rng.choice(sorted(g.roles))], "senders": rng.choice([None, [], [rng.choice(comps)]])}
+    elif kind == "sender":
+        d = g.components[rng.choice(channels)]
+        if d["senders"] is not None:
+            d["senders"] = None if rng.random() < 0.3 else sorted({*d["senders"], rng.choice(comps)})
+            if d["senders"] is None:
+                d.get("says", {}).pop("sendersUnread", None)
+    elif kind == "unread":
+        d = g.components[rng.choice(channels)]
+        if d["senders"] is not None:
+            written(d, {"sendersUnread": "true"})
+    elif kind == "relay calls":  # one relay more in front of a channel
+        g.roles["Zr"] = [rng.choice(channels)]
+        g.components[g.roles["Zr"][0]]["roles"] = [*g.components[g.roles["Zr"][0]]["roles"], "Zr"]
+        g.components["Zl"] = {**blank("alb", [rng.choice(sorted(g.networks))]), "forwards_to": ["Zr"]}
+    elif kind == "relay":  # one more on a network, which connects
+        g.components["Zl"] = {**blank("alb", [rng.choice(sorted(g.networks))]), "forwards_to": [rng.choice(sorted(g.roles))]}
+    elif kind == "claim gone":
+        del g.components[rng.choice(says("noUnseenCallers", "true"))]["says"]["noUnseenCallers"]
+    elif kind == "claim of an account gone":
+        g.calls_seen.discard(rng.choice(sorted(g.calls_seen)))
+    else:
+        written(g.components[rng.choice(fns)], {"marked": "true"})
+    return g, kind
+
+
+EXEMPT = ("what somebody wrote has its first caller, who says how it is entered", "a relay or a caller says that no route is missing")
+
+
+def exempt(before, after, m, kind):
+    """Which of the two cases may move a verdict from `not decided` to `met`: both are about a reason that said that something
+    was not written, and it now is."""
+    why = before["why"] or ""
+    if before["v"] != "not decided" or after["v"] != "met":
+        return None
+    if "to no network" in why and kind == "channel":
+        named = why.split("; ")[-1].split(" attach")[0].split(", ")
+        fed = {c for d in m.components.values() for r in d.get("delivers_to") or [] for c in m.roles[r]}
+        # Not of what an import wrote.
+        if why.startswith("the target") or any(x not in fed and not m.components[x].get("says") for x in named if x in m.components):
+            return EXEMPT[0]
+    if "origin" in why and kind in ("relay", "relay calls", "channel", "sender"):
+        return EXEMPT[1]
+    return None
+
+
+def reason(why):
+    """The channels, the called parts and the parts on no network that a reason names."""
+    out = {"unread": [], "called": [], "loose": []}
+    for part in why.split("; "):
+        for key, words in (("unread", r"^the senders of (.*) are not all read$"), ("called", r"^(.*) may have callers that the model does not name$"),
+                           ("loose", r"^(.*) attach(?:es)? to no network$")):
+            m = re.match(words, part)
+            if m:
+                out[key] = m.group(1).split(", ")
+                break
+        else:
+            return None
+    return out
 
 
 def aside(c, x, before, after):
@@ -500,8 +683,10 @@ def one(args):
         b = binary_says(c)
         v = lang.verdict(c)
         kind = c["kind"] if c["kind"] == "cannot" else "resistsCompromise"
-        why = "" if b["v"] != "not decided" else ", no way from the origin" if "origin" in b["why"] else ", a component on no network"
+        why = "" if b["v"] != "not decided" else ", no way from the origin" if "origin" in b["why"] else ", a component on no network" \
+            if "to no network" in b["why"] else ", a call"
         count[f"{kind} {b['v']}{why}"] += 1
+        settled(lang, c, b, hold, count)
         hold("verdict", b["v"] == v, says(c), b["v"], v)
         if b["v"] != v:
             continue
@@ -519,9 +704,6 @@ def one(args):
             if used:
                 hold("chain", lang.reached_by(dict(fewer, subject=who, subject_is_pattern=False)) == [] if kind == "cannot" else not any(
                     len(s) < used for s in b["sets"]), says(c), "fewer holes are enough")
-        if b["v"] == "not decided" and "network" in b["why"]:
-            named = re.match(r"(.*) attach(?:es)? to no network", b["why"]).group(1).split(", ")
-            hold("doubt", all(not w.components[x].get("attaches") for x in named), says(c), b["why"])
         # The relations.
         reached = b["v"] == "unmet"
         hold("more", not reached or binary_says(rel[0])["v"] == "unmet", says(c))
@@ -533,6 +715,10 @@ def one(args):
             hold("verdict", p["v"] == lang.verdict(rel[1]), says(rel[1]), p["v"], lang.verdict(rel[1]))
             hold("plain", p["v"] != "unmet" or reached, says(c))
             count["plain: unmet with permissions alone"] += p["v"] == "met" and reached
+            settled(lang, rel[1], p, hold, count)
+            count["plain: a call"] += p["v"] == "not decided" and ("callers" in p["why"] or "senders" in p["why"])
+            if p["sets"] or p["v"] != "not decided":
+                hold("sets", sorted(p["sets"]) == sorted(lang.minimal_sets(rel[1])), says(rel[1]), p["sets"], lang.minimal_sets(rel[1]))
     g, kind, x = grown(rng, m)
     if g:
         after = verify(binary, text(g, more, extra, list(asked)))
@@ -545,6 +731,24 @@ def one(args):
                     count["grown: left aside"] += 1
                     continue
                 hold("grown", binary_says(c)["v"] != "unmet" or after[L.printed(c)]["v"] == "unmet", kind, says(c))
+    g, kind = called_more(rng, m)
+    everything = list(asked)
+    after = verify(binary, text(g, more, extra, everything)) if kind else "nothing to add to"
+    if isinstance(after, str):
+        count["a model with one call more that is refused"] += 1
+    else:
+        count[f"toward: {kind}"] += 1
+        order = ("unmet", "not decided", "met")
+        for c in asked.values():
+            if c["kind"] == "cannot" and "footholds" not in c:
+                continue
+            old, new = got[L.printed(c)], after[L.printed(c)]
+            why = exempt(old, new, m, kind)
+            if why:
+                count[f"exempt: {why}"] += 1
+                continue
+            hold("toward", order.index(new["v"]) <= order.index(old["v"]), kind, says(c), old["v"], old["why"], new["v"])
+            count[f"toward: {kind} changed a verdict"] += new["v"] != old["v"]
     bare = copy.deepcopy(m)
     bare.sets, bare.policies, bare.guardrails = {}, {}, {}
     for x in bare.components.values():
@@ -568,12 +772,39 @@ def one(args):
     return count, wrong
 
 
+def settled(lang, c, b, hold, count):
+    """Whether a reason is true, and names no channel and no called part too many."""
+    if b["v"] != "not decided" or b["why"] in ("the origin reaches no component", "the target attaches to no network"):
+        return
+    named = reason(b["why"])
+    hold("doubt", named is not None, says(c), b["why"])
+    if named is None:
+        return
+    opened, loose, w = {*named["unread"], *named["called"]}, set(named["loose"]), lang.wide()
+    hold("doubt", not opened & loose and all(not w.components[x].get("attaches") for x in loose), says(c), b["why"])
+    hold("doubt", all(w.components[x].get("unread") for x in named["unread"]) and all(map(lang.called, named["called"])), says(c), b["why"])
+    whos = lang.subjects(c) if c["kind"] == "cannot" else [None]
+    flips = [who for who in whos if lang.needs(c, who, opened, loose)]
+    hold("doubt", bool(flips), says(c), b["why"], "and that does not change it")
+    if opened:
+        hold("doubt", any(not any(lang.needs(c, who, opened - {x}, None) for x in opened) for who in flips), says(c), b["why"], "and one of them is not needed")
+        count["doubt: a channel"] += bool(named["unread"])
+        count["doubt: a called part"] += bool(named["called"])
+        count["doubt: several"] += len(opened) > 1
+        count["doubt: with one on no network"] += bool(loose)
+
+
 NEEDED = ("cannot unmet", "cannot met", "cannot not decided, no way from the origin", "cannot not decided, a component on no network",
           "resistsCompromise unmet", "resistsCompromise met", "resistsCompromise not decided, no way from the origin",
           "resistsCompromise not decided, a component on no network", "subjects", "sets", "chain", "doubt", "more", "plain", "zero", "bare",
           "grown", "chain: a takeover without a hole", "chain: several holes", "chain: a place that was gained", "chain: a message",
           "chain: compute that is started connects", "chain: through a relay by a source it kept", "chain: a key on an owned component",
           "chain: the code on a component does the deed to it", "zero: unmet with footholds 0 alone", "plain: unmet with permissions alone",
+          "cannot not decided, a call", "resistsCompromise not decided, a call", "plain: a call", "doubt: a channel", "doubt: a called part",
+          "doubt: several", "doubt: with one on no network", "chain: a relay calls", "chain: code on a relay calls", "chain: a message for a relay",
+          "chain: by a source that a message does not say", "toward", "toward: channel changed a verdict", "toward: sender changed a verdict",
+          "toward: unread changed a verdict", "toward: relay changed a verdict", "toward: relay calls changed a verdict",
+          "toward: claim gone changed a verdict", "toward: claim of an account gone changed a verdict", "toward: marked changed a verdict",
           "grown: allow", "grown: runs_as", "grown: attaches", "bare: some set")
 
 
