@@ -241,7 +241,7 @@ Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra
 
 ### Checked
 
-- **By hand:** 67 checks in `calls.infra` and 23 variants of the shop in `compromise_proto.py`, written from this memo before the code. Each of 22 rejected readings changes one of them.
+- **By hand:** 91 checks in `calls.infra` and 23 variants of the shop in `compromise_proto.py`, written from this memo: 67 of the checks before the code, the others for what the checks below did not see. Each of 22 rejected readings changes one of them.
 - **At random:** `joined.py` draws functions of an import and by hand, on a network and on none, APIs, relays that a message gets to, relays that call, unread senders and claims. `semantics.py` tries every set of holes. Compared are the verdicts, the minimal sets, each step of the chain, and the names of a reason: the check changes with those alone, and with one fewer it does not.
 - **The rule of the findings:** one more channel, sender, relay, `sendersUnread` or mark, or one claim fewer, moves no verdict toward `met`, but for the two cases above, which are counted.
 - **Mistakes planted in the code:** `mutants.py 'calls: *'`.

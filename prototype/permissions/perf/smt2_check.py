@@ -92,7 +92,9 @@ def z3_file(z3, path, text):
 def z3_model(binary, z3, path):
     d = tempfile.mkdtemp(prefix="p49z3")
     try:
-        subprocess.run([binary, "compromise", path, "--smt2", d], capture_output=True)
+        r = subprocess.run([binary, "compromise", path, "--smt2", d], capture_output=True, text=True)
+        if "error[" in r.stdout + r.stderr or r.returncode not in (0, 1, 2):
+            return None
         out = []
         for n in sorted(os.listdir(d)):
             p = os.path.join(d, n)
@@ -109,15 +111,20 @@ def z3(a):
         seed, count = a.oracle
         models += corpus.oracle(int(seed), int(count) // 2)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        rows = [r for rs in ex.map(lambda p: z3_model(a.binary, a.z3, p), models) for r in rs]
+        got = list(ex.map(lambda p: z3_model(a.binary, a.z3, p), models))
+    # A model that the binary refuses has no file, so that no answer of z3 would differ.
+    refused = [p for p, rs in zip(models, got) if rs is None]
+    rows = [r for rs in got for r in rs or ()]
     queries = sum(r[2] for r in rows)
     bad = [r for r in rows if not r[4]]
     sets = [r for r in rows if not r[1].startswith("cannot-")]
     print(f"models {len(models)}, files {len(rows)} ({len(sets)} set files), queries {queries}, "
-          f"files where z3 differs {len(bad)}")
+          f"files where z3 differs {len(bad)}, models refused {len(refused)}")
     for r in bad[:20]:
         print(f"  {r[0]} {r[1]}: {r[2]} answers for {r[3]} queries")
-    return 1 if bad else 0
+    for p in refused[:20]:
+        print(f"  refused: {p}")
+    return 1 if bad or refused else 0
 
 
 def main():

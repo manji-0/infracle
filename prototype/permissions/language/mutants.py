@@ -329,7 +329,7 @@ JOIN = {
     "join: one on no network is out of reach": (J, "                && (c.compromisable || !c.forwards_to.is_empty() || named.contains(&x))", "                && named.contains(&x)"),
     "join: a target on no network is out of reach": (J, "                && (c.compromisable || !c.forwards_to.is_empty() || named.contains(&x))", "                && (c.compromisable || !c.forwards_to.is_empty())"),
     "join: a store on no network is in doubt": (J, "                && needs_a_network(c)\n", ""),
-    "join: what a channel feeds is in doubt": (W, "        !self.by_message_alone(x)\n", "        true\n"),
+    "join: what a channel feeds is in doubt": (W, "!self.called.contains(&x) && !self.by_message_alone(x)", "!self.called.contains(&x)"),
     "join: what a channel feeds is safe behind a relay": (W, "            && !self.is_behind(x)\n", ""),
     "join: what a channel feeds is safe behind a firewall": (W, "            && c.guarded_by.is_empty()\n            && c.forwards_to", "            && c.forwards_to"),
     "join: what a channel feeds is safe when it relays": (W, "            && c.forwards_to.is_empty()\n", ""),

@@ -212,6 +212,22 @@ const I10Pool: Role = { label: "behind it", needs: 1 }
 const I10Fn: Component = { label: "claimed, on no network", type: "function", in: R, fulfils: [I10Pool], marked: true, noUnseenCallers: true }
 resistsCompromise(I10Fn, 0) // not decided
 resistsCompromise(I10Fn, 0).withPermissions() // not decided
+// What a relay calls is a foothold for what lies past it, also where no permission is asked of.
+const I11Lb: Component = { label: "balancer before a function", type: "lb", in: R, attaches: [Internet], guardedBy: [Open], forwardsTo: [I11Pool] }
+const I11Pool: Role = { label: "target group", needs: 1 }
+const I11Fn: Component = { label: "claimed, in a vpc", type: "function", in: R, attaches: [Priv], guardedBy: [Shut], fulfils: [I11Pool], marked: true, noUnseenCallers: true }
+const I11Fw: Firewall = { label: "admits the function", allows: [I11Fn] }
+const I11Db: Component = { label: "database", type: "rdbms", in: R, attaches: [Priv], guardedBy: [I11Fw] }
+resistsCompromise(I11Db, 0) // met
+resistsCompromise(I11Db, 1) // unmet
+resistsCompromise(I11Db, 1).withPermissions() // unmet
+// A member that a relay calls is reached, whatever is not said of another one on no network.
+const I12Any: Role = { label: "one that is called and one that is not", needs: 1 }
+const I12Lb: Component = { label: "balancer before one of two", type: "lb", in: R, attaches: [Internet], guardedBy: [Open], forwardsTo: [I12Pool] }
+const I12Pool: Role = { label: "target group", needs: 1 }
+const I12Fn: Component = { label: "not claimed, on no network", type: "function", in: R, fulfils: [I12Pool, I12Any], marked: true }
+const I12Vm: Component = { label: "server on no network", type: "vm", in: R, fulfils: [I12Any] }
+resistsCompromise(I12Any, 0) // unmet
 // Nor does it say to whom the function connects.
 const INet: Network = { label: "the subnet of a database" }
 const I6Web: Component = { label: "server", type: "vm", in: R, attaches: [Internet], guardedBy: [Open] }
