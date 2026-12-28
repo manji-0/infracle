@@ -6,7 +6,7 @@
 <!-- constrained-by ./compromise.md#computation -->
 <!-- constrained-by ./sat-performance.md#decision-1-what-a-chain-may-depend-on -->
 
-Status: **the user took every recommended Decision (2026-12-26). P52a to P52e are implemented ([P52a](#implemented-p52a), [P52b](#implemented-p52b), [P52c](#implemented-p52c), [P52d](#implemented-p52d), [P52e](#implemented-p52e)).** The user has not yet confirmed the [departures of P52e](#departures-from-decisions-9-and-10). The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
+Status: **the user took every recommended Decision (2026-12-26). P52a to P52e are implemented ([P52a](#implemented-p52a), [P52b](#implemented-p52b), [P52c](#implemented-p52c), [P52d](#implemented-p52d), [P52e](#implemented-p52e)).** The user confirmed the [departures of P52e](#departures-from-decisions-9-and-10) on 2026-12-28. The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
 
 ## Overview
 
@@ -847,7 +847,7 @@ The commands and results are in [the README](../prototype/permissions/language/R
 
 ## Open questions
 
-1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)? Still open after P52e.
+1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)? Yes, decided 2026-12-28: `PermissionsNotRead`, unless a check with `.withPermissions()` asks the same.
 2. How many rows of the action tables are `proves`? Answered in P52b: [68 of 521](#which-rows-prove).
 3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2? Yes, decided 2026-12-28: [Decision 12](#decision-12-the-short-way-to-say-that-no-denial-is-missing).
 4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. It is, since [P52d](#what-is-needed-and-what-is-down).

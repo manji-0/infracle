@@ -262,11 +262,15 @@ fn compromise_gives_the_five_verdicts_and_sets_of_the_example() {
     let run = infracle(&["compromise", &sample(SAMPLE)]);
     assert_eq!(run.code, 1, "{}", run.stdout);
     assert_eq!(verdict_lines(&run.stdout), VERDICTS);
-    // One warning: the partner's range, a foothold with no firewall.
+    // Each check is told that it reads no permissions, and the instances run as service accounts.
+    let unread = run.stdout.matches("warning[PermissionsNotRead]").count();
+    assert_eq!(unread, VERDICTS.len());
+    // One other warning: the partner's range, a foothold with no firewall.
     let warnings: Vec<&str> = run
         .stdout
         .lines()
         .filter(|l| l.contains(": warning[") || l.contains(": error["))
+        .filter(|l| !l.contains("[PermissionsNotRead]"))
         .collect();
     assert_eq!(warnings.len(), 1, "{}", run.stdout);
     assert!(

@@ -371,6 +371,7 @@ impl<'m> Attack<'m> {
             }))
             .chain(self.dead_entries())
             .chain(self.unattached())
+            .chain(self.permissions_not_read())
             .collect()
     }
 
@@ -518,6 +519,43 @@ impl<'m> Attack<'m> {
                     Code::Unattached,
                     comp.span,
                     format!("`{}` attaches no network, {read}; write `attaches`", comp.name),
+                )
+            })
+            .collect()
+    }
+
+    /// `PermissionsNotRead`: a check that reads no permissions, in a model where some component that can be taken over
+    /// runs as a set. A check with permissions of the same target and origin, and of as many components or more, has
+    /// answered it: what is `met` there is `met` without them.
+    fn permissions_not_read(&self) -> Vec<Diagnostic> {
+        let model = self.model;
+        let runs = |c: &&Component| c.compromisable && !c.runs_as.is_empty();
+        let mut holders = model.components.iter().filter(runs);
+        let Some(first) = holders.next() else {
+            return Vec::new();
+        };
+        let more = match holders.count() {
+            0 => "runs as a permission set".to_string(),
+            1 => "and 1 other run as permission sets".to_string(),
+            n => format!("and {n} others run as permission sets"),
+        };
+        let plain = model.compromise.iter().filter(|c| !c.permissions);
+        plain
+            .filter(|c| {
+                !model.compromise.iter().any(|w| {
+                    w.permissions && w.target == c.target && w.origin == c.origin && w.n >= c.n
+                })
+            })
+            .map(|c| {
+                Diagnostic::new(
+                    Code::PermissionsNotRead,
+                    c.span,
+                    format!(
+                        "this check follows connections and messages alone, and `{}` {more}: what these let an \
+                         attacker do after a takeover is not counted; write `.withPermissions()`, here or on a \
+                         second check of the same target",
+                        first.name
+                    ),
                 )
             })
             .collect()

@@ -324,11 +324,14 @@ fn compromise_gives_the_verdicts_of_the_example() {
     let run = infracle(&["compromise", &sample(SAMPLE)]);
     assert_eq!(run.code, 1, "{}", run.stdout);
     assert_eq!(verdict_lines(&run.stdout), VERDICTS);
-    // The warnings of the example (docs/compromise.md, S3c example).
+    // Each check is told that it reads no permissions, which the compute of the example has.
+    let unread = run.stdout.matches("warning[PermissionsNotRead]").count();
+    assert_eq!(unread, VERDICTS.len());
+    // The other warnings of the example (docs/compromise.md, S3c example).
     let warnings: Vec<&str> = run
         .stdout
         .lines()
-        .filter(|l| l.contains(": warning["))
+        .filter(|l| l.contains(": warning[") && !l.contains("[PermissionsNotRead]"))
         .map(|l| l.split_once(": warning[").unwrap().1)
         .collect();
     assert_eq!(

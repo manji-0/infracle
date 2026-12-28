@@ -409,6 +409,44 @@ fn an_import_answers_both_forms_and_drift_compares_the_network_and_the_permissio
     );
 }
 
+/// A plain `resistsCompromise` beside compute that runs as a set says that it reads none, unless the same question is
+/// asked with permissions.
+#[test]
+fn a_plain_check_says_that_it_reads_no_permissions_where_compute_has_some() {
+    let model = "const Region1: Region = { label: \"r\" }\n\
+                 const Internet: Network = { label: \"i\" }\n\
+                 const Vpc: Network = { label: \"v\" }\n\
+                 const Shut: Firewall = { label: \"s\", allows: [] }\n\
+                 const Data: Role = { label: \"d\", needs: 1 }\n\
+                 const Db: Component = { label: \"db\", type: \"rdbms\", in: Region1, fulfils: [Data], attaches: [Vpc], guardedBy: [Shut] }\n\
+                 const Purge: PermissionSet = { label: \"p\", allow: [delete(Db)], trusts: [] }\n";
+    let web = |fields: &str| {
+        format!("{model}const Web: Component = {{ label: \"w\", type: \"vm\", in: Region1, fulfils: [Data], attaches: [Internet], guardedBy: [Shut]{fields} }}\n")
+    };
+    let told = |fields: &str, checks: &str| {
+        let (_dir, path) = fixture(&format!("{}{checks}\n", web(fields)));
+        let run = infracle(&["verify", &path]);
+        assert!(!run.stdout.contains("error["), "{}", run.stdout);
+        run.stdout.matches("warning[PermissionsNotRead]").count()
+    };
+    let runs = ", runsAs: [Purge]";
+    assert_eq!(told(runs, "resistsCompromise(Db, 1)"), 1);
+    assert_eq!(told("", "resistsCompromise(Db, 1)"), 0);
+    // What cannot be taken over uses no set for the attacker.
+    let never = ", runsAs: [Purge], compromisable: false";
+    assert_eq!(told(never, "resistsCompromise(Db, 1)"), 0);
+    let joined = "resistsCompromise(Db, 1)\nresistsCompromise(Db, 1).withPermissions()";
+    assert_eq!(told(runs, joined), 0);
+    let more = "resistsCompromise(Db, 1)\nresistsCompromise(Db, 2).withPermissions()";
+    assert_eq!(told(runs, more), 0);
+    // Fewer holes, another origin or another target answer another question.
+    for other in ["(Db, 0)", "(Db, 1).from(Vpc)", "(Web, 1)"] {
+        let checks =
+            format!("resistsCompromise(Db, 1)\nresistsCompromise{other}.withPermissions()");
+        assert_eq!(told(runs, &checks), 1, "{other}");
+    }
+}
+
 /// A place that the model does not name is one from which nobody without `.from` is kept, and one where compute can be
 /// started.
 #[test]

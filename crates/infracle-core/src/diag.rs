@@ -118,6 +118,9 @@ pub enum Code {
     /// A component the compromise checks connect to or through attaches no network, so nothing
     /// reaches it.
     Unattached,
+    /// A `resistsCompromise` without `.withPermissions()` in a model where compute that can be taken over runs as a
+    /// permission set: its `met` says nothing of what the set may do (docs/permission-questions.md, Decision 9).
+    PermissionsNotRead,
     /// A role's configuration falls outside what its `sla` measures (`slaAcross`): under
     /// `--basis sla` its members count in place of the contract (docs/presets.md).
     SlaConditionUnmet,
@@ -174,6 +177,7 @@ impl Code {
             | Code::NotFailover
             | Code::NeverConnects
             | Code::Unattached
+            | Code::PermissionsNotRead
             | Code::SlaConditionUnmet
             | Code::OrderNotRead
             | Code::UnmatchedPattern
