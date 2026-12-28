@@ -2437,7 +2437,11 @@ fn drift_takes_what_a_set_requires_from_the_user() {
     let can = "can(IamRoleAtk, \"write\", SqsQueueJobs).during(Lose)";
     for requires in ["[Idp]", "[]"] {
         let over = format!("override IamRoleAtk {{ requires: {requires} }}");
-        for more in ["", "\noverride SqsQueueJobs { requires: [] }", "\noverride SqsQueueJobs { requires: [Idp] }"] {
+        for more in [
+            "",
+            "\noverride SqsQueueJobs { requires: [] }",
+            "\noverride SqsQueueJobs { requires: [Idp] }",
+        ] {
             let (code, out) = got.drift(str::to_string, &format!("{outage}\n{over}{more}\n{can}"));
             assert_eq!(code, 0, "{requires}{more}: {out}");
         }

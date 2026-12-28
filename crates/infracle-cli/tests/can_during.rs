@@ -285,7 +285,7 @@ const Op: PermissionSet = { label: "o", allow: [read(Db, Pass), write(Db), delet
     let deeds = ["read", "write", "delete"];
     let ask = |target: &str, more: &str| {
         let line = |d: &&str| format!("can(Op, \"{d}\", {target}).from(Corp).during({more})");
-        let checks: Vec<String> = deeds.iter().map(|d| line(d)).collect();
+        let checks: Vec<String> = deeds.iter().map(line).collect();
         let of = verdicts(&format!("{model}{}", checks.join("\n")));
         let end = |v: &String| v.split_once(&format!("{more}: ")).unwrap().1.to_string();
         of.iter().map(end).collect::<Vec<String>>()
@@ -396,4 +396,48 @@ fn every_output_knows_the_scenario() {
     }
     let plain = run("verify", &format!("{SETS}can(Sso, \"delete\", Db)"));
     assert!(!plain.stdout.contains("during"), "{}", plain.stdout);
+}
+
+/// The last step is one that is done as well: a login that is nearer has nothing to log in to.
+#[test]
+fn a_met_does_not_print_a_login_to_what_is_down() {
+    let model = r#"const Corp: Network = { label: "c" }
+const Wall: Firewall = { label: "w", allows: [Corp] }
+const Sql: Component = { label: "s", type: "rdbms", in: R, attaches: [Corp], guardedBy: [Wall] }
+const LoseSql: Scenario = { label: "s", fails: [Sql] }
+const Root: PermissionSet = { label: "its login", allow: [delete(Sql)], trusts: [], requires: [] }
+const Pass: Component = { label: "p", type: "secret", in: R, unlocks: [Root] }
+const Op: PermissionSet = { label: "o", allow: [read(Pass)], trusts: [], requires: [] }
+const Near: PermissionSet = { label: "n", allow: [], trusts: [Op], requires: [] }
+const Far: PermissionSet = { label: "f", allow: [delete(Sql)], trusts: [Near], requires: [] }
+"#;
+    let check = "can(Op, \"delete\", Sql).from(Corp)";
+    let got = verdicts(&format!("{model}{check}\n{check}.during(LoseSql)"));
+    assert_eq!(
+        got,
+        [
+            "can(Op, \"delete\", Sql) from Corp: met / Op reads Pass / Pass unlocks Root / Root deletes Sql",
+            "can(Op, \"delete\", Sql) from Corp during LoseSql: met / Op assumes Near / Near assumes Far / Far deletes Sql",
+        ]
+    );
+}
+
+/// Nor is a set that the subject does not come to hold on the way, though the check names it; and a scenario that
+/// a `can` names is judged by what that check reads, not by the services.
+#[test]
+fn no_warning_where_nothing_is_wrong() {
+    let nobody = "const Nobody: PermissionSet = { label: \"n\", allow: [], trusts: [] }\n";
+    let hold = format!("{SETS}{nobody}can(Start, \"hold\", Nobody).during(LoseIdp)");
+    assert_eq!(diagnostics(&hold), [""; 0]);
+    let whole = run(
+        "check",
+        &format!("{SETS}can(Sso, \"delete\", Db).during(LoseIdp)"),
+    );
+    let vacuous = |s: &str| {
+        whole
+            .stdout
+            .contains(&format!("scenario `{s}` fails nothing"))
+    };
+    assert!(!vacuous("LoseIdp"), "{}", whole.stdout);
+    assert!(vacuous("LoseAz1"), "{}", whole.stdout);
 }
