@@ -6,7 +6,7 @@
 <!-- constrained-by ./permission-questions.md#departures-from-decisions-9-and-10 -->
 <!-- constrained-by ./data-policies.md#decision-8-a-functions-resource-policy -->
 
-Status: **proposed on 2026-12-29. No Decision is taken and nothing is implemented.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
+Status: **the user took every recommended Decision (2026-12-29). Nothing is implemented yet.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
 
 A function in a VPC with a function URL that is open to everybody counts as out of reach. `resistsCompromise` and `cannot(...).withFootholds(n)` are `met` where an attacker needs no takeover at all. The import does not read the URL, and the way to write it by hand that the documentation advised gives the same wrong `met`.
 
