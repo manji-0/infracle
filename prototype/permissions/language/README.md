@@ -12,14 +12,33 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `oracle.py` | Random models against the binary where it can answer, and against every settling of the marks where it cannot. A `can` is asked of both: the verdict, the chain, the places and that what a `not decided` rests on is enough and none of it can be left out. `--forms`: only the forms of P52a. `--can`: only `can`. `--one SEED`: one model. `--keep DIR` writes their models, for `../perf/smt2_check.py z3` | `python3 prototype/permissions/language/oracle.py B [count] [seed] [--forms\|--can] [--one SEED] [--keep DIR] [--jobs N]` |
 | `alone.py` | A pattern against every set and every component asked alone, by the binary only, so that a wrong rule for who is a subject shows | `python3 prototype/permissions/language/alone.py B [count] [seed]` |
 | `mutants.py` | Plants a mistake at a time in the code of P52a and of P52c: `load.py`, `oracle.py` or a test must see each | `python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]` |
-| `imports.py` | 70 Terraform states, one or more for each class of mark: what `can` says of the import as the binary writes it, by the binary and by `semantics.py`, what the verdict rests on, and what it would say without the marks. It has the one rejected reading that `core.infra` cannot hold | `python3 prototype/permissions/language/imports.py [B] [-v]` |
-| `sound.py` | Random states of AWS and Google Cloud: `can` on the import against an evaluator of the providers' own rules, which reads neither the import nor its tables. `met` where it says no is a failure, and so is a kind of question that is never `met` | `python3 prototype/permissions/language/sound.py B [--seeds N] [--first N] [--cloud aws\|gcp] [--jobs N] [--keep DIR] [--why 'KIND DEED']` |
+| `imports.py` | 76 Terraform states, one or more for each class of mark: what `can` says of the import as the binary writes it, by the binary and by `semantics.py`, what the verdict rests on, and what it would say without the marks. It has the one rejected reading that `core.infra` cannot hold | `python3 prototype/permissions/language/imports.py [B] [-v]` |
+| `sound.py` | Random states of AWS and Google Cloud: `can` on the import against an evaluator of the providers' own rules, which reads neither the import nor its tables. `met` where it says no is a failure, and so is a kind of question that is never `met` | `python3 prototype/permissions/language/sound.py B [--seeds N] [--first N] [--cloud aws\|gcp\|aws-word\|gcp-word] [--jobs N] [--keep DIR] [--why 'KIND DEED']` |
 | `import_mutants.py` | Takes away one mark of the import at a time, at every place that writes one: `imports.py`, `sound.py` or a test must see each | `python3 prototype/permissions/language/import_mutants.py [--jobs N] [--list] [PART OF A NAME...]` |
 | `short.py` | Whether `noUnseenDenials` of an account means the same as `override X { deny: [] }` for each guardrail that it settles: verdicts, what they rest on, `drift` and `import --check`, on random states | `python3 prototype/permissions/language/short.py B [--seeds N] [--first N]` |
 | `cost.py` | What `can` costs: the models of `../perf/gen.py`, components of unknown account, the largest tracked states | `python3 prototype/permissions/language/cost.py B` |
 | `marks.py` | Whether P52b changes nothing but the marks, and P52c nothing but `unseenIn` (`--before COMMIT`): every tracked model on two binaries, and every tracked state, or those of a directory, imported by both | `python3 prototype/permissions/language/marks.py models\|states R B [--before COMMIT] [STATE or DIR ...]` |
 | `share.py` | How much `can` would decide of the tracked states, and how much once the user settles what no state shows | `python3 prototype/permissions/language/share.py B [STATE ...]` |
 | `notes.py`, `data/notes.txt` | Which way each note of the import errs. With files, it sorts their notes | `python3 prototype/permissions/language/notes.py [FILE.infra ...]` |
+
+## Results after a trace in the state stopped being settled (2026-12-28)
+
+The review of P52c found that `noUnseenDenials` settled denials of which the state holds a part ([A trace in the state](../../../docs/permission-questions.md#a-trace-in-the-state)). `R` is the binary of `aae671c`, `B` that of `3cd2028`. `can.rs` did not change, so `oracle.py` and `alone.py` were run before the correction only.
+
+| Command | Result |
+|---|---|
+| `oracle.py B 1500 90210`, `oracle.py B 3000 555001 --can`, `alone.py B 800 90210` on `6e49e42` | differences 0; no rule untried |
+| `load.py --core B` | 110 checks, failures 0 |
+| `imports.py B` | 76 cases, failures 0. The binary of `6e49e42` fails 5 of them |
+| `sound.py --cloud aws-word --seeds 800 --first 100`, the same for `gcp-word`, on `6e49e42` | 37,419 questions, wrong 298 |
+| The same on `B` | wrong 0 |
+| `sound.py B --cloud aws --seeds 1500 --first 9100000`, `gcp` from 9300000 | 70,039 questions, wrong 0 |
+| `sound.py B --cloud aws-word --seeds 2500 --first 9200000`, `gcp-word` from 9400000 | 117,147 questions, wrong 0. In AWS 288 that are truly allowed are `unmet`: the policy of the key is not read, and it names the set. The import has a note there |
+| `short.py B` | 1,200 states, differences 0 |
+| `share.py B` | of 265 questions that are not `unmet`, met 0 as imported, 138 with `noUnseenDenials`, 142 once attached policies are settled too |
+| `marks.py models R B --before aae671c` | 1,869 models, 4,623 files of `--smt2`, differing 0. Write the `out/` of `../p47`, `../guardrails` and `../templates` with `R` first |
+| `import_mutants.py "a trace" UnreadPolic doubt` | 46 mistakes, unseen 0. The places that these words do not name were not run again |
+| `checks.py` of `../p47`, `../guardrails`, `../templates`, `../compute`, `../datastores` | failures 0 |
 
 ## Results with P52c (2026-12-28)
 
