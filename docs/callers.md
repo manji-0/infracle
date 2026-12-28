@@ -6,7 +6,7 @@
 <!-- constrained-by ./permission-questions.md#departures-from-decisions-9-and-10 -->
 <!-- constrained-by ./data-policies.md#decision-8-a-functions-resource-policy -->
 
-Status: **the user took every recommended Decision (2026-12-29). Nothing is implemented yet.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
+Status: **the user took every recommended Decision (2026-12-29). No stage is implemented yet.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
 
 A function in a VPC with a function URL that is open to everybody counts as out of reach. `resistsCompromise` and `cannot(...).withFootholds(n)` are `met` where an attacker needs no takeover at all. The import does not read the URL, and the way to write it by hand that the documentation advised gives the same wrong `met`.
 
@@ -41,7 +41,7 @@ A function in a VPC with a function URL that is open to everybody counts as out 
 |---|---|---|
 | An open function URL on `notifier` (no VPC) and `worker` (VPC) | Both `met` | Both `unmet` |
 | An HTTP API with open routes to both | Both `met` | Both `unmet` |
-| A load balancer whose target is `worker` | **`check` rejects the generated model** (`RoleUnderfilled`) | `unmet` |
+| A load balancer whose target is `worker` | `check` rejected the generated model (`RoleUnderfilled`) until 2026-12-29; now `met` | `unmet` |
 
 **A way in that nobody can use hides a doubt.** An imported function on no network is `not decided`. Add a channel with `senders: []` that delivers to it, and it is `met`. So an import that merely wrote each URL as a channel would turn `not decided` into `met` for a URL that only IAM opens. Any stage below has to keep this rule: **one more resource that lets somebody call never moves a verdict toward `met`.**
 
@@ -95,7 +95,7 @@ Two real arrangements cross from one kind to the other, and neither can be writt
 
 **Recommended: (a).** Each rule only adds a way, so the closure stays monotone. `senders: [Alb]` still gives nothing: a relay has no credentials, and only its `forwardsTo` says what it calls.
 
-**Who fulfils the target group.** The function does. Load balancers `requires` their target groups (P21), so the balancer then goes down with its function. If the channel, which has no figure, were a member, the group would survive the loss of the function. So the channel gets a role of its own, which only `forwardsTo` names. This alone also repairs the model that `check` rejects.
+**Who fulfils the target group.** The function does. Load balancers `requires` their target groups (P21), so the balancer then goes down with its function. If the channel, which has no figure, were a member, the group would survive the loss of the function. So the channel gets a role of its own, which only `forwardsTo` names. Without a member, `check` rejects the model.
 
 **A warning for models written by the old advice.** They stay `met`, since a hand-written connection to a function in a VPC means what it says. A relay that forwards to a part of `type: "function"` without a channel to it gets a warning that says to write the channel.
 
@@ -213,10 +213,10 @@ The same mistake exists there. The import writes a note, `that path is not model
 |---|---|
 | P54a | The language and both checks: Decisions 2, 3 and 4 |
 | P54b | AWS functions: URLs, permissions and direct calls (Decision 5) |
-| P54c | API Gateway, VPC links, and load balancers with a function as the target, with the model that `check` rejects today (Decisions 2 and 6) |
+| P54c | API Gateway, VPC links, and load balancers with a function as the target (Decisions 2 and 6) |
 | P54d | Cloud Run and Cloud Run functions (Decision 7) |
 
-The model that `check` rejects can be repaired ahead of these stages: the function fulfils its target group (Decision 2). Until P54c the way in through the balancer would stay unread, with a note.
+Ahead of these stages, on 2026-12-29: a function fulfils its target group (Decision 2), so `check` takes the model. The way in through the balancer stays unread until P54c, with a note.
 
 ### How each stage is checked
 

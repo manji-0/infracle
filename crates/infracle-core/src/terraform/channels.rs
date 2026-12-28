@@ -837,8 +837,22 @@ fn declare_functions<'a>(
             let groups = guards.iter().map(|a| Identity::Resource((*a).clone()));
             fields.push(Field::GuardedBy(groups.collect()));
         }
-        if let Some(roles) = fulfils.get(&f.address) {
-            fields.push(Field::Fulfils(roles.clone()));
+        let mut roles = fulfils.get(&f.address).cloned().unwrap_or_default();
+        let calling = super::registry::target_groups_calling(require(f, "arn")?, ids);
+        if !calling.is_empty() {
+            let groups: Vec<&str> = calling.iter().map(|g| g.as_str()).collect();
+            notes.other(
+                &f.address,
+                format!(
+                    "a load balancer calls it through {}; resistsCompromise reads connections alone and says \
+                     nothing of that way in",
+                    groups.join(", ")
+                ),
+            );
+        }
+        roles.extend(calling.into_iter().map(Fulfil::of));
+        if !roles.is_empty() {
+            fields.push(Field::Fulfils(roles));
         }
         p.declare_channel(f, Ty::Preset(Preset::Lambda), fields);
     }

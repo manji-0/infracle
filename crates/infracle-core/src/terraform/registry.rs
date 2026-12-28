@@ -2,7 +2,7 @@
 //! is the one place that says what the generator does with a type. A type that is not in it is
 //! not modeled. Adding a type is adding an entry and its rule.
 
-use super::build::{require, BuildError, Pass};
+use super::build::{require, BuildError, Ids, Pass};
 use super::cloudflare;
 use super::compute_aws;
 use super::compute_gcp;
@@ -12,7 +12,7 @@ use super::hybrid;
 use super::skeleton::{
     Field, Fulfil, Identity, Place, Preset, RouteEntry, RouteKey, Target, Ty, Wrap,
 };
-use super::state::{Attrs, Resource};
+use super::state::{Address, Attrs, Resource};
 use super::stores;
 use std::collections::BTreeSet;
 
@@ -660,18 +660,32 @@ fn target_groups_of(instance: &Resource, p: &Pass<'_>) -> Vec<Fulfil> {
     let Some(id) = instance.id() else {
         return Vec::new();
     };
-    let attachments = p.ids.of_type("aws_lb_target_group_attachment");
-    p.ids
-        .of_type("aws_lb_target_group")
+    let groups = target_groups_with(p.ids, |target| target == id);
+    groups.into_iter().map(Fulfil::of).collect()
+}
+
+/// The target groups that call a function, in the order of the state. A target is the ARN of the function,
+/// with a version or an alias perhaps.
+pub(super) fn target_groups_calling<'a>(function: &str, ids: &Ids<'a>) -> Vec<&'a Address> {
+    target_groups_with(ids, |target| {
+        let rest = target.strip_prefix(function);
+        rest.is_some_and(|r| r.is_empty() || r.starts_with(':'))
+    })
+}
+
+/// The target groups in which a target that `is_it` accepts is registered.
+fn target_groups_with<'a>(ids: &Ids<'a>, is_it: impl Fn(&str) -> bool) -> Vec<&'a Address> {
+    let attachments = ids.of_type("aws_lb_target_group_attachment");
+    ids.of_type("aws_lb_target_group")
         .iter()
         .filter(|tg| {
             attachments.iter().any(|a| {
-                a.attrs.text("target_id") == Some(id)
+                a.attrs.text("target_id").is_some_and(&is_it)
                     && a.attrs.text("target_group_arn").is_some()
                     && a.attrs.text("target_group_arn") == tg.arn()
             })
         })
-        .map(|tg| Fulfil::of(&tg.address))
+        .map(|tg| &tg.address)
         .collect()
 }
 
