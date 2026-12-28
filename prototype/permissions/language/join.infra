@@ -164,6 +164,10 @@ const UtStore: Component = { label: "store", type: "s3", in: R }
 const UtRole: PermissionSet = { label: "deletes the store", allow: [delete(UtStore)], trusts: [] }
 const UtTask: Component = { label: "task of an import that reads the queue", type: "container", in: R, fulfils: [UWorkers], runsAs: [UtRole], terraform: "aws_ecs_service.ut" }
 cannot(Nil, "delete", UtStore).from(Internet).withFootholds(1) // not decided
+const UuStore: Component = { label: "store", type: "s3", in: R }
+const UuRole: PermissionSet = { label: "deletes the store", allow: [delete(UuStore)], trusts: [] }
+const UuVm: Component = { label: "machine of an import, without the address of a resource", type: "vm", in: R, fulfils: [UWorkers], runsAs: [UuRole], marked: true }
+cannot(Nil, "delete", UuStore).from(Internet).withFootholds(1) // not decided
 const UgStore: Component = { label: "store", type: "s3", in: R }
 const UgRole: PermissionSet = { label: "deletes the store", allow: [delete(UgStore)], trusts: [] }
 const UgRun: Component = { label: "service that has the address of a resource", type: "container", in: R, fulfils: [UWorkers], runsAs: [UgRole], terraform: "google_cloud_run_v2_service.ug" }

@@ -9,7 +9,7 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `semantics.py` | The proposed rules by explicit fixpoints, on the P51 oracle (`../compute/oracle.py`), and 122 rejected readings, each named by its Decision | used by the others |
 | `outage.py` | What is up while a scenario lasts, by recursion over the declarations, from the documents of the language | used by `semantics.py` |
 | `core.infra` | 174 verdicts derived by hand, one beside each check | read by `load.py --core` |
-| `join.infra` | 77 verdicts of the joined checks derived by hand, with a case for each departure of P52e from the memo | read by `load.py --core` |
+| `join.infra` | 78 verdicts of the joined checks derived by hand, with a case for each departure of P52e from the memo | read by `load.py --core` |
 | `calls.infra` | 67 verdicts derived by hand from [callers.md](../../../docs/callers.md) (P54a): messages for relays, relays that call, senders that are not read, callers that no state shows, claims and overrides | read by `load.py --core` and `crates/infracle-cli/tests/calls.rs` |
 | `load.py` | `--core`: `semantics.py` gives the verdicts, each rejected reading but one changes a verdict, the two extreme worlds answer for all of them (for a check with `.during`, for every settling of what the outage leaves unknown in these two), and the binary gives the verdict of each sentence it reads, with the list of who reaches the target. `--today`: what the binary says to each form of a later stage. With a file: every verdict, and what a `not decided` rests on | `python3 prototype/permissions/language/load.py --core B`, `--today B`, or `FILE.infra` |
 | `oracle.py` | Random models against the binary where it can answer, and against every settling of the marks where it cannot. A `can` is asked of both: the verdict, the chain, the places and that what a `not decided` rests on is enough and none of it can be left out. `--forms`: only the forms of P52a. `--can`: only `can`. `--one SEED`: one model. `--keep DIR` writes their models, for `../perf/smt2_check.py z3` | `python3 prototype/permissions/language/oracle.py B [count] [seed] [--forms\|--can] [--one SEED] [--keep DIR] [--jobs N]` |
@@ -32,10 +32,10 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 
 | Command | Result |
 |---|---|
-| `load.py --core B` | 318 checks, 67 of them in `calls.infra`, 122 rejected readings, all asked of the binary, failures 0 |
+| `load.py --core B` | 319 checks, 67 of them in `calls.infra`, 122 rejected readings, all asked of the binary, failures 0 |
 | `joined.py B 500` with seeds 5, 6 and 7, on an earlier state of the code | differences 1, from a relation that was drawn too wide (below); code on a relay that calls was not tried, and is since |
 | `joined.py B 600` with seeds 11 and 12, `joined.py B 250 13` | 15,279 verdicts and 30,036 comparisons with one caller more, differences 0. Seeds 11 and 12 counted no code on a relay that calls, since the count looked for another line of the chain; 13 has it four times, and no claim whose loss changes a verdict, which 11 and 12 have |
-| `mutants.py 'calls: *'` | 41 mistakes; 3 were unseen, got a case in `calls.rs`, and are seen |
+| `mutants.py 'calls: *'` | 41 mistakes; 3 were unseen, got a case in `calls.rs`, and are seen. Of nine of the older mistakes whose code moved, one was unseen, since the case for it is now a call; `UuVm` in `join.infra` is for it |
 | `../perf/smt2_check.py z3 B Z3` on 45 models of `joined.py` and `calls.infra`, `Z3` 5.5.0 | 23,896 queries in 2,243 files, files where z3 differs 0. In the files that end in `-open`, 74 answers are `sat` and 207 `unsat` |
 | `marks.py models R B` | 1,630 models: 20 differ, all of them with an imported function or service, or with the list of fields in an error. In 18 of them no verdict does |
 | 500 models of the `joined.py` before P54a, on `R` and `B` | 14 differ beyond the new warning `ConnectsToFunction`. In each a channel delivers to a relay or to another channel, or a relay forwards to a channel |
