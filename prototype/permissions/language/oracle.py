@@ -586,9 +586,12 @@ def one(args):
             wrong.append((name, seed, why))
     # today
     hold("today", got[say(plain["subject"], plain, plain["origin"])] == lang.cannot(plain), plain, lang.cannot(plain))
-    v = lang.resists(resists[0])
-    hold("today", got[r_text] == v and (v == "not decided" or sorted(found[r_text]) == sorted(lang.minimal_sets(resists[0]))),
-         r_text, got[r_text], v, found[r_text], lang.minimal_sets(resists[0]))
+    # The file has no mark and no address, so nothing in it is a function that an import wrote.
+    lang.called = lambda c: False
+    v, least = lang.resists(resists[0]), sorted(lang.minimal_sets(resists[0]))
+    del lang.called
+    hold("today", got[r_text] == v and (v == "not decided" or sorted(found[r_text]) == least),
+         r_text, got[r_text], v, found[r_text], least)
     count["today: resistsCompromise " + v] += 1
     # worlds and sound
     for c in cans:
