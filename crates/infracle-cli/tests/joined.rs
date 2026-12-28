@@ -378,3 +378,21 @@ fn an_import_answers_both_forms_and_drift_compares_the_network_and_the_permissio
         drift.stdout
     );
 }
+
+/// A place that the model does not name is one from which nobody without `.from` is kept, and one where compute can be
+/// started.
+#[test]
+fn a_request_can_come_from_a_place_that_no_network_of_the_model_is() {
+    let model = "const Lan: Network = { label: \"l\" }\n\
+                 const Abroad: PermissionSet = { label: \"a\", allow: [delete(Db).notFrom(Internet, Vpc, Lan)], trusts: [] }\n\
+                 const Starter: PermissionSet = { label: \"s\", allow: [pass(Abroad)], trusts: [] }\n";
+    let text = "cannot(Abroad, \"delete\", Db).withFootholds(0)\n\
+                cannot(Abroad, \"delete\", Db).from(Internet).withFootholds(0)\n\
+                cannot(Starter, \"delete\", Db).from(Internet).withFootholds(0)";
+    assert_eq!(
+        checks(&run("verify", &format!("{model}{text}"))),
+        "cannot(Abroad, \"delete\", Db) with footholds 0: unmet\n  exploited: none\n  Abroad deletes Db from elsewhere\n\
+         cannot(Abroad, \"delete\", Db) from Internet with footholds 0: met\n\
+         cannot(Starter, \"delete\", Db) from Internet with footholds 0: unmet\n  exploited: none\n  Starter passes Abroad\n  Abroad deletes Db from elsewhere (compute that is started)\n"
+    );
+}
