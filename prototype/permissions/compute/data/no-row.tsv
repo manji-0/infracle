@@ -103,7 +103,7 @@ codebuild:(CreateFleet|UpdateFleet|DeleteFleet)	other	a fleet; a new role needs 
 codebuild:(RetryBuild|RetryBuildBatch|StopBuild|StopBuildBatch|StopSandbox|DeleteBuildBatch|BatchDeleteBuilds|InvalidateProjectCache)	nothing	it repeats or ends a run
 codebuild:(CreateWebhook|UpdateWebhook)	gap	it decides which pushes and pull requests start a build, so whose code runs
 codebuild:(ImportSourceCredentials|PersistOAuthToken|DeleteSourceCredentials|DeleteOAuthToken|DeleteWebhook)	nothing	credentials for the source host; the project still names the source
-codebuild:(PutResourcePolicy|DeleteResourcePolicy|UpdateProjectVisibility)	nothing	AWS: who gets a shared project cannot edit or run it
+codebuild:(DeleteResourcePolicy|UpdateProjectVisibility)	nothing	it takes rights away, or shows the results of builds
 codebuild:(CreateReport|CreateReportGroup|UpdateReport|UpdateReportGroup|DeleteReport|DeleteReportGroup|BatchPutCodeCoverages|BatchPutTestCases)	nothing	reports
 states:(CreateStateMachine|TestState)	pass	it needs iam:PassRole on the role
 states:(StartExecution|StartSyncExecution|RedriveExecution|StopExecution|UpdateMapRun|InvokeHTTPEndpoint)	nothing	it runs or ends what is configured

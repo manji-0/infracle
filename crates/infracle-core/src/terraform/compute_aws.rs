@@ -1639,6 +1639,7 @@ impl<'a> Reader<'a> {
                 "codebuild:BatchGetBuilds",
                 "codebuild:BatchGetBuildBatches",
                 "codebuild:BatchGetSandboxes",
+                "codebuild:PutResourcePolicy",
             ] {
                 way(&mut ways, action, Target::Project, arn.clone());
             }

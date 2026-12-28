@@ -22,6 +22,7 @@ codebuild:BatchGetBuilds	project	codebuild:BatchGetBuilds
 codebuild:BatchGetProjects	project	codebuild:BatchGetProjects
 codebuild:BatchGetSandboxes	project	codebuild:BatchGetSandboxes
 codebuild:DeleteProject	project	codebuild:DeleteProject
+codebuild:PutResourcePolicy	project,report-group	codebuild:PutResourcePolicy
 codebuild:StartBuild	project	codebuild:StartBuild,iam:PassRole
 codebuild:StartBuildBatch	project	codebuild:StartBuildBatch,iam:PassRole
 codebuild:StartCommandExecution	sandbox	codebuild:StartCommandExecution

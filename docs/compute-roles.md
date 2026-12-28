@@ -209,6 +209,7 @@ One question decides each row: does the call check the right to pass the role? I
 | `eks:DeleteCluster`, `eks:DeleteFargateProfile`, `eks:DeleteNodegroup` | `delete` cluster, node group | page | |
 | `eks:UpdateNodegroupConfig` | `delete` node group | inference | it can set the size to zero |
 | `ecs:DescribeTaskDefinition`, `lambda:GetFunctionConfiguration`, `codebuild:BatchGetProjects`, `batch:DescribeJobDefinitions`, `glue:GetJob`, `ec2:DescribeLaunchTemplateVersions`, `ec2:DescribeInstanceAttribute` | `read` | inference | [Decision 6](#decision-6-what-the-compute-is-given) |
+| `codebuild:PutResourcePolicy` | `read` | inference | Added 2026-12-28. Its caller may share the project with anyone, itself included, and "[a consumer cannot edit or run a project](https://docs.aws.amazon.com/codebuild/latest/userguide/project-sharing.html)". It had no row before |
 
 | Google permission | Deed on | Tag | Condition |
 |---|---|---|---|

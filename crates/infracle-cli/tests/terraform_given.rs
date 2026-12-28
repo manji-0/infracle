@@ -264,6 +264,7 @@ fn kinds() -> Vec<Kind> {
                 "codebuild:BatchGetBuilds",
                 "codebuild:BatchGetBuildBatches",
                 "codebuild:BatchGetSandboxes",
+                "codebuild:PutResourcePolicy",
             ]
             .map(|a| (a, project.clone()))
             .to_vec(),

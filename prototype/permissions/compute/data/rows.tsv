@@ -81,6 +81,7 @@ ec2:GetLaunchTemplateData	read	nodegroup	instance	inference	https://docs.aws.ama
 codebuild:BatchGetBuilds	read	codebuild	project	inference	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_BatchGetBuilds	Gets information about one or more builds.	
 codebuild:BatchGetBuildBatches	read	codebuild	project	inference	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_BatchGetBuildBatches	Retrieves information about one or more batch builds.	
 codebuild:BatchGetSandboxes	read	codebuild	project	inference	https://docs.aws.amazon.com/codebuild/latest/APIReference/API_BatchGetSandboxes	Gets information about the sandbox status.	
+codebuild:PutResourcePolicy	read	codebuild	project	inference	https://docs.aws.amazon.com/codebuild/latest/userguide/project-sharing.html	A consumer cannot edit or run a project.	
 cloudformation:DescribeStacks	read	stack	stack	inference	https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_DescribeStacks	Returns the description for the specified stack;	
 cloudformation:GetTemplate	read	stack	stack	inference	https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_GetTemplate	Returns the template body for a specified stack.	
 cloudformation:GetTemplateSummary	read	stack	stack	inference	https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_GetTemplateSummary	action is useful for viewing parameter information, such as default parameter values and parameter types	

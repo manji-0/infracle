@@ -82,6 +82,7 @@ ec2:GetLaunchTemplateData	nodegroup	read	read its settings and the values in the
 codebuild:BatchGetBuilds	codebuild	read	read its settings and the values in them		arn:?*:codebuild:?*:{account}:project/?*
 codebuild:BatchGetBuildBatches	codebuild	read	read its settings and the values in them		arn:?*:codebuild:?*:{account}:project/?*
 codebuild:BatchGetSandboxes	codebuild	read	read its settings and the values in them		arn:?*:codebuild:?*:{account}:project/?*
+codebuild:PutResourcePolicy	codebuild	read	read its settings and the values in them		arn:?*:codebuild:?*:{account}:project/?*
 cloudformation:DescribeStacks	stack	read	read its settings and the values in them		arn:?*:cloudformation:?*:{account}:stack/?*/?*
 cloudformation:GetTemplate	stack	read	read its settings and the values in them		arn:?*:cloudformation:?*:{account}:stack/?*/?*
 cloudformation:GetTemplateSummary	stack	read	read its settings and the values in them		arn:?*:cloudformation:?*:{account}:stack/?*/?*

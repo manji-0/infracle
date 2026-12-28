@@ -351,6 +351,34 @@ fn the_policy_of_a_project_gives_whom_it_names_what_it_allows() {
     assert!(got.noted("not modeled: aws_codebuild_resource_policy.x"));
 }
 
+/// Whoever writes the policy of a project lets anyone read it. "A consumer cannot edit or run a project", so it gives no more.
+#[test]
+fn whoever_writes_the_policy_of_a_project_reads_it() {
+    for (on, action, deeds) in [
+        (CI, "codebuild:PutResourcePolicy", vec!["read"]),
+        ("*", "codebuild:PutResourcePolicy", vec!["read"]),
+        (CI, "codebuild:DeleteResourcePolicy", vec![]),
+        (
+            "arn:aws:codebuild:ap-northeast-1:111111111111:project/other",
+            "codebuild:PutResourcePolicy",
+            vec![],
+        ),
+        (
+            "arn:aws:codebuild:ap-northeast-1:111111111111:report-group/ci",
+            "codebuild:PutResourcePolicy",
+            vec![],
+        ),
+    ] {
+        let own = json!([{"Effect": "Allow", "Action": action, "Resource": on}]);
+        let got = import(vec![role("adm", A, own)]);
+        assert_eq!(got.may("IamRoleAdm", P), deeds, "{action} {on}\n{}", got.0);
+        // Somebody has to be let in first, so it is no proof.
+        let claim = "override AwsAccount111111111111 { noUnseenDenials: true }";
+        let can = got.says(&format!("{claim}\ncan(IamRoleAdm, \"read\", {P})"));
+        assert!(!can.starts_with("met"), "{can}");
+    }
+}
+
 /// The account outside is read without any role in the state.
 #[test]
 fn a_state_without_a_role_has_the_policy_of_a_project_read() {

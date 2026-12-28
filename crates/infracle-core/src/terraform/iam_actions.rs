@@ -1303,6 +1303,16 @@ pub(super) const ROWS: &[Row] = &[
         Inference,
         No,
     ),
+    // "A consumer cannot edit or run a project" (CodeBuild, Working with shared projects), so whoever writes its
+    // policy gives a read of it and no more.
+    way(
+        "codebuild:PutResourcePolicy",
+        Read,
+        Project,
+        &["project"],
+        Inference,
+        No,
+    ),
     way(
         "codebuild:StartBuild",
         Write,
