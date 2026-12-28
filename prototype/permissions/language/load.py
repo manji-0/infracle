@@ -391,18 +391,17 @@ def extremes_answer(i):
 
 
 def flips(files, mutant):
-    """The checks whose verdict `mutant` changes, of `files`: (path, verdicts, slow). Those of `slow` are asked only
-    when no other one changes."""
+    """The first check whose verdict `mutant` changes, of `files`: (path, verdicts, slow). Those of `slow` are asked
+    last."""
     langs = [(S.Language(load(path), mutant), got, slow) for path, got, slow in files]
     for lang, *_ in langs:
         lang.near_alone = True
-    out = []
     for part in (False, True):
         for lang, got, slow in langs:
             for i, c in enumerate(lang.m.checks):
-                if (i in slow) == part and not (part and out) and lang.verdict(c) != got[i][1]:
-                    out.append(c["text"])
-    return out
+                if (i in slow) == part and lang.verdict(c) != got[i][1]:
+                    return c["text"]
+    return None
 
 
 def joins(binary):
@@ -446,7 +445,7 @@ def core(binary=None):
         if not changed:
             bad.append(f"no check catches the reading {mutant}")
         elif "-v" in sys.argv:
-            print(f"  {mutant}: changes {len(changed)}, first {changed[0]}")
+            print(f"  {mutant}: changes {changed}")
     # One declaration of a file from before the marks, a component too, and no `can` is `met`.
     old = "\nconst Old: Component = { label: \"a bucket without marks\", type: \"s3\", in: R, terraform: \"aws_s3_bucket.old\" }\n"
     with tempfile.TemporaryDirectory() as d:

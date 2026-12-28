@@ -27,8 +27,9 @@ its components and marks on some statements. What must hold:
   pattern    a pattern is `unmet` exactly when the binary says `unmet` to one of its subjects
   both       `both` is `unmet` exactly when the binary says `unmet` to each of its deeds
   besides    `.besides` is `unmet` exactly when the binary says `unmet` to one of the sets left
-  join       the permission half of the join, asked of the binary as one component that runs as
-             everything the attacker holds and sends from one network that is all of its places
+  join       the attacker of the join has all that his sets give him: a component that runs as every one of them and
+             sends from one network that is all of his places holds no set more, and does the deeds that the rules
+             give him by a set. `joined.py` asks the binary the joined checks themselves
   wider      a joined check is never `met` where the plain one is `unmet`; with nothing to gain, equal
 """
 import argparse
@@ -636,7 +637,7 @@ def one(args):
             for p in r["positions"]:
                 t.networks[p] = "Site"
         t.components["Thief"] = {"type": "saas", "compromisable": False, "roles": [], "account": None,
-                                 "runs_as": sorted({s for c in r["owned"] for s in w.components[c]["runs_as"]})}
+                                 "runs_as": sorted(r["held"])}
         sent, want = [], []
         for s in sets:
             sent.append(say("Thief", {"action": "hold", "target": s, "target_is_pattern": False}, site))
