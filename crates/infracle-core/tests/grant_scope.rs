@@ -26,9 +26,10 @@ fn verdicts(body: &str, checks: &[&str]) -> Vec<bool> {
     analyse(&model, false, false, &Stop::never())
         .checks
         .iter()
-        .map(|c| match c.verdict {
+        .map(|c| match &c.verdict {
             CannotVerdict::Met => true,
             CannotVerdict::Unmet { .. } => false,
+            CannotVerdict::NotDecided(why) => panic!("not decided without footholds: {why}"),
             CannotVerdict::Stopped => panic!("a run with no stop was stopped"),
         })
         .collect()

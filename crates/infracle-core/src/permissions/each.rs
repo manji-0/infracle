@@ -408,7 +408,7 @@ mod tests {
         let (model, diags) = crate::load(vec![("m.infra".to_string(), text.to_string())]);
         assert!(!crate::diag::has_errors(&diags), "{diags:?}");
         let table = Table::new(&model, super::super::formula::TRUTH);
-        let all = holders(&model, "*", &[]);
+        let all = holders(&model, "*", &[], false);
         let check = &model.cannot[0];
         for (subjects, free) in [(1, "met"), (2, "unmet"), (3, "unmet")] {
             let raised = Arc::new(AtomicBool::new(false));
@@ -417,7 +417,7 @@ mod tests {
             let word = match verdict {
                 CannotVerdict::Met => "met",
                 CannotVerdict::Unmet { .. } => "unmet",
-                CannotVerdict::Stopped => "stopped",
+                CannotVerdict::NotDecided(_) | CannotVerdict::Stopped => "not decided",
             };
             assert_eq!(word, free);
             raised.store(true, Ordering::Relaxed);

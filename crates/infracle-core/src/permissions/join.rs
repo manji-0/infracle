@@ -248,6 +248,11 @@ fn members(m: &Model, target: Asset) -> Vec<ComponentId> {
     }
 }
 
+/// By plain request, what it gives.
+type Gives = Vec<Vec<(Action, Object)>>;
+/// SMT-LIB files: `(name, text)`.
+type Files = Vec<(String, String)>;
+
 /// The rules of one model, or of one where some components may be on any network ([`Attack::anywhere`]).
 struct Rules<'m> {
     m: &'m Model,
@@ -266,7 +271,7 @@ struct Rules<'m> {
     positions: Vec<Position>,
     position_ids: HashMap<Position, u32>,
     /// Per set, what each of its plain requests gives.
-    gives: Vec<Option<Vec<Vec<(Action, Object)>>>>,
+    gives: Vec<Option<Gives>>,
     /// Every fact some attacker asked about comes to with every hole open, and per rule how much of its body is not
     /// among them.
     full: Run,
@@ -318,7 +323,7 @@ impl Run {
     }
 }
 
-impl<'t, 'm> Rules<'m> {
+impl<'m> Rules<'m> {
     fn new(t: Rc<Table<'m>>, attack: Attack<'m>) -> Self {
         let m = t.m;
         Rules {
@@ -619,7 +624,7 @@ impl<'t, 'm> Rules<'m> {
     /// What set `s` may do.
     fn expand_held(&mut self, s: u32) {
         let requests = self.t.requests(s as usize);
-        let mut gives: Vec<Vec<(Action, Object)>> = vec![Vec::new(); requests.plain.len()];
+        let mut gives: Gives = vec![Vec::new(); requests.plain.len()];
         for (a, obj) in self.asked_of(s as usize) {
             let trusted = match (a, obj) {
                 (Action::Assume, Object::Set(t)) => requests.assume[t.index()] == Assume::Trusted,
@@ -727,7 +732,7 @@ impl<'t, 'm> Rules<'m> {
                     within == inside_is
                 })
             };
-            let some = |list: &[&Statement]| list.iter().any(|st| holds(st));
+            let some = |list: &[&Statement]| list.iter().any(&holds);
             let (own, layers) = self.documents(&parts, s as usize, some);
             let mut body: Vec<Fact> = layers;
             if set.is_some() {
@@ -1207,7 +1212,7 @@ pub(crate) struct Joined<'m> {
     /// By the components on no network that are read as on any, the rules of the model where they are.
     loose: HashMap<Vec<ComponentId>, Rules<'m>>,
     /// The SMT-LIB files, when asked for: `(name, text)`.
-    smt: Option<Vec<(String, String)>>,
+    smt: Option<Files>,
     stop: Stop,
 }
 
@@ -1224,7 +1229,7 @@ struct Question<'a> {
 /// Writes `q`, when files are asked for. The answer in it is that of the search, so whoever solves the formula checks
 /// the one against the other.
 fn write(
-    files: &mut Option<Vec<(String, String)>>,
+    files: &mut Option<Files>,
     rules: &mut Rules,
     q: Question,
     stop: &Stop,
@@ -1292,7 +1297,7 @@ impl<'m> Joined<'m> {
         }
     }
 
-    pub fn into_smt(self) -> Vec<(String, String)> {
+    pub fn into_smt(self) -> Files {
         self.smt.unwrap_or_default()
     }
 
@@ -1313,10 +1318,7 @@ impl<'m> Joined<'m> {
 
     /// The rules of the model where what names no network may be on any, for a check that names `named`; none when each
     /// says where it is.
-    fn supposing(
-        &mut self,
-        named: &[ComponentId],
-    ) -> Option<(&mut Rules<'m>, &mut Option<Vec<(String, String)>>)> {
+    fn supposing(&mut self, named: &[ComponentId]) -> Option<(&mut Rules<'m>, &mut Option<Files>)> {
         let loose = self.unsaid(named);
         if loose.is_empty() {
             return None;
@@ -1605,7 +1607,7 @@ impl Story<'_, '_> {
     }
 
     /// What the attacker does from the position `p`, before the name of whom he does it to.
-    fn from_position(&self, p: u32) -> String {
+    fn sender_at(&self, p: u32) -> String {
         match &self.r.positions[p as usize] {
             Position::Origin(n) => {
                 let name = &self.r.m.network(*n).name;
@@ -1623,7 +1625,7 @@ impl Story<'_, '_> {
     /// `Internet connects to Web`: the step that `f`, a `Near` or a position, comes from.
     fn step(&self, f: u32, c: ComponentId) -> String {
         let how = match self.body(f).first() {
-            Some(&Fact::At(p)) => self.from_position(p),
+            Some(&Fact::At(p)) => self.sender_at(p),
             Some(Fact::Started) => "compute that is started connects to".to_string(),
             _ => "the attacker connects to".to_string(),
         };
@@ -1636,7 +1638,7 @@ impl Story<'_, '_> {
             return String::new();
         };
         let mut body = self.body(can).into_iter();
-        let Some(k) = body.find_map(|b| matches!(b, Fact::Place(_)).then_some(b)) else {
+        let Some(k) = body.find(|b| matches!(b, Fact::Place(_))) else {
             return String::new();
         };
         let Some(rule) = self.rule(self.id(k)) else {
