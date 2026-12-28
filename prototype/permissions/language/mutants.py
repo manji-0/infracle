@@ -1,7 +1,8 @@
-"""Does some check see a mistake in the forms of P52a, or in `can` (docs/permission-questions.md)?
+"""Does some check see a mistake in the forms of P52a, in `can`, or in its `.during` (docs/permission-questions.md)?
 
 Plants one mistake at a time in a copy of the crates (out/mutant-N, untracked) and asks `load.py --core`,
-`oracle.py --forms` over 120 models (for a mistake in `can`, `oracle.py --can` over 400), and the tests of the forms. Fails when a mistake goes unseen, when the
+`oracle.py --forms` over 120 models (for a mistake in `can`, `oracle.py --can` over 400;
+for one in `.during`, `during.py` over 300), and the tests of the forms. Fails when a mistake goes unseen, when the
 code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root:  python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]
@@ -60,7 +61,7 @@ MISTAKES = {
 A, W, L, T = "permissions/can.rs", "compromise.rs", "model.rs", "resolve/checks.rs"
 OBJ = "let obj = Object::Set(PermissionSetId(t as u32));\n        let (own, denied) = self.documents(g, s, Action::Assume, obj);"
 MAY = "let (own, denied) = self.documents(g, s, a, obj);"
-GOAL = "Target::Component(a, c) => self.done(g, &held, a, c),"
+GOAL = "Target::Component(a, c) => self.done(g, &held, a, c, true),"
 READ = "                for &c in &unlocking {\n                    let read ="
 CAN = {
     # Decision 4, row by row. The first row holds five steps that `can` does not take.
@@ -77,7 +78,7 @@ CAN = {
         let denied = self.f.both(denied, -revokes);"""),
     "step: who writes a machine is what it runs as": (A, READ, """                for c in (0..m.components.len() as u32).map(ComponentId) {
                     if !m.component(c).runs_as.is_empty() {
-                        let write = self.done(g, &held, Action::Write, c);
+                        let write = self.done(g, &held, Action::Write, c, false);
                         for &t in &m.component(c).runs_as {
                             gains[t.index()].0.push(write);
                             gains[t.index()].1.push(write);
@@ -96,16 +97,16 @@ CAN = {
             }
             let scope = policy_account(m, p);"""),
     "deed: to delete the key is to delete the data": (A, GOAL, """Target::Component(a, c) => {
-                        let mut any = vec![self.done(g, &held, a, c)];
+                        let mut any = vec![self.done(g, &held, a, c, true)];
                         for k in m.component(c).encrypted_with.iter().filter(|_| a == Action::Delete) {
-                            any.push(self.done(g, &held, a, k.key));
+                            any.push(self.done(g, &held, a, k.key, true));
                         }
                         self.f.or(any)
                     }"""),
     "deed: to write a source is to write what runs it": (A, GOAL, """Target::Component(a, c) => {
-                        let mut any = vec![self.done(g, &held, a, c)];
+                        let mut any = vec![self.done(g, &held, a, c, true)];
                         for &x in m.component(c).code_from.iter().filter(|_| a == Action::Write) {
-                            any.push(self.done(g, &held, a, x));
+                            any.push(self.done(g, &held, a, x, true));
                         }
                         self.f.or(any)
                     }"""),
@@ -116,7 +117,7 @@ CAN = {
     "route: a login needs none": (A, "false => self.settled(Doubt::Route(c)),", "false => self.f.truth(),"),
     "route: a login that has none is `unmet`": (A, "false => self.settled(Doubt::Route(c)),", "false => self.f.falsity(),"),
     "route: a login that was handed on needs none": (A, "gains[t].1.push(self.f.both(held[s].plain, step));", "gains[t].1.push(self.f.both(held[s].any, step));"),
-    "route: from elsewhere": (A, "Position::Elsewhere => false,\n            }\n        };\n        let entered", "Position::Elsewhere => true,\n            }\n        };\n        let entered"),
+    "route: from elsewhere": (A, "Position::Elsewhere => false,\n                }\n            };\n            let entered", "Position::Elsewhere => true,\n                }\n            };\n            let entered"),
     "route: a generated database on no network is open": (A, "return stores || !generated(&comp.terraform, comp.marked);", "let _ = stores;\n                return true;"),
     "route: a generated store on no network is closed": (A, "return stores || !generated(&comp.terraform, comp.marked);", "let _ = stores;\n                return !generated(&comp.terraform, comp.marked);"),
     "route: to one network of the target is enough": (W, "on.iter().all(|&d| {", "on.iter().any(|&d| {"),
@@ -143,7 +144,7 @@ CAN = {
     "doubt: a set without an account acts": (A, "let all = vec![allowed, -denied, self.placed(s)];\n        let l", "let all = vec![allowed, -denied];\n        let l"),
     "doubt: a set without an account denies as far as it is known": (A, "let stops = !unplaced(set);", "let stops = true;"),
     "doubt: a set without an account is assumed": (A, "-denied, self.placed(s), self.placed(t)];", "-denied, self.placed(s)];"),
-    "doubt: a set without an account is unlocked": (A, "vec![read, self.placed(t.index())]", "vec![read]"),
+    "doubt: a set without an account is unlocked": (A, "vec![read, self.placed(t.index()), self.usable(t.index())]", "vec![read, self.usable(t.index())]"),
     "account: a component without one is in none": (A, "asked.extend(self.lost(c));\n        }\n        let asked = self.f.and(asked);\n        let note = \"some", "let _ = c;\n        }\n        asked.extend(self.homes.iter().map(|(_, all)| all[0].1));\n        let asked = self.f.and(asked);\n        let note = \"some"),
     "account: a component without one is not outside the model": (A, "[Home::Nowhere, Home::Outside]\n", "[Home::Nowhere, Home::Nowhere]\n"),
     "account: a set of another needs no owner": (A, "        let sure = !generated(&comp.terraform, comp.marked)", "        let sure = true || !generated(&comp.terraform, comp.marked)"),
@@ -153,8 +154,8 @@ CAN = {
     "account: `over` covers a component of no account": (A, "Home::Nowhere | Home::Outside => false,", "Home::Nowhere | Home::Outside => true,"),
     # Decision 3: every place, every target, from one place.
     "place: the first of several": (A, "        self.sites.iter().flat_map(|s| s.goals.clone()).collect()", "        self.sites.iter().take(1).flat_map(|s| s.goals.clone()).collect()"),
-    "place: a condition does not tell two apart": (A, "let key = (told, entered);", "let key = (vec![!told.is_empty()], entered);"),
-    "place: a route does not tell two apart": (A, "keys.iter().position(|k| *k == key)", "keys.iter().position(|k| k.0 == key.0)"),
+    "place: a condition does not tell two apart": (A, "let key = (&place.told, &place.entered, sends, ways);", "let key = (place.told.is_empty(), &place.entered, sends, ways);"),
+    "place: a route does not tell two apart": (A, "keys.iter().position(|k| *k == key)", "keys.iter().position(|k| (k.0, k.2) == (key.0, key.2))"),
     "place: `notFrom` is `from`": (A, "Condition::NotFrom(nets) => !within(nets),\n        })\n    }\n\n    /// Whether `obj`", "Condition::NotFrom(nets) => within(nets),\n        })\n    }\n\n    /// Whether `obj`"),
     "target: the first of several": (A, "for target in self.targets.clone() {\n                self.stop.check()?;", "for target in self.targets.clone().into_iter().take(1) {\n                self.stop.check()?;"),
     "target: none is met": (A, "return Ok(CanVerdict::NotDecided);\n        }\n        self.build()?;", "return Ok(CanVerdict::Met);\n        }\n        self.build()?;"),
@@ -193,6 +194,74 @@ CAN = {
     "reader: a target that matches nothing is no warning": (M, "        if !hit {\n            warn(&p.text, p.span, kind);", "        if !hit && false {\n            warn(&p.text, p.span, kind);"),
 }
 
+U, K = "permissions/can/outage.rs", "circuit.rs"
+STOPS = "                false => self.ask.f.falsity(),\n"
+DURING = {
+    # What is down (Decision 5, and docs/permission-questions.md, Implemented (P52d)).
+    "during: nothing is": (U, STOPS, "                false => self.ask.f.truth(),\n"),
+    "during: what is corrupted serves": (U, "stopped: stopped_events(m, is),", "stopped: is.fails.clone(),"),
+    "during: a zone that is down leaves what is in it": (U, "if self.plan.stopped.contains(&b) {", "if self.plan.stopped.contains(&b) && !matches!(b, Basic::Domain(_)) {"),
+    "during: what has no event is up": (U, "return self.ask.settled(Doubt::Eventless(b));", "return self.ask.f.truth();"),
+    "during: what has no event is down": (U, "return self.ask.settled(Doubt::Eventless(b));", "return self.ask.f.falsity();"),
+    "during: a network without an event is not in the circuit": (K, "net.has_event() || self.during.named.contains(&Basic::Network(n))", "net.has_event()"),
+    "during: a link without an event is not in the circuit": (K, "link.has_event() || self.during.named.contains(&Basic::Link(l))", "link.has_event()"),
+    "during: a part of a role is enough": (K, "reader.at_least(Mode::Core.need(*k, *spare), of)", "reader.at_least(1, of)"),
+    "during: a circuit asks for one less": ("permissions/formula.rs", "let k = k.saturating_sub(given);", "let k = k.saturating_sub(given + 1);"),
+    # The target.
+    "during: a target that is down answers": (U, "let answers = self.settled(Doubt::Answers(c));", "let answers = self.f.truth();"),
+    "during: a target that is down is `unmet`": (U, "let answers = self.settled(Doubt::Answers(c));", "let answers = self.f.falsity();"),
+    "during: a target that is down is not deleted": (U, "true if a == Action::Delete || up == self.f.truth() => self.f.truth(),", "true if up == self.f.truth() => self.f.truth(),\n            true if a == Action::Delete => up,"),
+    "during: a login needs no target that is up": (U, "all.push(match aim && !by_login {", "all.push(match aim {"),
+    # The way of a login, and the places.
+    "during: a route is up": (U, "let all = path.elements().map(|e| self.up(e)).collect();", "let all = path.elements().map(|e| self.up(e)).take(0).collect();"),
+    "during: the first path is the way": (U, "for path in &found.paths {", "for path in found.paths.iter().take(1) {"),
+    "during: a route to one network of the target is enough": (U, "true => (self.f.or(up.clone()), self.f.and(up)),", "true => (self.f.or(up.clone()), self.f.or(up)),"),
+    "during: each network of the target needs its route": (U, "true => (self.f.or(up.clone()), self.f.and(up)),", "true => (self.f.and(up.clone()), self.f.and(up)),"),
+    "during: a route that is cut is in doubt": (U, "        if way.some == falsity {\n            return Some(falsity);\n        }\n", "        if way.some == falsity {\n            return Some(self.settled(Doubt::Route(c)));\n        }\n"),
+    "during: a route that the model does not prove is one": (U, "if way.proven && way.all == self.f.truth() {", "if way.all == self.f.truth() {"),
+    "during: a place that is down sends": (U, "(Position::Network(n), Some(_)) => self.up(Node::Network(n)),", "(Position::Network(n), Some(_)) if n.index() > 9999 => self.up(Node::Network(n)),"),
+    "during: a place that is down fails a check without `.from`": (U, "(Position::Network(n), Some(_)) => self.up(Node::Network(n)),", "(Position::Network(n), _) => self.up(Node::Network(n)),"),
+    "during: a place that is down cuts its own routes": (U, ".filter(|_| self.asked_from.is_none())", ".filter(|_| self.asked_from.is_none() && false)"),
+    "during: a place stands with all that is down": (U, "o.standing = under.filter(|&b| o.plan.names(b)).collect();", "o.standing = match under.filter(|&b| o.plan.names(b)).count() {\n            0 => Vec::new(),\n            _ => [&o.plan.stopped[..], &o.plan.eventless[..]].concat(),\n        };"),
+    # The subject, the secrets, the keys.
+    "during: a subject that is down acts": (U, "let up = self.up(Node::Component(c));\n        let nets", "let up = self.f.truth();\n        let nets"),
+    "during: a subject that is cut off acts": (U, "let sends = self.f.or(nets);", "let sends = self.f.truth();\n        let _ = nets;"),
+    "during: a subject needs each of its networks": (U, "let sends = self.f.or(nets);", "let sends = self.f.and(nets);"),
+    "during: a secret that is down is read": (A, "self.done(g, &held, Action::Read, c, false);", "self.done(g, &held, Action::Read, c, true);"),
+    "during: a key that is down is used": (U, "let (key, own) = (self.up(Node::Component(k.key)), self.decrypts(k.key));", "let (key, own) = (self.f.truth(), self.decrypts(k.key));"),
+    "during: a key under one that is down is used": (U, "let (key, own) = (self.up(Node::Component(k.key)), self.decrypts(k.key));", "let (key, own) = (self.up(Node::Component(k.key)), self.f.truth());"),
+    "during: a key of the owner may be down": (U, "        for k in keys {\n            let (key, own)", "        for k in keys.iter().filter(|k| k.caller) {\n            let (key, own)"),
+    "during: data under one key or another needs both": (U, "if callers == 0 || callers == keys.len() {", "if true || callers == 0 {"),
+    "during: data under one key or another needs one": (U, "let other = self.settled(Doubt::OtherKey(c, k.key));", "let _ = k;\n                let other = self.f.truth();"),
+    "during: a delete needs the key": (U, "if a != Action::Delete {\n", "if a != Action::Delete || !by_login {\n"),
+    # `requires` of a set.
+    "during: `requires` is not read": (U, "let all = all.iter().map(|t| self.up(t.node())).collect();", "let all = all.iter().map(|t| self.up(t.node())).take(0).collect();"),
+    "during: the first of `requires` is enough": (U, "let all = all.iter().map(|t| self.up(t.node())).collect();", "let all = all.iter().map(|t| self.up(t.node())).take(1).collect();"),
+    "during: the subject needs nothing": (A, "let l = self.f.and(vec![l, stands, usable]);", "let _ = usable;\n            let l = self.f.both(l, stands);"),
+    "during: a set that is assumed needs nothing": (A, "(t, self.f.both(l, usable))", "let _ = usable;\n                            (t, l)"),
+    "during: a set that is unlocked needs nothing": (A, "vec![read, self.placed(t.index()), self.usable(t.index())]", "vec![read, self.placed(t.index())]"),
+    "during: a set of the import needs nothing": (U, "None if generated(&m.permission_sets[s].terraform, m.permission_sets[s].marked) => {", "None if m.permission_sets.is_empty() => {"),
+    "during: a set without `requires` is in doubt": (U, "None if generated(&m.permission_sets[s].terraform, m.permission_sets[s].marked) => {", "None => {"),
+    "during: a part of the import needs what it shows": (U, "generated(&comp.terraform, comp.marked) && !said", "generated(&comp.terraform, comp.marked) && !said && false"),
+    "during: what a part of the import shows is all": (U, "let said = comp.requires_nothing ||", "let said = comp.requires_nothing || !comp.requires.is_empty() ||"),
+    "during: an `override` does not say what a part needs": (U, "comp.requires_nothing || m.is_overridden(comp.span, \"requires\")", "comp.requires_nothing"),
+    "during: an empty `requires` of a part says nothing": (U, "comp.requires_nothing || m.is_overridden(comp.span, \"requires\")", "m.is_overridden(comp.span, \"requires\")"),
+    "during: a part of the import that is repaired is whole": (K, "of.push(Edge::hard(self.arena.unseen(c)));", "if at.is_none() {\n                        of.push(Edge::hard(self.arena.unseen(c)));\n                    }"),
+    # The language, the warnings and what is printed.
+    "during: `soft` of a set is taken": ("resolve/relations.rs", "&& [\"soft\", \"start\"].contains(&p.call.name.name.as_str()) =>", "&& [\"start\"].contains(&p.call.name.name.as_str()) =>"),
+    "during: `requires: []` is none": ("resolve/relations.rs", "self.model.permission_sets[p.index()].requires = Some(all);", "self.model.permission_sets[p.index()].requires = Some(all).filter(|all| !all.is_empty());"),
+    "during: no warning of a set without `requires`": (U, "    for s in unwritten {", "    for s in unwritten.into_iter().take(0) {"),
+    "during: a warning of a set that is not on the way": (U, "let held = |site: &Site| site.held.contains(&s);", "let held = |_: &Site| true;"),
+    "during: no warning of a scenario without effect": (U, "if o.read.is_empty() {", "if o.read.is_empty() && false {"),
+    "during: a scenario that a `can` reads does nothing": (C, "(elsewhere || !in_can)\n", "(elsewhere || !in_can || true)\n"),
+    "during: the way names a set that is not usable": (A, "            if !self.is_usable(s.index()) {\n                continue;\n            }\n", ""),
+    "during: the way ends at a set that cannot act": (A, "            && self.is_taken(a, c, by_login, aim)\n", "            && (self.is_taken(a, c, by_login, aim) || true)\n"),
+    "during: an `unmet` lays it on all that is down": (U, "if asked(&mut other.f, &open, &rest)? {", "if asked(&mut other.f, &open, &rest)? && false {"),
+    "during: an `unmet` does not say what is down": (U, "if !asked(&mut other.f, &open, &down)? {", "if !asked(&mut other.f, &open, &down)? || true {"),
+    "during: the printed check has no scenario": (L, ".map(|s| format!(\" during {}\", m.scenario(s).name));", ".map(|s| format!(\" during {}\", m.scenario(s).name))\n            .filter(|_| false);"),
+    "during: `drift` compares what a set requires": ("terraform/drift.rs", "&[\"anyone\", \"createdBy\", \"requires\"]", "&[\"anyone\", \"createdBy\"]"),
+}
+
 FAST = {**os.environ, "CARGO_PROFILE_RELEASE_INCREMENTAL": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1"}
 
 
@@ -223,18 +292,25 @@ def seen(name, file, code, mistake, dst):
     if "load.py --core:" not in core.stdout:
         sys.exit(f"mutants.py: {name}: load.py did not run\n{core.stderr[-1500:]}")
     by += ["load.py --core"] if core.returncode else []
-    if by and name in CAN:
+    if by and name not in MISTAKES:
         return by  # one check that sees it is enough, and there are many
-    count, form = ("400", "--can") if name in CAN else ("120", "--forms")
-    models = run(sys.executable, os.path.join(HERE, "oracle.py"), b, count, "77", form, "--jobs", FAST["CARGO_BUILD_JOBS"])
-    if f"oracle.py: {count} models" not in models.stdout and "rejected" not in models.stderr:
-        sys.exit(f"mutants.py: {name}: oracle.py did not run\n{models.stderr[-1500:]}")
-    # A run this short may leave a rule untried, which is no sight of a mistake.
-    by += ["oracle.py"] if "oracle.py: differences 0," not in models.stdout else []
-    if by and name in CAN:
+    if name in DURING:
+        models = run(sys.executable, os.path.join(HERE, "during.py"), b, "300", "77", "--jobs", FAST["CARGO_BUILD_JOBS"])
+        if "during.py: 300 models" not in models.stdout:
+            sys.exit(f"mutants.py: {name}: during.py did not run\n{models.stderr[-1500:]}")
+        by += ["during.py"] if "differences 0" not in models.stdout else []
+    else:
+        count, form = ("400", "--can") if name in CAN else ("120", "--forms")
+        models = run(sys.executable, os.path.join(HERE, "oracle.py"), b, count, "77", form, "--jobs", FAST["CARGO_BUILD_JOBS"])
+        if f"oracle.py: {count} models" not in models.stdout and "rejected" not in models.stderr:
+            sys.exit(f"mutants.py: {name}: oracle.py did not run\n{models.stderr[-1500:]}")
+        # A run this short may leave a rule untried, which is no sight of a mistake.
+        by += ["oracle.py"] if "oracle.py: differences 0," not in models.stdout else []
+    if by and name not in MISTAKES:
         return by
     can = [("infracle-cli", ["--test", "can", "--test", "lsp_verify", "--test", "terraform_marks", "--", "--skip", "a_new_run", "--skip", "sample"])]
-    for package, tests in can if name in CAN else (("infracle-core", ["--lib", "each"]),
+    during = [("infracle-cli", ["--test", "can_during", "--test", "lsp_verify"]), ("infracle-core", ["--lib", "every_field"])]
+    for package, tests in during if name in DURING else can if name in CAN else (("infracle-core", ["--lib", "each"]),
                            ("infracle-cli", ["--test", "permission_questions", "--test", "samples", "--test", "lsp_variants", "--", "--skip",
                                              "renaming_every_name_of_the_variants"])):
         test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", package, *tests)
@@ -263,7 +339,7 @@ def main():
         finally:
             free.put(dst)
     named = lambda k, a: k.startswith(a[:-1]) if a.endswith("*") else k == a
-    todo = {k: v for k, v in {**MISTAKES, **CAN}.items() if not args or any(named(k, a) for a in args)}
+    todo = {k: v for k, v in {**MISTAKES, **CAN, **DURING}.items() if not args or any(named(k, a) for a in args)}
     if not todo or any(not any(named(k, a) for k in todo) for a in args):
         sys.exit("mutants.py: no such mistake")
     file, code, _ = next(iter(MISTAKES.values()))

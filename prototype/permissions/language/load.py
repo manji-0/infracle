@@ -400,13 +400,12 @@ def flips(path, mutant, got, slow):
 def core(binary=None):
     path = os.path.join(HERE, "core.infra")
     want = expectations(path)
-    took = []
-    got = evaluate(path, took=took)
+    asked_only, took = "--asked" in sys.argv, []
+    got = want if asked_only else evaluate(path, took=took)
     slow = {i for i, s in enumerate(took) if s > 1}
     bad = [f"{t}: want {v}, semantics.py gives {g}" for (t, v), (_, g) in zip(want, got) if v != g]
     m = load(path)
     lang = S.Language(m)
-    asked_only = "--asked" in sys.argv
     cans = [] if asked_only else [i for i, c in enumerate(m.checks) if c["kind"] == "can"]
     with ProcessPoolExecutor(10) as ex:
         same = list(ex.map(extremes_answer, cans))
@@ -426,9 +425,9 @@ def core(binary=None):
         aged = os.path.join(d, "old.infra")
         with open(aged, "w") as f:
             f.write(open(path).read() + old)
-        by = {x: dict(evaluate(aged, x)) for x in (None, *([] if asked_only else AGED))}
+        by = {x: dict(evaluate(aged, x)) for x in ([] if asked_only else (None, *AGED))}
     now = {t: "not decided" if t.startswith("can(") and v == "met" else v for t, v in want}
-    bad += [f"{t} beside an old declaration: want {v}, semantics.py gives {by[None][t]}" for t, v in now.items() if by[None][t] != v]
+    bad += [f"{t} beside an old declaration: want {v}, semantics.py gives {by[None][t]}" for t, v in now.items() if by and by[None][t] != v]
     bad += [f"no check catches the reading {x}" for x in by if x and by[x] == now]
     asked = lists = 0
     if binary:

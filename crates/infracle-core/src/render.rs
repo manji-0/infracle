@@ -1173,10 +1173,15 @@ pub fn who_bounds_line() -> String {
 /// What it adds for a `can`: what a `met` does not say (docs/permission-questions.md, Decision 1).
 pub const CAN_BOUNDS: &str = "; can: by the rights the model writes, not that the call succeeds (quotas, deletion protection and passwords are not read)";
 
+/// What it adds for a `can(...).during(S)`: where what is up is read generously.
+pub const DURING_BOUNDS: &str = "; during: what is degraded counts as up, and a standby as soon as the primary is down, before `switchover` has passed";
+
 /// What the `bounds:` line adds for the permissions of `model`.
 pub fn permissions_bounds(model: &Model) -> String {
     let can = if model.can.is_empty() { "" } else { CAN_BOUNDS };
-    format!("{PERMISSIONS_BOUNDS}{can}")
+    let during = model.can.iter().any(|c| c.during.is_some());
+    let during = if during { DURING_BOUNDS } else { "" };
+    format!("{PERMISSIONS_BOUNDS}{can}{during}")
 }
 
 /// The set blocks of `compromise` (when `gap`, each after a blank line), every `cannot` verdict with

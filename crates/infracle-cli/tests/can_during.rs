@@ -362,3 +362,38 @@ const Op: PermissionSet = { label: "o", allow: [delete(Db)], trusts: [], require
     assert!(with("[Idp]").contains("not decided"));
     assert!(with("[]").contains("met / Op"));
 }
+
+// ---- the outputs ---------------------------------------------------------------------------------
+
+/// `compromise` says what `verify` does, the exit code follows the verdict, the bounds name where the reading is
+/// generous, and `--smt2` writes the questions of the check with the answers taken.
+#[test]
+fn every_output_knows_the_scenario() {
+    for (check, exit) in [
+        ("can(Key, \"delete\", Db).during(LoseIdp)", 0),
+        ("can(Sso, \"delete\", Db).during(LoseIdp)", 1),
+    ] {
+        let model = format!("{SETS}{check}");
+        let (verify, compromise) = (run("verify", &model), run("compromise", &model));
+        for run in [&verify, &compromise] {
+            assert_eq!(run.code, exit, "{}", run.stdout);
+            assert!(run
+                .stdout
+                .contains("; during: what is degraded counts as up"));
+        }
+        let block = |r: &Run| r.stdout[r.stdout.find("can(").unwrap()..].to_string();
+        assert_eq!(block(&verify), block(&compromise));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.infra");
+        fs::write(&path, format!("{BASE}{model}\n")).unwrap();
+        let (path, out) = (path.display().to_string(), dir.path().join("smt"));
+        infracle(&["compromise", &path, "--smt2", &out.display().to_string()]);
+        let smt = fs::read_to_string(out.join("can-1.smt2")).unwrap();
+        let first = smt
+            .lines()
+            .find(|l| l.starts_with("; some place or target fails"));
+        assert_eq!(first.unwrap().ends_with(": unsat"), exit == 0, "{smt}");
+    }
+    let plain = run("verify", &format!("{SETS}can(Sso, \"delete\", Db)"));
+    assert!(!plain.stdout.contains("during"), "{}", plain.stdout);
+}

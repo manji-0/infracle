@@ -580,7 +580,7 @@ impl<'m> Ask<'m> {
                     continue;
                 }
                 held.insert(s, plain);
-                if !steps.contains_key(&s) {
+                let to = steps.entry(s).or_insert_with(|| {
                     let mut to = Vec::new();
                     for t in (0..n).filter(|&t| t != s) {
                         let step = self.assumes(g, s, t);
@@ -588,9 +588,9 @@ impl<'m> Ask<'m> {
                             to.push((t, step));
                         }
                     }
-                    steps.insert(s, to);
-                }
-                todo.extend(steps[&s].iter().map(|&(t, _)| (t, plain)));
+                    to
+                });
+                todo.extend(to.iter().map(|&(t, _)| (t, plain)));
                 for &c in &unlocking {
                     if self.may_do(g, s, plain, Action::Read, c, false) {
                         for &t in &m.component(c).unlocks {

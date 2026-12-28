@@ -168,27 +168,32 @@ class Model:
     # -- the data and who acts on it --------------------------------------------------------------------------
     def stores(self):
         rng = self.rng
-        self.keys, self.secrets, self.targets = [], [], []
+        self.keys, self.secrets, self.targets, self.logins, self.sql = [], [], [], [], {}
         for i in range(rng.randint(1, 3)):
             under = [rng.choice(["{}", "caller({})"]).format(k) for k in self.some(self.keys, 1)] if self.odds(0.4) else []
             self.component(f"Key{i}", "key", p=0.1, encryptedWith=f"[{', '.join(under)}]" if under else None)
             self.keys.append(f"Key{i}")
+        self.walls = {}
         for i in range(2):
-            allows = self.some(self.nets, 3)
+            allows = self.walls[f"Wall{i}"] = self.some(self.nets, 3)
             self.say(f"Wall{i}", "Firewall", **({"allowsAll": "true"} if self.odds(0.2) else {"allows": f"[{', '.join(allows)}]"}),
                      terraform=f'"aws_security_group.wall{i}"' if not self.plain and self.odds(0.1) else None)
         self.count = rng.randint(4, 7)
         self.sets = [f"Set{i}" for i in range(self.count)]
         for i in range(rng.randint(1, 3)):
             self.secrets.append(f"Secret{i}")
-            self.component(f"Secret{i}", "secret", p=0.1, encryptedWith=self.under(0.3),
-                           unlocks=f"[{', '.join(self.some(self.sets, 1))}]")
+            opens = self.some(self.sets, 1)
+            self.component(f"Secret{i}", "secret", p=0.1, encryptedWith=self.under(0.3), unlocks=f"[{', '.join(opens)}]")
+            self.logins.append((f"Secret{i}", opens[0]))
         for i in range(rng.randint(2, 4)):
             self.targets.append(f"Data{i}")
             sql = self.odds(0.6)
+            wall = rng.choice(["Wall0", "Wall1"]) if sql and self.odds(0.9) else None
+            if wall:
+                self.sql[f"Data{i}"] = self.walls[wall]
             self.component(f"Data{i}", "rdbms" if sql else "s3", p=0.15, encryptedWith=self.under(0.4),
                            attaches=f"[{', '.join(self.some(self.nets, 2))}]" if sql else None,
-                           guardedBy=f"[{rng.choice(['Wall0', 'Wall1'])}]" if sql and self.odds(0.9) else None)
+                           guardedBy=f"[{wall}]" if wall else None)
 
     def under(self, p):
         if not self.odds(p):
@@ -197,8 +202,16 @@ class Model:
 
     def sets_(self):
         rng = self.rng
+        # Who reads a password, and what the login does, so that there are logins to ask about.
+        given, self.aims = {}, []
+        for secret, login in self.logins:
+            if self.sql and self.odds(0.8):
+                who, data = rng.choice(self.sets), rng.choice(list(self.sql))
+                given.setdefault(who, []).append(f"read({secret})")
+                given.setdefault(login, []).append(f"any({data})")
+                self.aims.append((who, data))
         for s in self.sets:
-            allow = []
+            allow = given.get(s, [])
             for _ in range(rng.randint(1, 4)):
                 x = rng.choice(self.targets * 2 + self.secrets * 3 + self.keys)
                 deed = "read" if x in self.secrets or x in self.keys else rng.choice(["read", "write", "delete", "any"])
@@ -224,7 +237,7 @@ class Model:
     def failure(self):
         rng = self.rng
         members = [p for p in self.parts if re.match(r"Role\dM", p)]
-        x = rng.choice([rng.choice(self.zones), rng.choice(self.nets), rng.choice(self.links or self.nets),
+        x = rng.choice([rng.choice(self.links or self.nets), rng.choice(self.zones), rng.choice(self.nets), rng.choice(self.links or self.nets),
                         rng.choice(members), rng.choice(members), rng.choice(self.keys + self.secrets),
                         rng.choice(self.targets + self.runners + self.relays)])
         return x
@@ -251,6 +264,9 @@ class Model:
 
     def questions(self, n):
         rng, out = self.rng, []
+        for who, data in self.aims:
+            place = rng.choice(self.sql[data] * 3 + [None])
+            out.append(f'can({who}, "{rng.choice(["read", "write", "delete"])}", {data})' + (f".from({place})" if place else ""))
         for _ in range(n):
             who = rng.choice(self.sets * 3 + self.runners * 2)
             if self.odds(0.15):
