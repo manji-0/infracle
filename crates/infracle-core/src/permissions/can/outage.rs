@@ -1,6 +1,6 @@
 //! `can(...).during(S)` (docs/permission-questions.md, Decision 5): what an operator still uses while a scenario
 //! lasts. A set needs its `requires`, a secret that is read on the way and each key have to be up, a login needs a
-//! route that is up, and nobody sends from a place that is down.
+//! route that is up and ends at a component that is up, and nobody sends from a place that is down.
 //!
 //! **What is up is what `survives` reads:** the gates of [`Circuit`], with [`stopped_events`] down. The one
 //! difference is what a leaf gives. There it is a boolean; here it is a literal, since some of it nobody knows.
@@ -257,11 +257,18 @@ impl<'m> Ask<'m> {
         if a != Action::Delete {
             all.push(self.decrypts(c));
         }
-        if aim {
-            self.notice(Node::Component(c));
-        } else {
-            all.push(self.up(Node::Component(c)));
-        }
+        let up = self.up(Node::Component(c));
+        // A login ends at the component itself, and what is read on the way has to be there. A deed by the API of
+        // the provider is done to one that is down as well when it is deleted (Decision 5: the target need not be
+        // up); whether its data can be read or written then, the model does not say.
+        all.push(match aim && !by_login {
+            false => up,
+            true if a == Action::Delete || up == self.f.truth() => self.f.truth(),
+            true => {
+                let answers = self.settled(Doubt::Answers(c));
+                self.f.either(up, answers)
+            }
+        });
         let l = self.f.and(all);
         let o = self.outage.as_mut().expect("it was there");
         o.takes.insert(key, l);

@@ -97,6 +97,8 @@ enum Doubt {
     Route(ComponentId),
     /// What the scenario names, and has no event of its own, is up.
     Eventless(Basic),
+    /// The component, which is down, serves a read or a write by the API of the provider.
+    Answers(ComponentId),
     /// What the scenario stops is up after all. No check rests on it: it says what makes an `unmet` work.
     Down(Basic),
     /// The declarations of a file from before the marks hide nothing.
@@ -1586,6 +1588,10 @@ impl Doubt {
             Doubt::Eventless(b) => format!(
                 "whether {0} is up: the scenario names it, and it has no event of its own that the scenario could stop",
                 m.basic_name(b)
+            ),
+            Doubt::Answers(c) => format!(
+                "whether the data of {} can be reached while it is down, which the model does not say",
+                comp(c)
             ),
             Doubt::Down(b) => format!("{} being up", m.basic_name(b)),
             Doubt::Taken(g) => {

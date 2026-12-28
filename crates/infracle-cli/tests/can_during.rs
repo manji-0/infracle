@@ -267,3 +267,36 @@ fn nothing_else_reads_requires() {
         );
     }
 }
+
+// ---- the target ---------------------------------------------------------------------------------
+
+/// A target that is down: a login has nothing to log in to, a stopped thing can be deleted and its set be held,
+/// and whether its data can still be read or written is not known.
+#[test]
+fn a_target_that_is_down() {
+    let model = r#"const Corp: Network = { label: "c" }
+const Wall: Firewall = { label: "w", allows: [Corp] }
+const Sql: Component = { label: "a database with a login of its own", type: "rdbms", in: R, attaches: [Corp], guardedBy: [Wall] }
+const LoseSql: Scenario = { label: "s", fails: [Sql] }
+const Root: PermissionSet = { label: "its login", allow: [read(Sql), write(Sql), delete(Sql)], trusts: [], requires: [] }
+const Pass: Component = { label: "p", type: "secret", in: R, unlocks: [Root] }
+const Op: PermissionSet = { label: "o", allow: [read(Db, Pass), write(Db), delete(Db)], trusts: [], requires: [] }
+"#;
+    let deeds = ["read", "write", "delete"];
+    let ask = |target: &str, more: &str| {
+        let line = |d: &&str| format!("can(Op, \"{d}\", {target}).from(Corp).during({more})");
+        let checks: Vec<String> = deeds.iter().map(|d| line(&d)).collect();
+        let of = verdicts(&format!("{model}{}", checks.join("\n")));
+        let end = |v: &String| v.split_once(&format!("{more}: ")).unwrap().1.to_string();
+        of.iter().map(end).collect::<Vec<String>>()
+    };
+    let unknown = "not decided / rests on whether the data of Db can be reached while it is down, which the model does not say";
+    assert_eq!(
+        ask("Db", "LoseDb"),
+        [unknown, unknown, "met / Op deletes Db"]
+    );
+    for (deed, got) in deeds.iter().zip(ask("Sql", "LoseSql")) {
+        let want = format!("unmet / Op does not {deed} Sql while Sql is down / with that up: / Op reads Pass / Pass unlocks Root / Root {deed}s Sql");
+        assert_eq!(got, want);
+    }
+}
