@@ -706,6 +706,8 @@ Branch `p52d-impl`, 2026-12-28: `can(...).during(S)` and `requires` on a `Permis
 
 ### Two departures from Decision 5
 
+The user confirmed both (2026-12-28).
+
 Each is a commit of its own, and the letter stays in `semantics.py` as a rejected reading that changes verdicts of `core.infra`.
 
 1. **"The target need not be up."** So it is for `delete`, and for `hold`, whose target is a set. By the letter, `can(OpRoot, "read", NetDb).during(LoseNetDb)` is `met`: an operator reads a database that is down with a login of that database. Nothing answers the login, so it is `unmet`, for each deed. A `read` or `write` by the API of the provider is `not decided`. A bucket whose zone failed may serve or not, a stopped machine takes a new image, and the model says neither. The example of the Decision, to restore or restart, has no deed of its own in the language. `write` stands for it, and is `not decided` too.
@@ -763,4 +765,4 @@ The commands and results are in [the README](../prototype/permissions/language/R
 2. How many rows of the action tables are `proves`? Answered in P52b: [68 of 521](#which-rows-prove).
 3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2? Yes, decided 2026-12-28: [Decision 12](#decision-12-the-short-way-to-say-that-no-denial-is-missing).
 4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. It is, since [P52d](#what-is-needed-and-what-is-down).
-5. May a target that is down be read or written, and does an imported set without `requires` need something? P52d answers `not decided` to both, against [the letter of Decision 5](#two-departures-from-decision-5). The user has to confirm it.
+5. May a target that is down be read or written, and does an imported set without `requires` need something? P52d answers `not decided` to both, against [the letter of Decision 5](#two-departures-from-decision-5). The user confirmed both on 2026-12-28, and that without `.from` [a network that is down is asked about as if it stood](#what-is-needed-and-what-is-down).
