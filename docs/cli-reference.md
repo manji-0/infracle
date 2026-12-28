@@ -393,7 +393,7 @@ cannot(AppA, "read", Audit): unmet
 - `verify` prints the `cannot` lines and chains after the `resistsCompromise` lines, with no blank line and no set block.
 - The `bounds:` line ends with `; permissions: every escalation, conditions on the source network only` in `compromise` when the model has a permission set or a `cannot`, and in `verify` when it has a `cannot`.
 - An unmet `cannot` makes the exit code 1. A `cannot` is never `not decided`, but with `.withFootholds(n)` or when a deadline stops it.
-- Two warnings name a `cannot` whose subject decides it before any statement is read (P46): `VacuousSubject`, a component that runs as no set or a pattern of which `.except` leaves no subject (`met`), and `HeldFromStart`, a `"hold"` whose target names a set held from the start (`unmet`; a pattern leaves those sets out since P47). They do not change the exit code.
+- Two warnings name a `cannot` whose subject decides it before any statement is read (P46): `VacuousSubject`, a component that runs as no set (without `.withFootholds`) or a pattern of which `.except` leaves no subject (`met`), and `HeldFromStart`, a `"hold"` whose target names a set held from the start (`unmet`; a pattern leaves those sets out since P47). They do not change the exit code.
 
 #### A pattern as the subject
 

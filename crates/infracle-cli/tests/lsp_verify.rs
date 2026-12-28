@@ -741,9 +741,9 @@ fn a_joined_check_past_its_deadline_is_not_decided_and_the_answer_comes_back() {
         .map(|d| d["message"].as_str().unwrap())
         .collect();
     assert!(
-        shown.iter().any(
-            |m| m.starts_with("resistsCompromise(D0, 1) from Internet with permissions: unmet")
-        ),
+        shown.iter().any(|m| m
+            .starts_with("resistsCompromise(D0, 1) from Internet with permissions: unmet")
+            && m.contains("\n  exploited: W0\n  Internet connects to W0, which is exploited\n")),
         "{shown:?}"
     );
     assert!(

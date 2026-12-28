@@ -436,30 +436,36 @@ def relatives(checks):
 
 def grown(rng, m):
     """A copy with one thing more, which gives the attacker something or nothing: a statement that allows, a set that a
-    component runs as, or a network it is on when it is on one. A pattern asks of a component only when it matches every
-    set of it, so one more set may take a subject away. A "hold" with a pattern leaves out what the subject holds from the
-    start, which is one set more too. Those checks are left out then (`aside`)."""
+    component runs as, or a network it is on when it is on one; then the kind, and the component. Not a network more on
+    a NAT or a gateway: a NAT on two private networks and one it leaves by is another route table, and no right."""
     g = copy.deepcopy(m)
     kind = rng.choice(["allow", "runs_as", "attaches"])
-    comps = [c for c in sorted(g.components) if c not in ("Nat", "Igw")]
+    comps, x = [c for c in sorted(g.components) if c not in ("Nat", "Igw")], None
     if kind == "allow":
         s = g.sets[rng.choice(sorted(g.sets))]
         t = rng.choice(comps)
         s["allow"] = s["allow"] + [{"action": rng.choice(S.DATA), "targets": [(t, False)], "conds": []}]
     elif kind == "runs_as":
-        x = g.components[rng.choice(comps)]
-        x["runs_as"] = sorted({*x["runs_as"], rng.choice(sorted(g.sets))})
+        x = rng.choice(comps)
+        g.components[x]["runs_as"] = sorted({*g.components[x]["runs_as"], rng.choice(sorted(g.sets))})
     else:
         on = [c for c in comps if g.components[c].get("attaches")]
         if not on:
-            return None, kind
-        x = g.components[rng.choice(on)]
-        x["attaches"] = sorted({*x["attaches"], rng.choice(sorted(g.networks))})
-    return g, kind
+            return None, kind, x
+        x = rng.choice(on)
+        g.components[x]["attaches"] = sorted({*g.components[x]["attaches"], rng.choice(sorted(g.networks))})
+    return g, kind, x
 
 
-def aside(c, kind, m):
-    return kind == "runs_as" and bool(c.get("subject_is_pattern") or c.get("action") == "hold" and c["target_is_pattern"] and c["subject"] in m.components)
+def aside(c, x, before, after):
+    """Whether one set more on the component `x` takes away what the check asks: a pattern asks of a component only when
+    it matches every set of it, and a "hold" with a pattern leaves out what the subject holds from the start."""
+    if c["kind"] != "cannot":
+        return False
+    if c.get("subject_is_pattern") and not set(before.subjects(c)) <= set(after.subjects(c)):
+        return True
+    asked = after.subjects(c) if c.get("subject_is_pattern") else [c["subject"]]
+    return x in asked and any(d["action"] == "hold" and d["target_is_pattern"] for d in before.deeds(c))
 
 
 def one(args):
@@ -527,7 +533,7 @@ def one(args):
             hold("verdict", p["v"] == lang.verdict(rel[1]), says(rel[1]), p["v"], lang.verdict(rel[1]))
             hold("plain", p["v"] != "unmet" or reached, says(c))
             count["plain: unmet with permissions alone"] += p["v"] == "met" and reached
-    g, kind = grown(rng, m)
+    g, kind, x = grown(rng, m)
     if g:
         after = verify(binary, text(g, more, extra, list(asked)))
         if isinstance(after, str):
@@ -535,7 +541,8 @@ def one(args):
         else:
             count[f"grown: {kind}"] += 1
             for c in checks:
-                if aside(c, kind, m):
+                if kind == "runs_as" and aside(c, x, S.Language(m), S.Language(g)):
+                    count["grown: left aside"] += 1
                     continue
                 hold("grown", binary_says(c)["v"] != "unmet" or after[L.printed(c)]["v"] == "unmet", kind, says(c))
     bare = copy.deepcopy(m)

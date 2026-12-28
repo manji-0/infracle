@@ -301,6 +301,10 @@ JOIN = {
     "join: what is started sends from no place": (J, "                for (k, place) in self.places.all() {\n                    self.rule(Fact::Place(k), &[f], Note::From(place));", "                for (k, place) in self.places.all().into_iter().take(0) {\n                    self.rule(Fact::Place(k), &[f], Note::From(place));"),
     "join: what is started is behind no firewall": (W, "fw.allows_all || fw.allows.iter().any(|s| matches!(s, Source::Firewall(_)))", "fw.allows_all"),
     "join: a relay shows itself alone": (W, "if comp.keeps_source || comp.passthrough {", "if (comp.keeps_source || comp.passthrough) && false {"),
+    "join: a nat shows the sender": (N, "(Seen::Sender, Some(c)) => Seen::Nat(c),", "(Seen::Sender, Some(_)) => Seen::Sender,"),
+    "join: what came over a peering goes on": (N, "let over_peering = peering(model, &step);", "let over_peering = peering(model, &step) && false;"),
+    "join: a nat takes what came over a vpn": (N, 'Some("vpn" | "directconnect")', 'Some("no such type")'),
+    "join: a network of the same whole is a hop": (N, "if let Some(Choice::Route(_)) = choose(model, at.network, target) {", "if choose(model, at.network, target).is_some() {"),
     # the permissions, as this closure has them
     "join: a revoked layer still denies": (J, "                let layer = match obj {\n", "                if m.networks.len() < 99 {\n                    return;\n                }\n                let layer = match obj {\n"),
     "join: no layer denies": (J, "let mut body: Vec<Fact> = layers;", "let mut body: Vec<Fact> = layers.into_iter().take(0).collect();"),
@@ -314,6 +318,7 @@ JOIN = {
     "join: a subject that is no compute is only near": (J, HANDS, "            Holder::Component(c) if !m.component(c).compromisable => Fact::Near(c),\n" + HANDS),
     "join: a component is as good as its one set": (E, "let more = footholds && !runs_as.is_empty();", "let more = footholds && runs_as.len() > 1;"),
     "join: `both` is either": (J, REACHED, REACHED.replace(".all(|g|", ".any(|g|")),
+    "join: each deed of a `both` has holes of its own": (J, "let found = self.rules.search(&asked, most, true, &stop)?;", "let found = self.rules.search(&asked, most * asked.goals.len(), true, &stop)?;"),
     "join: a held set counts": (J, "sets_of(&r.t, aim, |s| from.contains(&s));", "sets_of(&r.t, aim, |s| from.contains(&s) && false);"),
     "join: what a component holds is held from the start": (J, "sets_of(&r.t, aim, |s| from.contains(&s));", "sets_of(&r.t, aim, |s| from.contains(&s) || m.components.iter().any(|c| c.runs_as.contains(&s)));"),
     # what the model does not say
@@ -431,10 +436,12 @@ def main():
     todo = {k: v for k, v in {**MISTAKES, **CAN, **DURING, **JOIN}.items() if not args or any(named(k, a) for a in args)}
     if not todo or any(not any(named(k, a) for k in todo) for a in args):
         sys.exit("mutants.py: no such mistake")
-    file, code, _ = next(iter(MISTAKES.values()))
-    by = seen("no mistake", file, code, code, os.path.join(HERE, "out", "mutant-0"))
-    if by:
-        sys.exit(f"mutants.py: the code without a mistake is seen by {'; '.join(by)}")
+    # Each family has checks of its own, and none of them may see the code as it is.
+    firsts = [(k, *v[:2]) for k, v in (next(iter(f.items())) for f in (MISTAKES, CAN, DURING, JOIN) if f.keys() & todo.keys())]
+    for name, file, code in firsts:
+        by = seen(name, file, code, code, os.path.join(HERE, "out", "mutant-0"))
+        if by:
+            sys.exit(f"mutants.py: the code without a mistake is seen by {'; '.join(by)}, as `{name}` would be")
     unseen = 0
     with ThreadPoolExecutor(jobs) as pool:
         for name, by in pool.map(one, todo.items()):
