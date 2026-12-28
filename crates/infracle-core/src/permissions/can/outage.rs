@@ -8,7 +8,7 @@
 //! the core function: what is degraded serves, and one more failure never brings anything up.
 
 use super::*;
-use crate::circuit::{Basis, Circuit, Mode, ReadCore};
+use crate::circuit::{Circuit, During, Mode, ReadCore};
 use crate::diag::{Code, Diagnostic};
 use crate::loss::stopped_events;
 use crate::network::find_paths;
@@ -39,18 +39,29 @@ impl Plans {
         let scenario = during?;
         let plan = self.0.entry(scenario).or_insert_with(|| {
             let is = m.scenario(scenario);
+            let all = (0..m.components.len() as u32).map(ComponentId);
+            let during = During {
+                named: is.eventless.clone(),
+                unseen: all.filter(|&c| needs_unseen(m, c)).collect(),
+            };
             Rc::new(Plan {
                 scenario,
-                circuit: match is.eventless[..] {
-                    [] => Circuit::build_unchecked(m, Basis::Estimate),
-                    _ => Circuit::build_during(m, &is.eventless),
-                },
+                circuit: Circuit::build_during(m, &during),
                 stopped: stopped_events(m, is),
                 eventless: is.eventless.clone(),
             })
         });
         Some(Outage::new(plan.clone(), false))
     }
+}
+
+/// Whether the import wrote `c` and nobody says all that it needs: a state shows some of what a component
+/// requires (the import writes that), and not that this is all. An `override` of the field does, and so does an
+/// empty list, which no import writes.
+fn needs_unseen(m: &Model, c: ComponentId) -> bool {
+    let comp = m.component(c);
+    let said = comp.requires_nothing || m.is_overridden(comp.span, "requires");
+    generated(&comp.terraform, comp.marked) && !said
 }
 
 /// How a login at one place gets to a component.
@@ -70,6 +81,8 @@ pub(super) struct Outage {
     /// Whether what the scenario stops is a doubt ([`Doubt::Down`]) instead of down: to say what it takes to
     /// make an `unmet` work.
     suppose: bool,
+    /// What is taken to be up for now, whatever the scenario does.
+    standing: Vec<Basic>,
     gates: HashMap<GateId, Lit>,
     nodes: HashMap<Node, Lit>,
     usable: FxMap<usize, Lit>,
@@ -89,6 +102,7 @@ impl Outage {
         Outage {
             plan,
             suppose,
+            standing: Vec::new(),
             gates: HashMap::new(),
             nodes: HashMap::new(),
             usable: Default::default(),
@@ -111,7 +125,15 @@ struct Leaves<'a, 'm> {
 impl ReadCore for Leaves<'_, '_> {
     type Value = Lit;
 
-    fn event(&mut self, b: Basic) -> Lit {
+    fn event(&mut self, e: EventId) -> Lit {
+        if let Some(c) = self.plan.circuit.unseen(e) {
+            return self.ask.settled(Doubt::Needs(c));
+        }
+        let b = self.plan.circuit.event_node(e);
+        let standing = self.ask.outage.as_ref().map(|o| &o.standing);
+        if standing.is_some_and(|all| all.contains(&b)) {
+            return self.ask.f.truth();
+        }
         if self.plan.stopped.contains(&b) {
             return match self.suppose {
                 true => self.ask.settled(Doubt::Down(b)),
@@ -121,10 +143,7 @@ impl ReadCore for Leaves<'_, '_> {
         if self.plan.eventless.contains(&b) {
             return self.ask.settled(Doubt::Eventless(b));
         }
-        match b {
-            Basic::Component(c) if self.ask.needs_unseen(c) => self.ask.settled(Doubt::Needs(c)),
-            _ => self.ask.f.truth(),
-        }
+        self.ask.f.truth()
     }
 
     fn at_least(&mut self, k: usize, of: Vec<Lit>) -> Lit {
@@ -133,11 +152,14 @@ impl ReadCore for Leaves<'_, '_> {
 }
 
 impl<'m> Ask<'m> {
+    fn supposes(&self) -> bool {
+        self.outage.as_ref().is_some_and(|o| o.suppose)
+    }
+
     /// That `n` is up while the scenario lasts.
     fn up(&mut self, n: Node) -> Lit {
-        let l = self.up_unread(n);
         self.notice(n);
-        l
+        self.read(n)
     }
 
     /// Notes what the scenario does to `n`, which the check reads or is about.
@@ -150,8 +172,8 @@ impl<'m> Ask<'m> {
         }
     }
 
-    /// [`Ask::up`] of what does not make the scenario one that the check reads.
-    fn up_unread(&mut self, n: Node) -> Lit {
+    /// [`Ask::up`] without the note.
+    fn read(&mut self, n: Node) -> Lit {
         let Some(o) = &mut self.outage else {
             return self.f.truth();
         };
@@ -172,15 +194,6 @@ impl<'m> Ask<'m> {
         o.gates = gates;
         o.nodes.insert(n, l);
         l
-    }
-
-    /// Whether the import wrote `c` and nobody says what it needs: a state shows some of what a component
-    /// requires (the import writes that), and not that this is all. An `override` of the field does, and so does
-    /// an empty list, which no import writes.
-    fn needs_unseen(&self, c: ComponentId) -> bool {
-        let comp = self.m.component(c);
-        let said = comp.requires_nothing || self.m.is_overridden(comp.span, "requires");
-        generated(&comp.terraform, comp.marked) && !said
     }
 
     /// That what set `s` needs is up, so that it can be used. One that the user wrote without `requires` is
@@ -281,9 +294,12 @@ impl<'m> Ask<'m> {
         all.push(match aim && !by_login {
             false => up,
             true if a == Action::Delete || up == self.f.truth() => self.f.truth(),
-            true if up == self.f.falsity() => self.settled(Doubt::Answers(c)),
-            // It may be up, and rests on that.
-            true => up,
+            // One that may be up rests on that.
+            true if up != self.f.falsity() && !self.supposes() => up,
+            true => {
+                let answers = self.settled(Doubt::Answers(c));
+                self.f.either(up, answers)
+            }
         });
         let l = self.f.and(all);
         let o = self.outage.as_mut().expect("it was there");
@@ -352,21 +368,12 @@ impl<'m> Ask<'m> {
             (Position::Network(n), Some(_)) => self.up(Node::Network(n)),
             _ => truth,
         };
-        // Without `.from` nobody asks about a network by name, and one that is down is not where somebody sits.
-        // It is asked what the check asks when nothing is down: to leave it out would let a failure turn an
-        // `unmet` into a `met`.
-        let gone = match (place, self.asked_from) {
-            (Position::Network(n), None) if !acted.is_empty() => {
-                self.up_unread(Node::Network(n)) == self.f.falsity()
-            }
-            _ => false,
-        };
         let mut ways = Vec::new();
         for &to in acted {
             let proven = proven.contains(&to);
             let (some, all) = match place {
-                Position::Network(n) if !gone => self.routes(n, to),
-                _ => (truth, truth),
+                Position::Network(n) => self.routes(n, to),
+                Position::Elsewhere => (truth, truth),
             };
             ways.push(Way {
                 to,
@@ -381,7 +388,30 @@ impl<'m> Ask<'m> {
     /// That a route from `n` is up to one of the networks of `c`, and to each of them. A component that is on no
     /// network needs none. Where the model has no route at all, none is cut: the check does not know the way with
     /// everything up either.
+    ///
+    /// Without `.from` nobody asks about `n` by name, and one that is down is not where somebody sits. It is taken
+    /// to stand, with what it stands on: to leave the place out, or to ask of it what the check asks when nothing
+    /// is down, would let one more failure raise a verdict.
     fn routes(&mut self, n: NetworkId, c: ComponentId) -> (Lit, Lit) {
+        let Some(o) = self.outage.as_mut().filter(|_| self.asked_from.is_none()) else {
+            return self.routes_from(n, c);
+        };
+        let circuit = &o.plan.circuit;
+        let under = circuit.support(circuit.root(Node::Network(n)), Mode::Core);
+        let under = under.into_iter().map(|e| circuit.event_node(e));
+        o.standing = under.filter(|&b| o.plan.names(b)).collect();
+        if o.standing.is_empty() {
+            return self.routes_from(n, c);
+        }
+        let read = (std::mem::take(&mut o.gates), std::mem::take(&mut o.nodes));
+        let found = self.routes_from(n, c);
+        let o = self.outage.as_mut().expect("it was there");
+        o.standing.clear();
+        (o.gates, o.nodes) = read;
+        found
+    }
+
+    fn routes_from(&mut self, n: NetworkId, c: ComponentId) -> (Lit, Lit) {
         let (truth, falsity) = (self.f.truth(), self.f.falsity());
         let m = self.m;
         let on = &m.component(c).attaches;

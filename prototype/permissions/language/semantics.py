@@ -82,6 +82,7 @@ MUTANTS = {
     "no-figure-no-failure": "a network without a figure that the scenario names is up",
     "no-figure-is-down": "a network without a figure that the scenario names is surely down",
     "imported-part-is-whole": "an imported component needs no more than its state shows",
+    "repaired-part-is-whole": "an imported component that is repaired in time needs no more than its state shows",
     # The target
     "target-need-not-answer": "a target that is down is acted on as any other (the letter of the Decision)",
     "target-must-be-up": "a stopped target cannot be acted on",
@@ -91,6 +92,8 @@ MUTANTS = {
     "cut-route-is-in-doubt": "a login whose every route is cut is not decided",
     "down-place-sends": "a network of `.from` that is down sends as before",
     "down-place-is-left-out": "a network that is down is no place to ask about",
+    "down-place-asks-plainly": "without `.from`, a login at a network that is down is asked about as with nothing down",
+    "own-place-cuts-the-route": "without `.from`, a network that is down cuts the routes from itself",
     "every-place-must-stand": "without `.from`, a network that is down fails the check",
     # The subject, the secrets and the keys
     "down-subject-acts": "a component that is down uses the sets it runs as",
@@ -406,9 +409,15 @@ class Language:
         if out is not None and not (self.answers(out, c, deed, login, strict) if aim else
                                     self.x == "down-secret-is-read" or out.up(c)):
             return False
-        # A place that is down sends nothing; without `.from`, it is asked no more than the plain check asks.
-        gone = out is not None and self.origin is None and p in self.gone
-        return not login or self.entered(p, c, None if gone else out, strict)
+        if not login:
+            return True
+        # Without `.from`, nobody asks whether the place itself stands: it is taken to, with what is under it.
+        if out is not None and self.origin is None and p != ELSEWHERE and self.x != "own-place-cuts-the-route":
+            if p in self.gone and self.x == "down-place-asks-plainly":
+                out = None
+            else:
+                out = out.with_up(out.beneath(p))
+        return self.entered(p, c, out, strict)
 
     def answers(self, out, c, deed, login, strict):
         """Whether the target takes the deed, up or down."""

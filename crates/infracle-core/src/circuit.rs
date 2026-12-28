@@ -10,7 +10,7 @@ use crate::check::Checked;
 use crate::ids::*;
 use crate::model::{Dep, Hold, Model, Node, Replication};
 use crate::num::Ratio;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Basis {
@@ -109,7 +109,7 @@ pub enum Gate {
 pub trait ReadCore {
     type Value: Copy;
     /// Whether the event is up.
-    fn event(&mut self, b: Basic) -> Self::Value;
+    fn event(&mut self, e: EventId) -> Self::Value;
     /// Whether at least `k` of `of` are up.
     fn at_least(&mut self, k: usize, of: Vec<Self::Value>) -> Self::Value;
 }
@@ -124,6 +124,19 @@ pub struct Circuit {
     events: Vec<Basic>,
     event_ids: HashMap<Basic, EventId>,
     roots: HashMap<Node, GateId>,
+    /// See [`During::unseen`].
+    unseen: HashMap<EventId, ComponentId>,
+}
+
+/// What a circuit that is read while a scenario lasts has besides.
+#[derive(Default)]
+pub(crate) struct During {
+    /// Each is an event of its own too, whatever figures it has: what the scenario names and the language does
+    /// not let it stop ([`Scenario::eventless`]).
+    pub named: Vec<Basic>,
+    /// Components of which nobody says all that they need. What is not said is one more event of each: it does
+    /// not come back with the component's own `maxRepair`.
+    pub unseen: HashSet<ComponentId>,
 }
 
 impl Circuit {
@@ -142,26 +155,25 @@ impl Circuit {
     /// user (docs/shares.md). A shards role missing from `user` needs every member, which is
     /// what every user at once sees.
     pub(crate) fn build_for(model: &Model, basis: Basis, user: &HashMap<RoleId, Node>) -> Circuit {
-        Circuit::build_with(model, basis, user, &[])
+        Circuit::build_with(model, basis, user, &During::default())
     }
 
-    /// The circuit in which each network and link of `named` is an event of its own too, whatever figures it
-    /// has: what a scenario names and the language does not let it stop ([`Scenario::eventless`]).
-    pub(crate) fn build_during(model: &Model, named: &[Basic]) -> Circuit {
-        Circuit::build_with(model, Basis::Estimate, &HashMap::new(), named)
+    /// The circuit that `can(...).during(S)` reads.
+    pub(crate) fn build_during(model: &Model, during: &During) -> Circuit {
+        Circuit::build_with(model, Basis::Estimate, &HashMap::new(), during)
     }
 
     fn build_with(
         model: &Model,
         basis: Basis,
         user: &HashMap<RoleId, Node>,
-        named: &[Basic],
+        during: &During,
     ) -> Circuit {
         let mut b = Builder {
             model,
             basis,
             user,
-            named,
+            during,
             arena: Arena::default(),
             roots: HashMap::new(),
             later: HashMap::new(),
@@ -175,6 +187,7 @@ impl Circuit {
             events: b.arena.events,
             event_ids: b.arena.event_ids,
             roots: b.roots,
+            unseen: b.arena.unseen,
         }
     }
 
@@ -196,6 +209,7 @@ impl Circuit {
                 .collect(),
             events,
             roots: HashMap::new(),
+            unseen: HashMap::new(),
         }
     }
 
@@ -214,6 +228,11 @@ impl Circuit {
 
     pub fn event_node(&self, e: EventId) -> Basic {
         self.events[e.index()]
+    }
+
+    /// The component of which `e` stands for what nobody says that it needs.
+    pub(crate) fn unseen(&self, e: EventId) -> Option<ComponentId> {
+        self.unseen.get(&e).copied()
     }
 
     pub fn event_of(&self, b: Basic) -> Option<EventId> {
@@ -368,7 +387,7 @@ impl Circuit {
             return v;
         }
         let v = match &self.gates[root.index()] {
-            Gate::Event(e) => reader.event(self.event_node(*e)),
+            Gate::Event(e) => reader.event(*e),
             Gate::And(edges) => {
                 let of: Vec<GateId> = self.read(edges, Mode::Core).collect();
                 let of: Vec<R::Value> = of
@@ -511,9 +530,18 @@ struct Arena {
     dedupe: HashMap<Gate, GateId>,
     events: Vec<Basic>,
     event_ids: HashMap<Basic, EventId>,
+    unseen: HashMap<EventId, ComponentId>,
 }
 
 impl Arena {
+    /// The event that what nobody says of the needs of `c` is down.
+    fn unseen(&mut self, c: ComponentId) -> GateId {
+        let e = EventId(self.events.len() as u32);
+        self.events.push(Basic::Component(c));
+        self.unseen.insert(e, c);
+        self.intern(Gate::Event(e))
+    }
+
     fn intern(&mut self, gate: Gate) -> GateId {
         if let Some(&id) = self.dedupe.get(&gate) {
             return id;
@@ -561,8 +589,7 @@ struct Builder<'m> {
     basis: Basis,
     /// The member of each shards role that holds the user, see [`Circuit::build_for`].
     user: &'m HashMap<RoleId, Node>,
-    /// See [`Circuit::build_during`].
-    named: &'m [Basic],
+    during: &'m During,
     arena: Arena,
     roots: HashMap<Node, GateId>,
     /// `X@t` for `t > 0`: the node with every event whose `maxRepair` is at most `t` hours
@@ -662,6 +689,9 @@ impl Builder<'_> {
             Node::Component(c) => {
                 let comp = model.component(c);
                 let mut of = vec![Edge::hard(self.event(Basic::Component(c), at))];
+                if self.during.unseen.contains(&c) {
+                    of.push(Edge::hard(self.arena.unseen(c)));
+                }
                 if !collapsed {
                     of.extend(
                         comp.placed
@@ -878,7 +908,7 @@ impl Builder<'_> {
             Node::Network(n) => {
                 let net = model.network(n);
                 let mut of = Vec::new();
-                if net.has_event() || self.named.contains(&Basic::Network(n)) {
+                if net.has_event() || self.during.named.contains(&Basic::Network(n)) {
                     of.push(self.event(Basic::Network(n), at));
                 }
                 if !collapsed {
@@ -891,7 +921,7 @@ impl Builder<'_> {
             Node::Link(l) => {
                 let link = model.link(l);
                 let mut of = Vec::new();
-                if link.has_event() || self.named.contains(&Basic::Link(l)) {
+                if link.has_event() || self.during.named.contains(&Basic::Link(l)) {
                     of.push(self.event(Basic::Link(l), at));
                 }
                 if !collapsed {
@@ -1016,12 +1046,11 @@ mod tests {
     /// [`Circuit::read_core`] is the core function, on every gate under every failure set.
     #[test]
     fn a_reader_of_booleans_gives_the_core_function() {
-        struct Down<'a>(&'a Circuit, u32);
-        impl ReadCore for Down<'_> {
+        struct Down(u32);
+        impl ReadCore for Down {
             type Value = bool;
-            fn event(&mut self, b: Basic) -> bool {
-                let e = self.0.event_of(b).expect("an event of the circuit");
-                self.1 >> e.0 & 1 == 0
+            fn event(&mut self, e: EventId) -> bool {
+                self.0 >> e.0 & 1 == 0
             }
             fn at_least(&mut self, k: usize, of: Vec<bool>) -> bool {
                 of.into_iter().filter(|&up| up).count() >= k
@@ -1034,7 +1063,7 @@ mod tests {
                 for g in (0..c.gates.len() as u32).map(GateId) {
                     let down = |e: EventId| mask >> e.0 & 1 == 1;
                     assert_eq!(
-                        c.read_core(g, &mut Down(&c, mask), &mut memo),
+                        c.read_core(g, &mut Down(mask), &mut memo),
                         c.eval(g, Mode::Core, &down, None),
                         "seed {seed} gate {g:?} mask {mask:b}"
                     );

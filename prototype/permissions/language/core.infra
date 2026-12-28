@@ -262,6 +262,10 @@ can(OpFar, "read", FarTwo).from(Branch).during(LoseSide) // not decided
 can(OpFar, "read", FarPort).from(Branch).during(LoseWire) // not decided
 can(OpFar, "read", FarPort).from(Branch).during(LoseWires) // unmet
 can(OpFar, "read", FarDb).during(LoseBranch) // not decided
+// Nobody sits in the branch, and it says no more for that: its lines are cut as well.
+const LoseAll: Scenario = { label: "the branch and its lines", fails: [Branch, WireA, WireB] }
+can(OpFar, "read", FarDb).during(LoseWires) // unmet
+can(OpFar, "read", FarDb).during(LoseAll) // unmet
 // The place is down.
 const Annex: Network = { label: "a building that may fail", estimate: 99 }
 const Booth: Network = { label: "a part of it", partOf: Annex }
@@ -341,6 +345,13 @@ const GenIdp: Role = { label: "a provider of the state", needs: 1 }
 const GenIdpA: Component = { label: "its instance", type: "vm", in: Az2, fulfils: [GenIdp], marked: true, terraform: "aws_instance.idp" }
 const OpGenIdp: PermissionSet = { label: "signs in by it", allow: [delete(Stop)], trusts: [], requires: [GenIdp] }
 can(OpGenIdp, "delete", Stop).during(LoseIdp) // not decided
+const SlowIdp: Role = { label: "goes on for an hour without the one of the state", needs: 1, requires: soft(BackIdp, 1h) }
+const SlowIdpA: Component = { label: "its instance", type: "vm", in: Az2, fulfils: [SlowIdp] }
+const BackIdp: Role = { label: "one whose machine is repaired in time, and may need more to run", needs: 1 }
+const BackIdpA: Component = { label: "its instance", type: "vm", in: Az2, maxRepair: 10m, fulfils: [BackIdp], marked: true, terraform: "aws_instance.back" }
+const LoseBack: Scenario = { label: "it is down", fails: [BackIdpA] }
+const OpSlow: PermissionSet = { label: "signs in by the one that goes on", allow: [delete(Stop)], trusts: [], requires: [SlowIdp] }
+can(OpSlow, "delete", Stop).during(LoseBack) // not decided
 // An outage lifts no denial.
 const Fence: Guardrail = { label: "nobody deletes it", deny: [delete(Stop)], bounds: [OpFenced] }
 const OpFenced: PermissionSet = { label: "is denied it", allow: [delete(Stop)], trusts: [], requires: [] }

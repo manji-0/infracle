@@ -52,7 +52,7 @@ class Outage:
 
     def __init__(self, facts, scenario, known, mutant=None):
         self.facts, self.known, self.x = facts, known, mutant
-        self.memo, self.touched = {}, False
+        self.memo = {}
         fields = facts[scenario][1]
         named = [wrapped(x) for f in ("fails", "destroys") for x in listed(fields.get(f))
                  if not (f == "destroys" and mutant == "destroyed-is-not-down")]
@@ -103,18 +103,21 @@ class Outage:
             self.memo[n, t] = getattr(self, "up_" + self.kind(n))(n, t)
         return self.memo[n, t]
 
+    def back(self, n, t):
+        repair = self.get(n, "maxRepair")
+        return t is not None and repair is not None and hours(repair) <= t
+
     def stands(self, n, t):
         """Its own event: not one that the scenario stops, or back by `t`."""
+        if self.back(n, t):
+            return True
         if n in self.eventless:
-            self.touched = True
             if self.x == "no-figure-no-failure":
                 return True
             return self.x != "no-figure-is-down" and self.known(("figure", n))
         if n not in self.stopped:
             return True
-        self.touched = True
-        repair = self.get(n, "maxRepair")
-        return t is not None and repair is not None and hours(repair) <= t
+        return False
 
     def placed(self, n, t):
         return self.x == "only-what-is-named" or all([self.up(d, t) for d in listed(self.get(n, "in"))])
@@ -140,7 +143,8 @@ class Outage:
         if t is not None and starts and not (self.stands(n, None) and self.placed(n, None)):
             ok &= all([self.up(x, t) for x in starts])
         ok = ok and self.needs(n, t)
-        if ok and self.written_by_import(n) and self.x != "imported-part-is-whole":
+        back = self.x == "repaired-part-is-whole" and self.back(n, t)
+        if ok and self.written_by_import(n) and self.x != "imported-part-is-whole" and not back:
             ok = self.known(("needs", n))
         return ok
 
@@ -202,6 +206,23 @@ class Outage:
             out.append(n)
             n = self.get(n, "partOf")
         return out
+
+    def beneath(self, n):
+        """What has to be up for a network or a link to be up, itself included."""
+        todo, out = [n], set()
+        while todo:
+            x = todo.pop()
+            if x not in out:
+                out.add(x)
+                todo += listed(self.get(x, "in")) + listed(self.get(x, "partOf"))
+        return out
+
+    def with_up(self, up):
+        """The same outage, but for what `up` names."""
+        other = object.__new__(Outage)
+        other.facts, other.known, other.x, other.memo = self.facts, self.known, self.x, {}
+        other.stopped, other.eventless = self.stopped - up, self.eventless - up
+        return other
 
     def path_up(self, path, t=None):
         return all([self.up(x, t) for x in path])
