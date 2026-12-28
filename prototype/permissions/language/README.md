@@ -35,6 +35,9 @@ The review of P52c found that `noUnseenDenials` settled denials of which the sta
 | `sound.py B --cloud aws --seeds 1500 --first 9100000`, `gcp` from 9300000 | 70,039 questions, wrong 0 |
 | `sound.py B --cloud aws-word --seeds 2500 --first 9200000`, `gcp-word` from 9400000 | 117,147 questions, wrong 0. In AWS 288 that are truly allowed are `unmet`: the policy of the key is not read, and it names the set. The import has a note there |
 | `short.py B` | 1,200 states, differences 0 |
+| With the policies of functions and projects that the import does not read, on the final code: `sound.py` with 1,200 states of `aws-word` from 9500000, 800 of `aws` from 9600000 and 800 of `gcp-word` from 9700000 | 73,134 questions, wrong 0. It draws neither of the two resources; a test of `terraform_marks.rs` does |
+| `oracle.py B 1500 90333 --can` on the final code | differences 0; no rule untried |
+| `marks.py states` on 800 states of `aws-word` and 800 of `gcp-word`, with the tracked ones | `verify` and `compromise` answer as `aae671c` does. The imports differ in what stands for unread denials, and in 34 states in the mark that `sqs:PurgeQueue` lost |
 | `share.py B` | of 265 questions that are not `unmet`, met 0 as imported, 138 with `noUnseenDenials`, 142 once attached policies are settled too |
 | `marks.py models R B --before aae671c` | 1,869 models, 4,623 files of `--smt2`, differing 0. Write the `out/` of `../p47`, `../guardrails` and `../templates` with `R` first |
 | `import_mutants.py "a trace" UnreadPolic doubt` | 46 mistakes, unseen 0. The places that these words do not name were not run again |
