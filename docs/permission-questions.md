@@ -796,6 +796,8 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 
 7. **A component as the subject** is in the attacker's hands whatever its kind. A workflow that is no compute has its place and its messages as well (`IFlow`, `YApp`, `only-compute-subjects-act`). For the same reason a pattern asks about every component of which it matches all sets. Without footholds a component with one set is as good as that set and is left out ([Decision 6](#decision-6-a-pattern-as-the-subject-and-who-can-reach-x)). With them it has a network, which the set has not (`component-behind-its-set`).
 
+8. **`both` and `"hold"`.** All deeds of a `both` are done with one choice of at most n holes (`both-with-holes-of-its-own`). A pattern of `"hold"` leaves out the sets that the subject holds from the start, and none that a hole gives (`gained-is-held-from-the-start`).
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
