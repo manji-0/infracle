@@ -244,3 +244,31 @@ const ZRole: PermissionSet = { label: "deletes the store", allow: [delete(ZStore
 const ZStore: Component = { label: "store", type: "s3", in: R }
 cannot(ZClient, "delete", ZStore).from(Kiosk).withFootholds(1) // unmet
 cannot(TBuild, "delete", ZStore).from(Kiosk).withFootholds(1) // met
+
+// Accounts. What a hole gives keeps the account of its set, and the owner of the target says whom it lets in.
+const AcHome: Account = { label: "home" }
+const AcAway: Account = { label: "another account" }
+const AcKey: Component = { label: "store with a policy", type: "s3", in: R, account: AcHome, admits: [read(AcHome), write(AcNamed)] }
+const AcHere: PermissionSet = { label: "reads it, at home", allow: [read(AcKey), delete(AcKey)], trusts: [], account: AcHome }
+const AcThere: PermissionSet = { label: "reads it, from away", allow: [read(AcKey)], trusts: [], account: AcAway }
+const AcNamed: PermissionSet = { label: "the policy names it", allow: [], trusts: [], account: AcHome }
+const AcPort1: Network = { label: "a street of the first server" }
+const AcPort2: Network = { label: "of the second" }
+const AcPort3: Network = { label: "of the third" }
+const AcWeb1: Component = { label: "first", type: "vm", in: R, attaches: [AcPort1], guardedBy: [Open], runsAs: [AcHere], account: AcHome }
+const AcWeb2: Component = { label: "second", type: "vm", in: R, attaches: [AcPort2], guardedBy: [Open], runsAs: [AcThere], account: AcAway }
+const AcWeb3: Component = { label: "third", type: "vm", in: R, attaches: [AcPort3], guardedBy: [Open], runsAs: [AcNamed], account: AcHome }
+cannot(Nil, "read", AcKey).from(AcPort1).withFootholds(1) // unmet
+cannot(Nil, "delete", AcKey).from(AcPort1).withFootholds(1) // met
+cannot(Nil, "read", AcKey).from(AcPort2).withFootholds(1) // met
+cannot(Nil, "write", AcKey).from(AcPort3).withFootholds(1) // unmet
+cannot(Nil, "read", AcKey).from(AcPort3).withFootholds(1) // met
+// A trust is enough for a set of the same account. One of another account needs its own right as well.
+const AcBin: Component = { label: "store at home", type: "s3", in: R, account: AcHome }
+const AcRole: PermissionSet = { label: "deletes it", allow: [delete(AcBin)], trusts: [AcSame, AcCaller, AcIdle], account: AcHome }
+const AcSame: PermissionSet = { label: "at home, no right", allow: [], trusts: [], account: AcHome }
+const AcCaller: PermissionSet = { label: "away, may assume it", allow: [assume(AcRole)], trusts: [], account: AcAway }
+const AcIdle: PermissionSet = { label: "away, no right", allow: [], trusts: [], account: AcAway }
+cannot(AcSame, "delete", AcBin).from(Kiosk).withFootholds(1) // unmet
+cannot(AcCaller, "delete", AcBin).from(Kiosk).withFootholds(1) // unmet
+cannot(AcIdle, "delete", AcBin).from(Kiosk).withFootholds(1) // met

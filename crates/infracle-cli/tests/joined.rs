@@ -405,3 +405,30 @@ fn a_request_can_come_from_a_place_that_no_network_of_the_model_is() {
          cannot(Starter, \"delete\", Db) from Internet with footholds 0: unmet\n  exploited: none\n  Starter passes Abroad\n  Abroad deletes Db from elsewhere (compute that is started)\n"
     );
 }
+
+/// What a set grants itself holds in its own account, where every set and store is in one.
+#[test]
+fn a_grant_gives_what_is_in_the_account_of_the_set() {
+    let text = r#"const Internet: Network = { label: "i" }
+const Open: Firewall = { label: "o", allowsAll: true }
+const Home: Account = { label: "home" }
+const Away: Account = { label: "away" }
+const Near: Component = { label: "n", type: "s3", scope: "global", account: Away }
+const Far: Component = { label: "f", type: "s3", scope: "global", account: Home }
+const Web: Component = { label: "w", type: "vm", scope: "global", attaches: [Internet], guardedBy: [Open], runsAs: [Self], account: Away }
+const Self: PermissionSet = { label: "s", allow: [grant(Self)], trusts: [], account: Away }
+resistsCompromise(Near, 1).withPermissions()
+resistsCompromise(Far, 1).withPermissions()
+"#;
+    let (_dir, path) = fixture(text);
+    let got = checks(&infracle(&["verify", &path]));
+    assert!(
+        got.contains("resistsCompromise(Near, 1) from Internet with permissions: unmet\n"),
+        "{got}"
+    );
+    assert!(got.contains("  Self grants Self\n"), "{got}");
+    assert!(
+        got.contains("resistsCompromise(Far, 1) from Internet with permissions: met\n"),
+        "{got}"
+    );
+}

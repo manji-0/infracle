@@ -310,6 +310,10 @@ JOIN = {
     "join: no layer denies": (J, "let mut body: Vec<Fact> = layers;", "let mut body: Vec<Fact> = layers.into_iter().take(0).collect();"),
     "join: a grant gives nothing": (J, "                self.rule(Fact::Granted(t.0, x as u32), &[f], note);\n", "                let _ = x;\n"),
     "join: a policy that is rewritten lets nobody in": (J, "                self.rule(Fact::Opened(slot as u32), &[f], note);\n", "                let _ = slot;\n"),
+    "join: an entry for an account lets every account in": (J, "Grantee::Account(x) => scope.is_some_and(|sa| m.within(sa, *x)),", "Grantee::Account(_) => scope.is_some(),"),
+    "join: an entry that names a set is not enough": (J, "                        if named {\n", "                        if named && false {\n"),
+    "join: a trust is enough for another account": (J, "(Action::Assume, Object::Set(t)) => requests.assume[t.index()] == Assume::Trusted,", "(Action::Assume, Object::Set(_)) => true,"),
+    "join: a grant reaches every account": (J, "let x = self.t.scope_index(m.permission_set(t).account);", "let _ = t;\n                let x = self.t.scope_index(None);"),
     "join: nobody holds what is anyone's": (J, ".filter(|(_, s)| s.anyone);", ".filter(|(_, s)| s.anyone && false);"),
     # the question
     "join: a target is not reached by a connection": (J, "                false => Fact::Near(c),\n            });\n            goal.extend", "                false => Fact::Does(Action::Read, c),\n            });\n            goal.extend"),
