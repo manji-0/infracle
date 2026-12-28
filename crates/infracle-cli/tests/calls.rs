@@ -313,10 +313,43 @@ const Nil: PermissionSet = { label: "n", trusts: [] }
         )),
         ["not decided (Fn may have callers that the model does not name)"; 2]
     );
+    // Also where a relay is in front of it.
+    let lb = "const Lb: Component = { label: \"lb\", type: \"lb\", in: R, attaches: [Priv], guardedBy: [Shut], forwardsTo: [Fns] }\n";
+    assert_eq!(
+        asked(&format!("{lone}{lb}resistsCompromise(Fn, 0)")),
+        ["not decided (Fn may have callers that the model does not name)"]
+    );
     let two = lone.edit("Fn:", "Gn:").edit("function.fn", "function.gn") + &lone;
     let asks = "resistsCompromise(Fns, 0)";
     let got = asked(&format!("{two}{asks}"));
     assert_eq!(got[0].matches("n may have").count(), 1, "{got:?}");
+    // Either would do, and it is the same one each time.
+    for _ in 0..20 {
+        assert_eq!(asked(&format!("{two}{asks}")), got);
+    }
+}
+
+/// The provider calls a Cloud Run service and no task of ECS, though both are containers.
+#[test]
+fn the_type_says_which_container_is_called() {
+    let of = |import: &str, ty: &str, address: &str| {
+        let place = if ty == "EcsTask" { "Z" } else { "R" };
+        let zone = "const Z: Zone = { label: \"z\", in: R }";
+        let fun = format!("const Fn: {ty} = {{ label: \"fn\", in: {place}, attaches: [Priv], guardedBy: [Shut], fulfils: [Fns], marked: true{address} }}\n");
+        let text = format!("{import}\n{HEAD}{zone}\n{fun}resistsCompromise(Fn, 0)\n");
+        let (_dir, path) = fixture(&text);
+        verdicts(&infracle(&["verify", &path])).remove(0)
+    };
+    let called = "not decided (Fn may have callers that the model does not name)";
+    let (aws, gcp) = (
+        "import { EcsTask } from \"aws\"",
+        "import { CloudRun } from \"gcp\"",
+    );
+    assert_eq!(of(aws, "EcsTask", ""), "met");
+    assert_eq!(of(gcp, "CloudRun", ""), called);
+    // The resource counts before the type.
+    let service = ", terraform: \"module.api.google_cloud_run_v2_service.fn\"";
+    assert_eq!(of(aws, "EcsTask", service), called);
 }
 
 #[test]
@@ -527,6 +560,20 @@ resistsCompromise(Store, 1).withPermissions()
 "#;
     let api = api("sendersAll: true");
     assert_eq!(asked(&format!("{api}{text}")), ["unmet"]);
+    // Without permissions its place alone counts.
+    let placed = text.edit(
+        "fulfils: [Fns], runsAs",
+        "attaches: [Priv], fulfils: [Fns], runsAs",
+    );
+    let db = r#"const DbSg: Firewall = { label: "db", allows: [Fn] }
+const Db: Component = { label: "db", type: "rdbms", in: R, attaches: [Priv], guardedBy: [DbSg] }
+resistsCompromise(Db, 0)
+resistsCompromise(Db, 1)
+"#;
+    assert_eq!(
+        asked(&format!("{api}{placed}{db}")),
+        ["unmet", "met", "unmet"]
+    );
 }
 
 #[test]

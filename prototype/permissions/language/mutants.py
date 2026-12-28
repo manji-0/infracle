@@ -7,7 +7,7 @@ for one in `.during`, `during.py` over 300; for one in the join, `joined.py` ove
 code it replaces is not there exactly once, or when the code without a mistake is seen.
 
 Run from the repository root:  python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]
-(about twenty minutes; a name that ends in `*` stands for all that start so)
+(about twenty minutes, and `calls: *` ten; a name that ends in `*` stands for all that start so)
 """
 import os
 import re
@@ -443,6 +443,11 @@ def seen(name, file, code, mistake, dst):
     by += ["load.py --core"] if core.returncode else []
     if by and name not in MISTAKES:
         return by  # one check that sees it is enough, and there are many
+    if name in CALLS:  # the tests take seconds, the models minutes
+        test = run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", "--test", "calls")
+        failed = re.findall(r"^    ([\w:]+)$", test.stdout, re.M)
+        if failed:
+            return [failed[0]]
     if name in JOIN:
         models = run(sys.executable, os.path.join(HERE, "joined.py"), b, "150", "77", "--jobs", FAST["CARGO_BUILD_JOBS"])
         if "joined.py: 150 models" not in models.stdout:

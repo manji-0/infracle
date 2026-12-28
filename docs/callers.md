@@ -234,6 +234,7 @@ Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra
 
 - A hand-written function is asked by what the model writes alone. A plain check with an unattached hand-written part that nothing calls is still read as out of reach, with the warning `Unattached`.
 - **One case in which one caller more turns `not decided` into `met`:** a part that somebody wrote by hand, on no network and with nothing said of how it is entered, gets its first channel. That is the rule of [S3b](./compromise.md#additions-to-s3a) and P52e. The other is `the origin reaches no component`, which a new relay on a network that the origin reaches ends, and in a hand-written model a new open channel.
+- **A build project and a Cloud Run job** are started by a permission and are not called. In a VPC a check may be `met` though somebody who may start one is in no model. A generated ECS service, a machine and a database keep the doubt of P52e.
 - With `sendersUnread` the model says that somebody may send, and not whether that takes a takeover. The check is asked with nobody and with anybody.
 - The import writes neither field yet: P54b.
 

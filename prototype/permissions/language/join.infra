@@ -159,6 +159,11 @@ const UeStore: Component = { label: "store", type: "s3", in: R }
 const UeRole: PermissionSet = { label: "deletes the store", allow: [delete(UeStore)], trusts: [] }
 const UeRun: Component = { label: "service of an import that reads the queue", type: "container", in: R, fulfils: [UWorkers], runsAs: [UeRole], marked: true }
 cannot(Nil, "delete", UeStore).from(Internet).withFootholds(1) // not decided
+// A task is not called: who connects to it is what the import does not say.
+const UtStore: Component = { label: "store", type: "s3", in: R }
+const UtRole: PermissionSet = { label: "deletes the store", allow: [delete(UtStore)], trusts: [] }
+const UtTask: Component = { label: "task of an import that reads the queue", type: "container", in: R, fulfils: [UWorkers], runsAs: [UtRole], terraform: "aws_ecs_service.ut" }
+cannot(Nil, "delete", UtStore).from(Internet).withFootholds(1) // not decided
 const UgStore: Component = { label: "store", type: "s3", in: R }
 const UgRole: PermissionSet = { label: "deletes the store", allow: [delete(UgStore)], trusts: [] }
 const UgRun: Component = { label: "service that has the address of a resource", type: "container", in: R, fulfils: [UWorkers], runsAs: [UgRole], terraform: "google_cloud_run_v2_service.ug" }

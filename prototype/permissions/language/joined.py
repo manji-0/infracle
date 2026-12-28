@@ -518,6 +518,10 @@ def questions(rng, m):
     if "Vault" in m.components:
         out[0] = {"kind": "cannot", "origin": rng.choice([None, "Internet"]), "footholds": rng.choice([1, 2, 3]), "subject": "Nobody",
                   "subject_is_pattern": False, "action": "delete", "target": "Vault", "target_is_pattern": False}
+    relay = m.components.get("Bal", {})
+    if relay.get("type") == "vm" and rng.random() < 0.6:  # the code on a machine that passes on
+        out[2] = {"kind": "cannot", "origin": rng.choice([None, "Internet"]), "footholds": rng.choice([1, 2]), "subject": "Bal",
+                  "subject_is_pattern": False, "action": "delete", "target": "Lams", "target_is_pattern": False}
     if "BoxP" in m.components:
         deeds = [{"action": "delete", "target": f"Box{i}", "target_is_pattern": False} for i in "PQ"]
         out[1] = {"kind": "cannot", "origin": rng.choice([None, "Internet"]), "footholds": rng.choice([1, 2, 2, 3]), "subject": "Nobody",
@@ -787,7 +791,9 @@ def settled(lang, c, b, hold, count):
     flips = [who for who in whos if lang.needs(c, who, opened, loose)]
     hold("doubt", bool(flips), says(c), b["why"], "and that does not change it")
     if opened:
-        hold("doubt", any(not any(lang.needs(c, who, opened - {x}, None) for x in opened) for who in flips), says(c), b["why"], "and one of them is not needed")
+        # A joined check looks for a way with one fewer among all that is on no network, a plain one among those it names.
+        rest = None if c["kind"] == "cannot" or c.get("permissions") else loose
+        hold("doubt", any(not any(lang.needs(c, who, opened - {x}, rest) for x in opened) for who in flips), says(c), b["why"], "and one of them is not needed")
         count["doubt: a channel"] += bool(named["unread"])
         count["doubt: a called part"] += bool(named["called"])
         count["doubt: several"] += len(opened) > 1

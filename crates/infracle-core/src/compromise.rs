@@ -621,7 +621,8 @@ impl<'m> Attack<'m> {
     /// `NeverConnects`: a firewall's `allows`, or a channel's `senders`, that names only parts
     /// that never act in the compromise checks. A part connects when it can be taken over or
     /// relays (`forwardsTo`); it sends only when it can be taken over, since a relay sends to
-    /// what it forwards to alone. The subject of a `cannot` with footholds does both. A firewall that allows itself is left alone. Only in a
+    /// what it forwards to alone. The subject
+    /// of a `cannot` with footholds does both. A firewall that allows itself is left alone. Only in a
     /// model with a check.
     fn dead_entries(&self) -> Vec<Diagnostic> {
         let model = self.model;
@@ -717,12 +718,15 @@ impl<'m> Attack<'m> {
         };
         let mut out = Vec::new();
         for (i, relay) in model.components.iter().enumerate() {
-            let Some(to) = self.behind.get(&ComponentId(i as u32)) else {
+            let itself = ComponentId(i as u32);
+            let Some(to) = self.behind.get(&itself) else {
                 continue;
             };
             let calls = to.iter().filter(|&&x| self.is_channel(x));
             let called: HashSet<ComponentId> = calls.flat_map(|&ch| self.delivered(ch)).collect();
-            let connected = to.iter().filter(|&&x| function(x) && !called.contains(&x));
+            let connected = to
+                .iter()
+                .filter(|&&x| x != itself && function(x) && !called.contains(&x));
             let mut names: Vec<&str> = connected
                 .map(|&x| model.component(x).name.as_str())
                 .collect();
@@ -750,7 +754,8 @@ impl<'m> Attack<'m> {
     /// target) that attaches no network. A channel (one that writes `senders` or `deliversTo`,
     /// even empty) and a member of a role a channel delivers to are reached by a message, not
     /// a connection, so they are left alone, but for a relay, which then connects to what is behind it. To what the
-    /// provider calls nobody connects, so it is told only where a firewall says that it is in a network. The permissions decide a store that is the target of a check with
+    /// provider calls nobody connects, so it is told only where a firewall says that it is in a network. The permissions
+    /// decide a store that is the target of a check with
     /// permissions. Only in a model with a check.
     fn unattached(&self) -> Vec<Diagnostic> {
         let model = self.model;
@@ -1120,8 +1125,9 @@ impl<'m> Attack<'m> {
         }
         let mut out: Vec<Position> = self.sends(p).into_iter().map(Position::Channel).collect();
         if let Position::Origin(_) = p {
-            let called = self.opened.intersection(&self.called);
-            out.extend(called.flat_map(|&x| self.handed(x)));
+            // In order, since the first way that is found is the one whose parts are named.
+            let called: BTreeSet<_> = self.opened.intersection(&self.called).collect();
+            out.extend(called.into_iter().flat_map(|&x| self.handed(x)));
         }
         for (x, relay) in self.connected(p) {
             out.extend(relay);

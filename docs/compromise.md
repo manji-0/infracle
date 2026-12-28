@@ -761,7 +761,7 @@ I checked this by applying it temporarily. The existing 1228 outputs of `scripts
 
 As in S2a, the check compares only when the model has at least one `resistsCompromise` or `cannot` with footholds.
 
-- `senders` and `sendersAll` of channels. Components are compared by `terraform` address, and other accounts by `label`.
+- `senders`, `sendersAll` and, since P54a, `sendersUnread` of channels. Where the state does not show who else sends, what an `override` says of it is the user's word and no difference, as long as it names those whom the state shows. Components are compared by `terraform` address, and other accounts by `label`.
 - `deliversTo` of a channel is compared as the set of addresses of the receiver role's members. The receiver role itself and the members' `fulfils` are not compared separately, so one change gives one diagnostic.
 - `attaches` and `guardedBy` of functions are compared with the existing comparison used for instances.
 - Components not in the state (already `DriftMissing` themselves) are dropped from `senders` and receivers before comparing (same as S2c).
