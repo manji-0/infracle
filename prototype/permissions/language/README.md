@@ -40,6 +40,7 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `oracle.py B 3000 62000 --can`, `oracle.py B 500 64000 --forms`, `oracle.py B 2500 63500`, `alone.py B 300 91` | differences 0; no rule untried |
 | `imports.py B`; `short.py B --seeds 300 --first 7000000`; `sound.py B` with 600 states of `aws` from 41000000 and of `gcp` from 42000000 | 76 cases, failures 0; differences 0; 28,300 questions, wrong 0 |
 | `checks.py` of `../p47`, `../guardrails`, `../templates`, `../compute`, `../datastores` | failures 0 |
+| Again on the last code, from other seeds: `during.py` 900 from 880001, `sound.py` with 1,200 states of `aws` from 5520001 and of `gcp` from 5530001, `oracle.py` 2500 from 5600001 and 2500 from 63500 in four parts, `marks.py`, `mutants.py 'during: a check that rests*' 'during: no warning*'` | 74,140 checks, differences 0; 56,248 questions, wrong 0; differences 0, where the first run exits with 1 since it never tried `policy-is-detached`, and the four parts try every rule between them; differing 0; 4 mistakes, unseen 0 |
 
 `during.py` found two mistakes in the code while it was written. A part of the import that is repaired within a grace was taken for whole, which gave a `met` that nobody knows. And without `.from`, a place that fails was asked the question of the plain check, so that one more failure turned an `unmet` into a `not decided`.
 
