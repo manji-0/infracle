@@ -625,6 +625,9 @@ impl Resolver {
                 self.model.permission_sets[p.index()].requires = Some(all);
             }
             (subject, "requires") => {
+                if let (Node::Component(c), []) = (subject, items) {
+                    self.model.components[c.index()].requires_nothing = true;
+                }
                 for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     let target = match target {
                         Node::Role(r) => Target::Role(r),

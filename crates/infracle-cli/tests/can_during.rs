@@ -300,3 +300,65 @@ const Op: PermissionSet = { label: "o", allow: [read(Db, Pass), write(Db), delet
         assert_eq!(got, want);
     }
 }
+
+// ---- what the import wrote -----------------------------------------------------------------------
+
+/// A set of the import has no `requires`, since no state shows how its holder signs in. It is not decided, the
+/// verdict says what settles it, and an `override` does. No warning besides.
+#[test]
+fn a_set_of_the_import_rests_on_what_it_requires() {
+    let set = "const Gen: PermissionSet = { label: \"g\", terraform: \"aws_iam_role.g\", marked: true, account: Acc, allow: [delete(Db)], trusts: [] }\nconst Acc: Account = { label: \"a\" }\nconst Other: PermissionSet = { label: \"o\", trusts: [], requires: [Idp] }\n";
+    let check = "can(Gen, \"delete\", Db).during(LoseIdp)";
+    let ask = |over: &str| verdicts(&format!("{set}{over}{check}"));
+    assert_eq!(
+        ask(""),
+        ["can(Gen, \"delete\", Db) during LoseIdp: not decided / rests on what has to be up to use Gen, which the state does not show; write it as `requires` in an `override`"]
+    );
+    assert_eq!(diagnostics(&format!("{set}{check}")), [""; 0]);
+    let fine = ask("override Gen { requires: [] }\n");
+    assert_eq!(
+        fine,
+        ["can(Gen, \"delete\", Db) during LoseIdp: met / Gen deletes Db"]
+    );
+    let down = ask("override Gen { requires: [Idp] }\n");
+    assert!(
+        down[0].contains("unmet / Gen does not delete Db while IdpA is down"),
+        "{down:?}"
+    );
+    let plain = verdicts(&format!("{set}can(Gen, \"delete\", Db)"));
+    assert_eq!(plain, ["can(Gen, \"delete\", Db): met / Gen deletes Db"]);
+}
+
+/// The same for a component of the import that is needed: a member of a role that a set requires, and a secret.
+#[test]
+fn a_component_of_the_import_on_the_way_rests_on_what_it_requires() {
+    let model = r#"const Acc: Account = { label: "a" }
+const Sso: Role = { label: "the sign-in", needs: 1 }
+const Vm: Component = { label: "of the state", type: "vm", in: Az2, terraform: "aws_instance.vm", marked: true, account: Acc, fulfils: Sso }
+const Op: PermissionSet = { label: "o", allow: [delete(Db)], trusts: [], requires: [Sso, Idp] }
+"#;
+    let check = "can(Op, \"delete\", Db).during(LoseDb)";
+    let ask = |over: &str| verdicts(&format!("{model}{over}{check}"));
+    assert_eq!(
+        ask(""),
+        ["can(Op, \"delete\", Db) during LoseDb: not decided / rests on what Vm requires, which the state does not show in full; write it as `requires` in an `override`"]
+    );
+    for said in ["[]", "[Idp]"] {
+        let got = ask(&format!("override Vm {{ requires: {said} }}\n"));
+        assert_eq!(
+            got,
+            ["can(Op, \"delete\", Db) during LoseDb: met / Op deletes Db"],
+            "{said}"
+        );
+    }
+    // Written in the file itself, some is no word on the rest, and none is one.
+    let with = |requires: &str| {
+        let model = model.replace(
+            "account: Acc, f",
+            &format!("account: Acc, requires: {requires}, f"),
+        );
+        verdicts(&format!("{model}{check}"))[0].clone()
+    };
+    assert!(with("[Idp]").contains("not decided"));
+    assert!(with("[]").contains("met / Op"));
+}

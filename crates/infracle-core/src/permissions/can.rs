@@ -97,6 +97,10 @@ enum Doubt {
     Route(ComponentId),
     /// What the scenario names, and has no event of its own, is up.
     Eventless(Basic),
+    /// What the set needs, which the import cannot know, is up.
+    Requires(PermissionSetId),
+    /// What the component needs, of which the import knows a part at best, is up.
+    Needs(ComponentId),
     /// The component, which is down, serves a read or a write by the API of the provider.
     Answers(ComponentId),
     /// What the scenario stops is up after all. No check rests on it: it says what makes an `unmet` work.
@@ -1588,6 +1592,14 @@ impl Doubt {
             Doubt::Eventless(b) => format!(
                 "whether {0} is up: the scenario names it, and it has no event of its own that the scenario could stop",
                 m.basic_name(b)
+            ),
+            Doubt::Requires(s) => format!(
+                "what has to be up to use {}, which the state does not show; write it as `requires` in an `override`",
+                set(s)
+            ),
+            Doubt::Needs(c) => format!(
+                "what {} requires, which the state does not show in full; write it as `requires` in an `override`",
+                comp(c)
             ),
             Doubt::Answers(c) => format!(
                 "whether the data of {} can be reached while it is down, which the model does not say",

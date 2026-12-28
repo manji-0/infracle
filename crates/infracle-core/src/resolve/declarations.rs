@@ -383,6 +383,7 @@ impl Resolver {
                     figures: self.figures(c, true),
                     placed: Vec::new(),
                     requires: Vec::new(),
+                    requires_nothing: false,
                     attaches: Vec::new(),
                     backup_interval_hours: self.hours(c, "backupInterval", false),
                     max_restore_hours: self.hours(c, "maxRestore", false),

@@ -156,6 +156,9 @@ pub struct Component {
     pub figures: Figures,
     pub placed: Vec<DomainId>,
     pub requires: Vec<Dep>,
+    /// `requires: []` is written: it needs nothing, where the absence of the field says nothing of one that
+    /// the import wrote (docs/permission-questions.md, Decision 5).
+    pub requires_nothing: bool,
     /// The networks the component sends and receives on (`attaches`).
     pub attaches: Vec<NetworkId>,
     /// The longest time between two backups, when the component stores backups of a role.

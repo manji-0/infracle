@@ -103,12 +103,7 @@ fn the_core_cases_have_the_verdicts_derived_by_hand() {
         .map(|v| v.split(" / ").next().unwrap().to_string())
         .collect();
     assert!(want.len() > 40, "{}", want.len());
-    // The letter of Decision 5, which the next commit departs from: a set without `requires` needs nothing.
-    let to_come = ["GenOp", "GenBox", "OpGenIdp"];
     for (want, got) in want.iter().zip(&got) {
-        if to_come.iter().any(|x| want.contains(x)) {
-            continue;
-        }
         let want = match want.contains(").") {
             true => printed(want),
             false => want.clone(),

@@ -121,7 +121,10 @@ impl ReadCore for Leaves<'_, '_> {
         if self.plan.eventless.contains(&b) {
             return self.ask.settled(Doubt::Eventless(b));
         }
-        self.ask.f.truth()
+        match b {
+            Basic::Component(c) if self.ask.needs_unseen(c) => self.ask.settled(Doubt::Needs(c)),
+            _ => self.ask.f.truth(),
+        }
     }
 
     fn at_least(&mut self, k: usize, of: Vec<Lit>) -> Lit {
@@ -171,7 +174,18 @@ impl<'m> Ask<'m> {
         l
     }
 
-    /// That what set `s` needs is up, so that it can be used.
+    /// Whether the import wrote `c` and nobody says what it needs: a state shows some of what a component
+    /// requires (the import writes that), and not that this is all. An `override` of the field does, and so does
+    /// an empty list, which no import writes.
+    fn needs_unseen(&self, c: ComponentId) -> bool {
+        let comp = self.m.component(c);
+        let said = comp.requires_nothing || self.m.is_overridden(comp.span, "requires");
+        generated(&comp.terraform, comp.marked) && !said
+    }
+
+    /// That what set `s` needs is up, so that it can be used. One that the user wrote without `requires` is
+    /// taken at its word, with a warning ([`warnings`]). For one that the import wrote nobody has said a word:
+    /// a state does not show how its holder signs in.
     pub(super) fn usable(&mut self, s: usize) -> Lit {
         let Some(o) = &self.outage else {
             return self.f.truth();
@@ -181,6 +195,9 @@ impl<'m> Ask<'m> {
         }
         let m = self.m;
         let l = match &m.permission_sets[s].requires {
+            None if generated(&m.permission_sets[s].terraform, m.permission_sets[s].marked) => {
+                self.settled(Doubt::Requires(PermissionSetId(s as u32)))
+            }
             None => self.f.truth(),
             Some(all) => {
                 let all = all.iter().map(|t| self.up(t.node())).collect();
@@ -264,10 +281,9 @@ impl<'m> Ask<'m> {
         all.push(match aim && !by_login {
             false => up,
             true if a == Action::Delete || up == self.f.truth() => self.f.truth(),
-            true => {
-                let answers = self.settled(Doubt::Answers(c));
-                self.f.either(up, answers)
-            }
+            true if up == self.f.falsity() => self.settled(Doubt::Answers(c)),
+            // It may be up, and rests on that.
+            true => up,
         });
         let l = self.f.and(all);
         let o = self.outage.as_mut().expect("it was there");
@@ -571,7 +587,11 @@ pub(crate) fn warnings(m: &Model) -> Vec<Diagnostic> {
             continue;
         }
         let missing = ask.on_the_way().into_iter();
-        unwritten.extend(missing.filter(|&s| m.permission_sets[s].requires.is_none()));
+        // One that the import wrote is a doubt of the verdict, which names it.
+        unwritten.extend(missing.filter(|&s| {
+            let set = &m.permission_sets[s];
+            set.requires.is_none() && !generated(&set.terraform, set.marked)
+        }));
         // What a set needs and this check does not is what a check of a set that needs nothing is about.
         let sets = m.permission_sets.iter();
         let needed = sets.flat_map(|s| s.requires.iter().flatten());
