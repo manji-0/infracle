@@ -188,6 +188,12 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
             }
         }
     }
+    let mut attack = crate::compromise::Attack::new(model);
+    let mut plans = can::Plans::default();
+    let all = 0..model.can.len();
+    let cans: Vec<_> = all
+        .map(|i| can::decide(model, &mut attack, &mut plans, i, smt, stop))
+        .collect();
     // Those of the checks that join the permissions with the network.
     let mut joined_smt = Vec::new();
     if model.joins_permissions() && (smt || !footholds.is_empty()) {
@@ -203,12 +209,6 @@ pub fn analyse(model: &Model, blocks: bool, smt: bool, stop: &Stop) -> Report {
         }
         joined_smt = joined.into_smt();
     }
-    let mut attack = crate::compromise::Attack::new(model);
-    let mut plans = can::Plans::default();
-    let all = 0..model.can.len();
-    let cans: Vec<_> = all
-        .map(|i| can::decide(model, &mut attack, &mut plans, i, smt, stop))
-        .collect();
     for (i, check, subjects) in each {
         decided.push((i, known.each_cannot(&subjects, check)));
     }

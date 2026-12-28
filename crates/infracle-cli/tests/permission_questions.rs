@@ -430,9 +430,9 @@ fn each_form_written_wrongly_is_one_error() {
             "`Nope` is not declared",
         ),
         (
-            "cannot(\"*\", \"read\", Db).withFootholds(1)",
-            "UnknownMethod",
-            "no method `.withFootholds`",
+            "cannot(\"*\", \"read\", Db).withFootholds(\"one\")",
+            "WrongKind",
+            "`.withFootholds` takes a whole number",
         ),
         // Only a `cannot` takes a call as an argument.
         (

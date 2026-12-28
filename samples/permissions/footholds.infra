@@ -1,0 +1,37 @@
+// expect: resistsCompromise(Orders, 1) from Internet met; resistsCompromise(Orders, 1) from Internet with permissions unmet; resistsCompromise(Orders, 0) from Internet with permissions met; cannot(Support, "delete", Backups) from Internet met; cannot(Support, "delete", Backups) from Internet with footholds 0 met; cannot(Support, "delete", Backups) from Internet with footholds 1 unmet; cannot("*", "delete", Backups) except Archive from Internet with footholds 0 unmet
+// What does a credential reach together with a hole in a server? The firewalls keep the web server
+// from the database, and no set may touch the backups from outside. But the web server deploys the
+// job that is inside. (docs/permission-questions.md, Decisions 9 and 10)
+module demo.permissions.footholds
+
+const Tokyo: Region = { label: "東京" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+
+const Internet: Network = { label: "インターネット" }
+const Vpc: Network = { label: "vpc" }
+const Public: Network = { label: "public subnet", partOf: Vpc }
+const Private: Network = { label: "private subnet", partOf: Vpc }
+
+const WebFw: Firewall = { label: "web", allowsAll: true }
+const JobFw: Firewall = { label: "job", allows: [] }
+const OrdersFw: Firewall = { label: "orders", allows: [JobFw] }
+
+const Front: Role = { label: "front", needs: 1 }
+const Data: Role = { label: "data", needs: 1 }
+
+const Web: Component = { label: "web server", type: "vm", in: Az1, fulfils: [Front], attaches: [Internet, Public], guardedBy: [WebFw], runsAs: [Deploy] }
+const Nightly: Component = { label: "nightly job", type: "function", in: Tokyo, fulfils: [Front], attaches: [Private], guardedBy: [JobFw], runsAs: [Archive] }
+const Orders: Component = { label: "orders", type: "rdbms", in: Az1, fulfils: [Data], attaches: [Private], guardedBy: [OrdersFw] }
+const Backups: Component = { label: "backups", type: "s3", in: Tokyo, fulfils: [Data] }
+
+const Deploy: PermissionSet = { label: "deploys the job", allow: [write(Nightly)], trusts: [] }
+const Archive: PermissionSet = { label: "keeps the backups", allow: [any(Backups).from(Private)], trusts: [] }
+const Support: PermissionSet = { label: "support", allow: [read(Backups)], trusts: [] }
+
+resistsCompromise(Orders, 1)
+resistsCompromise(Orders, 1).withPermissions()
+resistsCompromise(Orders, 0).withPermissions()
+cannot(Support, "delete", Backups).from(Internet)
+cannot(Support, "delete", Backups).from(Internet).withFootholds(0)
+cannot(Support, "delete", Backups).from(Internet).withFootholds(1)
+cannot("*", "delete", Backups).except(Archive).from(Internet).withFootholds(0)

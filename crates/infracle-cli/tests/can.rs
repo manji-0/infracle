@@ -73,17 +73,15 @@ fn diagnostics(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every verdict that `core.infra` derives by hand, but for the forms of later stages.
+/// Every verdict of a `can` that `core.infra` derives by hand.
 #[test]
 fn the_core_cases_have_the_verdicts_derived_by_hand() {
     let path = repo_root().join("prototype/permissions/language/core.infra");
     let text = fs::read_to_string(path).unwrap();
-    let later = [".withFootholds(", ".withPermissions("];
     let mut model = String::new();
     let mut want = Vec::new();
     for line in text.lines() {
         match line.split_once(" // ") {
-            Some((_, _)) if later.iter().any(|x| line.contains(x)) => {}
             Some((check, verdict)) if line.starts_with("can(") => {
                 want.push(format!("{check}: {}", verdict.split(':').next().unwrap()));
                 model += &format!("{check}\n");

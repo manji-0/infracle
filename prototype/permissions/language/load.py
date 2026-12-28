@@ -6,9 +6,8 @@ Run: python3 prototype/permissions/language/load.py FILE.infra          every ve
          against the verdicts beside their checks; each mutant of semantics.py must change a verdict; with BINARY, every sentence it reads
          must get the same verdict from it, and the same list of who reaches the target. `--asked`
          leaves the rejected readings out, which take two minutes
-     python3 prototype/permissions/language/load.py --today BINARY      each form that P52a left to a
-         later stage, alone, which the binary must refuse with the diagnostic below, and the sentences
-         that miss a way in
+     python3 prototype/permissions/language/load.py --today BINARY      each form that is no check, alone,
+         which the binary must refuse with the diagnostic below, and the sentences that miss a way in
 """
 import os
 import re
@@ -493,8 +492,11 @@ REFUSED = [
     ('can(Glass, "delete", Db).except("X*")', "UnknownMethod", "has one subject"),
     ('can(Glass, "delete", Db).withFootholds(1)', "UnknownMethod", "no method `.withFootholds`"),
     ('can(Glass, "delete", Db).from(Internet).from(Internet)', "InvalidClause", "given twice"),
-    ('cannot(Glass, "delete", Db).withFootholds(0)', "UnknownMethod", "no method `.withFootholds`"),
-    ("resistsCompromise(Db, 1).withPermissions()", "UnknownMethod", "no method `.withPermissions`"),
+    ('cannot(Glass, "delete", Db).withFootholds(0.5)', "WrongKind", "takes a whole number"),
+    ('cannot(Glass, "delete", Db).withFootholds(1).withFootholds(1)', "InvalidClause", "given twice"),
+    ('cannot(Glass, "delete", Db).withPermissions()', "UnknownMethod", "reads the permissions already"),
+    ("resistsCompromise(Db, 1).withPermissions().withPermissions()", "InvalidClause", "given twice"),
+    ("resistsCompromise(Db, 1).withFootholds(1)", "UnknownMethod", "is the number of components"),
     ("const M: PermissionSet = { label: \"m\", requires: [soft(Idp)] }\nconst Idp: Role = { label: \"i\", needs: 1 }", "InvalidClause", "has to be up"),
 ]
 PLAIN = """const R: Region = { label: "r" }

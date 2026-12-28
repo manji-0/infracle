@@ -84,3 +84,33 @@ fn a_raised_stop_leaves_every_compromise_check_not_decided() {
         assert!(r.sets.is_empty());
     }
 }
+
+#[test]
+fn a_raised_stop_leaves_every_joined_check_not_decided_and_a_free_one_decides_them() {
+    let text = r#"const Internet: Network = { label: "i" }
+const Open: Firewall = { label: "o", allowsAll: true }
+const Web: Component = { label: "w", type: "vm", attaches: [Internet], guardedBy: [Open], runsAs: [Ops] }
+const Db: Component = { label: "d", type: "s3" }
+const Ops: PermissionSet = { label: "o", allow: [delete(Db)], trusts: [] }
+const Nobody: PermissionSet = { label: "n", trusts: [] }
+resistsCompromise(Db, 1).withPermissions()
+cannot(Nobody, "delete", Db).from(Internet).withFootholds(1)
+cannot("*", "delete", Db).withFootholds(1)
+"#;
+    let (model, _) = load(vec![("joined.infra".to_string(), text.to_string())]);
+    let free = Attack::new(&model).reports(DEFAULT_MAX_SET);
+    assert_eq!(free[0].verdict, CompromiseVerdict::Unmet);
+    let stopped = Attack::new(&model)
+        .stopping(raised())
+        .reports(DEFAULT_MAX_SET);
+    assert_eq!(stopped[0].verdict, CompromiseVerdict::NotDecided(STOPPED));
+    assert!(stopped[0].sets.is_empty() && stopped[0].chain.is_empty());
+    let free = analyse(&model, false, false, &Stop::never());
+    let unmet = |v: &CannotVerdict| matches!(v, CannotVerdict::Unmet { .. });
+    assert!(free.checks.len() == 2 && free.checks.iter().all(|c| unmet(&c.verdict)));
+    let stopped = analyse(&model, false, false, &raised());
+    assert!(stopped
+        .checks
+        .iter()
+        .all(|c| c.verdict == CannotVerdict::Stopped));
+}
