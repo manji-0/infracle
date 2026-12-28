@@ -211,7 +211,10 @@ def states(ref, binary, given):
         if isinstance(texts[0], tuple) or isinstance(texts[1], tuple):
             return path, [] if texts[0] == texts[1] else ["one import fails"], 0
         if "marked: true" in texts[0]:
-            diff = [] if texts[0] == re.sub(r", unseenIn: \[[\w, ]*\]", "", texts[1]) else ["more than `unseenIn` differs"]
+            # What stands for a denial that is not read may be told apart otherwise; nothing else may differ.
+            stands = re.compile(r"const Unread(Guardrails|Polic(ies|yOf)|Deny)\w*: |// note: google_iam_deny_policy\..*does not show its rules")
+            rest = [[x for x in t.split("\n") if not stands.match(x)] for t in texts]
+            diff = [] if rest[0] == rest[1] else ["more than what stands for unread denials differs"]
         else:
             diff = compare(*texts)
         diff += [f"{c} answers differently" for c, a, b in zip(("verify", "compromise"), *answers) if a != b]

@@ -65,6 +65,14 @@ fn is_part_of(r: &Resource, of: &Resource) -> bool {
         r.attrs.text(key).is_some_and(|v| values.contains(&Some(v)))
     };
     match r.tf_type.as_str() {
+        // An ARN, that of a function perhaps with a version or an alias.
+        "aws_lambda_resource_policy" | "aws_codebuild_resource_policy" => {
+            let on = r.attrs.text("resource_arn");
+            // Where the state does not give one of the two, it may be the policy of this one.
+            on.zip(of.arn()).is_none_or(|(on, a)| {
+                on == a || on.strip_prefix(a).is_some_and(|x| x.starts_with(':'))
+            })
+        }
         "aws_dynamodb_resource_policy" => {
             let on = r.attrs.text("resource_arn").unwrap_or_default();
             of.arn()
@@ -273,9 +281,12 @@ pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
 }
 
 /// Whether the policy of `r` lies outside the state: no attribute of its type shows one, and no resource holds one.
-fn shows_no_policy(ids: &Ids<'_>, r: &Resource) -> bool {
+pub(super) fn shows_no_policy(ids: &Ids<'_>, r: &Resource) -> bool {
     let holders: &[&str] = match r.tf_type.as_str() {
         "aws_dynamodb_table" => &["aws_dynamodb_resource_policy"],
+        // `aws_lambda_permission` holds an `Allow` and is read; these two are not.
+        "aws_lambda_function" => &["aws_lambda_resource_policy"],
+        "aws_codebuild_project" => &["aws_codebuild_resource_policy"],
         images::ECR => &["aws_ecr_repository_policy", "aws_ecr_registry_policy"],
         images::ECR_PUBLIC => &["aws_ecrpublic_repository_policy"],
         _ => return false,

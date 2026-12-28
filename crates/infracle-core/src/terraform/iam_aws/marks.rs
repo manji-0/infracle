@@ -342,7 +342,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect();
         for address in all {
             let dropped = Dropped::without_note("no attribute of the resource holds its policy");
-            self.doubt_policy(dropped, address, true);
+            let outside = super::resource::shows_no_policy(self.ids, self.resource(address));
+            self.doubt_policy(dropped, address, outside);
         }
     }
 

@@ -2223,6 +2223,66 @@ fn the_policy_of_a_repository_lies_outside_until_a_resource_holds_it() {
     );
 }
 
+/// The import reads no `aws_codebuild_resource_policy` and no `aws_lambda_resource_policy`, so one that the state holds
+/// may deny whatever it says.
+#[test]
+fn the_policy_of_a_project_or_a_function_lies_outside_until_a_resource_holds_it() {
+    let on = arn("codebuild", "project/ci");
+    let project = res(
+        "aws_codebuild_project.ci",
+        json!({"id": on, "arn": on, "name": "ci", "region": R, "service_role": "", "environment": [], "source": []}),
+    );
+    let function = function();
+    let its = function["values"]["arn"].as_str().unwrap().to_string();
+    let kinds = [
+        (
+            project,
+            on.clone(),
+            "aws_codebuild_resource_policy.x",
+            "CodebuildProjectCi",
+        ),
+        (
+            function.clone(),
+            its.clone(),
+            "aws_lambda_resource_policy.x",
+            "LambdaFunctionWorker",
+        ),
+        (
+            function,
+            format!("{its}:live"),
+            "aws_lambda_resource_policy.x",
+            "LambdaFunctionWorker",
+        ),
+    ];
+    for (one, on, holder, name) in kinds {
+        let own = |more: Vec<Value>| {
+            let role = atk(json!([allow("*", "*")]));
+            import([vec![one.clone()], role, more].concat())
+        };
+        let elsewhere = res(
+            holder,
+            json!({"resource_arn": format!("{}-other", one["values"]["arn"].as_str().unwrap()), "policy": "{}"}),
+        );
+        for more in [vec![], vec![elsewhere]] {
+            own(more).is("UnreadPolicies", "unseenIn", &["AwsAccount111111111111"]);
+        }
+        let base = format!("UnreadPolicyOf{name}");
+        for text in [
+            json!(doc(json!([deny("*", "*")]))),
+            json!("{oops"),
+            json!(null),
+        ] {
+            let got = own(vec![res(
+                holder,
+                json!({"resource_arn": on, "policy": text}),
+            )]);
+            got.has(&base, "deny", &format!("delete({name}).uncertain()"));
+            assert_eq!(got.field(&base, "unseenIn"), None, "{}", got.text);
+            assert!(!got.declares("UnreadPolicies"), "{}", got.text);
+        }
+    }
+}
+
 /// The state holds a trace of a service control policy that it does not say the reach or the content of. The word that
 /// no denial is missing which no state shows is not about that one.
 #[test]

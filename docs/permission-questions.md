@@ -351,6 +351,8 @@ What it may settle is narrow: a denial that lies **wholly outside** the state, w
 - **A claim that settles nothing is a warning** (`VacuousClaim`), for instance on a file generated before `unseenIn`.
 - **Where the account is not known** there is no `Account` to write it on: the policies of an account that the state does not name, and a resource policy of a component without `account`. The `override` with `deny: []` remains for them.
 
+**It speaks of repositories and tables too.** Another state may hold the policy of an ECR repository or a DynamoDB table, as it may attach a policy to a user. The claim covers the first and not the second: no attribute of a repository or a table shows a policy, and `UnreadPolicies` has stood for both kinds since P52b.
+
 **Strongest argument against:** the one word makes two claims. "No service control policy denies this" is known by whoever runs the organization, and "no policy of a function denies this" by whoever deploys the function. Somebody who writes the field for the first reason also makes the second claim, and nothing in the line says so. The verdict names both declarations, which is after the fact. Option (a) keeps them apart at the price of generated names. A second argument: a claim in the model does not expire. An organization that attaches its first deny policy tomorrow makes a `met` false without any change to the model or its states, and only `--guardrails` would show it.
 
 ## How the solver answers `can`
@@ -569,7 +571,7 @@ The tables were gone through row by row, 521 rows in all. 83 are for steps that 
 
 The commands and results are in [the README](../prototype/permissions/language/README.md#results-with-p52b-2026-12-28).
 
-- **`sound.py`** draws states of AWS and Google Cloud and compares `can` on the import with an evaluator of the providers' rules, which reads neither the import nor its tables. No `met` is wrong, and no `unmet` is either. It found four missing marks. States built by hand found five more, on forms that it does not draw: a machine without a metadata endpoint, a trust that does not let the service in, access scopes, a grant on a topic, and an `override` that took a Deny of the state with it. A deed that the state allows and that is never `met` fails the check, but for the write of a bucket and the deletion of a key in Google Cloud, which no single permission does.
+- **`sound.py`** draws states of AWS and Google Cloud and compares `can` on the import with an evaluator of the providers' rules, which reads neither the import nor its tables. No `met` is wrong. No `unmet` is either on the states that it drew then. P52c found a wrong `unmet` where [the policy of a key is not read](#a-trace-in-the-state). It found four missing marks. States built by hand found five more, on forms that it does not draw: a machine without a metadata endpoint, a trust that does not let the service in, access scopes, a grant on a topic, and an `override` that took a Deny of the state with it. A deed that the state allows and that is never `met` fails the check, but for the write of a bucket and the deletion of a key in Google Cloud, which no single permission does.
 - **`imports.py`** has 56 states, one or more for each class of mark, and says what each verdict rests on.
 - **`import_mutants.py`** takes away one mark at a time, at every place that writes one. Of 116 places, 113 are seen by a check or a test, and 3 change nothing, each with its reason in the script.
 - **`marks.py`** compares with the binary of `dd6a053`. An import differs by marks alone on 30 tracked states and 2,610 random ones, and `verify` and `compromise` answer both the same. No output of 1,869 other models changes, `--smt2` included.
@@ -669,6 +671,12 @@ The first version put `unseenIn` on every `UnreadGuardrails` and `UnreadPolicies
 | A Google Cloud deny policy without its rules | Nothing | `UnreadDeny<policy>` |
 
 `unseenIn` stays on `UnreadGuardrails` when the state holds no trace of such a policy, or places the account and reads each policy above it. It stays on `UnreadPolicies` for the kinds whose policy no attribute shows, as long as no resource holds one. The policy of an ECR registry counts for each of its repositories, so where it is not in the state it is a doubt as well. P52b missed that one.
+
+The import reads neither `aws_lambda_resource_policy` nor `aws_codebuild_resource_policy`. A function or a project for which the state holds one has an `UnreadPolicyOf<component>`, whatever the policy says. What such a policy allows is not read, for `cannot` either.
+
+**A file that P52b generated** from a state with `policy: null` has the old `UnreadPolicies`. `drift` compares it and exits 1, where it exited 0, until the state is imported again. On a refreshed state nothing changes for `drift`.
+
+**A wrong `unmet` remains.** When the policy of a KMS key is not read, it may let in a set by name that no policy of its own lets use the key. The import does not know that and `can` says `unmet`, with a note on the key in the generated file. That is the safe side of a requirement ([Decision 1](#decision-1-what-can-claims)).
 
 `sound.py --cloud aws-word` and `gcp-word` draw such states. The binary before the correction gave 298 false `met` in 37,419 questions, the one after it none.
 

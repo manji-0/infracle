@@ -51,6 +51,8 @@ MORE = {
     "a trace: a level that lacks one": ("iam_aws/org.rs", "lacks || unplaced || listed", "false && lacks || unplaced || listed"),
     "a trace: an attachment in no known place": ("iam_aws/org.rs", "lacks || unplaced || listed", "lacks || false && unplaced || listed"),
     "a trace: a list with an unknown policy": ("iam_aws/org.rs", "lacks || unplaced || listed", "lacks || unplaced || false && listed"),
+    "a trace: a policy of a function that is not read": ("iam_aws/resource.rs", '"aws_lambda_function" => &["aws_lambda_resource_policy"],', '"aws_lambda_function" => &[],'),
+    "a trace: a policy of a project that is not read": ("iam_aws/resource.rs", '"aws_codebuild_project" => &["aws_codebuild_resource_policy"],', '"aws_codebuild_project" => &[],'),
     "a trace: a registry policy that nobody shows": ("iam_aws/resource.rs", "&& !has_registry_policy(self.ids, r)", "&& false && !has_registry_policy(self.ids, r)"),
     "a trace: a policy resource that is not read": ("iam_aws/resource.rs", "!all.any(|p| is_part_of(p, r))", "true || !all.any(|p| is_part_of(p, r))"),
     "a trace: a limit of Google Cloud is unseen": ("iam_gcp/marks.rs", "unseen: match self.ids.google_limits {", "unseen: match false && self.ids.google_limits {"),
