@@ -12,7 +12,7 @@ use crate::circuit::{Circuit, During, Mode, ReadCore};
 use crate::diag::{Code, Diagnostic};
 use crate::loss::stopped_events;
 use crate::network::find_paths;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// A scenario as the checks that are `.during` it read it.
@@ -558,6 +558,80 @@ impl<'m> Ask<'m> {
         Ok(Some((what, way)))
     }
 
+    /// [`Ask::build`] without the formula: only what may be held at each place and which steps lead there, for the
+    /// warnings, which `check` and the editor show without a verdict.
+    fn survey(&mut self) {
+        let m = self.m;
+        let f = self.f.falsity();
+        let n = m.permission_sets.len();
+        let start = self.start();
+        let unlocking = (0..m.components.len() as u32).map(ComponentId);
+        let unlocking: Vec<ComponentId> = unlocking
+            .filter(|&c| !m.component(c).unlocks.is_empty())
+            .collect();
+        for g in 0..self.groups.len() {
+            // By set, whether it is held other than by a login alone.
+            let mut held: BTreeMap<usize, bool> = BTreeMap::new();
+            let mut steps: BTreeMap<usize, Vec<(usize, Lit)>> = BTreeMap::new();
+            let begun = (0..n).filter(|&s| start[s].any != f);
+            let mut todo: Vec<(usize, bool)> = begun.map(|s| (s, true)).collect();
+            while let Some((s, plain)) = todo.pop() {
+                if held.get(&s).is_some_and(|&had| had || !plain) {
+                    continue;
+                }
+                held.insert(s, plain);
+                if !steps.contains_key(&s) {
+                    let mut to = Vec::new();
+                    for t in (0..n).filter(|&t| t != s) {
+                        let step = self.assumes(g, s, t);
+                        if step != f && self.usable(t) != f {
+                            to.push((t, step));
+                        }
+                    }
+                    steps.insert(s, to);
+                }
+                todo.extend(steps[&s].iter().map(|&(t, _)| (t, plain)));
+                for &c in &unlocking {
+                    if self.may_do(g, s, plain, Action::Read, c, false) {
+                        for &t in &m.component(c).unlocks {
+                            if self.placed(t.index()) != f && self.usable(t.index()) != f {
+                                todo.push((t.index(), false));
+                            }
+                        }
+                    }
+                }
+                for target in self.targets.clone() {
+                    if let Target::Component(a, c) = target {
+                        self.may_do(g, s, plain, a, c, true);
+                    }
+                }
+            }
+            self.sites.push(Site {
+                steps,
+                held: held.into_keys().collect(),
+                goals: Vec::new(),
+            });
+        }
+    }
+
+    /// Whether set `s` may do `a` to `c`, held by a login alone or not.
+    fn may_do(
+        &mut self,
+        g: usize,
+        s: usize,
+        plain: bool,
+        a: Action,
+        c: ComponentId,
+        aim: bool,
+    ) -> bool {
+        let f = self.f.falsity();
+        if self.does(g, s, a, c) == f {
+            return false;
+        }
+        self.acts(s, c, aim);
+        (plain || self.enters(g, c) != f) && self.takes(a, c, !plain, aim) != f
+    }
+
     /// The sets on a way from the subject to what the check asks about, by the rights they are given.
     fn on_the_way(&self) -> BTreeSet<usize> {
         let Some(o) = &self.outage else {
@@ -613,9 +687,10 @@ pub(crate) fn warnings(m: &Model) -> Vec<Diagnostic> {
         let places = Rc::new(Places::new(m, &mut attack, check));
         let outage = plans.outage(m, check.during);
         let mut ask = Ask::new(m, places, check, outage, false, &Stop::never());
-        if ask.targets.is_empty() || ask.build().is_err() {
+        if ask.targets.is_empty() {
             continue;
         }
+        ask.survey();
         let missing = ask.on_the_way().into_iter();
         // One that the import wrote is a doubt of the verdict, which names it.
         unwritten.extend(missing.filter(|&s| {

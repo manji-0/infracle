@@ -570,10 +570,16 @@ fn each_can_sits_on_its_check_with_the_reason_verify_prints() {
     let tmp = tempfile::tempdir().unwrap();
     let path = fs::canonicalize(tmp.path()).unwrap().join("model.infra");
     let text = r#"const Db: Component = { label: "d", type: "s3", scope: "global" }
-const Op: PermissionSet = { label: "o", allow: [read(Db), write(Db).uncertain(), grant(Op)], trusts: [] }
+const Op: PermissionSet = { label: "o", allow: [read(Db), write(Db).uncertain(), grant(Op)], trusts: [], requires: [] }
+const Vm: Component = { label: "v", type: "vm", scope: "global", fulfils: Idp }
+const Idp: Role = { label: "i", needs: 1 }
+const Lose: Scenario = { label: "l", fails: [Vm, Db] }
+const Late: PermissionSet = { label: "l", allow: [delete(Db)], trusts: [], requires: [Idp] }
 can(Op, "delete", Db)
 can(Op, "read", Db)
 can(Op, "write", Db)
+can(Op, "read", Db).during(Lose)
+can(Late, "delete", Db).during(Lose)
 "#;
     fs::write(&path, text).unwrap();
     let (cli, counts) = cli_counts(&path, "estimate");
@@ -582,7 +588,7 @@ can(Op, "write", Db)
     server.settle();
     let answer = verify(&mut server, &path, "estimate");
     assert_eq!(answer["result"], counts);
-    assert_eq!(counts, json!({ "met": 1, "unmet": 1, "notDecided": 1 }));
+    assert_eq!(counts, json!({ "met": 1, "unmet": 2, "notDecided": 2 }));
     let published = verdicts(&server.settle());
     let shown: Vec<(u64, String)> = published[&uri(&path)]
         .iter()
@@ -591,9 +597,10 @@ can(Op, "write", Db)
             (line, d["message"].as_str().unwrap().to_string())
         })
         .collect();
-    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(shown.len(), 4, "{shown:?}");
     assert!(shown[0].1.contains("an attacker reaches it"), "{shown:?}");
-    for ((line, message), want) in shown.iter().zip([2, 4]) {
+    assert!(shown[3].1.contains("while Vm is down"), "{shown:?}");
+    for ((line, message), want) in shown.iter().zip([6, 8, 9, 10]) {
         assert_eq!(*line, want);
         assert!(cli.contains(&format!("{message}\n")), "{message}\n{cli}");
     }
@@ -604,13 +611,25 @@ fn a_can_past_its_deadline_is_not_decided() {
     let tmp = tempfile::tempdir().unwrap();
     let path = fs::canonicalize(tmp.path()).unwrap().join("chain.infra");
     let chain = long_chain(1500);
-    let text = chain[..chain.find("cannot(").unwrap()].to_string() + "can(S0, \"hold\", S1499)\n";
-    fs::write(&path, &text).unwrap();
+    let sets = &chain[..chain.find("cannot(").unwrap()];
+    for (more, check) in [
+        ("", "can(S0, \"hold\", S1499)"),
+        (
+            "const Vm: Component = { label: \"v\", scope: \"global\" }\nconst Lose: Scenario = { label: \"l\", fails: [Vm] }\n",
+            "can(S0, \"hold\", S1499).during(Lose)",
+        ),
+    ] {
+        past_its_deadline(&path, &format!("{sets}{more}{check}\n"), &check.replace(").d", ") d").replace("(Lose)", " Lose"));
+    }
+}
+
+fn past_its_deadline(path: &Path, text: &str, printed: &str) {
+    fs::write(path, text).unwrap();
     let mut server = Client::start_with_options(json!({ "verifyTimeoutSeconds": 0.1 }));
-    server.open(&path, &text);
+    server.open(path, text);
     server.settle();
     let started = Instant::now();
-    let answer = verify(&mut server, &path, "estimate");
+    let answer = verify(&mut server, path, "estimate");
     let took = started.elapsed();
     assert!(took < Duration::from_secs(3), "{took:?}");
     assert_eq!(
@@ -618,9 +637,9 @@ fn a_can_past_its_deadline_is_not_decided() {
         json!({ "met": 0, "unmet": 0, "notDecided": 1 })
     );
     let published = verdicts(&server.settle());
-    let message = published[&uri(&path)][0]["message"].as_str().unwrap();
+    let message = published[&uri(path)][0]["message"].as_str().unwrap();
     assert!(
-        message.starts_with("can(S0, \"hold\", S1499): not decided (Stopped:"),
+        message.starts_with(&format!("{printed}: not decided (Stopped:")),
         "{message}"
     );
 }

@@ -447,6 +447,7 @@ fn the_names_in_a_check_are_renamed_there_and_in_its_deletion() {
     for check in [
         "cannot(\"*\", both(write(Db), hold(\"*\"), hold(Dev))).except(Dev).besides(Dev)\n",
         "can(Dev, \"write\", Db)\n",
+        "can(Dev, \"write\", Db).during(Lose)\n",
     ] {
         renamed_with(check);
     }
@@ -454,7 +455,7 @@ fn the_names_in_a_check_are_renamed_there_and_in_its_deletion() {
 
 fn renamed_with(check: &str) {
     let base = format!(
-        "const Db: Component = {{ label: \"d\", type: \"s3\", scope: \"global\" }}\nconst Dev: PermissionSet = {{ label: \"d\", trusts: [] }}\n{check}"
+        "const Db: Component = {{ label: \"d\", type: \"s3\", scope: \"global\" }}\nconst Dev: PermissionSet = {{ label: \"d\", trusts: [] }}\nconst Lose: Scenario = {{ label: \"l\", fails: [Db] }}\n{check}"
     );
     let variant = format!("extends \"./base.infra\"\ndelete {check}");
     let tree = Tree::new(&[("base.infra", &base), ("variant.infra", &variant)]);
@@ -462,7 +463,8 @@ fn renamed_with(check: &str) {
     let (base_path, variant_path) = (tree.path("base.infra"), tree.path("variant.infra"));
     server.open(&base_path, &base);
     server.settle();
-    for (from, to) in [("Dev", "Developer"), ("Db", "Ledger")] {
+    let names = [("Dev", "Developer"), ("Db", "Ledger"), ("Lose", "Outage")];
+    for (from, to) in names.into_iter().filter(|(from, _)| check.contains(from)) {
         let (line, col) = position(&base, &format!("{from}:"));
         let answer = rename(&mut server, &base_path, line, col, to);
         let changes = answer["result"]["changes"].as_object().unwrap();

@@ -646,6 +646,58 @@ const Fn: Component = { label: "fn", type: "function", scope: "global", codeFrom
     assert!(shown.contains("codeFrom: [Data]"), "{shown}");
 }
 
+/// What a permission set requires, and the scenario of a `can(...).during(S)`: completed, renamed, hovered, and
+/// found from the declaration.
+#[test]
+fn what_a_set_requires_and_the_scenario_of_a_can_are_names_like_others() {
+    let model = r#"const Az: Zone = { label: "z" }
+const Idp: Role = { label: "i" }
+const Vm: Component = { label: "v", type: "vm", in: Az, fulfils: Idp }
+const Net: Network = { label: "n" }
+const Office: Network = { label: "o", partOf: Net }
+const Line: Flow = { label: "l", from: Office, to: Net }
+const Lose: Scenario = { label: "s", fails: [Az] }
+const Op: PermissionSet = { label: "o", allow: [delete(Vm)], trusts: [], requires: [Idp, Line] }
+can(Op, "delete", Vm).from(Office).during(Lose)
+"#;
+    let (_tmp, dir) = temp();
+    let path = dir.join("a.infra");
+    let (mut server, _) = Client::start(&[]);
+    server.open(&path, model);
+    server.settle();
+    for (from, needle, to) in [
+        ("Idp", "Idp, Line", "Provider"),
+        ("Line", "Line] }", "Cable"),
+        ("Lose", "Lose)", "Outage"),
+        ("Office", "Office).d", "Branch"),
+    ] {
+        let (line, col) = position(model, needle);
+        let hover = server.at("textDocument/hover", &path, line, col);
+        let shown = hover["contents"]["value"].as_str().unwrap_or_default();
+        assert!(shown.contains(&format!("const {from}: ")), "{hover}");
+        let (at, start) = position(model, &format!("{from}: "));
+        let found = server.request(
+            "textDocument/references",
+            json!({ "textDocument": { "uri": uri(&path) },
+                    "position": { "line": at, "character": start },
+                    "context": { "includeDeclaration": false } }),
+        );
+        let here = json!({ "line": line, "character": col });
+        let found = found.as_array().unwrap();
+        assert!(found.iter().any(|r| r["range"]["start"] == here), "{from}");
+        let result = rename(&mut server, &path, line, col, to);
+        let edits = result["result"]["changes"][uri(&path)].as_array().unwrap();
+        assert_eq!(apply(model, edits), rename_words(model, from, to), "{from}");
+    }
+    let mut at = |body: &str| {
+        let text = format!("{model}const X: PermissionSet = {{ label: \"x\", {body}");
+        label_set(&items_at(&mut server, &path, &text))
+    };
+    assert!(at("§").contains("requires"));
+    assert_eq!(at("requires: [§"), set(&["Idp", "Line"]));
+    assert!(at("requires: [soft(§").is_empty());
+}
+
 /// The names inside marks, those of a marked deny among them, which no check reads.
 #[test]
 fn the_names_inside_marks_are_renamed_and_hovered() {
