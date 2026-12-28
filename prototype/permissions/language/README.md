@@ -2,16 +2,18 @@
 
 <!-- derived-from ../../../docs/permission-questions.md#checks -->
 
-Written before the implementation, from [permission-questions.md](../../../docs/permission-questions.md) alone. Since P52a the binary is asked for the forms it reads: a pattern as the subject, `.except`, `both`, `.besides` and `--who`, and since P52c for every `can`. Run every command from the repository root. `B` is the release build.
+Written before the implementation, from [permission-questions.md](../../../docs/permission-questions.md) alone. Since P52a the binary is asked for the forms it reads: a pattern as the subject, `.except`, `both`, `.besides` and `--who`, since P52c for every `can`, and since P52d for its `.during`. Run every command from the repository root. `B` is the release build.
 
 | File | What it checks | Run |
 |---|---|---|
-| `semantics.py` | The proposed rules by explicit fixpoints, on the P51 oracle (`../compute/oracle.py`), and 42 rejected readings, each named by its Decision | used by the others |
-| `core.infra` | 110 verdicts derived by hand, one beside each check | read by `load.py --core` |
-| `load.py` | `--core`: `semantics.py` gives the verdicts, each rejected reading but one changes a verdict, the two extreme worlds answer for all of them, and the binary gives the verdict of each sentence it reads, with the list of who reaches the target. `--today`: what the binary says to each form of a later stage. With a file: every verdict, and what a `not decided` rests on | `python3 prototype/permissions/language/load.py --core B`, `--today B`, or `FILE.infra` |
+| `semantics.py` | The proposed rules by explicit fixpoints, on the P51 oracle (`../compute/oracle.py`), and 73 rejected readings, each named by its Decision | used by the others |
+| `outage.py` | What is up while a scenario lasts, by recursion over the declarations, from the documents of the language | used by `semantics.py` |
+| `core.infra` | 174 verdicts derived by hand, one beside each check | read by `load.py --core` |
+| `load.py` | `--core`: `semantics.py` gives the verdicts, each rejected reading but one changes a verdict, the two extreme worlds answer for all of them (for a check with `.during`, for every settling of what the outage leaves unknown in these two), and the binary gives the verdict of each sentence it reads, with the list of who reaches the target. `--today`: what the binary says to each form of a later stage. With a file: every verdict, and what a `not decided` rests on | `python3 prototype/permissions/language/load.py --core B`, `--today B`, or `FILE.infra` |
 | `oracle.py` | Random models against the binary where it can answer, and against every settling of the marks where it cannot. A `can` is asked of both: the verdict, the chain, the places and that what a `not decided` rests on is enough and none of it can be left out. `--forms`: only the forms of P52a. `--can`: only `can`. `--one SEED`: one model. `--keep DIR` writes their models, for `../perf/smt2_check.py z3` | `python3 prototype/permissions/language/oracle.py B [count] [seed] [--forms\|--can] [--one SEED] [--keep DIR] [--jobs N]` |
+| `during.py` | Random models for `.during` and `requires` of a set, with zones, routes, flows, roles of each mode, keys and imported parts: the verdict against `semantics.py`, by the extremes and for a quarter of the checks by every settling; the chain; what an `unmet` is laid on; `survives` of a service that needs the same part; one more failure; a scenario that touches nothing. `--readings` counts what each rejected reading changes. `--keep DIR` writes the models | `python3 prototype/permissions/language/during.py B [count] [seed] [--readings] [--keep DIR] [--jobs N]` |
 | `alone.py` | A pattern against every set and every component asked alone, by the binary only, so that a wrong rule for who is a subject shows | `python3 prototype/permissions/language/alone.py B [count] [seed]` |
-| `mutants.py` | Plants a mistake at a time in the code of P52a and of P52c: `load.py`, `oracle.py` or a test must see each | `python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]` |
+| `mutants.py` | Plants a mistake at a time in the code of P52a, P52c and P52d (`during:*`): `load.py`, `oracle.py`, `during.py` or a test must see each | `python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]` |
 | `imports.py` | 76 Terraform states, one or more for each class of mark: what `can` says of the import as the binary writes it, by the binary and by `semantics.py`, what the verdict rests on, and what it would say without the marks. It has the one rejected reading that `core.infra` cannot hold | `python3 prototype/permissions/language/imports.py [B] [-v]` |
 | `sound.py` | Random states of AWS and Google Cloud: `can` on the import against an evaluator of the providers' own rules, which reads neither the import nor its tables. `met` where it says no is a failure, and so is a kind of question that is never `met` | `python3 prototype/permissions/language/sound.py B [--seeds N] [--first N] [--cloud aws\|gcp\|aws-word\|gcp-word] [--jobs N] [--keep DIR] [--why 'KIND DEED']` |
 | `import_mutants.py` | Takes away one mark of the import at a time, at every place that writes one: `imports.py`, `sound.py` or a test must see each | `python3 prototype/permissions/language/import_mutants.py [--jobs N] [--list] [PART OF A NAME...]` |
@@ -20,6 +22,26 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `marks.py` | Whether P52b changes nothing but the marks, and P52c nothing but `unseenIn` (`--before COMMIT`): every tracked model on two binaries, and every tracked state, or those of a directory, imported by both | `python3 prototype/permissions/language/marks.py models\|states R B [--before COMMIT] [STATE or DIR ...]` |
 | `share.py` | How much `can` would decide of the tracked states, and how much once the user settles what no state shows | `python3 prototype/permissions/language/share.py B [STATE ...]` |
 | `notes.py`, `data/notes.txt` | Which way each note of the import errs. With files, it sorts their notes | `python3 prototype/permissions/language/notes.py [FILE.infra ...]` |
+
+## Results with P52d (2026-12-28)
+
+`R` is the binary of `c583962`.
+
+| Command | Result |
+|---|---|
+| `load.py --core B` | 174 checks, 73 rejected readings, 163 asked of the binary, 15 of them with who reaches the target, failures 0 |
+| `load.py --today B` | 11 forms refused, failures 0 |
+| `during.py B 1500 9000001`; 700 from 8100001; before the marks were drawn, 1500 from 7000001 and 800 from 400001 | 123,316, 57,010, 122,864 and 65,336 checks, differences 0. Each kind of doubt has checks of all three verdicts but the target that is down, whose doubt never ends in a `met` |
+| `during.py B 700 90001 --readings` | each rejected reading of the outage changes a verdict but `down-place-asks-plainly`, which `core.infra` holds alone |
+| `mutants.py 'during:*'` | 57 mistakes. The first run left 4 unseen and one did not build; a case of `core.infra`, two tests and a correction of the mistake were added, and those 5 run again: unseen 0 |
+| `mutants.py` for the mistakes in `can` of P52c, whose code changed | 81 mistakes, unseen 0; one did not build at first and was run again. The 34 of P52a and those of `noUnseenDenials` that no verdict reads were not run again |
+| `../perf/smt2_check.py z3 B Z3` on 350 models of `during.py`, `Z3` 5.5.0 | 300,430 queries, files where z3 differs 0 |
+| `marks.py models R B`, `marks.py states R B` | 1,869 models, 4,623 files of `--smt2`, and 30 states: differing 0 |
+| `oracle.py B 3000 62000 --can`, `oracle.py B 500 64000 --forms`, `oracle.py B 2500 63500`, `alone.py B 300 91` | differences 0; no rule untried |
+| `imports.py B`; `short.py B --seeds 300 --first 7000000`; `sound.py B` with 600 states of `aws` from 41000000 and of `gcp` from 42000000 | 76 cases, failures 0; differences 0; 28,300 questions, wrong 0 |
+| `checks.py` of `../p47`, `../guardrails`, `../templates`, `../compute`, `../datastores` | failures 0 |
+
+`during.py` found two mistakes in the code while it was written. A part of the import that is repaired within a grace was taken for whole, which gave a `met` that nobody knows. And without `.from`, a place that fails was asked the question of the plain check, so that one more failure turned an `unmet` into a `not decided`.
 
 ## Results with the policies of functions and projects (2026-12-28)
 
@@ -140,6 +162,6 @@ The generator of random models changed with P52a, so a seed draws other models t
 - `semantics.py` and the binary follow the same memo. A rule that the memo has wrong is wrong in both, as it was with a component that runs as a created set ([corrected](../../../docs/permission-questions.md#two-corrections-of-this-memo)). `alone.py` closes that gap for who is a subject, and for nothing else.
 - The oracle has no route tables: two networks reach each other when they share a parent.
 - The join as a whole has no second implementation. Its permission half is compared with the binary through one component that runs as all the attacker holds, its network half through `resistsCompromise` without permissions. The rest is 11 verdicts of `core.infra`.
-- `.during` stops the components a scenario names. A failed zone and `corrupts` are not read.
+- `outage.py` does not know which packets cross a VPN, a Direct Connect or a peering, nor a NAT that a firewall has to admit. `during.py` draws none of them. `survives` is the independent word on what is up, and it reads the circuit that `can` reads.
 - `sound.py` draws a role of another account, users, boundaries, resource policies, key policies, trusts, service control policies and the common conditions, on eight kinds of component of AWS and five of Google Cloud. It draws no group, no cluster, no compute but one function, never a component as the subject, no resource control policy, no organization policy and no public grant. Whether an action does its deed is written there by hand from the providers' pages, for those kinds. For the other rows `proves.tsv` is the only evidence.
 - Which way a note errs is a judgement, one regular expression per kind.

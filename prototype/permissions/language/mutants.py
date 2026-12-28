@@ -155,7 +155,7 @@ CAN = {
     # Decision 3: every place, every target, from one place.
     "place: the first of several": (A, "        self.sites.iter().flat_map(|s| s.goals.clone()).collect()", "        self.sites.iter().take(1).flat_map(|s| s.goals.clone()).collect()"),
     "place: a condition does not tell two apart": (A, "let key = (&place.told, &place.entered, sends, ways);", "let key = (place.told.is_empty(), &place.entered, sends, ways);"),
-    "place: a route does not tell two apart": (A, "keys.iter().position(|k| *k == key)", "keys.iter().position(|k| (k.0, k.2) == (key.0, key.2))"),
+    "place: a route does not tell two apart": (A, "keys.iter().position(|k| *k == key)", "keys.iter().position(|k: &(&Vec<bool>, &Vec<ComponentId>, Lit, Vec<outage::Way>)| (k.0, k.2) == (key.0, key.2))"),
     "place: `notFrom` is `from`": (A, "Condition::NotFrom(nets) => !within(nets),\n        })\n    }\n\n    /// Whether `obj`", "Condition::NotFrom(nets) => within(nets),\n        })\n    }\n\n    /// Whether `obj`"),
     "target: the first of several": (A, "for target in self.targets.clone() {\n                self.stop.check()?;", "for target in self.targets.clone().into_iter().take(1) {\n                self.stop.check()?;"),
     "target: none is met": (A, "return Ok(CanVerdict::NotDecided);\n        }\n        self.build()?;", "return Ok(CanVerdict::Met);\n        }\n        self.build()?;"),

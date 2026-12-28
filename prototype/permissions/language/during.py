@@ -6,7 +6,7 @@ Run: python3 prototype/permissions/language/during.py BINARY [count] [seed] [--j
   --keep      writes the models to DIR/during<seed>/model.infra, for ../perf/smt2_check.py
 
 Each model has zones, networks with and without a figure, links, routes, relays, flows, roles of each mode, keys
-over keys, secrets that unlock logins, denials, declarations of the import with and without an `override`, and
+over keys, secrets that unlock logins, denials, marks, declarations of the import with and without an `override`, and
 scenarios that fail, destroy and corrupt. What must hold:
 
   asked      the binary's verdict is that of semantics.py by the two extremes, and by every way to settle what the
@@ -166,6 +166,13 @@ class Model:
         self.roles.append((name, mode))
         self.needed.append(name)
 
+    def mark(self, text, p):
+        """`text` at times: a mark of what the import does not prove."""
+        return text if not self.plain and self.odds(p) else ""
+
+    def doubted(self, names, p=0.07):
+        return ", ".join(f"uncertain({x})" if self.mark("x", p) else x for x in names)
+
     # -- the data and who acts on it --------------------------------------------------------------------------
     def stores(self):
         rng = self.rng
@@ -184,7 +191,7 @@ class Model:
         for i in range(rng.randint(1, 3)):
             self.secrets.append(f"Secret{i}")
             opens = self.some(self.sets, 1)
-            self.component(f"Secret{i}", "secret", p=0.1, encryptedWith=self.under(0.3), unlocks=f"[{', '.join(opens)}]")
+            self.component(f"Secret{i}", "secret", p=0.1, encryptedWith=self.under(0.3), unlocks=f"[{self.doubted(opens)}]")
             self.logins.append((f"Secret{i}", opens[0]))
         for i in range(rng.randint(2, 4)):
             self.targets.append(f"Data{i}")
@@ -217,13 +224,13 @@ class Model:
                 x = rng.choice(self.targets * 2 + self.secrets * 3 + self.keys)
                 deed = "read" if x in self.secrets or x in self.keys else rng.choice(["read", "write", "delete", "any"])
                 place = f".from({rng.choice(self.nets)})" if self.odds(0.08) else ""
-                allow.append(f"{deed}({x}){place}")
+                allow.append(f"{deed}({x}){place}{self.mark('.uncertain()', 0.07)}")
             requires = "[]" if self.plain else None if self.odds(0.12) else self.needs(0.45)
             gen = self.imported(s, 0.2)
             if gen:
                 requires = None if self.odds(0.8) else requires
             self.say(s, "PermissionSet", account="Acc", allow=f"[{', '.join(dict.fromkeys(allow))}]",
-                     trusts=f"[{', '.join(self.some([t for t in self.sets if t != s], 2)) if self.odds(0.6) else ''}]",
+                     trusts=f"[{self.doubted(self.some([t for t in self.sets if t != s], 2)) if self.odds(0.6) else ''}]",
                      requires=requires, **gen)
         if self.odds(0.25):
             self.say("Fence", "Guardrail", deny=f"[{rng.choice(['read', 'delete'])}({rng.choice(self.targets)})]",
@@ -231,7 +238,7 @@ class Model:
         self.runners = []
         for i in range(2):
             self.runners.append(f"Runner{i}")
-            self.component(f"Runner{i}", "vm", p=0.2, runsAs=f"[{', '.join(self.some(self.sets, 2))}]",
+            self.component(f"Runner{i}", "vm", p=0.2, runsAs=f"[{self.doubted(self.some(self.sets, 2))}]",
                            attaches=f"[{', '.join(self.some(self.nets, 2))}]" if self.odds(0.7) else None)
 
     # -- what fails -------------------------------------------------------------------------------------------
@@ -328,7 +335,7 @@ def one(args):
         if keep:
             shutil.copytree(d, os.path.join(keep, f"during{seed}"), dirs_exist_ok=True)
     errors = re.findall(r"error\[(\w+)\]: (.*)", r.stdout + r.stderr)
-    if errors or r.returncode not in (0, 1):
+    if errors or r.returncode not in (0, 1, 2):
         count["refused"] += 1
         return count, [], [f"seed {seed}: {errors[:1] or r.stderr[:300]}"]
     seen = L.answers(r.stdout)
@@ -355,7 +362,10 @@ def one(args):
             count[f"rests on {kind}, {want}"] += 1
         if rng.random() < 0.25:
             count["brute"] += 1
-            if lang.can(c, brute="outage") != want:
+            # With few marks, every settling of these as well.
+            few = len(lang.marks()) <= 3
+            count["brute, with every settling of the marks"] += few and bool(lang.marks())
+            if lang.can(c, brute=True if few else "outage") != want:
                 bad.append(f"seed {seed}: {text_}: the extremes do not answer for every settling")
         if verdict == "met":
             wrong = usable_way(lang, c, lines)
