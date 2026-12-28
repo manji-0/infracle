@@ -350,7 +350,6 @@ class Replay:
             if w.components[c].get("delivers_to"):
                 self.channels.add(c)
                 self.count["chain: a relay calls"] += 1
-                self.count["chain: code on a relay calls"] += r not in self.relays
                 return (r in self.relays or r in self.owned) and c in l.forwarded(w, r)
             for kept in self.relays.get(r, ()):
                 if self.member(w.components[r]["forwards_to"], c) and l.reached_from(r, kept, c):
@@ -362,6 +361,7 @@ class Replay:
         if m:
             x, q = m.groups()
             named = w.components[q]["senders"]
+            self.count["chain: code on a relay calls"] += named is not None and q in l.forwarded(w, x) and not any(x in w.roles.get(s, [s]) for s in named)
             self.channels.add(q)
             return bool(w.components[q].get("delivers_to")) and (
                 named is None and (x in self.on or x in self.owned) or x in self.owned and q in l.forwarded(w, x) or x in self.owned and any(x in w.roles.get(s, [s]) for s in named or ()))

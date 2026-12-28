@@ -217,7 +217,7 @@ Branch `p54a-impl`, 2026-12-29: `sendersUnread`, `noUnseenCallers`, and Decision
 
 ### Departures from this memo
 
-Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra) or [`calls.rs`](../crates/infracle-cli/tests/calls.rs). The user is to confirm them. Without any of the first four a check says `met` wrongly.
+Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra) or [`calls.rs`](../crates/infracle-cli/tests/calls.rs). The user is to confirm them. Without 1 to 5 and 8 a check says `met` wrongly.
 
 1. **A relay that keeps the source, entered by a message.** Decision 2 says "as if he had connected to it", but a message has no address in the model. With `passthrough` nothing behind the relay would then admit him. The source is read as one that the model does not name: a firewall with `allowsAll` or a non-empty `allows` admits it, one with `allows: []` does not.
 2. **An open channel no longer ends `the origin reaches no component` in an import** (S3a). One queue that anybody may send to, with no bearing on the target, turned `not decided` into `met`. That is against the rule of the [findings](#findings). It changes a sixth tracked check, which the memo did not count: `resistsCompromise(DbInstanceOrders, 1).from(Cidr192_168_0_0_16)` of `qsecure`, from `met` to `not decided`. A model with no imported function and no `sendersUnread` keeps its answer.

@@ -6,16 +6,17 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 
 | File | What it checks | Run |
 |---|---|---|
-| `semantics.py` | The proposed rules by explicit fixpoints, on the P51 oracle (`../compute/oracle.py`), and 100 rejected readings, each named by its Decision | used by the others |
+| `semantics.py` | The proposed rules by explicit fixpoints, on the P51 oracle (`../compute/oracle.py`), and 122 rejected readings, each named by its Decision | used by the others |
 | `outage.py` | What is up while a scenario lasts, by recursion over the declarations, from the documents of the language | used by `semantics.py` |
 | `core.infra` | 174 verdicts derived by hand, one beside each check | read by `load.py --core` |
-| `join.infra` | 76 verdicts of the joined checks derived by hand, with a case for each departure of P52e from the memo | read by `load.py --core` |
+| `join.infra` | 77 verdicts of the joined checks derived by hand, with a case for each departure of P52e from the memo | read by `load.py --core` |
+| `calls.infra` | 67 verdicts derived by hand from [callers.md](../../../docs/callers.md) (P54a): messages for relays, relays that call, senders that are not read, callers that no state shows, claims and overrides | read by `load.py --core` and `crates/infracle-cli/tests/calls.rs` |
 | `load.py` | `--core`: `semantics.py` gives the verdicts, each rejected reading but one changes a verdict, the two extreme worlds answer for all of them (for a check with `.during`, for every settling of what the outage leaves unknown in these two), and the binary gives the verdict of each sentence it reads, with the list of who reaches the target. `--today`: what the binary says to each form of a later stage. With a file: every verdict, and what a `not decided` rests on | `python3 prototype/permissions/language/load.py --core B`, `--today B`, or `FILE.infra` |
 | `oracle.py` | Random models against the binary where it can answer, and against every settling of the marks where it cannot. A `can` is asked of both: the verdict, the chain, the places and that what a `not decided` rests on is enough and none of it can be left out. `--forms`: only the forms of P52a. `--can`: only `can`. `--one SEED`: one model. `--keep DIR` writes their models, for `../perf/smt2_check.py z3` | `python3 prototype/permissions/language/oracle.py B [count] [seed] [--forms\|--can] [--one SEED] [--keep DIR] [--jobs N]` |
 | `during.py` | Random models for `.during` and `requires` of a set, with zones, routes, flows, roles of each mode, keys and imported parts: the verdict against `semantics.py`, by the extremes and for a quarter of the checks by every settling; the chain; what an `unmet` is laid on; `survives` of a service that needs the same part; one more failure; a scenario that touches nothing. `--readings` counts what each rejected reading changes. `--keep DIR` writes the models | `python3 prototype/permissions/language/during.py B [count] [seed] [--readings] [--keep DIR] [--jobs N]` |
-| `joined.py` | Random models with permissions, route tables, NATs, links, relays and channels: every joined check of the binary against `semantics.py`, which tries every set of holes; the minimal sets, the subjects, each step of the chain; and relations between answers of the binary alone. `--readings` counts what each rejected reading of the join changes, `--reading NAME` for one. `--keep DIR` writes the models | `python3 prototype/permissions/language/joined.py B [count] [seed] [--readings]` |
+| `joined.py` | Random models with permissions, route tables, NATs, links, relays, channels, and functions that somebody may call: every joined check of the binary, and each plain `resistsCompromise`, against `semantics.py`, which tries every set of holes; the minimal sets, the subjects, each step of the chain, and whether what a `not decided` names is enough and all needed; that one caller more moves no verdict toward `met`; and relations between answers of the binary alone. `--readings` counts what each rejected reading of the join changes, `--reading NAME` for one. `--keep DIR` writes the models | `python3 prototype/permissions/language/joined.py B [count] [seed] [--readings]` |
 | `alone.py` | A pattern against every set and every component asked alone, by the binary only, so that a wrong rule for who is a subject shows | `python3 prototype/permissions/language/alone.py B [count] [seed]` |
-| `mutants.py` | Plants a mistake at a time in the code of P52a, P52c, P52d (`during:*`) and P52e (`join:*`): `load.py`, `oracle.py`, `during.py`, `joined.py` or a test must see each | `python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]` |
+| `mutants.py` | Plants a mistake at a time in the code of P52a, P52c, P52d (`during:*`), P52e (`join:*`) and P54a (`calls:*`): `load.py`, `oracle.py`, `during.py`, `joined.py` or a test must see each | `python3 prototype/permissions/language/mutants.py [--jobs N] [NAME...]` |
 | `imports.py` | 76 Terraform states, one or more for each class of mark: what `can` says of the import as the binary writes it, by the binary and by `semantics.py`, what the verdict rests on, and what it would say without the marks. It has the one rejected reading that `core.infra` cannot hold | `python3 prototype/permissions/language/imports.py [B] [-v]` |
 | `sound.py` | Random states of AWS and Google Cloud: `can` on the import against an evaluator of the providers' own rules, which reads neither the import nor its tables. `met` where it says no is a failure, and so is a kind of question that is never `met` | `python3 prototype/permissions/language/sound.py B [--seeds N] [--first N] [--cloud aws\|gcp\|aws-word\|gcp-word] [--jobs N] [--keep DIR] [--why 'KIND DEED']` |
 | `import_mutants.py` | Takes away one mark of the import at a time, at every place that writes one: `imports.py`, `sound.py` or a test must see each | `python3 prototype/permissions/language/import_mutants.py [--jobs N] [--list] [PART OF A NAME...]` |
@@ -24,6 +25,24 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `marks.py` | Whether P52b changes nothing but the marks, and P52c nothing but `unseenIn` (`--before COMMIT`): every tracked model on two binaries, and every tracked state, or those of a directory, imported by both | `python3 prototype/permissions/language/marks.py models\|states R B [--before COMMIT] [STATE or DIR ...]` |
 | `share.py` | How much `can` would decide of the tracked states, and how much once the user settles what no state shows | `python3 prototype/permissions/language/share.py B [STATE ...]` |
 | `notes.py`, `data/notes.txt` | Which way each note of the import errs. With files, it sorts their notes | `python3 prototype/permissions/language/notes.py [FILE.infra ...]` |
+
+## Results with P54a (2026-12-29)
+
+`R` is the binary of `8a553fa`.
+
+| Command | Result |
+|---|---|
+| `load.py --core B` | 318 checks, 67 of them in `calls.infra`, 122 rejected readings, all asked of the binary, failures 0 |
+| `joined.py B 500` with seeds 5, 6 and 7, on an earlier state of the code | differences 1, from a relation that was drawn too wide (below); code on a relay that calls was not tried, and is since |
+| `joined.py B 600` with seeds 11 and 12, `joined.py B 250 13` | 15,279 verdicts and 30,036 comparisons with one caller more, differences 0. Seeds 11 and 12 counted no code on a relay that calls, since the count looked for another line of the chain; 13 has it four times, and no claim whose loss changes a verdict, which 11 and 12 have |
+| `mutants.py 'calls: *'` | 41 mistakes; 3 were unseen, got a case in `calls.rs`, and are seen |
+| `../perf/smt2_check.py z3 B Z3` on 45 models of `joined.py` and `calls.infra`, `Z3` 5.5.0 | 23,896 queries in 2,243 files, files where z3 differs 0. In the files that end in `-open`, 74 answers are `sat` and 207 `unsat` |
+| `marks.py models R B` | 1,630 models: 20 differ, all of them with an imported function or service, or with the list of fields in an error. In 18 of them no verdict does |
+| 500 models of the `joined.py` before P54a, on `R` and `B` | 14 differ beyond the new warning `ConnectsToFunction`. In each a channel delivers to a relay or to another channel, or a relay forwards to a channel |
+| `../../forwarding/oracle.py B 300` | diffs 0 |
+| 200 functions and 200 roles, half of them senders of every function; user CPU of `verify` | 0.02 to 0.11 s per model of two or three checks. `infracle.verify` in the language server answers 8 checks in 0.15 s, and in 0.05 s with a deadline of 0.02 s, all `not decided`. A plain check whose attacker can take over a hundred functions took `R` over 40 s |
+
+`joined.py` found that `semantics.py` left out "elsewhere" among the places of a component on no network, when it is read as on any. The binary had it right. It also found that a component with a `deliversTo` that can be taken over was not, in the binary, and that a plain check left a relay on no network out of doubt when it only calls. The relation drawn too wide asked of a plain check that no other part on no network would do instead of the one it names.
 
 ## Results with P52e (2026-12-28)
 
