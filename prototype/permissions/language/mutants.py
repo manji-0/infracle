@@ -253,6 +253,8 @@ DURING = {
     "during: no warning of a set without `requires`": (U, "    for s in unwritten {", "    for s in unwritten.into_iter().take(0) {"),
     "during: a warning of a set that is not on the way": (U, "let held = |site: &Site| site.held.contains(&s);", "let held = |_: &Site| true;"),
     "during: no warning of a scenario without effect": (U, "if o.read.is_empty() {", "if o.read.is_empty() && false {"),
+    "during: a check that rests on an unsaid set is vacuous": (U, "if !unsaid.is_empty() || ask.doubts.iter().any(needs) {", "if ask.doubts.iter().any(needs) {"),
+    "during: a check that rests on an unsaid part is vacuous": (U, "if !unsaid.is_empty() || ask.doubts.iter().any(needs) {", "if !unsaid.is_empty() || ask.doubts.iter().any(needs) && false {"),
     "during: a scenario that a `can` reads does nothing": (C, "(elsewhere || !in_can)\n", "(elsewhere || !in_can || true)\n"),
     "during: the way names a set that is not usable": (A, "            if !self.is_usable(s.index()) {\n                continue;\n            }\n", ""),
     "during: the way ends at a set that cannot act": (A, "            && self.is_taken(a, c, by_login, aim)\n", "            && (self.is_taken(a, c, by_login, aim) || true)\n"),

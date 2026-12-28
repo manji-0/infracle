@@ -747,7 +747,7 @@ The commands and results are in [the README](../prototype/permissions/language/R
 - **The two implementations follow one set of documents.** `survives` is the only independent word on what is down, and it reads the same circuit as `can`.
 - **`requires` of a set is believed.** A list that leaves something out gives a `met`.
 - **A generated role or network** shows no doubt of its own, only its members do.
-- **The warnings cost a pass over the sets per check.** `check` of a chain of 1,500 sets with one `.during` takes 0.2 s, and the editor runs it on each change.
+- **The warnings cost a pass over the sets per check.** `check` of a chain of 1,500 sets with one `.during` takes 0.1 to 0.2 s, and with 30 of them 2.7 s. The editor runs it on each change, with no deadline.
 
 ## Left out
 

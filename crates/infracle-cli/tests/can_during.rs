@@ -257,6 +257,47 @@ fn a_check_that_rests_on_what_is_unsaid_is_not_vacuous() {
     assert!(got[0].starts_with("VacuousScenario: "), "{got:?}");
 }
 
+/// The kinds of way that the random models do not draw: two NATs side by side, whose addresses the firewall
+/// admits, and each kind of link. What is left of the way has to be one that the firewall lets in.
+#[test]
+fn a_login_through_a_nat_or_an_edge_link() {
+    let model = |office: &str, hops: &str, allows: &str| {
+        format!(
+            r#"const Office: Network = {{ label: "o", routes: {{ Data: {office} }} }}
+const Data: Network = {{ label: "d" }}
+{hops}
+const Fw: Firewall = {{ label: "f", allows: [{allows}] }}
+const Sql: Component = {{ label: "s", type: "rdbms", in: Az2, attaches: Data, guardedBy: Fw }}
+const Login: Component = {{ label: "l", type: "secret", in: Az2, unlocks: [SqlUser] }}
+const Op: PermissionSet = {{ label: "op", allow: [read(Login)], trusts: [], requires: [] }}
+const SqlUser: PermissionSet = {{ label: "u", allow: [read(Sql)], trusts: [], requires: [] }}
+"#
+        )
+    };
+    let ask = |model: &str, scenario: &str| {
+        let check = format!("can(Op, \"read\", Sql).from(Office).during({scenario})");
+        let got = verdicts(&format!("{model}{check}"))[0].clone();
+        let (_, verdict) = got.split_once(": ").unwrap();
+        verdict.split(" / ").next().unwrap().to_string()
+    };
+    let nats = r#"const NatA: Component = { label: "a", type: "nat", in: Az1, attaches: [Office, Data] }
+const NatB: Component = { label: "b", type: "nat", in: Az2, attaches: [Office, Data] }
+const LoseBoth: Scenario = { label: "both", fails: [NatA, NatB] }"#;
+    let both = model("[NatA, NatB]", nats, "NatA, NatB");
+    assert_eq!(ask(&both, "LoseAz1"), "met");
+    assert_eq!(ask(&both, "LoseBoth"), "unmet");
+    // With NatA down the one way left shows an address that the firewall keeps out.
+    let one = model("[NatA, NatB]", nats, "NatA");
+    assert_eq!(ask(&one, "LoseAz1"), "not decided");
+    assert_eq!(ask(&one, "LoseBoth"), "unmet");
+    for kind in ["vpn", "directconnect", "peering"] {
+        let link = format!("const Line: Link = {{ label: \"l\", type: \"{kind}\", between: [Office, Data], estimate: 99.9 }}\nconst LoseLine: Scenario = {{ label: \"l\", fails: [Line] }}");
+        let line = model("Line", &link, "Office");
+        assert_eq!(ask(&line, "LoseIdp"), "met", "{kind}");
+        assert_eq!(ask(&line, "LoseLine"), "unmet", "{kind}");
+    }
+}
+
 /// `cannot`, `resistsCompromise` and a plain `can` do not read `requires`: no output but the warnings changes.
 #[test]
 fn nothing_else_reads_requires() {
