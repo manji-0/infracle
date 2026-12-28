@@ -2427,3 +2427,19 @@ fn drift_reads_a_claim_as_an_override_of_each() {
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("unseenIn: model"), "{out}");
 }
+
+/// What a set or a component needs besides is no part of a state, so neither the `override` that says it for a
+/// `can(...).during(S)` nor one written into the file is a difference.
+#[test]
+fn drift_takes_what_a_set_requires_from_the_user() {
+    let got = drifting();
+    let outage = "const Idp: Role = { label: \"i\", needs: 1 }\nconst IdpVm: Component = { label: \"v\", type: \"vm\", scope: \"global\", fulfils: Idp }\nconst Lose: Scenario = { label: \"l\", fails: [IdpVm] }";
+    let can = "can(IamRoleAtk, \"write\", SqsQueueJobs).during(Lose)";
+    for requires in ["[Idp]", "[]"] {
+        let over = format!("override IamRoleAtk {{ requires: {requires} }}");
+        for more in ["", "\noverride SqsQueueJobs { requires: [] }", "\noverride SqsQueueJobs { requires: [Idp] }"] {
+            let (code, out) = got.drift(str::to_string, &format!("{outage}\n{over}{more}\n{can}"));
+            assert_eq!(code, 0, "{requires}{more}: {out}");
+        }
+    }
+}

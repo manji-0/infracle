@@ -225,7 +225,7 @@ DURING = {
     "during: a place stands with all that is down": (U, "o.standing = under.filter(|&b| o.plan.names(b)).collect();", "o.standing = match under.filter(|&b| o.plan.names(b)).count() {\n            0 => Vec::new(),\n            _ => [&o.plan.stopped[..], &o.plan.eventless[..]].concat(),\n        };"),
     # The subject, the secrets, the keys.
     "during: a subject that is down acts": (U, "let up = self.up(Node::Component(c));\n        let nets", "let up = self.f.truth();\n        let nets"),
-    "during: a subject that is cut off acts": (U, "let sends = self.f.or(nets);", "let sends = self.f.truth();\n        let _ = nets;"),
+    "during: a subject that is cut off acts": (U, "let sends = self.f.or(nets);", "let sends = self.f.truth();\n        let _: Vec<Lit> = nets;"),
     "during: a subject needs each of its networks": (U, "let sends = self.f.or(nets);", "let sends = self.f.and(nets);"),
     "during: a secret that is down is read": (A, "self.done(g, &held, Action::Read, c, false);", "self.done(g, &held, Action::Read, c, true);"),
     "during: a key that is down is used": (U, "let (key, own) = (self.up(Node::Component(k.key)), self.decrypts(k.key));", "let (key, own) = (self.f.truth(), self.decrypts(k.key));"),

@@ -66,8 +66,11 @@ The full set of types, fields and relations is in `docs/language-reference.md`. 
 | How many machines must be taken over to reach it? | `Firewall`, `guardedBy`, `resistsCompromise(Target, n)` |
 | What can a stolen role or credential come to do? | `PermissionSet`, `runsAs`, `cannot(Role, "delete", Target)`, or `cannot("*", ...).except(Admin)` for everybody else |
 | Does the break-glass or operator role have the right it needs? | `can(Role, "delete", Target)`, with `.from(Network)` for where the person sits |
+| Does that access work while the identity provider, a zone or a line is down? | `can(Role, "delete", Target).during(Scenario)`, with `requires: [IdentityProvider]` on each permission set on the way |
 
 `can` is not the opposite of `cannot`. `cannot` counts every escalation and reads what is unknown as reachable. `can` counts only the rights that are given (a role that is assumed, a secret that is read), needs them to work from every network asked about and on every target, and is `met` only when nothing unknown could change that. Without `.from` it asks about every network and `elsewhere`.
+
+With `.during(Scenario)`, write on every permission set of the way what its holder needs to use it: `requires: [Idp]` for a role that is entered by single sign-on, `requires: []` for one that needs nothing. Ask the user; a state does not show it. Do not write `requires: []` to silence `RequiresMissing` or to get a `met`. On an imported set or component, write it in an `override`.
 
 Design and examples are in `docs/language-reference.md#permission-sets` for permissions, `docs/network.md` for networks, `docs/compromise.md` for compromise, `docs/rto.md` for RTO, `docs/rpo.md` and `docs/corruption.md` for RPO and corruption, and `docs/temporal.md` for properties.
 

@@ -3,7 +3,7 @@ Decision 5), asked of the binary.
 
 Run: python3 prototype/permissions/language/during.py BINARY [count] [seed] [--jobs N] [--readings] [--keep DIR]
   --readings  counts, for each rejected reading of semantics.py on an outage, the checks it changes
-  --keep      writes the models to DIR, for ../perf/smt2_check.py
+  --keep      writes the models to DIR/during<seed>/model.infra, for ../perf/smt2_check.py
 
 Each model has zones, networks with and without a figure, links, routes, relays, flows, roles of each mode, keys
 over keys, secrets that unlock logins, denials, declarations of the import with and without an `override`, and
@@ -22,6 +22,7 @@ import argparse
 import os
 import random
 import re
+import shutil
 import sys
 import tempfile
 from collections import Counter
@@ -93,7 +94,7 @@ class Model:
                 self.links += ours
                 routes[a][b] = f"[{', '.join(ours)}]"
                 for l in ours:
-                    self.say(l, "Link", between=f"[{a}, {b}]", **{"in": rng.choice(self.zones) if self.odds(0.3) else None})
+                    self.say(l, "Link", between=f"[{a}, {b}]", partOf=rng.choice([a, b]) if self.odds(0.15) else None, **{"in": rng.choice(self.zones) if self.odds(0.3) else None})
         for r in self.roots:
             if routes[r] and self.odds(0.4):  # further on by the way to one of them
                 routes[r]["default"] = rng.choice(list(routes[r].values()))
@@ -325,11 +326,7 @@ def one(args):
                 lang = S.Language(L.load(path))
         r = L.subprocess.run([binary, "verify", path], capture_output=True, text=True)
         if keep:
-            name = os.path.join(keep, f"during{seed}")
-            with open(name + ".infra", "w") as f:
-                f.write(text if not m.over else "")
-            if m.over:
-                os.unlink(name + ".infra")
+            shutil.copytree(d, os.path.join(keep, f"during{seed}"), dirs_exist_ok=True)
     errors = re.findall(r"error\[(\w+)\]: (.*)", r.stdout + r.stderr)
     if errors or r.returncode not in (0, 1):
         count["refused"] += 1

@@ -1,0 +1,38 @@
+// expect: can(Operator, "delete", Db) met; can(Operator, "delete", Db) during LoseIdp unmet; can(Backup, "delete", Db) during LoseIdp met; can(Dba, "read", Db) from Office during LoseIdp met; can(Dba, "read", Db) from Office during LoseVpn unmet; can(Backup, "read", Db) during LoseDb notdecided; can(Backup, "delete", Db) during LoseDb met
+// Does the break-glass access work during the outage it is for? `.during(S)` asks a `can` while a scenario
+// lasts, and `requires` of a permission set names what has to be up to use the set
+// (docs/permission-questions.md, Decision 5).
+module demo.permissions.outage
+
+const Tokyo: Region = { label: "Tokyo" }
+const Az1: Zone = { label: "1a", in: Tokyo }
+const Az2: Zone = { label: "1c", in: Tokyo }
+
+const Idp: Role = { label: "identity provider", needs: 1 }
+const IdpServer: Component = { label: "its server", type: "vm", in: Az1, fulfils: Idp, estimate: 99.9 }
+
+const Office: Network = { label: "office", routes: { Private: DbVpn } }
+const Private: Network = { label: "DB subnet", in: Az2 }
+const DbVpn: Link = { label: "office VPN", type: "vpn", between: [Office, Private], estimate: 99.9 }
+const DbSg: Firewall = { label: "DB rules", allows: [Office] }
+const Db: Component = { label: "orders", type: "rdbms", in: Az2, attaches: Private, guardedBy: DbSg, estimate: 99.95 }
+
+// Entered through the provider, and with a hardware key that asks nobody.
+const Operator: PermissionSet = { label: "operator", allow: [delete(Db)], trusts: [], requires: [Idp] }
+const Backup: PermissionSet = { label: "sealed key", allow: [delete(Db), read(Db)], trusts: [], requires: [] }
+// The administrator reads a secret with the same key, and logs in over the VPN.
+const Dba: PermissionSet = { label: "administrator", allow: [read(Login)], trusts: [], requires: [] }
+const Login: Component = { label: "DB login", type: "secret", in: Az2, unlocks: [DbLogin] }
+const DbLogin: PermissionSet = { label: "login of the database", allow: [read(Db)], trusts: [], requires: [] }
+
+const LoseIdp: Scenario = { label: "zone 1a and the provider are down", fails: [Az1] }
+const LoseVpn: Scenario = { label: "the VPN is down", fails: [DbVpn] }
+const LoseDb: Scenario = { label: "the database is down", fails: [Db] }
+
+can(Operator, "delete", Db)
+can(Operator, "delete", Db).during(LoseIdp)
+can(Backup, "delete", Db).during(LoseIdp)
+can(Dba, "read", Db).from(Office).during(LoseIdp)
+can(Dba, "read", Db).from(Office).during(LoseVpn)
+can(Backup, "read", Db).during(LoseDb)
+can(Backup, "delete", Db).during(LoseDb)

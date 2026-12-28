@@ -6,7 +6,7 @@
 <!-- constrained-by ./compromise.md#computation -->
 <!-- constrained-by ./sat-performance.md#decision-1-what-a-chain-may-depend-on -->
 
-Status: **the user took every recommended Decision (2026-12-26). P52a, P52b and P52c are implemented ([P52a](#implemented-p52a), [P52b](#implemented-p52b), [P52c](#implemented-p52c)); P52d and P52e are not.** The solver encodings of the later stages are not prototyped, so each of them starts by building and timing its own. The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
+Status: **the user took every recommended Decision (2026-12-26). P52a to P52d are implemented ([P52a](#implemented-p52a), [P52b](#implemented-p52b), [P52c](#implemented-p52c), [P52d](#implemented-p52d)); P52e is not.** The solver encodings of the later stages are not prototyped, so each of them starts by building and timing its own. The checks are in [`prototype/permissions/language/`](../prototype/permissions/language/README.md). Statements about "today" were run on the binary of `b497598`.
 
 ## Overview
 
@@ -201,6 +201,8 @@ Break-glass access is for an outage. Every permission check ignores failures tod
 - **The target need not be up.** To restore or restart a stopped database is what the access is for.
 - A set with no `requires` under `.during` gets a warning. The state does not say what a person signs in with, so the import writes no `requires`. `requires: []` says that nothing is needed.
 - `cannot` and `resistsCompromise` do not read the field. An attacker is not stopped by an outage.
+
+Two of these points give a false `met` when they are taken by the letter, and P52d [departs from them](#two-departures-from-decision-5).
 
 **Strongest argument against:** `requires` on a permission set is a new link between two halves of the tool that share none today, for a field that only hand-written models will have. (a) with a separate `survives` on the identity provider says part of it.
 
@@ -404,7 +406,7 @@ In [`prototype/permissions/language/`](../prototype/permissions/language/README.
 - **`imports.py`** (before P52b, with marks written by hand): nine states. In each the binary says `unmet`, and without the rules of Decision 2 `can` would be `met`. With them one is `met` and eight are `not decided`.
 - **`notes.py`**: which way each note errs.
 
-**Not covered.** The network half of the join has no route tables in the oracle, only networks that share a parent. The closure of the join as a whole has no second implementation: each half is compared with the binary, and the whole with 11 hand-derived verdicts. The oracle does not read `corrupts`, or a failed zone, in `.during`. No provider was asked, and the truth column of `imports.py` is this memo's reading.
+**Not covered.** The network half of the join has no route tables in the oracle, only networks that share a parent. The closure of the join as a whole has no second implementation: each half is compared with the binary, and the whole with 11 hand-derived verdicts. The oracle of that time did not read `corrupts`, or a failed zone, in `.during`; [P52d](#checks-of-p52d) has one that does. No provider was asked, and the truth column of `imports.py` is this memo's reading.
 
 ## Found on the way
 
@@ -688,10 +690,64 @@ The commands and results are in [the README](../prototype/permissions/language/R
 
 ### Limits of `can`
 
-- **A route is one that connects.** Whether the path is up, `.during`, is P52d. Ports are not in the language, so a hand-written firewall that admits a network admits it to the database.
+- **A route is one that connects.** Whether the path is up is read with `.during` alone. Ports are not in the language, so a hand-written firewall that admits a network admits it to the database.
 - **A right on a component of another account** is believed as it is written, except on a key (`admits`) and where the account came from an `override`. The import writes one without a mark only where the policy of the owner lets the set in. A hand-written model has no sentence for that policy, so `can` takes the right for enough, as `cannot` does.
 - **The seven [limits of the marks](#limits-of-the-marks)** hold: what the model does not hold at all casts no doubt.
 - **The two implementations follow one memo.** `sound.py` does not read it, and draws no login, no component as the subject, and no route. Those rest on `core.infra`, on the oracle and on the cases of `imports.py`.
+
+## Implemented (P52d)
+
+<!-- derived-from #decision-5-access-while-something-is-down -->
+<!-- derived-from #implemented-p52c -->
+<!-- constrained-by ./language-reference.md#up-conditions -->
+<!-- constrained-by ./delayed.md -->
+
+Branch `p52d-impl`, 2026-12-28: `can(...).during(S)` and `requires` on a `PermissionSet`. How to write them is in [language-reference.md](./language-reference.md#permission-sets). No verdict, output or `--smt2` file of a model without the new words changes.
+
+### Two departures from Decision 5
+
+Each is a commit of its own, and the letter stays in `semantics.py` as a rejected reading that changes verdicts of `core.infra`.
+
+1. **"The target need not be up."** So it is for `delete`, and for `hold`, whose target is a set. By the letter, `can(OpRoot, "read", NetDb).during(LoseNetDb)` is `met`: an operator reads a database that is down with a login of that database. Nothing answers the login, so it is `unmet`, for each deed. A `read` or `write` by the API of the provider is `not decided`. A bucket whose zone failed may serve or not, a stopped machine takes a new image, and the model says neither. The example of the Decision, to restore or restart, has no deed of its own in the language. `write` stands for it, and is `not decided` too.
+2. **"A set with no `requires` gets a warning."** That holds for a set that somebody wrote. Every set of an import lacks the field, because the import cannot know it, so by the letter every check on an import is `met` however people sign in, with a warning beside it. Such a set is `not decided`, and the verdict names what settles it: an `override` with `requires`, `[]` for nothing. The same for a component of the import that has to be up, as a member of a role that a set requires, a secret or a key. The import does write a `requires` where the state shows one, and that is no word on the rest. The alternatives are `met` with a warning for both (`unwritten-is-nothing`), and `not decided` for both (`unwritten-is-in-doubt`).
+
+### What is needed, and what is down
+
+**Down is the notion of the language.** `can` reads the circuit that `survives` reads, with the same stopped events: `fails` (one with `after` too), `destroys`, and each member of a role in `corrupts`. Zones, parents, `needs`, modes, `replicas`, shares, `requires` and flows follow from the gates. Only the leaves differ: they are literals of the check's formula, because some are not known. Three choices:
+
+- **The estimate basis, always.** Under `sla` a contract hides the zone of what it covers.
+- **The core reading.** What is degraded serves. It is the one reading that a further failure never raises. A role with `mode: "shards"` needs every member, since nobody says whose share the operator is in.
+- **Everything has happened.** `after` orders the events, and an operator acts once all are there.
+
+It is generous in four places, and `bounds:` names the first two: a plain `soft(X)` that is down leaves its subject up; a standby serves before `switchover` has passed; `soft(X, g)` counts on a `maxRepair` within `g`; and `start(X)` is not read for what never stopped.
+
+**What has to be up** is in the table of [language-reference.md](./language-reference.md#permission-sets). The memo says less, or something else, in these places:
+
+- **Every key counts, whoever holds it.** The memo speaks of "a key that is read on the way". A key without `caller` is read by the service and not by the operator, and the data is as closed without it. So is the data under a key whose own key is down.
+- **The place.** Each network of `.from(N)` has to be up, or the check is `unmet`. Without `.from` a network that is down is asked about as if it stood, with its zone and parents, and with everything else as the scenario has it. To leave the place out would make a check over no place `met`. To fail the check would make every outage of any network fail every check without `.from`. The first version asked there what the check asks with nothing down, and then one more failure could raise a verdict (`LoseAll` in `core.infra`).
+- **The way of a login.** A route of which some paths are up connects. One that the model proves and that is cut to one of several networks is `not decided`. Every path cut is `unmet`, also where the model does not prove the route.
+- **What the scenario names and cannot stop.** A network without a figure and a link that is `partOf` a network are no events, so `fails: [Hall]` stops nothing. Whoever wrote it means that it is down. A check that needs it is `not decided`.
+- **What an imported part needs does not come back with the part.** `soft(X, 1h)` counts `X` as back when its `maxRepair` is within the hour. Of an imported `X` nobody knows what else it needs, so the doubt stays (`OpSlow`). The oracle found this one, as a `met`.
+
+### Checks of P52d
+
+`semantics.py` has the rules, and `outage.py` what is up, written from the documents without a circuit and without the Rust. `during.py` draws models with zones, networks, routes, relays, flows, roles of each mode, keys, logins, denials and imported parts, and compares:
+
+- each verdict of the binary with both extremes and with every settling of what is not known;
+- `survives` of a service that needs a part with the check of a set that needs the same part;
+- a scenario with the same one and a failure more, which must not raise a verdict;
+- a scenario that touches nothing with no scenario, where no set needs anything;
+- the chain that is printed, and what an `unmet` lays the failure on.
+
+The commands and results are in [the README](../prototype/permissions/language/README.md#results-with-p52d-2026-12-28).
+
+### Limits of `.during`
+
+- **Time is not read.** Whether the way is open an hour later, when a session has ended or a grace is over, is not asked.
+- **The two implementations follow one set of documents.** `survives` is the only independent word on what is down, and it reads the same circuit as `can`.
+- **`requires` of a set is believed.** A list that leaves something out gives a `met`.
+- **A generated role or network** shows no doubt of its own, only its members do.
+- **The warnings cost a pass over the sets per check.** `check` of a chain of 1,500 sets with one `.during` takes 0.2 s, and the editor runs it on each change.
 
 ## Left out
 
@@ -706,4 +762,5 @@ The commands and results are in [the README](../prototype/permissions/language/R
 1. Should a plain `resistsCompromise` warn when the model has `runsAs` (Decision 9)?
 2. How many rows of the action tables are `proves`? Answered in P52b: [68 of 521](#which-rows-prove).
 3. Does an `Account` need a way to say "no guardrail is missing" that is shorter than the override of Decision 2? Yes, decided 2026-12-28: [Decision 12](#decision-12-the-short-way-to-say-that-no-denial-is-missing).
-4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. No check covers this.
+4. If the network of `.from(N)` is itself down in the scenario, `can` should be `unmet`, since nobody sends from there. It is, since [P52d](#what-is-needed-and-what-is-down).
+5. May a target that is down be read or written, and does an imported set without `requires` need something? P52d answers `not decided` to both, against [the letter of Decision 5](#two-departures-from-decision-5). The user has to confirm it.

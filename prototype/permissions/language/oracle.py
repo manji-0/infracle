@@ -7,7 +7,7 @@ Run: python3 prototype/permissions/language/oracle.py BINARY [count] [seed] [--f
   --keep    writes the models of the forms to DIR, for ../perf/smt2_check.py
 
 Each model is a random P51 model (../compute/oracle.py) with networks, firewalls, relays and channels on
-its components, marks on some statements, and some `requires`. What must hold:
+its components and marks on some statements. What must hold:
 
   today      every `cannot` and `resistsCompromise` of today, with its minimal sets, is the binary's
              answer for the model as `cannot` reads the marks: the new rules change no old sentence

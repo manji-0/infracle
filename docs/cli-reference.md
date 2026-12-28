@@ -418,10 +418,23 @@ can(Auditor, "read", Db) from Office: not decided
   - `whether the owner of X lets in a set of another account`;
   - `the route to X from N, which the model does not prove`;
   - `which key the data of X is under`;
+  - with `.during`: `what has to be up to use X, which the state does not show`; `what X requires, which the state does not show in full`; `whether the data of X can be reached while it is down`; `whether X is up: the scenario names it, and it has no event of its own`;
   - `a target: the check names none`;
   - `what the import did not say: ...`, with the declarations that have a `terraform` address and no `marked: true`.
+- **`during S`** follows the check. An `unmet` that is due to the outage names what is down, of which nothing can be left out, and the way that works once that is up. An attacker's chain is not printed there. This is from `samples/permissions/outage.infra`:
+
+  ```text
+  can(Operator, "delete", Db) during LoseIdp: unmet
+    Operator does not delete Db while Az1 is down
+    with that up:
+      Operator deletes Db
+
+  can(Backup, "read", Db) during LoseDb: not decided
+    rests on whether the data of Db can be reached while it is down, which the model does not say
+  ```
+
 - **`takes X as denying nothing, as `noUnseenDenials` of A says`** follows the chain or the list when the verdict needs the claim of an account.
-- The `bounds:` line ends with `; can: by the rights the model writes, not that the call succeeds (quotas, deletion protection and passwords are not read)` when the model has a `can`.
+- The `bounds:` line ends with `; can: by the rights the model writes, not that the call succeeds (quotas, deletion protection and passwords are not read)` when the model has a `can`. With a `.during` it adds `; during: what is degraded counts as up, and a standby as soon as the primary is down, before `switchover` has passed`.
 - The exit code is 0 for `met`, 1 for `unmet` and 2 for `not decided`, as everywhere. A check that a deadline stops is `not decided`, never `met`. With `--smt2`, `can-<i>.smt2` holds the queries of the check with the answers taken.
 
 #### Who reaches a target

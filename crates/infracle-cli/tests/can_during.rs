@@ -285,7 +285,7 @@ const Op: PermissionSet = { label: "o", allow: [read(Db, Pass), write(Db), delet
     let deeds = ["read", "write", "delete"];
     let ask = |target: &str, more: &str| {
         let line = |d: &&str| format!("can(Op, \"{d}\", {target}).from(Corp).during({more})");
-        let checks: Vec<String> = deeds.iter().map(|d| line(&d)).collect();
+        let checks: Vec<String> = deeds.iter().map(|d| line(d)).collect();
         let of = verdicts(&format!("{model}{}", checks.join("\n")));
         let end = |v: &String| v.split_once(&format!("{more}: ")).unwrap().1.to_string();
         of.iter().map(end).collect::<Vec<String>>()

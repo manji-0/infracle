@@ -326,6 +326,14 @@ const ToIdp: Flow = { label: "from the branch to the databases", from: Branch, t
 const OpFlow: PermissionSet = { label: "signs in over the lines", allow: [delete(Stop)], trusts: [], requires: [ToIdp] }
 can(OpFlow, "delete", Stop).during(LoseWire) // met
 can(OpFlow, "delete", Stop).during(LoseWires) // unmet
+// A link that is part of a network stops with the network alone. Whoever says that it fails means it.
+const Yard: Network = { label: "a site", routes: { Core: Dock } }
+const Dock: Link = { label: "its attachment to the network of the databases", between: [Yard, Core], partOf: Core }
+const ToDock: Flow = { label: "over it", from: Yard, to: Core }
+const LoseDock: Scenario = { label: "the attachment is down", fails: [Dock] }
+const OpDock: PermissionSet = { label: "signs in over it", allow: [delete(Stop)], trusts: [], requires: [ToDock] }
+can(OpDock, "delete", Stop).during(LoseDock) // not decided
+can(OpDock, "delete", Stop).during(LoseWires) // met
 // What nobody wrote: a set of the import, and a component of it.
 const GenOp: PermissionSet = { label: "a role of the state", allow: [delete(Stop)], trusts: [], account: Home, marked: true, terraform: "aws_iam_role.gen" }
 const GenSaid: PermissionSet = { label: "one of which somebody says what it needs", allow: [delete(Stop)], trusts: [], account: Home, marked: true, terraform: "aws_iam_role.said" }
