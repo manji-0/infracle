@@ -773,6 +773,8 @@ Each letter below would give a false `met`, or a `met` that rests on something t
 
    The packets of the origin are read the same way with `.withFootholds(n)`, also with n = 0. A plain `cannot(...).from(N)` is read as before, so `cannot(CRole, "delete", CStore).from(Branch)` is `met` and `unmet` with `.withFootholds(0)`.
 
+2. **No `.from`.** The memo does not say from where the attacker connects. A `cannot` without `.from` sends from every place, so with footholds it connects from every network as well (`without-from-connects-from-nowhere`, `AWeb`). "The internet" would be a guess that the check does not write.
+
 ## Left out
 
 - **`can` through `grant`** for teams that break the glass by granting (Decision 4).
