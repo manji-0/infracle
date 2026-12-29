@@ -79,7 +79,7 @@ impl<'t> Integration<'t> {
     }
 
     /// What may name the destination: the parameters, else each template, as one that does not say it leaves it open.
-    fn asks<'s>(&'s self, says: impl Fn(&str) -> bool) -> Vec<Vec<&'s str>> {
+    fn asks(&self, says: impl Fn(&str) -> bool) -> Vec<Vec<&str>> {
         if self.templates.is_empty() || self.params.iter().any(|t| says(t)) {
             return vec![self.params.clone()];
         }
