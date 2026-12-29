@@ -72,6 +72,8 @@ pub fn build(state: &State) -> Result<Skeleton, BuildError> {
 pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildError> {
     let completed = secrets::complete(state);
     let state = completed.as_ref().unwrap_or(state);
+    let completed = channels::calls::complete(state);
+    let state = completed.as_ref().unwrap_or(state);
     let ids = Ids::new(state);
     // The tables read by an earlier import on this thread are not this one's.
     super::iam::take_tables();
@@ -727,6 +729,19 @@ impl<'a> Pass<'a> {
     }
 
     /// Whether a declaration writes the resource `address` as `terraform`.
+    /// Whether a load balancer declared so far forwards to the target group at `address`.
+    pub(super) fn is_forwarded_to(&self, address: &Address) -> bool {
+        let mut fields = self.decls.iter().flat_map(|d| &d.fields);
+        fields.any(|f| matches!(f, Field::ForwardsTo(roles) if roles.contains(address)))
+    }
+
+    /// Whether the channel at `address` is declared as one that anyone may send to.
+    pub(super) fn sends_all(&self, address: &Address) -> bool {
+        let of = |d: &&Decl| matches!(&d.identity, Identity::Resource(a) if a == address);
+        let channel = self.channels.iter().find(of);
+        channel.is_some_and(|d| d.fields.contains(&Field::SendersAll))
+    }
+
     pub(super) fn is_declared(&self, address: &Address) -> bool {
         self.named.contains_key(address)
     }
@@ -1264,6 +1279,7 @@ impl<'a> Pass<'a> {
         let not_modeled = state
             .resources
             .iter()
+            .filter(|r| !r.address.is_made())
             .filter(|r| {
                 (registry::mapping_of(&r.tf_type).is_none()
                     && !self.compute.folds(&r.address)

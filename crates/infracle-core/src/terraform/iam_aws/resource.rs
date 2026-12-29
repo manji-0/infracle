@@ -5,7 +5,7 @@
 //! read as open, with a note that names it.
 
 use super::super::build::base_name;
-use super::super::channels::{for_services, is_session_of};
+use super::super::channels::{calls, for_services, is_session_of};
 use super::super::iam_actions::{Row, Target};
 use super::super::iam_sets::Unseen;
 use super::super::images;
@@ -56,7 +56,7 @@ pub(in super::super) fn has_policied(ids: &Ids<'_>) -> bool {
 
 /// The statements of a component's resource policy, each with the resource it comes from.
 #[derive(Default)]
-pub(super) struct ResourcePolicy {
+pub(in super::super) struct ResourcePolicy {
     pub statements: Vec<(String, Statement)>,
     /// The state gives it: `""` is no policy, a null or an absent one is unknown (Decision 4d).
     pub known: bool,
@@ -65,7 +65,7 @@ pub(super) struct ResourcePolicy {
 }
 
 /// Whether `r` holds a part of the policy of `of`.
-fn is_part_of(r: &Resource, of: &Resource) -> bool {
+pub(in super::super) fn is_part_of(r: &Resource, of: &Resource) -> bool {
     let named = |key: &str, values: &[Option<&str>]| {
         r.attrs.text(key).is_some_and(|v| values.contains(&Some(v)))
     };
@@ -92,20 +92,8 @@ fn is_part_of(r: &Resource, of: &Resource) -> bool {
         "aws_kms_replica_key" => named("primary_key_arn", &[of.arn()]),
         t if t.starts_with("aws_ecr") => images::is_policy_of(r, of),
         "aws_lambda_permission" => {
-            // A name, an ARN, or the account and the name; a version or an alias may follow.
-            let on = r.attrs.text("function_name").unwrap_or_default();
-            let (arn, name) = (of.arn().unwrap_or("-"), of.attrs.text("function_name"));
-            let bare = |text: &str| {
-                on == text || on.strip_prefix(text).is_some_and(|x| x.starts_with(':'))
-            };
-            bare(arn)
-                || name.is_some_and(|n| {
-                    bare(n)
-                        || (!on.starts_with("arn:")
-                            && on
-                                .split_once("function:")
-                                .is_some_and(|(_, x)| x.split(':').next() == Some(n)))
-                })
+            let (on, region) = (r.attrs.text("function_name"), r.attrs.text("region"));
+            calls::names(on, region, of) != calls::Names::No
         }
         _ => is_for_bucket(r, of),
     }
@@ -119,7 +107,8 @@ fn permission(p: &Resource, function: &str) -> Option<Statement> {
         Principal::Any
     } else {
         let mut object = (None, Vec::new());
-        if account || who.starts_with("arn:") {
+        // A service has a dot in its name, and the unique id of a role or a user has none.
+        if account || who.starts_with("arn:") || !who.contains('.') {
             object.0 = Some(vec![who.to_string()]);
         } else {
             object.1.push(who.to_string());
@@ -135,10 +124,27 @@ fn permission(p: &Resource, function: &str) -> Option<Statement> {
         ("source_arn", "ArnLike", "aws:sourcearn"),
         ("source_account", "StringEquals", "aws:sourceaccount"),
         ("principal_org_id", "StringEquals", "aws:principalorgid"),
+        (
+            "function_url_auth_type",
+            "StringEquals",
+            "lambda:functionurlauthtype",
+        ),
+        (
+            "invoked_via_function_url",
+            "Bool",
+            "lambda:invokedviafunctionurl",
+        ),
+        (
+            "event_source_token",
+            "StringEquals",
+            "lambda:eventsourcetoken",
+        ),
     ]
     .iter()
     .filter_map(|(attr, operator, key)| {
-        let value = p.attrs.text(attr).filter(|v| !v.is_empty())?;
+        // `false` of the flag is no condition: nobody has to come by a URL.
+        let via = p.attrs.flag(attr).filter(|on| *on).map(|_| "true");
+        let value = p.attrs.text(attr).or(via)?;
         Some(iam::Condition {
             operator: operator.to_string(),
             key: key.to_string(),
@@ -189,18 +195,20 @@ fn grant(g: &Resource, key: &str) -> Option<Statement> {
 }
 
 /// The resource policy of a store or a function. A resource of its own holds it before the
-/// attribute, which may be from before that was attached (Decision 4d).
-pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
+/// attribute, which may be from before that was attached (Decision 4d). That of the calls and of a URL is the
+/// policy of their function.
+pub(in super::super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
+    let of = calls::function_of(ids, r).unwrap_or(r);
     let parts = |ty: &str| -> Vec<&Resource> {
         ids.of_type(ty)
             .iter()
-            .filter(|p| is_part_of(p, r))
+            .filter(|p| is_part_of(p, of))
             .copied()
             .collect()
     };
     let arn = r.arn().unwrap_or_default();
     let mut out = ResourcePolicy::default();
-    if r.tf_type == "aws_lambda_function" {
+    if of.tf_type == "aws_lambda_function" {
         for p in parts("aws_lambda_permission") {
             let st = permission(p, arn);
             out.statements
@@ -292,6 +300,8 @@ pub(super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
 fn holder_of(r: &Resource) -> Option<(&'static str, Target)> {
     match r.tf_type.as_str() {
         "aws_lambda_function" => Some(("aws_lambda_resource_policy", Target::Function)),
+        calls::CALLS => Some(("aws_lambda_resource_policy", Target::Calls)),
+        calls::URL => Some(("aws_lambda_resource_policy", Target::Url)),
         "aws_codebuild_project" => Some(("aws_codebuild_resource_policy", Target::Project)),
         _ => None,
     }
@@ -332,9 +342,8 @@ fn is_for_whole(p: &Resource, arn: &str) -> bool {
     match p.tf_type.as_str() {
         "aws_lambda_permission" => {
             let on = p.attrs.text("function_name").unwrap_or_default();
-            let name = on.split_once("function:").map_or(on, |(_, name)| name);
             let qualifier = p.attrs.text("qualifier").unwrap_or_default();
-            !name.contains(':') && qualifier.is_empty()
+            !on.is_empty() && !calls::has_qualifier(on) && qualifier.is_empty()
         }
         _ => p.attrs.text("resource_arn") == Some(arn),
     }
@@ -345,14 +354,15 @@ pub(super) fn shows_no_policy(ids: &Ids<'_>, r: &Resource) -> bool {
     let holders: &[&str] = match r.tf_type.as_str() {
         "aws_dynamodb_table" => &["aws_dynamodb_resource_policy"],
         // `aws_lambda_permission` holds an `Allow` alone.
-        "aws_lambda_function" => &["aws_lambda_resource_policy"],
+        "aws_lambda_function" | calls::CALLS | calls::URL => &["aws_lambda_resource_policy"],
         "aws_codebuild_project" => &["aws_codebuild_resource_policy"],
         images::ECR => &["aws_ecr_repository_policy", "aws_ecr_registry_policy"],
         images::ECR_PUBLIC => &["aws_ecrpublic_repository_policy"],
         _ => return false,
     };
+    let of = calls::function_of(ids, r).unwrap_or(r);
     let mut all = holders.iter().flat_map(|ty| ids.of_type(ty));
-    !all.any(|p| is_part_of(p, r))
+    !all.any(|p| is_part_of(p, of))
 }
 
 fn has_registry_policy(ids: &Ids<'_>, repository: &Resource) -> bool {
@@ -644,6 +654,22 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// an alias, and a statement on one, let the caller at a part of it.
     fn on_whole(&self, st: &Statement, owner: &str, address: &Address) -> (Statement, bool) {
         let x = self.declared_at(address);
+        if x.target.is_call() {
+            // Of the function, a version or an alias: of the function (docs/callers.md, Decision 5).
+            let some = |m: &Match| {
+                x.names(Deed::Write)
+                    .iter()
+                    .any(|a| m.covers_some(&Template(a), true))
+            };
+            let named = st.resource.as_ref().is_none_or(some);
+            let whole = is_for_whole(self.resource(&Address::new(owner.to_string())), x.arn);
+            let exact = st.resource.as_ref().is_none_or(|m| m.covers(x.arn, true));
+            let mut st = st.clone();
+            if named {
+                st.resource = Some(Match::Is(vec![x.arn.to_string()]));
+            }
+            return (st, whole && exact && x.target == Target::Calls);
+        }
         if x.target != Target::Function {
             return (st.clone(), true);
         }
@@ -1459,6 +1485,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         match row.target {
             KeyGrantee | AccessGrants | DatabaseCopy => false,
+            // A channel only where somebody may call by it.
+            Calls | Url => self.declared.iter().any(|d| d.target == row.target),
             t if t.has_policy() && row.deed == Deed::Grant => self
                 .declared
                 .iter()
@@ -1876,6 +1904,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 self.read_principals(&st, &owner, address, &items, drafts, grantable);
             }
+            // Whoever a service calls for, or an open URL lets in, has no statement of his own.
+            if target.is_call() && self.p.sends_all(address) {
+                let items = [Item::on(
+                    Deed::Write,
+                    Identity::Resource(address.clone()),
+                    Proof::Assumed,
+                )];
+                self.give_anyone_items(&items);
+            }
             if target != Target::Bucket {
                 continue;
             }
@@ -1924,7 +1961,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             ..
         } = &st.principal
         {
-            for s in service.iter().chain(federated) {
+            // Its channel says who sends there.
+            let called = self.declared_at(address).target.is_call();
+            for s in service.iter().chain(federated).filter(|_| !called) {
                 self.notes.less(
                     owner,
                     format!("it lets {s} act on {address}; that is not modeled"),
@@ -1955,6 +1994,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let items = items.as_slice();
         for p in principals_of(st) {
             match self.named(&p) {
+                Named::Anyone if for_services(st) && self.declared_at(address).target.is_call() => {}
                 Named::Anyone if for_services(st) => self.notes.less(
                     owner,
                     format!(
@@ -2016,6 +2056,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     owner,
                     format!("it lets {s} act on {address}; that is not modeled"),
                 ),
+                Named::Unknown(_) if self.declared_at(address).target.is_call() => {}
                 Named::Unknown(p) => self
                     .notes
                     .less(owner, format!("it names {p}, which is not in the state")),

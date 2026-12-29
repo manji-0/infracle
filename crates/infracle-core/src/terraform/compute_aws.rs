@@ -368,6 +368,16 @@ impl<'a> Computes<'a> {
             Target::Function,
             EVERY.to_string(),
         );
+        // A mapping of an account may send its events to any function of it.
+        for (action, on) in [
+            ("lambda:CreateEventSourceMapping", EVERY),
+            (
+                "lambda:UpdateEventSourceMapping",
+                "arn:?*:lambda:?*:?*:event-source-mapping:?*",
+            ),
+        ] {
+            way(&mut out.functions, action, Target::Calls, on.to_string());
+        }
         if KINDS.iter().all(|(t, _)| ids.of_type(t).is_empty()) {
             return out;
         }
@@ -2088,13 +2098,9 @@ pub(super) fn gets_credentials(machine: &Resource) -> bool {
         .any(|o| o.text("http_endpoint") == Some("disabled"))
 }
 
-/// Whether the trust policy of a role surely lets in the services that give compute of this type its credentials. A
-/// condition may keep them out, and so may a Deny. An identity provider in it is that of the pods of a cluster.
-pub(super) fn is_taken_by(role: &Resource, tf_type: &str) -> bool {
-    let Some(Ok(all)) = role.attrs.text("assume_role_policy").map(iam::statements) else {
-        return false;
-    };
-    let services: &[&str] = match tf_type {
+/// The services that give compute of this type its credentials.
+pub(super) fn services_of(tf_type: &str) -> &'static [&'static str] {
+    match tf_type {
         "aws_instance" | "aws_autoscaling_group" => &[EC2],
         "aws_lambda_function" => &["lambda.amazonaws.com"],
         "aws_codebuild_project" => &["codebuild.amazonaws.com"],
@@ -2110,7 +2116,16 @@ pub(super) fn is_taken_by(role: &Resource, tf_type: &str) -> bool {
             "eks-fargate-pods.amazonaws.com",
         ],
         _ => &[],
+    }
+}
+
+/// Whether the trust policy of a role surely lets in the services that give compute of this type its credentials. A
+/// condition may keep them out, and so may a Deny. An identity provider in it is that of the pods of a cluster.
+pub(super) fn is_taken_by(role: &Resource, tf_type: &str) -> bool {
+    let Some(Ok(all)) = role.attrs.text("assume_role_policy").map(iam::statements) else {
+        return false;
     };
+    let services = services_of(tf_type);
     let lets = |st: &iam::Statement| {
         let Principal::Object {
             service, federated, ..

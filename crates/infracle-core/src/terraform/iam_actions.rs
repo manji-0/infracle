@@ -12,6 +12,10 @@ pub(super) enum Target {
     Queue,
     Topic,
     Function,
+    /// The channel of whoever may call a function by a permission (docs/callers.md, Decision 5).
+    Calls,
+    /// The URL of a function, a channel as well.
+    Url,
     Instance,
     /// An ECS service, or a task definition that no service names (docs/compute-roles.md, Decision 2).
     Ecs,
@@ -114,6 +118,8 @@ pub(super) fn compute_kind(target: Target) -> Option<&'static str> {
         Target::Nodegroup => Some("nodegroup"),
         Target::Queue
         | Target::Topic
+        | Target::Calls
+        | Target::Url
         | Target::Database
         | Target::Cache
         | Target::Bucket
@@ -159,13 +165,18 @@ impl Target {
 
     /// It has a resource policy the import reads: what a `grant` on it rewrites (Decision 5).
     pub(super) fn has_policy(self) -> bool {
-        self.is_store() || matches!(self, Queue | Topic | Function | Project)
+        self.is_store() || matches!(self, Queue | Topic | Function | Calls | Url | Project)
     }
 
     /// No attribute of the component shows that policy: only a resource of its own does, and where none does the
     /// policy is not known. The service evaluates it for a part of the actions only.
     pub(super) fn hides_policy(self) -> bool {
-        matches!(self, Function | Project)
+        matches!(self, Function | Calls | Url | Project)
+    }
+
+    /// A way to call a function, which the import makes a channel.
+    pub(super) fn is_call(self) -> bool {
+        matches!(self, Calls | Url)
     }
 
     /// The target of the rows that delete or replace its resource policy. The import reads no `Deny`
@@ -461,6 +472,45 @@ pub(super) const ROWS: &[Row] = &[
     // PutResourcePolicy has no row: on a function it also needs AddPermission and
     // RemovePermission, so AddPermission decides.
     row("lambda:AddPermission", Grant, Function, Inference, NoStep),
+    // ---- the calls of a function (docs/callers.md, Decision 5): to call it changes neither its code nor its data, so
+    // it is `write` on the channel and nothing on the function ----
+    row("lambda:InvokeFunction", Write, Calls, Page, Alone),
+    // "Both `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction`" for a URL made since October 2025.
+    row("lambda:InvokeFunctionUrl", Write, Url, Page, No),
+    // Whoever may say who calls: by the function's policy, by a URL of its own, by the authorization of one, or by a
+    // source of events that he fills.
+    row("lambda:AddPermission", Grant, Calls, Page, NoStep),
+    row("lambda:AddPermission", Grant, Url, Page, NoStep),
+    row(
+        "lambda:CreateFunctionUrlConfig",
+        Grant,
+        Calls,
+        Inference,
+        NoStep,
+    ),
+    row(
+        "lambda:UpdateFunctionUrlConfig",
+        Grant,
+        Url,
+        Inference,
+        NoStep,
+    ),
+    way(
+        "lambda:CreateEventSourceMapping",
+        Grant,
+        Calls,
+        &[""],
+        Inference,
+        NoStep,
+    ),
+    way(
+        "lambda:UpdateEventSourceMapping",
+        Grant,
+        Calls,
+        &["eventSourceMapping"],
+        Inference,
+        NoStep,
+    ),
     // ---- instances: the SSM page's levels and the API references; the rest an inference ----
     row("ssm:SendCommand", Write, Instance, Page, No),
     row("ssm:StartSession", Write, Instance, Page, No),
@@ -2046,7 +2096,10 @@ pub(super) const NOTHING: &[&str] = &[
     "*:CreateTags",
     "*:DeleteTags",
     "logs:*",
+    // Of a function outside the state. The reference lists `InvokeAsync`, and the operation of that name asks for
+    // `lambda:InvokeFunction`.
     "lambda:InvokeFunction",
+    "lambda:InvokeAsync",
     // An automation runs as its caller, or as a role passed to it, which `iam:PassRole` reads
     // (docs/managed-templates.md, Decision 11).
     "ssm:StartAutomationExecution",
@@ -2142,6 +2195,8 @@ mod tests {
             Queue => &["queue"],
             Topic => &["topic"],
             Function => &["function", ""],
+            Calls => &["function", "eventSourceMapping", ""],
+            Url => &["function"],
             Instance => &[
                 "instance",
                 "volume",

@@ -14,6 +14,8 @@ use super::state::{Address, Resource};
 use super::takers::{self, Taker};
 use std::collections::{BTreeSet, HashMap};
 
+pub(super) mod calls;
+
 /// The label of the external component that stands for another AWS account.
 pub(super) fn account_label(id: &str) -> String {
     format!("arn:aws:iam::{id}:root")
@@ -268,20 +270,55 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     let mut notes = Notes::default();
     let mut iam = Iam::new(ids);
     let takers = takers(p, &iam);
-    find_readers(ids, &mut channels, functions, &mut notes);
+    let mut traces = calls::Traces::new();
+    find_readers(ids, &mut channels, functions, &mut traces, &mut notes);
     find_senders(ids, &mut channels, &takers, &mut iam, &mut notes);
     note_untaken_roles(&channels, &takers, &mut iam, &mut notes);
     note_pollers(p, &channels, &takers, &mut iam, &mut notes);
+    calls::in_groups(p, functions, &mut traces);
+    calls::name_it(ids, functions, &mut traces);
+    let topics = channels.iter().enumerate();
+    let topics = topics.filter(|(_, c)| c.kind == Kind::Topic);
+    let reader = calls::Reader {
+        p,
+        ids,
+        takers: &takers,
+        topics: topics.map(|(i, c)| (c.arn, i)).collect(),
+    };
+    let (callees, delivered) = reader.find(&mut traces, &mut iam, &mut notes);
+    // A topic that a permission of the function names calls it, with its subscription in the state or without.
+    for (topic, function) in delivered {
+        if !channels[topic].readers.contains(&function) {
+            channels[topic].readers.push(function);
+        }
+    }
     let assumed = channels.iter().map(|c| (&c.resource.address, &c.assumed));
-    takers::settle(p, &assumed.collect::<Vec<_>>(), &mut notes);
+    let of_calls = callees.iter().map(|c| (&c.resource.address, &c.assumed));
+    let assumed: Vec<_> = assumed.chain(of_calls).collect();
+    takers::settle(p, &assumed, &mut notes);
+    let called: Vec<[&Address; 1]> = callees.iter().map(|c| [&c.function.address]).collect();
     let fulfils = messaging::readers_fulfils(
         channels
             .iter()
-            .map(|c| (&c.resource.address, &c.readers[..])),
+            .map(|c| (&c.resource.address, &c.readers[..]))
+            .chain(
+                callees
+                    .iter()
+                    .zip(&called)
+                    .map(|(c, f)| (&c.resource.address, &f[..])),
+            ),
     );
     declare_channels(p, &channels, &fulfils);
     declare_functions(p, functions, &fulfils, &mut notes)?;
-    declare_accounts(p, &channels, &mut notes);
+    let senders = channels.iter().map(|c| (&c.resource.address, &c.senders));
+    let of_calls = callees.iter().map(|c| (&c.resource.address, &c.senders));
+    declare_accounts(p, &senders.chain(of_calls).collect::<Vec<_>>(), &mut notes);
+    calls::declare(p, &callees)?;
+    for url in ids.of_type(calls::URL) {
+        if calls::function_of(ids, url).is_none() {
+            p.not_modeled(url);
+        }
+    }
     p.channel_notes(notes.sorted(ids));
     Ok(())
 }
@@ -348,6 +385,7 @@ fn find_readers<'a>(
     ids: &'a Ids<'a>,
     channels: &mut [Channel<'a>],
     functions: &[&'a Resource],
+    traces: &mut calls::Traces<'a>,
     notes: &mut Notes,
 ) {
     let mut by_arn: HashMap<&str, Node<'a>> = HashMap::new();
@@ -361,31 +399,86 @@ fn find_readers<'a>(
     }
     let node = |r: &Resource, attr: &str| by_arn.get(r.attrs.text(attr)?).copied();
     let mut readers: Vec<Vec<&'a Address>> = vec![Vec::new(); channels.len()];
+    // A version or an alias is read as the function (docs/callers.md, Decision 5).
+    let named = |text: Option<&str>, by: &Resource| -> Vec<(&'a Resource, bool)> {
+        let region = by.attrs.text("region").filter(|_| text.is_some());
+        let all = functions
+            .iter()
+            .map(|f| (*f, calls::names(text, region, f)));
+        all.filter(|(_, n)| *n != calls::Names::No)
+            .map(|(f, n)| (f, n == calls::Names::Yes))
+            .collect()
+    };
     for m in ids.of_type("aws_lambda_event_source_mapping") {
-        let (Some(Node::Channel(queue)), Some(Node::Function(function))) =
-            (node(m, "event_source_arn"), node(m, "function_arn"))
-        else {
-            continue;
+        let text = m.attrs.text("function_arn");
+        let text = text.or_else(|| m.attrs.text("function_name"));
+        let queue = match node(m, "event_source_arn") {
+            Some(Node::Channel(i)) => Some(i),
+            _ => None,
         };
-        if m.attrs.flag("enabled") == Some(false) {
-            // C2 makes no role of a disabled load balancer; a disabled mapping delivers nothing.
-            notes.other(
-                &m.address,
-                format!(
-                    "the mapping is disabled; {} is not read as a reader of {}",
-                    function.address, channels[queue].resource.address
-                ),
-            );
-        } else if !readers[queue].contains(&&function.address) {
-            readers[queue].push(&function.address);
+        for (function, sure) in named(text, m) {
+            if m.attrs.flag("enabled") == Some(false) {
+                // C2 makes no role of a disabled load balancer; a disabled mapping delivers nothing.
+                if let (Some(queue), true) = (queue, sure) {
+                    notes.other(
+                        &m.address,
+                        format!(
+                            "the mapping is disabled; {} is not read as a reader of {}",
+                            function.address, channels[queue].resource.address
+                        ),
+                    );
+                }
+                continue;
+            }
+            match queue {
+                Some(queue) if sure => {
+                    if !readers[queue].contains(&&function.address) {
+                        readers[queue].push(&function.address);
+                    }
+                }
+                _ => {
+                    let source = m.attrs.text("event_source_arn");
+                    let of = traces.entry(&function.address).or_default();
+                    of.insert(format!(
+                        "{} gives it what {} holds",
+                        m.address,
+                        source.unwrap_or("a source that the state does not name")
+                    ));
+                }
+            }
         }
     }
     for s in ids.of_type("aws_sns_topic_subscription") {
-        let Some(Node::Channel(topic)) = node(s, "topic_arn") else {
-            continue;
-        };
         let protocol = s.attrs.text("protocol").unwrap_or_default();
         let endpoint = s.attrs.text("endpoint").unwrap_or_default();
+        let topic = match node(s, "topic_arn") {
+            Some(Node::Channel(i)) => Some(i),
+            _ => None,
+        };
+        let calls_it = protocol == "lambda" || (protocol.is_empty() && !endpoint.is_empty());
+        if calls_it {
+            let mut found = false;
+            for (function, sure) in named(s.attrs.text("endpoint"), s) {
+                match topic {
+                    Some(topic) if sure => {
+                        found = true;
+                        if !readers[topic].contains(&&function.address) {
+                            readers[topic].push(&function.address);
+                        }
+                    }
+                    _ => {
+                        let of = traces.entry(&function.address).or_default();
+                        of.insert(format!("{} sends to it", s.address));
+                    }
+                }
+            }
+            if found {
+                continue;
+            }
+        }
+        let Some(topic) = topic else {
+            continue;
+        };
         match node(s, "endpoint") {
             Some(target) if matches!(protocol, "sqs" | "lambda") => {
                 let target = match target {
@@ -668,13 +761,9 @@ pub(super) fn open_to_anyone(st: &Statement) -> bool {
 pub(super) fn for_services(st: &Statement) -> bool {
     let conditions: Vec<&iam::Condition> = st.condition.iter().flatten().collect();
     !conditions.is_empty()
-        && conditions.iter().all(|c| {
-            SOURCE_KEYS.contains(&c.key.as_str())
-                && !c.operator.contains("Not")
-                && !c.operator.ends_with("IfExists")
-                && !c.operator.starts_with("ForAllValues")
-                && c.operator != "Null"
-        })
+        && conditions
+            .iter()
+            .all(|c| SOURCE_KEYS.contains(&c.key.as_str()) && calls::is_strict(c))
 }
 
 /// Whether a resource policy's statement lets its principals put a message in the channel: it
@@ -861,8 +950,8 @@ fn declare_functions<'a>(
 
 /// The other accounts the channels let send: an external component each, on the Internet, that an
 /// attacker may take over.
-fn declare_accounts(p: &mut Pass<'_>, channels: &[Channel<'_>], notes: &mut Notes) {
-    let accounts: BTreeSet<&Identity> = channels.iter().flat_map(|c| c.senders.outside()).collect();
+fn declare_accounts(p: &mut Pass<'_>, channels: &[(&Address, &Senders<'_>)], notes: &mut Notes) {
+    let accounts: BTreeSet<&Identity> = channels.iter().flat_map(|(_, s)| s.outside()).collect();
     for account in accounts {
         let Identity::Account(id) = account else {
             unreachable!("the senders outside an AWS state are accounts")
@@ -877,8 +966,8 @@ fn declare_accounts(p: &mut Pass<'_>, channels: &[Channel<'_>], notes: &mut Note
         messaging::declare_external(p, account.clone(), name, account_label(id));
         let mut reached: Vec<&str> = channels
             .iter()
-            .filter(|c| c.senders.outside().any(|a| a == account))
-            .map(|c| c.resource.address.as_str())
+            .filter(|(_, s)| s.outside().any(|a| a == account))
+            .map(|(a, _)| a.as_str())
             .collect();
         reached.sort_unstable();
         notes.other(

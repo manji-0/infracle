@@ -1372,8 +1372,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         .channel()
         .map(|(send_all, senders, roles)| ChannelView {
             send_all,
-            // The import writes no channel whose senders it reads in part yet (docs/callers.md, Stages).
-            unread: false,
+            unread: decl.senders_unread(),
             senders: senders.into_iter().map(identity_key).collect(),
             delivers: roles
                 .into_iter()
@@ -2693,9 +2692,11 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
     }
 
     // A secret the state proves and holds no resource of has no `terraform` either, and is compared
-    // with the declaration of its label (docs/data-policies.md, Decision 9).
-    for decl in skeleton.decls.iter().filter(|_| permissions) {
-        if !is_made(&decl.identity) {
+    // with the declaration of its label (docs/data-policies.md, Decision 9). So are the calls of a function
+    // (docs/callers.md, Decision 5), of which a check of the connections asks who sends.
+    for decl in &skeleton.decls {
+        let calls = decl.channel().is_some();
+        if !is_made(&decl.identity) || !(permissions || (security && calls)) {
             continue;
         }
         let views = ModelView {
@@ -2708,19 +2709,33 @@ pub fn drift(model: &Model, state: &State) -> Result<Vec<Finding>, BuildError> {
                 code: Code::DriftUnmodeled,
                 span: None,
                 message: format!(
-                    "the state proves {}, and no declaration has the label {}",
+                    "the state {} {}, and no declaration has the label {}",
+                    if calls { "shows" } else { "proves" },
                     decl.label,
                     quoted(&decl.label)
                 ),
             });
             continue;
         };
-        let found = views.component(ComponentId(i as u32)).without(&apart);
+        let id = ComponentId(i as u32);
+        let found = views.component(id).without(&apart);
         let skeleton = read_for(&found);
         let same = |d: &&Decl| d.identity == decl.identity;
         let decl = skeleton.decls.iter().find(same).unwrap_or(decl);
-        let expected = state_view(skeleton, decl).without(&unwritten);
-        let differences = found.permission_differences(&expected);
+        let mut expected = state_view(skeleton, decl).without(&unwritten);
+        let mut differences = Vec::new();
+        if let (true, Identity::Resource(at)) = (security && calls, &decl.identity) {
+            if let (Some(expected), Some(found)) = (&mut expected.channel, &found.channel) {
+                expected.leave_out(found, skeleton, at, |part| {
+                    let own = tracked.iter().find(|x| &x.address == part)?;
+                    own.view.runs_as.as_ref()
+                });
+            }
+            differences.extend(found.security_differences(&expected));
+        }
+        if permissions {
+            differences.extend(found.permission_differences(&expected));
+        }
         if !differences.is_empty() {
             findings.push(Finding {
                 code: Code::DriftMismatch,

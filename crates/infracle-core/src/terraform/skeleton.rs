@@ -537,6 +537,8 @@ pub enum Field {
     Senders(Vec<Identity>),
     /// `sendersAll: true`: anyone may put a message in the channel.
     SendersAll,
+    /// `sendersUnread: true`: somebody may whom the state does not show (docs/callers.md, Decision 3).
+    SendersUnread,
     /// The readers role of a channel: the members it delivers to.
     DeliversTo(Vec<Identity>),
     Compromisable(bool),
@@ -1059,6 +1061,11 @@ impl Decl {
             })
             .flatten()
             .collect()
+    }
+
+    /// Whether somebody may send to the channel whom the state does not show.
+    pub fn senders_unread(&self) -> bool {
+        self.fields.contains(&Field::SendersUnread)
     }
 
     /// For a channel: whether anyone may send, the senders, and the roles it delivers to. `None`

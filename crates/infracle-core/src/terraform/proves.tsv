@@ -9,6 +9,7 @@ aws	sns:Publish	write	Topic	https://docs.aws.amazon.com/sns/latest/api/API_Publi
 aws	sns:DeleteTopic	delete	Topic	https://docs.aws.amazon.com/sns/latest/api/API_DeleteTopic.html	Deletes a topic and all its subscriptions.
 aws	lambda:GetFunction	read	Function	https://docs.aws.amazon.com/lambda/latest/api/API_GetFunction.html	The deployment package of the function or version.
 aws	lambda:UpdateFunctionCode	write	Function	https://docs.aws.amazon.com/lambda/latest/api/API_UpdateFunctionCode.html	Updates a Lambda Event Function's code.
+aws	lambda:InvokeFunction	write	Calls	https://docs.aws.amazon.com/lambda/latest/api/API_Invoke.html	You can invoke a function synchronously (and wait for the response), or asynchronously.
 aws	lambda:DeleteFunction	delete	Function	https://docs.aws.amazon.com/lambda/latest/api/API_DeleteFunction.html	Otherwise, all versions and aliases are deleted.
 aws	ec2:TerminateInstances	delete	Instance	https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_TerminateInstances.html	Terminates (deletes) the specified instances.
 aws	ecs:DeleteService	delete	Ecs	https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_DeleteService.html	If true, allows you to delete a service even if it wasn't scaled down to zero tasks.

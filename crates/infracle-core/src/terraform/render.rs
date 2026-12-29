@@ -252,6 +252,7 @@ fn field(field: &Field, names: &Names) -> Option<String> {
             format!("senders: [{}]", list.join(", "))
         }
         Field::SendersAll => "sendersAll: true".to_string(),
+        Field::SendersUnread => "sendersUnread: true".to_string(),
         Field::DeliversTo(roles) => format!(
             "deliversTo: [{}]",
             roles

@@ -317,6 +317,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_kms_grant"),
     folded("aws_kms_replica_key"),
     folded("aws_lambda_permission"),
+    // A channel, where the function is in the state (channels/calls.rs).
+    folded("aws_lambda_function_url"),
     folded("aws_lambda_resource_policy"),
     folded("aws_codebuild_resource_policy"),
     // The lists of a bucket (iam_gcp/storage.rs).

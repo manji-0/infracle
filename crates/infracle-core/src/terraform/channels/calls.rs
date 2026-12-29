@@ -1,0 +1,1023 @@
+//! Who may call the functions of an AWS state (docs/callers.md, Decision 5). A call is a message, and its way in a
+//! channel: one for whoever may call the function by a permission, `<Function>Calls`, which no resource backs, and one
+//! for each URL. The roles and the users of the state, the accounts outside it and everybody are its senders, as those
+//! of a queue. What the state shows of a caller and does not say whom it is, is a trace, and the channel is then
+//! `sendersUnread`: no trace may be left out, since a check would say `met` over it.
+
+use super::super::compute_aws::{self, some_of};
+use super::super::iam::{Condition, Match, Template};
+use super::super::iam_actions::{Reading, Row, Target, ROWS};
+use super::super::iam_aws;
+use super::super::iam_aws::resource::{is_part_of, policy_of};
+use super::super::skeleton::Deed;
+use super::super::state::{Attr, Attrs, State};
+use super::*;
+use std::collections::BTreeMap;
+
+/// The type of the resource that [`complete`] adds for the calls of a function.
+pub(in super::super) const CALLS: &str = "aws_lambda_function_calls";
+pub(in super::super) const URL: &str = "aws_lambda_function_url";
+const FUNCTION: &str = "aws_lambda_function";
+/// The attribute of both that holds the address of the function.
+const OF: &str = "the function it calls";
+
+/// The state with what the calls of its functions need: a resource for those of each, under the ARN of the function,
+/// and the ARN of each URL, which is on the function or on an alias. `None`: it holds no function.
+pub(in super::super) fn complete(state: &State) -> Option<State> {
+    let is_function = |r: &&Resource| r.tf_type == FUNCTION && !r.is_data() && r.arn().is_some();
+    let functions: Vec<Resource> = state
+        .resources
+        .iter()
+        .filter(is_function)
+        .cloned()
+        .collect();
+    if functions.is_empty() {
+        return None;
+    }
+    let mut full = state.clone();
+    for r in full.resources.iter_mut().filter(|r| r.tf_type == URL) {
+        let Some(f) = functions.iter().find(|f| url_names(r, f) == Names::Yes) else {
+            continue;
+        };
+        let written = ["function_arn", "function_name"].iter();
+        let mut written =
+            written.filter_map(|k| Some(called(r.attrs.text(k)?).qualifier?.to_string()));
+        let qualifier = r.attrs.text("qualifier").map(str::to_string);
+        let mut arn = f.arn().unwrap_or_default().to_string();
+        if let Some(q) = qualifier.or_else(|| written.next_back()) {
+            arn = format!("{arn}:{q}");
+        }
+        let with = r.clone().with_text("arn", arn);
+        *r = with.with_text(OF, f.address.to_string());
+    }
+    full.resources.extend(functions.iter().map(|f| {
+        let made = Resource {
+            address: Address::made(format!("{} (calls)", f.address)),
+            tf_type: CALLS.to_string(),
+            name: format!("{}Calls", super::super::build::base_name(f)),
+            index: None,
+            attrs: Attrs::default(),
+        };
+        made.with_text("arn", f.arn().unwrap_or_default().to_string())
+            .with_text(OF, f.address.to_string())
+    }));
+    Some(full)
+}
+
+/// The function that the calls or the URL `r` is of.
+pub(in super::super) fn function_of<'a>(ids: &Ids<'a>, r: &Resource) -> Option<&'a Resource> {
+    let of = r.attrs.text(OF)?;
+    let mut all = ids.of_type(FUNCTION).iter().copied();
+    all.find(|f| f.address.as_str() == of)
+}
+
+// ---- the names of a function --------------------------------------------------------------------------------
+
+/// Whether a text names a function. `Maybe`: the state gives none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum Names {
+    No,
+    Maybe,
+    Yes,
+}
+
+/// What a name of a function says: "Function name – `my-function` (name-only), `my-function:v1` (with alias). Function ARN
+/// – `arn:aws:lambda:us-west-2:123456789012:function:my-function`. Partial ARN – `123456789012:function:my-function`"
+/// (Lambda API, AddPermission), and the pattern there lets a Region stand before the account.
+struct Called<'t> {
+    region: Option<&'t str>,
+    account: Option<&'t str>,
+    name: &'t str,
+    qualifier: Option<&'t str>,
+}
+
+fn is_account(text: &str) -> bool {
+    text.len() == 12 && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn called(text: &str) -> Called<'_> {
+    let is_region = |t: &str| {
+        let parts: Vec<&str> = t.split('-').collect();
+        parts.len() >= 3
+            && parts[0].len() == 2
+            && parts[parts.len() - 1].bytes().all(|b| b.is_ascii_digit())
+    };
+    let mut parts: Vec<&str> = text.split(':').collect();
+    let (mut region, mut account) = (None, None);
+    if parts.first() == Some(&"arn") {
+        parts.drain(..parts.len().min(3));
+    }
+    if parts.len() > 1 && (is_region(parts[0]) || parts[0].is_empty()) {
+        region = Some(parts.remove(0)).filter(|r| !r.is_empty());
+    }
+    if parts.len() > 1 && is_account(parts[0]) {
+        account = Some(parts.remove(0));
+    }
+    if parts.len() > 1 && parts[0] == "function" {
+        parts.remove(0);
+    }
+    Called {
+        region,
+        account,
+        name: parts.first().copied().unwrap_or_default(),
+        qualifier: parts.get(1).copied().filter(|q| !q.is_empty()),
+    }
+}
+
+/// Whether `text`, in a resource of the Region `region`, names the function `f`, a version or an alias of it.
+pub(in super::super) fn names(text: Option<&str>, region: Option<&str>, f: &Resource) -> Names {
+    let (Some(text), Some(arn)) = (text, f.arn()) else {
+        return Names::Maybe;
+    };
+    let (asked, own) = (called(text), called(arn));
+    let same = |a: Option<&str>, b: Option<&str>| a.is_none() || b.is_none() || a == b;
+    let named = f.attrs.text("function_name").unwrap_or(own.name);
+    let is_it = (asked.name == own.name || asked.name == named)
+        && same(asked.region.or(region), own.region)
+        && same(asked.account, own.account);
+    match is_it {
+        true => Names::Yes,
+        false => Names::No,
+    }
+}
+
+/// The qualifier in a name of a function: a version or an alias.
+pub(in super::super) fn has_qualifier(text: &str) -> bool {
+    called(text).qualifier.is_some()
+}
+
+/// The function that `r` names by the attribute `arn`, else by `function_name`.
+fn names_by(r: &Resource, arn: &str, f: &Resource) -> Names {
+    let text = r.attrs.text(arn).or_else(|| r.attrs.text("function_name"));
+    names(text, r.attrs.text("region"), f)
+}
+
+fn url_names(url: &Resource, f: &Resource) -> Names {
+    names_by(url, "function_arn", f)
+}
+
+// ---- what a statement counts for -----------------------------------------------------------------------------
+
+/// Whether the condition holds only where the request has its key: "a context key that is not present in the request is
+/// considered a mismatch", but for the operators that say otherwise.
+pub(super) fn is_strict(c: &Condition) -> bool {
+    !c.operator.contains("Not")
+        && !c.operator.ends_with("IfExists")
+        && !c.operator.starts_with("ForAllValues")
+        && c.operator != "Null"
+}
+
+/// The authorization of a URL, where the state gives one.
+pub(in super::super) fn auth_of(r: &Resource) -> Option<&str> {
+    r.attrs.text("authorization_type")
+}
+
+/// Whether an `Allow` of `action` counts for a call of the function itself, or for one through a URL of the authorization
+/// `auth`. The console and the CLI write two statements for an open URL: `lambda:InvokeFunctionUrl` under
+/// `lambda:FunctionUrlAuthType`, and `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl`, which lets nobody
+/// call the function directly.
+pub(in super::super) fn counts(st: &Statement, action: &str, auth: Option<&str>) -> bool {
+    let mut read = st.condition.iter().flatten().filter(|c| is_strict(c));
+    match action {
+        "lambda:InvokeFunction" => !read.any(|c| {
+            let via = c.key == "lambda:invokedviafunctionurl"
+                && !c.values.is_empty()
+                && c.values.iter().all(|v| v.eq_ignore_ascii_case("true"));
+            via || c.key == "lambda:functionurlauthtype"
+        }),
+        "lambda:InvokeFunctionUrl" => auth.is_none_or(|auth| {
+            read.all(|c| {
+                c.key != "lambda:functionurlauthtype"
+                    || c.values.iter().any(|v| iam::glob(v, auth, false))
+            })
+        }),
+        _ => true,
+    }
+}
+
+// ---- who calls -----------------------------------------------------------------------------------------------
+
+/// The channel of the calls of a function, or of one of its URLs.
+pub(super) struct Callee<'a> {
+    pub resource: &'a Resource,
+    pub function: &'a Resource,
+    pub target: Target,
+    pub senders: Senders<'a>,
+    pub assumed: takers::Assumed<'a>,
+    /// What the state shows of callers it does not name.
+    traces: BTreeSet<String>,
+}
+
+impl<'a> Callee<'a> {
+    /// Adds whom an `Allow` lets call.
+    fn take(&mut self, found: Found<'a>) {
+        self.senders.all |= found.senders.all;
+        self.senders.outside.extend(found.senders.outside);
+        self.traces.extend(found.traces);
+        for part in found.senders.parts {
+            let known = self.senders.parts.contains(part) && !self.assumed.contains_key(part);
+            self.senders.parts.insert(part);
+            match found.assumed.get(part) {
+                None => {
+                    self.assumed.remove(part);
+                }
+                Some(by) if !known => {
+                    let mine = self.assumed.entry(part).or_default();
+                    mine.extend(by.iter().cloned());
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    pub(super) fn is_unread(&self) -> bool {
+        !self.traces.is_empty() && !self.senders.all
+    }
+
+    /// Whether somebody may call by it. A URL is a channel all the same: it is there.
+    fn is_used(&self) -> bool {
+        self.target == Target::Url
+            || self.senders.all
+            || !self.traces.is_empty()
+            || !self.senders.parts.is_empty()
+            || !self.senders.outside.is_empty()
+    }
+
+    fn word(&self) -> &'static str {
+        match self.target {
+            Target::Url => "url",
+            _ => "call",
+        }
+    }
+}
+
+/// What the state shows of the callers of each function without a permission: sources of events, subscriptions, target
+/// groups and what names the function.
+pub(super) type Traces<'a> = BTreeMap<&'a Address, BTreeSet<String>>;
+
+/// Whom one `Allow` lets call.
+#[derive(Default)]
+struct Found<'a> {
+    senders: Senders<'a>,
+    assumed: takers::Assumed<'a>,
+    traces: BTreeSet<String>,
+    /// The topics of the state that it is for, which are the way in.
+    topics: Vec<usize>,
+}
+
+/// A policy of the state whose holder is not in it: of a group, whose members it may not show, or attached to a role of
+/// another state.
+struct Loose {
+    owner: String,
+    statements: Vec<Statement>,
+}
+
+pub(super) struct Reader<'p, 's, 'a> {
+    pub p: &'p Pass<'a>,
+    pub ids: &'a Ids<'a>,
+    pub takers: &'s Takers<'a>,
+    /// The topics by ARN, with their place among the channels.
+    pub topics: HashMap<&'a str, usize>,
+}
+
+impl<'a> Reader<'_, '_, 'a> {
+    /// The channels of the calls of the functions, in the order of the state, those of the URLs after them; and the
+    /// functions that a topic of the state may call.
+    pub(super) fn find(
+        &self,
+        traces: &mut Traces<'a>,
+        iam: &mut Iam<'a>,
+        notes: &mut Notes,
+    ) -> (Vec<Callee<'a>>, Vec<(usize, &'a Address)>) {
+        let mut out = Vec::new();
+        let mut delivered = Vec::new();
+        let holders = self.holders(iam);
+        let loose = self.loose(iam);
+        for r in self.ids.of_types(&[CALLS, URL]) {
+            let Some(function) = function_of(self.ids, r) else {
+                continue;
+            };
+            let target = match r.tf_type.as_str() {
+                URL => Target::Url,
+                _ => Target::Calls,
+            };
+            let mut c = Callee {
+                resource: r,
+                function,
+                target,
+                senders: Senders::default(),
+                assumed: takers::Assumed::default(),
+                traces: BTreeSet::new(),
+            };
+            self.by_identity(&mut c, &holders, &loose);
+            self.by_policy(&mut c, &mut delivered, notes);
+            if target == Target::Calls {
+                self.by_unseen_url(&mut c, &holders, &loose);
+                c.traces.extend(self.of_other_urls(function));
+                c.traces
+                    .extend(traces.remove(&function.address).unwrap_or_default());
+            }
+            if c.is_used() {
+                self.note(&c, notes);
+                out.push(c);
+            }
+        }
+        out.sort_by_key(|c| c.target == Target::Url);
+        (out, delivered)
+    }
+
+    /// The actions that call, or that say who does, each with the resources that it is on.
+    fn rows(&self, c: &Callee<'a>) -> Vec<(&'static Row, Vec<String>)> {
+        let mine = |r: &&Row| r.target == c.target && matches!(r.deed, Deed::Write | Deed::Grant);
+        let ways = &self.p.compute.functions;
+        ROWS.iter()
+            .filter(mine)
+            .map(|r| {
+                let on = match r.reading {
+                    Reading::Way(_) => {
+                        let ways = ways.get(&(r.action, r.target)).into_iter().flatten();
+                        ways.map(|w| w.on.clone()).collect()
+                    }
+                    _ => forms(c.resource, c.function),
+                };
+                (r, on)
+            })
+            .collect()
+    }
+
+    /// The roles and the users of the state that hold some action on a function, each with its statements.
+    fn holders(&self, iam: &mut Iam<'a>) -> Vec<(&'a Resource, Vec<Statement>)> {
+        let quiet = &mut Notes::default();
+        let all = self.ids.of_types(&["aws_iam_role", USER]);
+        let read = all.into_iter().map(|r| {
+            iam.load(r, quiet);
+            let own = iam.read[&r.address].iter().flat_map(|p| &p.statements);
+            (r, own.filter(|st| is_on_calls(st)).cloned().collect())
+        });
+        let allows =
+            |(_, own): &(_, Vec<Statement>)| own.iter().any(|st| st.effect == Effect::Allow);
+        read.filter(allows).collect()
+    }
+
+    /// The policies that no role and no user of the state shows to be its own.
+    fn loose(&self, iam: &Iam<'a>) -> Vec<Loose> {
+        let ids = self.ids;
+        let mut out: Vec<(String, Vec<Statement>)> = Vec::new();
+        let read = |text: Option<&str>| match text.map(iam::statements) {
+            Some(Ok(list)) => list,
+            // One that is not read may allow it.
+            _ => vec![iam::allow_everything()],
+        };
+        let of_role = |r: &Resource| {
+            let role = r.attrs.text("role");
+            role.is_some_and(|n| !iam.names.roles(n, None).is_empty())
+        };
+        for r in ids.of_type("aws_iam_role_policy") {
+            if !of_role(r) {
+                out.push((r.address.to_string(), read(r.attrs.text("policy"))));
+            }
+        }
+        for ty in ["aws_iam_user_policy", "aws_iam_group_policy"] {
+            for r in ids.of_type(ty) {
+                out.push((r.address.to_string(), read(r.attrs.text("policy"))));
+            }
+        }
+        for r in ids.of_type("aws_ssoadmin_permission_set_inline_policy") {
+            out.push((r.address.to_string(), read(r.attrs.text("inline_policy"))));
+        }
+        for (ty, key) in [
+            ("aws_iam_role_policy_attachment", "policy_arn"),
+            ("aws_iam_user_policy_attachment", "policy_arn"),
+            ("aws_iam_group_policy_attachment", "policy_arn"),
+            ("aws_iam_policy_attachment", "policy_arn"),
+            (
+                "aws_ssoadmin_managed_policy_attachment",
+                "managed_policy_arn",
+            ),
+        ] {
+            for r in ids.of_type(ty) {
+                let mine = ty == "aws_iam_role_policy_attachment" && of_role(r);
+                let shared = ty == "aws_iam_policy_attachment"
+                    && r.attrs.texts("groups").is_empty()
+                    && r.attrs.texts("users").is_empty()
+                    && r.attrs
+                        .texts("roles")
+                        .iter()
+                        .all(|n| !iam.names.roles(n, None).is_empty());
+                if mine || shared {
+                    continue;
+                }
+                let arn = r.attrs.text(key).unwrap_or_default();
+                let statements = match iam.customer.get(arn) {
+                    Some(c) => read(c.attrs.text("policy")),
+                    None => iam_aws::managed_doc(ids, arn).statements(),
+                };
+                out.push((r.address.to_string(), statements));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out.into_iter()
+            .map(|(owner, statements)| Loose {
+                owner,
+                statements: statements.into_iter().filter(is_on_calls).collect(),
+            })
+            .filter(|l| l.statements.iter().any(|st| st.effect == Effect::Allow))
+            .collect()
+    }
+
+    /// The roles, the users and the loose policies that let somebody call by `c`. A role of another account is read as
+    /// let in by the policy of the function, which the state never shows whole: an alias has one of its own.
+    fn by_identity(
+        &self,
+        c: &mut Callee<'a>,
+        holders: &[(&'a Resource, Vec<Statement>)],
+        loose: &[Loose],
+    ) {
+        let rows = self.rows(c);
+        let auth = auth_of(c.resource);
+        for (r, own) in holders {
+            if may_call(own, &rows, auth) {
+                self.add(r, &mut c.senders.parts, &mut c.assumed, &mut c.traces);
+            }
+        }
+        for l in loose {
+            if may_call(&l.statements, &rows, auth) {
+                let of = &l.owner;
+                c.traces
+                    .insert(format!("whoever {of} is attached to may call it"));
+            }
+        }
+    }
+
+    /// Adds the parts that act as the role or the user `r`, and says who else may.
+    fn add(
+        &self,
+        r: &'a Resource,
+        parts: &mut BTreeSet<&'a Address>,
+        assumed: &mut takers::Assumed<'a>,
+        traces: &mut BTreeSet<String>,
+    ) {
+        let mut all = self.takers.iter();
+        let by = all.find(|(t, _)| t.address == r.address);
+        let by = by.map_or(&[][..], |(_, by)| by.as_slice());
+        takers::add(by, parts, assumed);
+        let at = &r.address;
+        if r.tf_type == USER {
+            traces.insert(format!("whoever holds a login of {at} may call it"));
+        } else if by.is_empty() {
+            traces.insert(format!(
+                "{at} may call it, and no part of the state is all who take it"
+            ));
+        } else if let Some(who) = self.takes_too(r, by) {
+            traces.insert(format!("{at} may call it, and {who}"));
+        }
+    }
+
+    /// Who may act as the role beside the parts `by` that do, as far as its trust says.
+    fn takes_too(&self, role: &Resource, by: &[Taker<'a>]) -> Option<String> {
+        for t in by {
+            let compute = self.p.compute.get(t.part);
+            if compute.is_some_and(|c| c.target == Target::StateMachine) {
+                return Some(format!("whoever starts {} makes it do so", t.part));
+            }
+        }
+        let trust = role.attrs.text("assume_role_policy").map(iam::statements);
+        let Some(Ok(trust)) = trust else {
+            return Some("its trust is not read".to_string());
+        };
+        let types: Vec<&str> = by.iter().map(|t| t.part.tf_type()).collect();
+        for st in trust.iter().filter(|st| st.effect == Effect::Allow) {
+            let Principal::Object {
+                aws,
+                service,
+                federated,
+                canonical,
+            } = &st.principal
+            else {
+                return Some("its trust lets anybody take it".to_string());
+            };
+            let of_part = |s: &&String| {
+                let s = s.strip_suffix(".cn").unwrap_or(s);
+                let mut all = types.iter();
+                all.any(|ty| compute_aws::services_of(ty).contains(&s))
+            };
+            let of_pod = |f: &&String| {
+                let mut all = by.iter();
+                all.any(|t| matches!(&t.by, Identity::Credential(l) if l == *f))
+            };
+            let mut others = aws.iter().flatten().chain(canonical);
+            let mut others = others
+                .next()
+                .or_else(|| service.iter().find(|s| !of_part(s)));
+            others = others.or_else(|| federated.iter().find(|f| !of_pod(f)));
+            if let Some(who) = others {
+                return Some(format!("its trust lets {who} take it"));
+            }
+        }
+        None
+    }
+
+    /// What the resource policy of the function lets call by `c`.
+    fn by_policy(
+        &self,
+        c: &mut Callee<'a>,
+        delivered: &mut Vec<(usize, &'a Address)>,
+        notes: &mut Notes,
+    ) {
+        let ids = self.ids;
+        let policy = policy_of(ids, c.resource);
+        let auth = auth_of(c.resource);
+        let maybe = self.unclear_policies(c.function);
+        if c.target == Target::Calls || auth == Some("AWS_IAM") {
+            for (owner, why) in &maybe {
+                c.traces.insert(format!("{owner} {why}"));
+            }
+        }
+        for (owner, st) in &policy.statements {
+            if maybe.contains_key(owner) || st.effect != Effect::Allow {
+                continue;
+            }
+            let lets = |r: &Row| {
+                r.target == c.target
+                    && matches!(r.deed, Deed::Write | Deed::Grant)
+                    && !matches!(r.reading, Reading::Way(_))
+                    && st.action.covers(r.action, false)
+                    && counts(st, r.action, auth)
+            };
+            if !touches(st, c.function) || !ROWS.iter().any(lets) {
+                continue;
+            }
+            let found = self.principals(st, owner, c.function, notes);
+            delivered.extend(found.topics.iter().map(|i| (*i, &c.function.address)));
+            c.take(found);
+        }
+        if c.target == Target::Url && auth != Some("AWS_IAM") && !policy.known {
+            // "Your function's resource-based policy must grant public access before your function URL can receive
+            // requests", and the console writes that policy.
+            if !c.senders.all {
+                notes.beside(
+                    &c.resource.address,
+                    match auth {
+                        Some(_) => "it asks for no authorization, and the state does not hold the policy of the \
+                                    function whole; read as open to anyone",
+                        None => "the state does not give its authorization; read as open to anyone",
+                    },
+                );
+            }
+            c.senders.all = true;
+        }
+    }
+
+    /// The resources that hold a part of the policy of `f`, or may, and do not say what it is.
+    fn unclear_policies(&self, f: &Resource) -> BTreeMap<String, &'static str> {
+        let mut out = BTreeMap::new();
+        for p in self.ids.of_type("aws_lambda_permission") {
+            let unsaid = ["principal", "action"]
+                .iter()
+                .any(|k| p.attrs.text(k).is_none());
+            let why = match names(p.attrs.text("function_name"), p.attrs.text("region"), f) {
+                Names::No => continue,
+                Names::Maybe => "does not say of which function it is",
+                Names::Yes if unsaid => "does not say whom it lets do what",
+                Names::Yes => continue,
+            };
+            out.insert(p.address.to_string(), why);
+        }
+        for p in self.ids.of_type("aws_lambda_resource_policy") {
+            if !is_part_of(p, f) {
+                continue;
+            }
+            if p.attrs.text("resource_arn").is_none() {
+                out.insert(
+                    p.address.to_string(),
+                    "does not say of which function it is",
+                );
+            } else if !matches!(p.attrs.text("policy").map(iam::statements), Some(Ok(_))) {
+                out.insert(p.address.to_string(), "holds a policy that is not read");
+            }
+        }
+        out
+    }
+
+    /// Whom an `Allow` of the policy of `f` names.
+    fn principals(
+        &self,
+        st: &Statement,
+        owner: &str,
+        f: &'a Resource,
+        notes: &mut Notes,
+    ) -> Found<'a> {
+        let mut out = Found::default();
+        let home = f.arn().and_then(|a| a.split(':').nth(4)).unwrap_or("");
+        let Principal::Object {
+            aws,
+            service,
+            federated,
+            canonical,
+        } = &st.principal
+        else {
+            self.anyone(st, owner, f, &mut out, notes);
+            return out;
+        };
+        for who in aws.iter().flatten() {
+            let account = account_of(who);
+            if who == "*" {
+                self.anyone(st, owner, f, &mut out, notes);
+            } else if !is_account(account) {
+                out.traces.insert(format!("{owner} lets {who} call it"));
+            } else if account != home {
+                let of = Identity::Account(account.to_string());
+                out.senders.outside.insert(of);
+            } else if who != account && !who.ends_with(":root") {
+                // The account itself hands the right on to the policies of its roles, which are read.
+                let mut all = self.ids.of_types(&["aws_iam_role", USER]).into_iter();
+                let named = all.find(|r| {
+                    let arn = r.arn();
+                    arn.is_some_and(|a| a == who || is_session_of(who, a))
+                });
+                let Found {
+                    senders,
+                    assumed,
+                    traces,
+                    ..
+                } = &mut out;
+                match named {
+                    Some(r) => self.add(r, &mut senders.parts, assumed, traces),
+                    None => {
+                        traces.insert(format!("{owner} lets {who} call it"));
+                    }
+                }
+            }
+        }
+        for who in service {
+            self.service(st, Some(who), owner, f, &mut out, notes);
+        }
+        for who in federated.iter().chain(canonical) {
+            out.traces.insert(format!("{owner} lets {who} call it"));
+        }
+        if aws.is_none() && service.is_empty() && federated.is_empty() && canonical.is_empty() {
+            out.traces.insert(format!(
+                "{owner} names whom it lets call it in no way that is read"
+            ));
+        }
+        out
+    }
+
+    fn anyone(
+        &self,
+        st: &Statement,
+        owner: &str,
+        f: &'a Resource,
+        out: &mut Found<'a>,
+        notes: &mut Notes,
+    ) {
+        if for_services(st) {
+            self.service(st, None, owner, f, out, notes);
+            return;
+        }
+        out.senders.all = true;
+        let keys: Vec<String> = st.condition_keys().into_iter().flatten().collect();
+        let own = ["lambda:functionurlauthtype", "lambda:invokedviafunctionurl"];
+        let unread: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let unread: Vec<&str> = unread.into_iter().filter(|k| !own.contains(k)).collect();
+        if !unread.is_empty() {
+            notes.beside(
+                owner,
+                format!(
+                    "the condition on {} is not read; read as letting anyone call {}",
+                    unread.join(", "),
+                    f.address
+                ),
+            );
+        }
+    }
+
+    /// An `Allow` for a service, or for anyone on behalf of a resource. The resource of the state that it names is the way
+    /// in. "If you grant permission to a service principal without specifying the source, other accounts could
+    /// potentially configure resources in their account to invoke your Lambda function" (AddPermission).
+    fn service(
+        &self,
+        st: &Statement,
+        service: Option<&str>,
+        owner: &str,
+        f: &'a Resource,
+        out: &mut Found<'a>,
+        notes: &mut Notes,
+    ) {
+        let who = service.unwrap_or("an AWS service");
+        let narrows = |c: &&Condition| is_strict(c) && !c.values.iter().any(|v| v == "*");
+        let strict: Vec<&Condition> = st.condition.iter().flatten().filter(narrows).collect();
+        let (sources, others): (Vec<&Condition>, Vec<&Condition>) =
+            strict.into_iter().partition(|c| c.key == "aws:sourcearn");
+        let mut open = sources.is_empty() && others.is_empty();
+        let trace = format!("{owner} lets {who} call it");
+        if sources.is_empty() && !others.is_empty() {
+            out.traces.insert(trace.clone());
+        }
+        for source in sources.first().iter().flat_map(|c| &c.values) {
+            let is =
+                |name: &str| service.is_none_or(|s| s.strip_suffix(".cn").unwrap_or(s) == name);
+            let account = source.split(':').nth(4).unwrap_or("");
+            let wild = |t: &str| t.contains(['*', '?']);
+            let of_any = source.starts_with("arn:") || source.starts_with(['*', '?']);
+            if others.is_empty() && of_any && wild(source) && (account.is_empty() || wild(account))
+            {
+                open = true;
+            } else if let (true, Some(topic)) = (
+                is("sns.amazonaws.com"),
+                self.topics.get(source.as_str()).copied(),
+            ) {
+                out.topics.push(topic);
+            } else if is("elasticloadbalancing.amazonaws.com") && self.is_carried(source, f) {
+                // The load balancer of the state calls it, by the target group that it fulfils.
+            } else {
+                out.traces.insert(format!("{trace} for {source}"));
+            }
+        }
+        if open {
+            out.senders.all = true;
+            notes.beside(
+                owner,
+                format!(
+                    "it lets {who} call {} for a resource of any account; read as letting anyone call it",
+                    f.address
+                ),
+            );
+        }
+    }
+
+    /// Whether a load balancer of the state forwards to the target group, and the function is in it.
+    fn is_carried(&self, group: &str, f: &Resource) -> bool {
+        let mut groups = self.ids.of_type("aws_lb_target_group").iter();
+        let Some(tg) = groups.find(|t| t.arn() == Some(group)) else {
+            return false;
+        };
+        let calling = f
+            .arn()
+            .map(|a| super::super::registry::target_groups_calling(a, self.ids));
+        self.p.is_forwarded_to(&tg.address) && calling.is_some_and(|all| all.contains(&&tg.address))
+    }
+
+    /// Who may call the function by a URL alone, where no URL of the state is the one: there may be one elsewhere. Whom
+    /// the state names is a sender here. A URL more takes nothing away that it does not say itself.
+    fn by_unseen_url(
+        &self,
+        c: &mut Callee<'a>,
+        holders: &[(&'a Resource, Vec<Statement>)],
+        loose: &[Loose],
+    ) {
+        let all = self.ids.of_type(URL).iter().copied();
+        let urls: Vec<Option<&str>> = all
+            .filter(|u| url_names(u, c.function) == Names::Yes)
+            .map(auth_of)
+            .collect();
+        let direct = self.rows(c);
+        let mut rows = ROWS.iter();
+        let row = rows.find(|r| r.action == "lambda:InvokeFunctionUrl");
+        let by_url = [(row.expect("a row"), forms(c.resource, c.function))];
+        let elsewhere = |own: &[Statement]| {
+            may_call(own, &by_url, None)
+                && !may_call(own, &direct, None)
+                && !urls.iter().any(|auth| may_call(own, &by_url, *auth))
+        };
+        for (r, own) in holders {
+            if elsewhere(own) {
+                self.add(r, &mut c.senders.parts, &mut c.assumed, &mut c.traces);
+            }
+        }
+        for l in loose {
+            if elsewhere(&l.statements) {
+                c.traces.insert(format!(
+                    "whoever {} is attached to may call a URL of it",
+                    l.owner
+                ));
+            }
+        }
+        let maybe = self.unclear_policies(c.function);
+        for (owner, st) in &policy_of(self.ids, c.resource).statements {
+            if maybe.contains_key(owner) || !touches(st, c.function) {
+                continue;
+            }
+            let covers = |a: &str| st.action.covers(a, false);
+            let (direct, url) = (
+                covers("lambda:InvokeFunction"),
+                covers("lambda:InvokeFunctionUrl"),
+            );
+            if !(direct || url) || (direct && counts(st, "lambda:InvokeFunction", None)) {
+                continue;
+            }
+            let is_there = urls.iter().any(|auth| match url {
+                true => counts(st, "lambda:InvokeFunctionUrl", *auth),
+                false => *auth != Some("AWS_IAM"),
+            });
+            if is_there {
+                continue;
+            }
+            let mut found = self.principals(st, owner, c.function, &mut Notes::default());
+            if found.senders.all || !found.topics.is_empty() {
+                found.senders.all = false;
+                found.traces.insert(format!(
+                    "{owner} opens a URL of it that the state does not hold"
+                ));
+            }
+            c.take(found);
+        }
+    }
+
+    /// The URLs that may be of the function `f`, and that the state does not show to be.
+    fn of_other_urls(&self, f: &Resource) -> Vec<String> {
+        let urls = self.ids.of_type(URL).iter();
+        let other = urls.filter(|u| {
+            let is_it = function_of(self.ids, u).is_some_and(|of| of.address == f.address);
+            !is_it && url_names(u, f) != Names::No
+        });
+        other
+            .map(|u| format!("{} may be a URL of it", u.address))
+            .collect()
+    }
+
+    fn note(&self, c: &Callee<'a>, notes: &mut Notes) {
+        if c.is_unread() {
+            let all: Vec<&str> = c.traces.iter().map(String::as_str).collect();
+            notes.beside(
+                match c.target {
+                    Target::Url => &c.resource.address,
+                    _ => &c.function.address,
+                },
+                format!(
+                    "the state does not show everyone who calls it, so its channel has sendersUnread: {}",
+                    all.join("; ")
+                ),
+            );
+        }
+    }
+}
+
+/// The ARNs under which a statement names the calls or the URL `r` of `f`: its own first, then those of the function and
+/// of its versions and aliases, which are read as the function (docs/callers.md, Decision 5).
+pub(in super::super) fn forms(r: &Resource, f: &Resource) -> Vec<String> {
+    let function = f.arn().unwrap_or_default().to_string();
+    let part = format!("{function}:?*");
+    let own = r.arn().unwrap_or_default().to_string();
+    let rest = [function, part].into_iter().filter(|a| *a != own);
+    std::iter::once(own.clone()).chain(rest).collect()
+}
+
+/// Whether the statement names the function, a version or an alias of it.
+fn touches(st: &Statement, f: &Resource) -> bool {
+    let arn = f.arn().unwrap_or_default();
+    let part = format!("{arn}:?*");
+    st.resource
+        .as_ref()
+        .is_none_or(|m| m.covers(arn, true) || m.covers_some(&Template(&part), true))
+}
+
+/// Whether the statement covers some action that calls a function, or that says who may.
+fn is_on_calls(st: &Statement) -> bool {
+    let mut rows = ROWS.iter().filter(|r| r.target.is_call());
+    rows.any(|r| st.action.covers(r.action, false))
+}
+
+/// Whether the statements of one principal let it do some of `rows`: an `Allow` covers the action on one of its
+/// resources, and no `Deny` without a condition covers it on all that the `Allow`s do. A condition on an `Allow` is not
+/// read, but for those that say how the call comes ([`counts`]).
+fn may_call(own: &[Statement], rows: &[(&Row, Vec<String>)], auth: Option<&str>) -> bool {
+    let every = || Match::Not(Vec::new());
+    rows.iter().any(|(row, on)| {
+        let of = |effect: Effect| {
+            let mine = own.iter().filter(move |st| st.effect == effect);
+            mine.filter(|st| st.action.covers(row.action, false))
+        };
+        let allows = of(Effect::Allow).filter(|st| counts(st, row.action, auth));
+        let allows: Vec<Match> = allows
+            .map(|st| st.resource.clone().unwrap_or_else(every))
+            .collect();
+        if allows.is_empty() {
+            return false;
+        }
+        let denies = of(Effect::Deny).filter(|st| st.condition.iter().flatten().next().is_none());
+        let denies: Vec<&Statement> = denies.collect();
+        on.iter().any(|arn| {
+            let t = Template(arn);
+            allows.iter().any(|m| some_of(m, arn))
+                && !denies.iter().any(|st| match arn.as_str() {
+                    // The action has no resource type, and only a `"*"` names it.
+                    "*" => st.resource.as_ref().is_none_or(|m| m.covers("*", true)),
+                    _ => Match::covers_every_of(st.resource.as_ref(), &allows, &t, true),
+                })
+        })
+    })
+}
+
+/// The types of the resources that name a function and do not call it by that: what calls it does so as a role, by a
+/// permission or by a source of events, which are read by themselves, or it only describes it.
+const INERT: &[&str] = &[
+    "aws_lambda_",
+    "aws_iam_",
+    "aws_cloudwatch_dashboard",
+    "aws_cloudwatch_log_",
+    "aws_sns_topic_subscription",
+    "aws_lb_target_group_attachment",
+    "aws_ssm_parameter",
+    "aws_secretsmanager_",
+    "aws_kms_",
+    "aws_instance",
+    "aws_launch_",
+    "aws_ecs_",
+    "aws_codebuild_",
+    "aws_sqs_",
+    "aws_sns_",
+];
+
+fn texts_in<'t>(value: &'t Attr, out: &mut Vec<&'t str>) {
+    match value {
+        Attr::Text(t) => out.push(t),
+        Attr::List(all) => all.iter().for_each(|a| texts_in(a, out)),
+        Attr::Block(b) => b.iter().for_each(|(_, a)| texts_in(a, out)),
+        Attr::Flag(_) | Attr::Int(_) => {}
+    }
+}
+
+/// Whether a text holds the ARN of the function, whole or before a version or an alias.
+fn holds(text: &str, arn: &str) -> bool {
+    text.match_indices(arn).any(|(at, _)| {
+        let next = text[at + arn.len()..].chars().next();
+        !next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
+}
+
+/// What names a function and may call it: an API, a rule, a notification, a distribution whose requests a function
+/// answers at the edge, the destination of what another function returns.
+pub(super) fn name_it<'a>(ids: &'a Ids<'a>, functions: &[&'a Resource], traces: &mut Traces<'a>) {
+    for r in ids.resources() {
+        let mut texts = Vec::new();
+        if r.tf_type == "aws_lambda_function_event_invoke_config" {
+            // Its function calls the destination by its own role, which the state may not hold.
+            for block in r.attrs.blocks("destination_config") {
+                block.iter().for_each(|(_, a)| texts_in(a, &mut texts));
+            }
+        } else if r.tf_type.starts_with("aws_") && !INERT.iter().any(|t| r.tf_type.starts_with(t)) {
+            r.attrs.iter().for_each(|(_, a)| texts_in(a, &mut texts));
+        }
+        texts.retain(|t| t.contains(":function:"));
+        if texts.is_empty() {
+            continue;
+        }
+        for f in functions {
+            let arn = f.arn().unwrap_or_default();
+            if texts.iter().any(|t| holds(t, arn)) {
+                let of = traces.entry(&f.address).or_default();
+                of.insert(format!("{} names it", r.address));
+            }
+        }
+    }
+}
+
+/// The target groups that the function is in and that no load balancer of the state forwards to.
+pub(super) fn in_groups<'a>(p: &Pass<'a>, functions: &[&'a Resource], traces: &mut Traces<'a>) {
+    let ids = p.ids;
+    for a in ids.of_type("aws_lb_target_group_attachment") {
+        let arn = a.attrs.text("target_group_arn");
+        let mut groups = ids.of_type("aws_lb_target_group").iter();
+        let group = groups.find(|t| arn.is_some() && t.arn() == arn);
+        if group.is_some_and(|t| p.is_forwarded_to(&t.address)) {
+            continue;
+        }
+        let on = a
+            .attrs
+            .text("target_id")
+            .filter(|t| t.contains(":function:"));
+        for f in functions {
+            if on.is_some() && names(on, None, f) == Names::Yes {
+                let of = traces.entry(&f.address).or_default();
+                of.insert(format!(
+                    "{} is a target group that no load balancer of the state forwards to",
+                    group.map_or(arn.unwrap_or("an unknown one"), |t| t.address.as_str())
+                ));
+            }
+        }
+    }
+}
+
+/// Declares the channels, last, so that they take the name of nothing else, and the roles of their readers.
+pub(super) fn declare(p: &mut Pass<'_>, callees: &[Callee<'_>]) -> Result<(), BuildError> {
+    let mut named = Vec::new();
+    for c in callees {
+        let region = p.region_named(arn_parts(c.function)?.0);
+        let mut fields = vec![
+            Field::Type(c.word()),
+            Field::In(vec![region]),
+            c.senders.field(),
+        ];
+        if c.is_unread() {
+            fields.push(Field::SendersUnread);
+        }
+        let reads = [&c.function.address];
+        fields.push(messaging::delivers_to(&c.resource.address, &reads));
+        named.push(p.declare_channel(c.resource, Ty::Component, fields));
+    }
+    for (c, name) in callees.iter().zip(&named) {
+        messaging::declare_readers(p, &c.resource.address, name);
+    }
+    Ok(())
+}

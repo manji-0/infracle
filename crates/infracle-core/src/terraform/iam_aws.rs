@@ -5,7 +5,7 @@
 
 use super::build::{camel, Ids, Pass};
 use super::channels::{
-    account_label, admits, open_to_anyone, policy_owners, policy_unknown, Admits,
+    account_label, admits, calls, open_to_anyone, policy_owners, policy_unknown, Admits,
 };
 use super::compute_actions;
 use super::compute_aws::{self, own_arn, some_of, Caller, Way, Ways};
@@ -39,7 +39,7 @@ pub(super) mod resource;
 /// "You can grant cross-account access for most API actions that operate on an existing function" (Lambda,
 /// Granting Event Function access to other accounts), so the reads of its settings are among them. A build
 /// project may be shared the same way (CodeBuild, Working with shared projects).
-pub(super) const RESOURCE_POLICY: [&str; 9] = [
+pub(super) const RESOURCE_POLICY: [&str; 11] = [
     "codebuild:BatchGetProjects",
     "codebuild:BatchGetBuilds",
     "codebuild:BatchGetBuildBatches",
@@ -49,6 +49,8 @@ pub(super) const RESOURCE_POLICY: [&str; 9] = [
     "lambda:ListVersionsByFunction",
     "lambda:UpdateFunctionCode",
     "lambda:DeleteFunction",
+    "lambda:InvokeFunction",
+    "lambda:InvokeFunctionUrl",
 ];
 
 /// The services whose compute the import declares: what runs as a role they take is a component.
@@ -82,7 +84,7 @@ struct Declared<'a> {
     copies: Vec<(&'static str, &'static str, String, bool)>,
     /// The ARNs of the replicas of a secret in other Regions: "the same as the primary secret except
     /// for the Region" (Secrets Manager, Replicate secrets). Each holds its value, behind a policy of
-    /// its own.
+    /// its own. Of the calls of a function, those of its versions and aliases.
     replicas: Vec<String>,
     /// The ways of the rows of [`RowReading::Way`]: into compute that runs as a role, onto an instance
     /// that may be a host of ECS tasks, and a role onto the instances of a group.
@@ -93,7 +95,7 @@ impl<'a> Declared<'a> {
     /// The ARNs that give `deed` on it: its own, and the replicas' for what reads its value. One the
     /// state does not give is a [`Template`].
     fn names(&self, deed: Deed) -> Vec<&str> {
-        let more = matches!(deed, Deed::Read | Deed::Grant);
+        let more = matches!(deed, Deed::Read | Deed::Grant) || self.target.is_call();
         std::iter::once(self.arn)
             .chain(self.replicas.iter().filter(|_| more).map(String::as_str))
             .collect()
@@ -764,6 +766,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             ("aws_sqs_queue", Target::Queue),
             ("aws_sns_topic", Target::Topic),
             ("aws_lambda_function", Target::Function),
+            (calls::CALLS, Target::Calls),
+            (calls::URL, Target::Url),
             ("aws_instance", Target::Instance),
             ("aws_db_instance", Target::Database),
             ("aws_rds_cluster", Target::Database),
@@ -812,11 +816,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                     lists: r.tf_type == "aws_s3_bucket",
                     multi_region: r.attrs.flag("multi_region") == Some(true),
                     copies: copy_templates(self.ids, r, arn),
-                    replicas: replicas_of(r, arn),
+                    replicas: match target.is_call() {
+                        true => {
+                            let f = calls::function_of(self.ids, r)?;
+                            calls::forms(r, f).split_off(1)
+                        }
+                        false => replicas_of(r, arn),
+                    },
                     ways: match target {
                         Target::Instance => compute.instances.get(&r.address).map(|(_, w)| w),
                         Target::Role => compute.passed.get(&r.address),
-                        Target::Function => Some(&compute.functions),
+                        Target::Function | Target::Calls => Some(&compute.functions),
                         Target::Repository => repositories.get(&r.address),
                         Target::Bucket => buckets.get(&r.address),
                         _ => None,
@@ -1972,6 +1982,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     _ => false,
                 };
             for r in rows.iter().copied() {
+                if x.target.is_call()
+                    && !calls::counts(st, r.action, calls::auth_of(self.resource(x.address)))
+                {
+                    continue;
+                }
                 let mut proof = self.proof(st, r, x);
                 if only.is_some()
                     && x.target.hides_policy()
@@ -2252,6 +2267,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                                         x.address, r.action
                                     ),
                                 },
+                            );
+                        }
+                        // An alias has a policy of its own as well, which may lie anywhere.
+                        Target::Calls | Target::Url => {
+                            proof = self.notes.gives(
+                                owner,
+                                format!(
+                                    "the resource policy of {} may not be whole in the state; {} from \
+                                     another account is read as allowed by it",
+                                    x.address, r.action
+                                ),
                             );
                         }
                         // A statement on everything names no component of another account.
