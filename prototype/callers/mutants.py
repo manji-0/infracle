@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "permissions", "language"))
 import import_mutants as M  # noqa: E402  the copies and the builds
 
 C, W, R, I = "channels/calls.rs", "channels/who.rs", "channels.rs", "iam_aws.rs"
+A, N, B = "channels/apis.rs", "channels/apis/integration.rs", "channels/apis/body.rs"
 MISTAKES = {
     # What a statement counts for.
     "a call by the URL alone is a direct one": (C, "            via || c.key == ", "            false && via || c.key == "),
@@ -74,7 +75,7 @@ MISTAKES = {
     "an unread policy of a role allows nothing": (W, "            if own.iter().any(|p| p.unread) {\n", "            if false && own.iter().any(|p| p.unread) {\n"),
     # Traces.
     "a rotation of a secret does not call it": (C, '    "aws_secretsmanager_secret",\n', '    "aws_secretsmanager_",\n'),
-    "what names a function does not call it": (R, "    calls::name_it(ids, functions, &resources, &mut traces);\n", "    let _ = &resources;\n"),
+    "what names a function does not call it": (R, "    calls::name_it(ids, functions, &resources, &read.read, &mut traces);\n", ""),
     "a dashboard calls it": (C, '    "aws_cloudwatch_dashboard",\n', ""),
     "a destination of a function does not call it": (C, '"aws_lambda_function_event_invoke_config"', '"aws_lambda_function_event_invoke"'),
     "a group that nothing forwards to calls nobody": (C, "        if is_read || !of_functions {\n", "        if is_read || !of_functions || on.is_some() {\n"),
@@ -100,10 +101,83 @@ MISTAKES = {
     "a queue is the one whose name goes on with .fifo": (C, '        !longer && !rest.starts_with(".fifo")', "        !longer"),
     "the dead-letter queue of a function is not seen": (C, '        "aws_lambda_function" => "dead_letter_config",\n', '        "aws_lambda_function" => "none",\n'),
     "a topic delivers to a topic": (W, 'is("sns.amazonaws.com") && at.tf_type != "aws_sns_topic"', 'is("sns.amazonaws.com")'),
-    "a queue is not named by its URL": (C, 'let url = f.attrs.text("url").filter(|u| !u.is_empty());', "let url = None::<&str>;"),
+    "a queue is not named by its URL": (C, 'f.arn().into_iter().chain(f.attrs.text("url"));', "f.arn().into_iter();"),
     "a policy of no queue is of none": (R, "stray.next().is_some()", "(false && stray.next().is_some())"),
     "a redrive to no queue goes nowhere": (R, "        let Some(named) = named else {\n            for c in channels.iter().filter(|c| c.kind == Kind::Queue) {", "        let Some(named) = named else {\n            for c in channels.iter().filter(|_| false) {"),
     "a subscription without a protocol does not reach a queue": (R, 'matches!(protocol, "sqs" | "lambda" | "")', 'matches!(protocol, "sqs" | "lambda")'),
+    # APIs (docs/callers.md, Specification of P54c).
+    "api: an authorization that is not known is IAM": (A, "kind: kind.unwrap_or(Kind::Open)", "kind: kind.unwrap_or(Kind::Iam)"),
+    "api: a token is IAM": (A, '"JWT" | "CUSTOM" | "COGNITO_USER_POOLS" => Some(Kind::Token)', '"JWT" | "CUSTOM" | "COGNITO_USER_POOLS" => Some(Kind::Iam)'),
+    "api: an API is found in any Region": (A, "a.id() == Some(id) && near", "a.id() == Some(id) && (near || true)"),
+    "api: an API that the state does not hold closes a trace": (A, "parts.filter(|_| api.is_some())", "parts.filter(|_| true)"),
+    "api: a route that does not say is of no integration": (A, "            _ => out = Named::Maybe,\n", "            _ => return Named::No,\n"),
+    "api: an integration without a route is not open": (A, "        if !sure {\n", "        if false {\n"),
+    "api: every route of a WebSocket API asks for itself": (A, "kinds.retain(|_| !sure);", "if sure { return kinds.into_iter().collect(); }"),
+    "api: a WebSocket API without $connect is not open": (A, "        if !connects {\n", "        if false {\n"),
+    "api: a variable in an API leaves its permission read": (A, "        at.unread |= !found.maybe.is_empty();\n", ""),
+    "api: an integration of no API leaves each API read": (A, "            let kinds = self.kinds(r, api);\n            if api.is_none() {\n", "            let kinds = self.kinds(r, api);\n            if false {\n"),
+    "api: an authorizer of no API leaves each API read": (A, "            let api = api_of(&self.apis, r);\n            if api.is_none() {\n                self.leave(r);\n            }\n            if let Some(uri)", "            let api = api_of(&self.apis, r);\n            if let Some(uri)"),
+    "api: a route without its integration leaves the API read": (A, "                self.leave(at);\n", ""),
+    "api: a permission ends though something is unread": (A, "                && !a.unread\n", ""),
+    "api: a permission ends for any API": (A, "                && a.at.id() == Some(id)\n", ""),
+    "api: a permission ends in any account": (A, "                && same(own, account)\n", "                && (true || same(own, account))\n"),
+    "api: a permission ends in any Region": (A, "                && same(r, region)\n", "                && (true || same(r, region))\n"),
+    "api: a permission ends for any function": (A, "a.to.values().flatten().any(|d| *d == Dest::Part(to))", "a.to.values().flatten().any(|d| *d == Dest::Part(to) || true)"),
+    "api: a permission by the URL ends as well": (W, 'at.tf_type != "aws_lambda_function" || calls::is_direct(st)', "true || calls::is_direct(st)"),
+    "api: an authorizer asks for a token": (A, 'self.take(by, "", api, &[Kind::Open], &found);', 'self.take(by, "", api, &[Kind::Token], &found);'),
+    "api: an authorizer sends nothing": (A, "way.senders.parts.extend(&api.authorizers);", ""),
+    "api: a quick create is not read": (A, 'r.attrs.text("target").filter(|_| is_api(r))', 'r.attrs.text("target").filter(|_| false)'),
+    "api: a body that is not read is none": (A, "                    self.leave_document(r, api);\n                }\n", "                }\n"),
+    "api: a body that is not whole is": (A, "            if read.unread {\n", "            if false {\n"),
+    "api: a hidden body is none": (A, "                if text.is_some() || is_hidden {\n", "                if text.is_some() {\n"),
+    "api: a name elsewhere in a body is no trace": (A, "own.clone().all(|t| is_used(&t))", "own.clone().any(|t| is_used(&t))"),
+    "api: a body that is not read leaves its permission read": (A, "Some(api) => self.out.at(api, false).unread = true,", "Some(_) => {}"),
+    "api: a REST API runs what the state holds": (A, 'api.attrs.text("protocol_type") == Some("HTTP")', 'api.attrs.text("protocol_type") != Some("WEBSOCKET")'),
+    "api: a WebSocket API runs what the state holds": (A, 'api.attrs.text("protocol_type") == Some("HTTP")', 'api.attrs.text("protocol_type").is_some()'),
+    "api: one stage that deploys is enough": (A, "        && mine.all(is_auto)", "        && mine.any(is_auto)"),
+    "api: no stage is needed": (A, "        && mine.clone().any(|s| api_id(s).is_some())\n", ""),
+    "api: a stage of no API is of none": (A, "stages.filter(|s| api_id(s).is_none() || api_id(s) == api.id())", "stages.filter(|s| api_id(s) == api.id())"),
+    "api: whoever gets a token is known": (A, '                    why.push("whoever gets a token that it takes may call it");\n', ""),
+    "api: a private API is closed": (A, 'types.contains(&"PRIVATE")', 'types.contains(&"none")'),
+    "api: a private API is open to anyone": (A, "                way.senders.all = false;\n                why.push(closed);\n", "                why.push(closed);\n"),
+    "api: a right makes no sender": (A, "            by_right(reader, channel, &holders, &loose, &mut way);\n", ""),
+    "api: a policy without its holder lets nobody call": (A, "    for l in loose {\n", "    for l in loose.iter().take(0) {\n"),
+    "api: the resource policy adds nobody": (A, "                    by_policy(reader, channel, &mut way, notes);\n", ""),
+    "api: a policy that is not read adds nobody": (A, "    if texts.iter().any(|(_, text)| is_unread(text)) {\n", "    if false && texts.iter().any(|(_, text)| is_unread(text)) {\n"),
+    "api: the policy in a body is not read": (A, "            out.extend(policy.map(|p| (r, Some(p.to_string()))));\n", "            let _ = policy;\n"),
+    "api: a Deny in a policy is not noted": (A, "            out.denies.push(owner.address.clone());\n            out.known = false;\n", ""),
+    "api: the short form of a policy is of another API": (A, 'p.starts_with("execute-api:")', 'p.starts_with("none:")'),
+    "api: a path with a colon is no part of an API": ("compute_aws.rs", "    let most = if is_api { 6 } else { usize::MAX };", "    let most = if is_api { usize::MAX } else { usize::MAX };"),
+    "api: who changes the policy sends nothing": (A, '                on("apigateway:UpdateRestApiPolicy", whole.clone());\n', ""),
+    "api: who changes a part of the API sends nothing": (A, '            on(action, format!("{whole}/{ANY}"));\n', ""),
+    "api: who changes the API itself sends nothing": (A, "            on(action, whole.clone());\n", ""),
+    "api: a right is proven": (I, "                if x.target == Target::Api {\n", "                if false {\n"),
+    "api: a stage variable calls nobody": (N, "                out.maybe.push((&f.address, VARIABLE));\n", ""),
+    "api: an alias by a variable is of no function": (N, "if may(arn) || may(name) || alias {", "if may(arn) || may(name) {"),
+    "api: a URI that is encoded names nothing": (N, "self.function(&decoded(named), Some(region), &mut out)", "self.function(named, Some(region), &mut out)"),
+    "api: a null URI calls nobody": (N, "        let Some(uri) = i.uri else {\n            self.every(&mut out);\n", "        let Some(uri) = i.uri else {\n"),
+    "api: a URI that is not known calls nobody": (N, '            _ if ty.as_deref() == Some("AWS_PROXY") => self.every_function(&mut out),\n            _ => self.every(&mut out),', "            _ => {}"),
+    "api: a service by a variable is none": (N, "if is_open(service) => self.every(&mut out),", "if is_open(service) => {}"),
+    "api: a queue that is not said is none": (N, "            out.maybe.extend(all.map(|q| (&q.address, EVERY)));\n", "            let _ = all;\n"),
+    "api: a topic that is not said is none": (N, "            out.maybe.extend(all.map(|t| (&t.address, EVERY)));\n", "            let _ = all;\n"),
+    "api: one template speaks for all": (N, "        self.templates.iter().map(|t| vec![*t]).collect()", "        vec![self.templates.clone()]"),
+    "api: a queue by a path is of any account": (N, "like(account, own.get(4)) && ", ""),
+    "api: a queue by a path with a variable is sure": (N, "match [region, account, name].iter().any(|t| is_open(t)) {", "match false {"),
+    "api: a queue by a path is not read": (N, "false => out.to.push(Dest::Part(&q.address)),", "false => {}"),
+    "api: a VPC link leads nowhere": (N, "            out.to.push(Dest::Entry(&link.address));\n", ""),
+    "api: a VPC link has no load balancer": (N, "            out.links.push((link, behind));\n", "            let _: Vec<&Address> = behind;\n"),
+    "api: a first VPC link leads nowhere": (N, "                    out.to.push(Dest::Entry(&b.address));\n", ""),
+    "api: a VPC link that is not known leads nowhere": (N, "        out.to\n            .extend(all.into_iter().map(|b| Dest::Entry(&b.address)));\n", "        let _ = all;\n"),
+    "api: a load balancer that is not said is none": (N, "all.filter(|b| may(b) && self.p.has_entry(&b.address))", "all.filter(|b| may(b) && false)"),
+    "api: a VPC link without its network": (A, '["subnet_ids", "security_group_ids"],\n            notes,', '["subnet_ids", "no_group_ids"],\n            notes,'),
+    "api: a group of a VPC link carries nobody": ("security.rs", "            carriers.entry(g).or_default().push(own);\n        }\n    }\n\n    let compute", "            let _ = (g, own);\n        }\n    }\n\n    let compute"),
+    "api: the security of a document counts": (B, "            return (Kind::Open, why);", "            return (if why.is_some() { Kind::Iam } else { Kind::Open }, None);"),
+    "api: the narrowest alternative counts": (B, "all.max_by_key(|(kind, _)| *kind)", "all.min_by_key(|(kind, _)| *kind)"),
+    "api: a key is an authorization": (B, "        true => Kind::Open,\n        false => Kind::Token,", "        true => Kind::Token,\n        false => Kind::Token,"),
+    "api: a scheme that the document lacks is a token": (B, "                    return (Kind::Open, Some(why));", "                    return (Kind::Token, Some(why));"),
+    "api: a scheme in two places is the narrower": (B, "        .max()\n}", "        .min()\n}"),
+    "api: an authorizer in a document is not read": (B, "authorizer.and_then(|a| text(a, \"authorizerUri\"))", "authorizer.and_then(|a| text(a, \"none\"))"),
+    "api: a reference that leads out is none": (B, "        let Some(item) = follow(doc, item) else {\n            out.unread = true;\n", "        let Some(item) = follow(doc, item) else {\n"),
     # Names.
     "a name is of any Region": (C, "        && same(asked.region.or(region), own.region)\n", ""),
     "a name is of any account": (C, "        && same(asked.account, own.account);", ";"),
@@ -116,6 +190,12 @@ MISTAKES = {
 
 # The mistakes that nothing sees, each with why it is none.
 UNSEEN = {
+    "api: an API that the state does not hold closes a trace":
+        "the reading of the integration leaves a trace of its own on each part that it names (take)",
+    "api: a body that is not read leaves its permission read":
+        "every function, queue and topic has a trace by that body as well (leave_document)",
+    "api: a policy that is not read adds nobody":
+        "the IAM channel of a REST API is unread anyway, as a stage may run an older deployment; the note alone changes",
     "a user has no person":
         "a user has no trust policy, and one that is not read is a trace as well; the note alone changes",
     "a group is carried without a load balancer":
@@ -158,12 +238,17 @@ def seen(site, dst):
         by.append("callers.py")
     if "--tests" not in sys.argv and M.run(sys.executable, os.path.join(HERE, "senders.py"), b, "--seeds", "800", "--jobs", "4").returncode:
         by.append("senders.py")
-    test = M.run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", "--test", "terraform_calls", "--test",
-                 "terraform_function_policy", "--test", "terraform_qsecure", "--test", "terraform_iam", "--test", "terraform_senders")
-    failed = re.findall(r"^    ([\w:]+)$", test.stdout, re.M)
-    if test.returncode and not failed:
-        sys.exit(f"mutants.py: the tests did not run\n{test.stderr[-1500:]}")
-    return by + failed[:1]
+    # Those of the APIs first, as they see most mistakes in the code of the APIs.
+    others = ["terraform_calls", "terraform_function_policy", "terraform_qsecure", "terraform_iam", "terraform_senders"]
+    for tests in (["terraform_api"], others):
+        named = [x for t in tests for x in ("--test", t)]
+        test = M.run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", *named)
+        failed = re.findall(r"^    ([\w:]+)$", test.stdout, re.M)
+        if test.returncode and not failed:
+            sys.exit(f"mutants.py: the tests did not run\n{test.stderr[-1500:]}")
+        if failed:
+            return by + failed[:1]
+    return by
 
 
 if __name__ == "__main__":

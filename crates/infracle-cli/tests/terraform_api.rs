@@ -439,6 +439,16 @@ fn what_is_not_matched_is_open_or_a_trace() {
     };
     let i = || integration(json!({}));
     let same = || iam(json!({}));
+    let encoded = invoke(&FN.replace(':', "%3A"));
+    check(vec![(
+        "a URI that is encoded",
+        http(
+            integration(json!({"integration_uri": encoded})),
+            vec![same()],
+        ),
+        "Iam[] > worker",
+        "met",
+    )]);
     check(vec![
         (
             "an integration without a route",
@@ -685,6 +695,18 @@ fn which_traces_end() {
     let mut second =
         integration(json!({"id": "i2", "integration_uri": invoke("${stageVariables.fn}")}));
     second["address"] = json!("aws_apigatewayv2_integration.second");
+    let beside = |mut one: Value, of: &str| {
+        // It is of no API that it names, or of a function that is not `worker`.
+        one["address"] = json!(of);
+        http(vec![one, function("pre-x"), permission(json!({}))])
+    };
+    let to_other = json!({"id": "i2", "api_id": null, "integration_uri": invoke(&arn_of("pre-x"))});
+    let authorizer = res(
+        "aws_apigatewayv2_authorizer.z",
+        json!({"api_id": null, "authorizer_type": "REQUEST", "authorizer_uri": invoke(&arn_of("pre-x"))}),
+    );
+    let by_variable =
+        json!({"id": "i2", "integration_uri": invoke(&arn_of("pre-${stageVariables.fn}"))});
     let elsewhere = {
         // The API of the permission delivers to another function.
         let to_other = integration(json!({"integration_uri": invoke(&arn_of("other"))}));
@@ -738,6 +760,50 @@ fn which_traces_end() {
             "one in another account",
             source(&format!("{}/*", EXEC.replace(A, B))),
             traced,
+            "not decided",
+        ),
+        (
+            "one in another Region",
+            source(&format!(
+                "{}/*",
+                EXEC.replace("ap-northeast-1", "us-west-2")
+            )),
+            traced,
+            "not decided",
+        ),
+        (
+            "an integration that does not say of which API",
+            beside(integration(to_other), "aws_apigatewayv2_integration.second"),
+            traced,
+            "not decided",
+        ),
+        (
+            "an authorizer that does not say of which API",
+            beside(authorizer, "aws_apigatewayv2_authorizer.z"),
+            traced,
+            "not decided",
+        ),
+        (
+            "an integration by a variable that names another function",
+            {
+                let mut all = beside(
+                    integration(by_variable),
+                    "aws_apigatewayv2_integration.second",
+                );
+                all.push(route("x", json!({"target": "integrations/i2"})));
+                all
+            },
+            traced,
+            "not decided",
+        ),
+        (
+            "an integration in another Region than the API of that id",
+            {
+                let mut all = http(vec![]);
+                all[1] = integration(json!({"region": "us-west-2"}));
+                all
+            },
+            "Calls[unread]",
             "not decided",
         ),
         (
@@ -905,6 +971,17 @@ fn who_sends_by_a_right() {
     // A role that no part takes is a trace, as for a function.
     let mut all = iam("execute-api:Invoke", "*");
     all.remove(4);
+    let mut loose = all.clone();
+    loose[4] = res(
+        "aws_iam_role_policy.p",
+        json!({"name": "p", "role": "elsewhere", "policy": doc(may("execute-api:Invoke", "*"))}),
+    );
+    check(vec![(
+        "a policy of a role that the state does not hold",
+        loose,
+        "Iam[unread] > worker",
+        "not decided",
+    )]);
     check(vec![(
         "a role that nobody is seen to take",
         all,
@@ -1226,6 +1303,34 @@ fn the_policy_of_an_api_adds_callers() {
         all.push(p);
         all
     };
+    let in_a_document = {
+        let mut d = swagger(json!({"get": operation(json!([{"sigv4": []}]), &invoke(FN))}));
+        let anyone = doing(
+            json!({"Effect": "Allow", "Principal": "*", "Action": "execute-api:Invoke", "Resource": short_form}),
+        );
+        d["x-amazon-apigateway-policy"] = serde_json::from_str(&anyone).unwrap();
+        vec![rest(json!({"body": d.to_string()}))]
+    };
+    let changes_it = {
+        let mut all = iam(json!(""));
+        let on = "arn:aws:apigateway:ap-northeast-1::/restapis/a1";
+        all[4] = role("app", may("apigateway:UpdateRestApiPolicy", on));
+        all
+    };
+    check(vec![
+        (
+            "one in a document",
+            in_a_document,
+            "Iam[all] > worker",
+            "unmet",
+        ),
+        (
+            "the right to change it",
+            changes_it,
+            "Iam[app unread] > worker",
+            "not decided",
+        ),
+    ]);
     check(vec![
         (
             "no policy",
@@ -1277,6 +1382,15 @@ fn the_policy_of_an_api_adds_callers() {
             "not decided",
         ),
     ]);
+    // A Deny in it is not read, and a note says so.
+    let mut all = vec![function("worker")];
+    all.extend(iam(json!(doing(
+        json!({"Effect": "Deny", "Principal": "*", "Action": "execute-api:Invoke", "Resource": short_form})
+    ))));
+    let model = imported(&all);
+    let denies =
+        |l: &&str| l.starts_with("// note: aws_api_gateway_rest_api.a") && l.contains("Deny");
+    assert!(model.lines().any(|l| denies(&l)), "{model}");
     let outside = iam(allow(
         json!({"AWS": format!("arn:aws:iam::{B}:root")}),
         short_form,
@@ -1952,6 +2066,13 @@ fn a_document_holds_routes() {
         all.extend(more);
         all
     };
+    let outside = http(openapi(json!({"$ref": "other.json#/r"})));
+    check(vec![(
+        "a path that another document holds",
+        outside,
+        "Calls[unread]",
+        "not decided",
+    )]);
     let twice = {
         // The function is named by a part of the document that is not read.
         let mut d = openapi(json!({"get": operation(json!([{"sigv4": []}]), &invoke(FN))}));

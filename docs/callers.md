@@ -515,7 +515,7 @@ No open route, no permission and no right does.
 
 - **The role in `credentials`** of an integration, which API Gateway takes, is a role that no part of the state takes: a trace on what it may send to or call. It stays, since any API of the account may be given that role.
 - **An integration that an old deployment still has** and the state does not is not seen.
-- **Cloud Map** names no part of the state, so whatever a VPC link reaches through it is not reached in the model. A note says so.
+- **Cloud Map** names no part of the state, so whatever a VPC link reaches through it is not reached in the model. Measured: an ECS service that is registered there, behind an open route and a VPC link, is `met`, with `noUnseenCallers` or without, and only a note says so. It is the same for one behind a load balancer, as a generated service is no member of a target group ([Decision 1 of compute-roles.md](./compute-roles.md#decision-1-what-such-compute-is-in-the-model)). A role written by hand, which the service fulfils and the link forwards to, shows the way.
 - `cost` asks for a `monthlyCost` of each channel of an API and of a VPC link, as they are billed. An API with two channels has its price on one and 0 on the other.
 
 ### Left out
@@ -581,8 +581,9 @@ The user is to confirm them. Each reads more as reachable than the specification
 | `callers.py`, `senders.py`, 800 states each | No difference. No line of them changed: they draw integrations of an API that the state does not hold, whose traces stay |
 | `tracked.py`, with the new state | 5 states, 792 additions, 499664 verdicts, none toward `met` |
 | Every tracked state against the code before | `aws-serverless` and its mock change. Its integration has an invented URI, so the second function gets a trace as well, and two routes without an authorization get a note. The others are byte for byte the same |
+| [`mutants.py`](../prototype/callers/mutants.py) | 72 mistakes in the code of the APIs. The tests saw 57 at first and 69 with the rows added since. The other three change no verdict, each with its reason in the script |
 
-No second reading of an API has been written against this code yet, and no mistakes have been planted in it.
+No second reading of an API has been written against this code yet.
 
 ## Stages
 

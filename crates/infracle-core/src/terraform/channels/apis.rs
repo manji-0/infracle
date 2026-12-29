@@ -102,7 +102,7 @@ fn api_id(r: &Resource) -> Option<&str> {
 }
 
 fn is_api(r: &Resource) -> bool {
-    [REST, V2].contains(&r.tf_type.as_str()) && !r.is_data()
+    [REST, V2].contains(&r.tf_type.as_str())
 }
 
 /// The API of the state that a part of one is of.
@@ -374,8 +374,7 @@ pub(super) fn read<'a>(
     notes: &mut Notes,
 ) -> Apis<'a> {
     let ids: &'a Ids<'a> = p.ids;
-    let mut apis = managed(ids, &[REST, V2]);
-    apis.retain(|r| is_api(r));
+    let apis = managed(ids, &[REST, V2]);
     let out = Apis {
         list: apis.iter().map(|a| Api::new(a, false)).collect(),
         ..Apis::default()
