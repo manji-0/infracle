@@ -23,6 +23,8 @@ MISTAKES = {
     "a statement counts for a URL of any authorization": (C, '                c.key != "lambda:functionurlauthtype"\n', '                true || c.key != "lambda:functionurlauthtype"\n'),
     "a condition with IfExists asks for its key": (C, '        && !c.operator.ends_with("IfExists")\n', ""),
     "a negated condition asks for its key": (C, '    !c.operator.contains("Not")\n        && ', "    "),
+    "a resource of another provider calls nothing": (C, "        } else if !is_inert(&r.tf_type) {", '        } else if r.tf_type.starts_with("aws_") && !is_inert(&r.tf_type) {'),
+    "a bare name in a resource of another provider names nothing": (C, "        if let Some((_, key)) = of_one {", "        if let (Some((_, key)), false) = (of_one, true) {"),
     "a topic calls by a URL": (C, "            if c.target == Target::Calls {\n                delivered", "            if true {\n                delivered"),
     # Rights.
     "a grant makes no sender": (C, "let mine = |r: &&Row| r.target == c.target && matches!(r.deed, Deed::Write | Deed::Grant);", "let mine = |r: &&Row| r.target == c.target && matches!(r.deed, Deed::Write);"),

@@ -1064,6 +1064,71 @@ fn a_url_of_an_unclear_function_settles_nothing() {
     );
 }
 
+/// Another provider makes the same permission or URL, and its resources are not read.
+#[test]
+fn a_resource_of_another_provider_that_names_the_function_is_a_trace() {
+    for (address, values) in [
+        (
+            "awscc_lambda_permission.p",
+            json!({"function_name": FN, "principal": "*"}),
+        ),
+        (
+            "awscc_lambda_permission.p",
+            json!({"function_name": "worker", "principal": "*"}),
+        ),
+        (
+            "awscc_lambda_permission.p",
+            json!({"function_name": "111111111111:function:worker:live"}),
+        ),
+        ("awscc_lambda_permission.p", json!({"function_name": null})),
+        (
+            "awscc_lambda_url.u",
+            json!({"target_function_arn": "worker", "auth_type": "NONE"}),
+        ),
+        (
+            "awscc_lambda_url.u",
+            json!({"target_function_arn": FN, "auth_type": "NONE"}),
+        ),
+        (
+            "awscc_iam_role.r",
+            json!({"policies": [{"policy_document": doc(may("lambda:InvokeFunction", FN))}]}),
+        ),
+        ("terraform_data.t", json!({"input": FN})),
+    ] {
+        let model = import(&[res(address, values.clone())]);
+        assert_eq!(
+            senders(&model, "LambdaFunctionWorkerCalls"),
+            UNREAD,
+            "{address} {values}"
+        );
+        assert!(
+            claimed(&model, ASK).starts_with("not decided"),
+            "{address} {values}"
+        );
+    }
+    for (address, values) in [
+        (
+            "awscc_lambda_permission.p",
+            json!({"function_name": "other", "principal": "*"}),
+        ),
+        (
+            "awscc_lambda_permission.p",
+            json!({"function_name": FN.replace("worker", "worker2")}),
+        ),
+        (
+            "awscc_lambda_layer_version.l",
+            json!({"layer_name": "worker"}),
+        ),
+        ("local_file.f", json!({"content": FN})),
+    ] {
+        assert_eq!(
+            calls(&[res(address, values.clone())]),
+            "none",
+            "{address} {values}"
+        );
+    }
+}
+
 /// Whom the state shows a policy to be on, and not who that is.
 #[test]
 fn a_policy_whose_holder_is_not_in_the_state_is_a_trace() {

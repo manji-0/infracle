@@ -1001,6 +1001,15 @@ const INERT: &[&str] = &[
     "aws_secretsmanager_secret_policy",
     "aws_secretsmanager_secret_version",
     "aws_ssm_parameter",
+    "local_",
+];
+
+/// The resources of the other provider of AWS that are of one function, each with the attribute that names it. The import
+/// reads none of them, and a name alone says of which function they are.
+const OF_ANOTHER_PROVIDER: &[(&str, &str)] = &[
+    ("awscc_lambda_permission", "function_name"),
+    ("awscc_lambda_url", "target_function_arn"),
+    ("awscc_lambda_event_source_mapping", "function_name"),
 ];
 
 fn is_inert(ty: &str) -> bool {
@@ -1028,7 +1037,8 @@ fn holds(text: &str, arn: &str) -> bool {
 }
 
 /// What names a function and may call it: an API, a rule, a notification, a distribution whose requests a function
-/// answers at the edge, the destination of what another function returns.
+/// answers at the edge, the destination of what another function returns. A resource of another provider is not read, so
+/// that it names the function is all there is.
 pub(super) fn name_it<'a>(ids: &'a Ids<'a>, functions: &[&'a Resource], traces: &mut Traces<'a>) {
     for r in ids.resources() {
         let mut texts = Vec::new();
@@ -1037,8 +1047,18 @@ pub(super) fn name_it<'a>(ids: &'a Ids<'a>, functions: &[&'a Resource], traces: 
             for block in r.attrs.blocks("destination_config") {
                 block.iter().for_each(|(_, a)| texts_in(a, &mut texts));
             }
-        } else if r.tf_type.starts_with("aws_") && !is_inert(&r.tf_type) {
+        } else if !is_inert(&r.tf_type) {
             r.attrs.iter().for_each(|(_, a)| texts_in(a, &mut texts));
+        }
+        let of_one = OF_ANOTHER_PROVIDER.iter().find(|(ty, _)| r.tf_type == *ty);
+        if let Some((_, key)) = of_one {
+            for f in functions {
+                if names(r.attrs.text(key), r.attrs.text("region"), f) != Names::No {
+                    let of = traces.entry(&f.address).or_default();
+                    of.insert(format!("{} names it", r.address));
+                }
+            }
+            continue;
         }
         texts.retain(|t| t.contains(":function:"));
         if texts.is_empty() {
