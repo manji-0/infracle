@@ -1049,7 +1049,7 @@ fn the_policy_of_a_function_is_in_no_state() {
         "deny",
         &[
             "read(LambdaFunctionWorker).uncertain()",
-            "write(LambdaFunctionWorker).uncertain()",
+            "write(LambdaFunctionWorker, LambdaFunctionWorkerCalls).uncertain()",
             "delete(LambdaFunctionWorker).uncertain()",
         ],
     );

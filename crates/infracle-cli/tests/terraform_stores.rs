@@ -665,9 +665,13 @@ fn a_permission_of_a_function_gives_the_principal_what_it_names() {
     has(
         &given("lambda:AddPermission"),
         "IamRoleApp",
-        "allow: [grant(LambdaFunctionWorker)]",
+        "allow: [grant(LambdaFunctionWorker, LambdaFunctionWorkerCalls)]",
     );
-    has(&given("lambda:InvokeFunction"), "IamRoleApp", "allow: []");
+    has(
+        &given("lambda:InvokeFunction"),
+        "IamRoleApp",
+        "allow: [write(LambdaFunctionWorkerCalls)]",
+    );
 }
 
 // ---- Decision 11: Cloud Storage -------------------------------------------------------------------

@@ -34,7 +34,7 @@ const IamRoleBatch: PermissionSet = { label: "aws_iam_role.batch", policies: [Ia
 // reports may do every action but iam:*. Rewriting the policy of the queue (sqs:SetQueueAttributes)
 // and of the function (lambda:AddPermission) is grant on each (docs/data-policies.md, Decisions 5
 // and 8), by name: no pattern, as the iam actions that give grant on a set are left out.
-const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [read("*"), write("*"), delete("*"), assume("*"), grant(LambdaFunctionWorker, SqsQueueJobs)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.reports" } // D-table D-managed D-targets D-not G4
+const IamRoleReports: PermissionSet = { label: "aws_iam_role.reports", allow: [read("*"), write("*"), delete("*"), assume("*"), grant(LambdaFunctionWorker, LambdaFunctionWorkerCalls, SqsQueueJobs)], trusts: [], account: AwsAccount111111111111, terraform: "aws_iam_role.reports" } // D-table D-managed D-targets D-not G4
 // P48 (docs/managed-templates.md, Pinned outputs): CloudWatchLambdaInsightsExecutionRolePolicy is in
 // the generated table of managed policies; it allows only logs:*, which gives nothing, so insights
 // holds nothing and creates nothing.

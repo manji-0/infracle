@@ -439,11 +439,19 @@ fn each_row_maps_an_action_on_a_declared_arn_to_its_deed() {
             WORKER_FN,
             &["delete(LambdaFunctionWorker)"],
         ),
-        ("lambda:InvokeFunction", WORKER_FN, &[]),
+        // It calls the function, which changes nothing of it (docs/callers.md, Decision 5).
+        (
+            "lambda:InvokeFunction",
+            WORKER_FN,
+            &["write(LambdaFunctionWorkerCalls)"],
+        ),
         (
             "lambda:AddPermission",
             WORKER_FN,
-            &["grant(LambdaFunctionWorker)"],
+            &[
+                "grant(LambdaFunctionWorker)",
+                "grant(LambdaFunctionWorkerCalls)",
+            ],
         ),
         ("sqs:PurgeQueue", JOBS, &["delete(SqsQueueJobs)"]),
         ("sqs:SetQueueAttributes", JOBS, &["grant(SqsQueueJobs)"]),
@@ -521,7 +529,10 @@ fn who_may_add_a_permission_to_a_function_takes_it_over() {
     let set = set_of(&out, "IamRoleBatch");
     assert_eq!(
         set.allow,
-        set_text(&["grant(LambdaFunctionWorker)"]),
+        set_text(&[
+            "grant(LambdaFunctionWorker)",
+            "grant(LambdaFunctionWorkerCalls)"
+        ]),
         "{out}"
     );
     // A Deny of the caller does not bind the principal the caller names.
@@ -924,6 +935,7 @@ fn not_action_leaves_rows_out_and_not_resource_names_the_rest() {
             "delete(\"*\")",
             "assume(\"*\")",
             "grant(LambdaFunctionWorker)",
+            "grant(LambdaFunctionWorkerCalls)",
             "grant(SqsQueueJobs)"
         ])
     );
@@ -940,9 +952,15 @@ fn not_action_leaves_rows_out_and_not_resource_names_the_rest() {
     let out = import_of(&state);
     let batch = set_of(&out, "IamRoleBatch");
     // `lambda:ListFunctions` has no resource type: it is on "*", which is not the function's ARN.
+    // The ARN left out is that of the function, and not those of its versions and aliases, by which it is called.
     assert_eq!(
         batch.allow,
-        set_text(&["read(LambdaFunctionWorker)", "write(SqsQueueJobs)"])
+        set_text(&[
+            "read(LambdaFunctionWorker)",
+            "write(SqsQueueJobs)",
+            "write(LambdaFunctionWorkerCalls)",
+            "grant(LambdaFunctionWorkerCalls)",
+        ])
     );
     assert_eq!(batch.deny, BTreeSet::new());
     assert!(has_note(&out, "NotResource"), "{out}");
@@ -3073,7 +3091,12 @@ fn aws_iam_policy_attachment_attaches_to_its_roles_users_and_groups() {
             set_of(&out, set).allow.contains("any(\"*\")"),
             "{key}: {out}"
         );
-        assert!(!out.contains("aws_iam_policy_attachment.x"), "{key}: {out}");
+        // A note says that whoever it is attached to may call the function.
+        let mut left = out.lines().filter(|l| l.starts_with("// not modeled"));
+        assert!(
+            !left.any(|l| l.contains("aws_iam_policy_attachment.x")),
+            "{key}: {out}"
+        );
     }
 }
 

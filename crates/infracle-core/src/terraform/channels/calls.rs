@@ -329,7 +329,7 @@ impl<'a> Reader<'_, '_, 'a> {
     /// The actions that call, or that say who does, each with the resources that it is on.
     fn rows(&self, c: &Callee<'a>) -> Vec<(&'static Row, Vec<String>)> {
         let mine = |r: &&Row| r.target == c.target && matches!(r.deed, Deed::Write | Deed::Grant);
-        let ways = &self.p.compute.functions;
+        let ways = &self.p.compute.calls;
         ROWS.iter()
             .filter(mine)
             .map(|r| {

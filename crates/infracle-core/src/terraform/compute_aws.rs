@@ -94,6 +94,8 @@ pub(super) struct Computes<'a> {
     pub instances: HashMap<&'a Address, (Vec<&'a Resource>, Ways)>,
     /// The ways to read the settings of a function that are not on the function itself.
     pub functions: Ways,
+    /// The ways to say who calls a function that are not on the function.
+    pub calls: Ways,
     /// What each is given, and an instance beside what it is given itself.
     pub given: BTreeMap<&'a Address, Sources<'a>>,
     /// The ways a role gets onto the instances of a group through its launch template.
@@ -348,6 +350,7 @@ impl<'a> Computes<'a> {
             list: Vec::new(),
             instances: HashMap::new(),
             functions: Ways::new(),
+            calls: Ways::new(),
             given: BTreeMap::new(),
             passed: HashMap::new(),
             cut_off: HashSet::new(),
@@ -376,7 +379,7 @@ impl<'a> Computes<'a> {
                 "arn:?*:lambda:?*:?*:event-source-mapping:?*",
             ),
         ] {
-            way(&mut out.functions, action, Target::Calls, on.to_string());
+            way(&mut out.calls, action, Target::Calls, on.to_string());
         }
         if KINDS.iter().all(|(t, _)| ids.of_type(t).is_empty()) {
             return out;

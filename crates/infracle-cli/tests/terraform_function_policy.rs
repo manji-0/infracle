@@ -260,7 +260,7 @@ fn a_deny_of_the_policy_protects_nothing_and_leaves_a_doubt() {
     );
     // One that is on no action that counts, and none.
     for statements in [
-        json!([st("Deny", json!("*"), json!("lambda:InvokeFunction"), FN)]),
+        json!([st("Deny", json!("*"), json!("lambda:GetPolicy"), FN)]),
         json!([]),
     ] {
         let got = far(statements);

@@ -826,7 +826,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     ways: match target {
                         Target::Instance => compute.instances.get(&r.address).map(|(_, w)| w),
                         Target::Role => compute.passed.get(&r.address),
-                        Target::Function | Target::Calls => Some(&compute.functions),
+                        Target::Function => Some(&compute.functions),
+                        Target::Calls => Some(&compute.calls),
                         Target::Repository => repositories.get(&r.address),
                         Target::Bucket => buckets.get(&r.address),
                         _ => None,
