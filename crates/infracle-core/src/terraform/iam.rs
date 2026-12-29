@@ -383,10 +383,19 @@ pub(super) struct Template<'t>(pub &'t str);
 impl Match {
     /// Some value the template stands for is covered.
     pub(super) fn covers_some(&self, t: &Template<'_>, case_sensitive: bool) -> bool {
-        let found = profiles(self.patterns(), t.0, case_sensitive);
         match self {
-            Match::Is(_) => found.iter().any(|v| v.iter().any(|m| *m)),
-            Match::Not(_) => found.iter().any(|v| v.iter().all(|m| !*m)),
+            // One pattern after the other: a text that is no pattern is a value of the template or is none.
+            Match::Is(all) => all.iter().any(|p| match is_open(p) {
+                false => glob(t.0, p, case_sensitive),
+                true if p.chars().all(|c| c == '*') => true,
+                true => profiles(std::slice::from_ref(p), t.0, case_sensitive)
+                    .iter()
+                    .any(|v| v[0]),
+            }),
+            Match::Not(all) => {
+                let found = profiles(all, t.0, case_sensitive);
+                found.iter().any(|v| v.iter().all(|m| !*m))
+            }
         }
     }
 
@@ -463,10 +472,24 @@ impl Match {
     }
 }
 
+/// Whether a text has a wildcard.
+fn is_open(text: &str) -> bool {
+    text.contains(['*', '?'])
+}
+
 /// For the values of the template `t`, which of `patterns` match each: the distinct vectors.
-/// Exact: the patterns and the template are automata over the characters they name plus one
-/// character that stands for every other, explored together state by state.
 fn profiles(patterns: &[String], t: &str, case_sensitive: bool) -> BTreeSet<Vec<bool>> {
+    if !is_open(t) {
+        // Its one value is itself.
+        let hits = patterns.iter().map(|p| glob(p, t, case_sensitive));
+        return BTreeSet::from([hits.collect()]);
+    }
+    explored(patterns, t, case_sensitive)
+}
+
+/// [`profiles`] of any template. Exact: the patterns and the template are automata over the characters they name plus one
+/// character that stands for every other, explored together state by state.
+fn explored(patterns: &[String], t: &str, case_sensitive: bool) -> BTreeSet<Vec<bool>> {
     let fold = |s: &str| -> Vec<char> {
         if case_sensitive {
             s.chars().collect()
@@ -544,6 +567,32 @@ fn profiles(patterns: &[String], t: &str, case_sensitive: bool) -> BTreeSet<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The short ways give what the automata give: each pair of texts of up to three characters.
+    #[test]
+    fn a_text_without_a_wildcard_needs_no_automaton() {
+        let mut texts = vec![String::new()];
+        for from in [0, 1, 6] {
+            for i in from..texts.len() {
+                let longer = "aAb*?".chars().map(|c| format!("{}{c}", texts[i]));
+                let longer: Vec<String> = longer.collect();
+                texts.extend(longer);
+            }
+        }
+        assert_eq!(texts.len(), 156);
+        for p in &texts {
+            for t in &texts {
+                for case in [true, false] {
+                    let all = std::slice::from_ref(p);
+                    let slow = explored(all, t, case);
+                    assert_eq!(profiles(all, t, case), slow, "{p} {t}");
+                    let some = slow.iter().any(|v| v[0]);
+                    let is = Match::Is(all.to_vec());
+                    assert_eq!(is.covers_some(&Template(t), case), some, "{p} {t}");
+                }
+            }
+        }
+    }
 
     /// Every pattern of up to three characters against every value of up to three, over characters whose
     /// lower case is another byte, another length or a letter of ASCII (`K`, the Kelvin sign, is `k`).
