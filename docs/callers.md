@@ -344,6 +344,19 @@ An open URL gives `IdentityAnyone` the `write`, marked, and so does each channel
 
 A name, a partial ARN or an ARN, each with a version or an alias, names the function whose name it is and whose Region and account it does not contradict. A bare name is read with the `region` of its resource, and without one names each function of that name. A null may be any function. A version or an alias is read as the function: event source mappings, subscriptions, target groups, permissions, policies and URLs alike.
 
+### Checked
+
+| Check | Result |
+|---|---|
+| [`callers.py`](../prototype/callers/callers.py): random states against a second reading in Python, written from this memo and the AWS pages without the Rust code | 40000 states, no difference beside the limits below, each of which is counted; no `met` where the state shows a caller |
+| The same script: one more URL, permission or right, for `resistsCompromise`, with permissions too, and `cannot`, with footholds too | 575000 questions, 82000 moves away from `met`, none toward it. One move from `unmet` to `not decided` is among the limits |
+| [`tracked.py`](../prototype/callers/tracked.py): the same on each tracked state with a function | 4 states, 336 additions, 149456 verdicts, none toward `met` |
+| [`mutants.py`](../prototype/callers/mutants.py): mistakes planted in the code | MUTANTS |
+| [`terraform-function-calls`](../samples/terraform-function-calls/intent.infra): one function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/aws-function-calls/main.tf)) | 26 checks of who reaches it, and four of permissions |
+| Every tracked state against the code before | Four files change, `aws-iam-escalation` and `aws-serverless` with their mocks. The others are byte for byte the same |
+
+What the second reading does not cover: compute other than instances, functions and state machines, chains of `sts:AssumeRole`, boundaries, guardrails, `can`, and the named senders of queues and topics.
+
 ### Departures of P54b
 
 The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
@@ -362,7 +375,7 @@ The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
 
 - **Four things turn `not decided` or `unmet` into `met`** though they are more in the state. They say who the caller is: the part that takes a role which nobody took; the load balancer that forwards to a target group; the resource that a null named; and the whole policy that closes a URL without authorization. No URL, no permission and no right does.
 - A role whose policy is not read is a sender, and its permission set has no deed for it, as before for every deed (a note says so). So `cannot(X, "write", <Function>Calls)` does not see it.
-- **Read too wide, seen by the second reading:** a `Deny` of a role is not held against what the policy of the function gives that role by name. A `Deny` on `arn:aws:lambda:*` is not held against `lambda:UpdateEventSourceMapping` on `"*"`. An `Allow` of everything on `"*"` under `lambda:FunctionUrlAuthType` is a marked pattern, which covers a URL of the other authorization too. `lambda:UpdateEventSourceMapping` on the mappings of one Region counts for the functions of each. An `Allow` on `...:*:event-source-mapping:*` beside one on an alias that a `Deny` takes away still counts for the function. A permission that does not say of which function it is gives anyone a marked `write`, so with permissions the check is `unmet` where the plain one is `not decided`.
+- **Read too wide, seen by the second reading:** a `Deny` of a role is not held against what the policy of the function gives that role by name. A `Deny` on `arn:aws:lambda:*` is not held against `lambda:UpdateEventSourceMapping` on `"*"`. An `Allow` of everything on `"*"` under `lambda:FunctionUrlAuthType` is a marked pattern, which covers a URL of the other authorization too. `lambda:UpdateEventSourceMapping` on the mappings of one Region counts for the functions of each. An `Allow` on `...:*:event-source-mapping:*` beside one on an alias that a `Deny` takes away still counts for the function. A permission that does not say of which function it is gives whom it names a marked `write` on the calls of each function that has a channel, so with permissions the check is `unmet` where the plain one is `not decided`. That goes when the named account is written no more, as where anyone may call the one function that names it.
 - A `Deny` of the function's policy is not read (P50), nor a guardrail or a boundary of a caller: toward reachable.
 - `aws:PrincipalOrgID` and every other condition on `"*"` is read as letting anyone call, as for queues.
 - A bucket or a rule in `source_arn` is a trace, also where the state holds it. Whoever may write that bucket is not followed.

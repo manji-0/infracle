@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "permissions", "language"))
 import import_mutants as M  # noqa: E402  the copies and the builds
 
-C, R = "channels/calls.rs", "channels.rs"
+C, R, I = "channels/calls.rs", "channels.rs", "iam_aws.rs"
 MISTAKES = {
     # What a statement counts for.
     "a call by the URL alone is a direct one": (C, "            via || c.key == ", "            false && via || c.key == "),
@@ -62,7 +62,15 @@ MISTAKES = {
     "a whole policy closes no URL": (C, 'auth != Some("AWS_IAM") && !policy.known {', 'auth != Some("AWS_IAM") {'),
     "a URL that the state does not hold is none": (C, "                self.by_unseen_url(&mut c, &holders, &loose);\n", ""),
     "a URL that does not say of what is of nothing": (C, "                c.traces.extend(self.of_other_urls(function));\n", ""),
+    "a URL that may be of another function settles a trace": (C, "function_of(ids, u).is_some_and(|of| of.address == f.address)", "url_names(u, f) == Names::Yes"),
+    "an authorization that is not known is another one": (C, '    auth.filter(|a| ["NONE", "AWS_IAM"].contains(a))', "    auth"),
+    "a URL that its policy closes settles a trace": (C, " && !policy_of(ids, u).known,", ","),
+    "a right to open a URL is none where the state holds none": (C, '        "lambda:UpdateFunctionUrlConfig" => Some((*a, Deed::Grant)),', '        "lambda:UpdateFunctionUrlConfig" => None,'),
+    "a right by a URL gives no deed on the calls": (I, "in given.into_iter().filter(|_| !is_anyone)", "in given.into_iter().take(0).filter(|_| !is_anyone)"),
+    "a right by a URL stays beside its Deny": (I, "denies.map_or(&[][..], Vec::as_slice)", "denies.map_or(&[][..], |_| &[][..])"),
+    "an unread policy of a role allows nothing": (C, "            if own.iter().any(|p| p.unread) {\n", "            if false && own.iter().any(|p| p.unread) {\n"),
     # Traces.
+    "a rotation of a secret does not call it": (C, '    "aws_secretsmanager_secret",\n', '    "aws_secretsmanager_",\n'),
     "what names a function does not call it": (R, "    calls::name_it(ids, functions, &mut traces);\n", ""),
     "a dashboard calls it": (C, '    "aws_cloudwatch_dashboard",\n', ""),
     "a destination of a function does not call it": (C, '"aws_lambda_function_event_invoke_config"', '"aws_lambda_function_event_invoke"'),
@@ -83,6 +91,8 @@ MISTAKES = {
 
 # The mistakes that nothing sees, each with why it is none.
 UNSEEN = {
+    "a user has no person":
+        "a user has no trust policy, and one that is not read is a trace as well; the note alone changes",
     "a group is carried without a load balancer":
         "the attachment to a group that no load balancer of the state forwards to is a trace of its own (in_groups)",
 }
