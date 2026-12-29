@@ -223,7 +223,8 @@ fn by_url(st: &Statement) -> impl Iterator<Item = (&'static str, Deed)> + '_ {
 /// Whether no URL of `f` in the state is the one for which the statement gives `action`: there may be one elsewhere.
 fn by_url_alone(ids: &Ids<'_>, f: &Resource, st: &Statement, action: &str) -> bool {
     let urls = ids.of_type(URL).iter();
-    let mut urls = urls.filter(|u| url_names(u, f) == Names::Yes);
+    // One that may as well be of another function settles nothing for this one.
+    let mut urls = urls.filter(|u| function_of(ids, u).is_some_and(|of| of.address == f.address));
     by_url(st).any(|(a, _)| a == action)
         && !urls.any(|u| match action {
             // Where the policy closes the URL, the statement is for another one.
@@ -866,7 +867,10 @@ impl<'a> Reader<'_, '_, 'a> {
                 continue;
             }
             let mut found = self.principals(st, owner, c.function, &mut Notes::default());
-            if found.senders.all || !found.topics.is_empty() {
+            // A topic calls by no URL, but where the statement says nothing else.
+            let direct = "lambda:InvokeFunction";
+            let direct = st.action.covers(direct, false) && counts(st, direct, None);
+            if found.senders.all || (!direct && !found.topics.is_empty()) {
                 found.senders.all = false;
                 found.traces.insert(format!(
                     "{owner} opens a URL of it that the state does not hold"

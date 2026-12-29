@@ -997,6 +997,30 @@ fn a_url_of_unknown_authorization_is_of_each() {
     assert_eq!(calls(&[via, url(json!("NONE"), json!(null))]), "none");
 }
 
+/// A URL that names two functions of the state takes no caller from the second.
+#[test]
+fn a_url_of_an_unclear_function_settles_nothing() {
+    let far = FN.replace(A, B);
+    let named = json!({"function_name": far, "principal": X, "invoked_via_function_url": true});
+    let with = |more: Option<Value>| {
+        let own = [
+            function("worker", FN),
+            function("far", &far),
+            permission("p", named.clone()),
+        ];
+        let all: Vec<Value> = own.into_iter().chain(more).collect();
+        senders(&imported(&all), "LambdaFunctionFarCalls")
+    };
+    let before = with(None);
+    assert_eq!(before, format!("senders: [Account{X}]"));
+    let mut unclear = url(json!("NONE"), json!(null));
+    unclear["values"]["function_arn"] = json!(null);
+    assert_eq!(
+        with(Some(unclear)),
+        format!("{before}, sendersUnread: true")
+    );
+}
+
 /// Whom the state shows a policy to be on, and not who that is.
 #[test]
 fn a_policy_whose_holder_is_not_in_the_state_is_a_trace() {
