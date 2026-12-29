@@ -1,6 +1,6 @@
 """Does some check see a mistake in how the import reads who calls a function (docs/callers.md, Implemented (P54b))?
 
-Each of MISTAKES is put into a copy of the crates, one at a time, and asked of callers.py and senders.py beside this file,
+Each of MISTAKES is put into a copy of the crates, one at a time, and asked of callers.py, senders.py and apis.py beside this file,
 and of the tests of the import. It says which of them saw it: what the tests alone see, no draw reaches. Fails when none
 does, and when the code without a mistake is seen by one.
 
@@ -111,8 +111,8 @@ MISTAKES = {
     "api: an API is found in any Region": (A, "a.id() == Some(id) && near", "a.id() == Some(id) && (near || true)"),
     "api: an API that the state does not hold closes a trace": (A, "parts.filter(|_| api.is_some())", "parts.filter(|_| true)"),
     "api: a route that does not say is of no integration": (A, "            _ => out = Named::Maybe,\n", "            _ => return Named::No,\n"),
-    "api: an integration without a route is not open": (A, "        if !sure {\n", "        if false {\n"),
-    "api: every route of a WebSocket API asks for itself": (A, "kinds.retain(|_| !sure);", "if sure { return kinds.into_iter().collect(); }"),
+    "api: an integration without a route is not open": (A, "        if !sure {\n            self.notes", "        if false {\n            self.notes"),
+    "api: every route of a WebSocket API asks for itself": (A, "            kinds.clear();\n            if !sure {\n", "            if sure {\n                return kinds.into_iter().collect();\n            }\n            if !sure {\n"),
     "api: a WebSocket API without $connect is not open": (A, "        if !connects {\n", "        if false {\n"),
     "api: a variable in an API leaves its permission read": (A, "        at.unread |= !found.maybe.is_empty();\n", ""),
     "api: an integration of no API leaves each API read": (A, "            let kinds = self.kinds(r, api);\n            if api.is_none() {\n", "            let kinds = self.kinds(r, api);\n            if false {\n"),
@@ -122,15 +122,15 @@ MISTAKES = {
     "api: a permission ends for any API": (A, "                && a.at.id() == Some(id)\n", ""),
     "api: a permission ends in any account": (A, "                && same(own, account)\n", "                && (true || same(own, account))\n"),
     "api: a permission ends in any Region": (A, "                && same(r, region)\n", "                && (true || same(r, region))\n"),
-    "api: a permission ends for any function": (A, "a.to.values().flatten().any(|d| *d == Dest::Part(to))", "a.to.values().flatten().any(|d| *d == Dest::Part(to) || true)"),
+    "api: a permission ends for any function": (A, "*of == to && is_by(by, door)", "(*of == to || true) && is_by(by, door)"),
     "api: a permission by the URL ends as well": (W, 'at.tf_type != "aws_lambda_function" || calls::is_direct(st)', "true || calls::is_direct(st)"),
-    "api: an authorizer asks for a token": (A, 'self.take(by, "", api, &[Kind::Open], &found);', 'self.take(by, "", api, &[Kind::Token], &found);'),
+    "api: an authorizer asks for a token": (A, 'self.take(by, "", api, &[Kind::Open], &[door], &found);', 'self.take(by, "", api, &[Kind::Token], &[door], &found);'),
     "api: an authorizer sends nothing": (A, "way.senders.parts.extend(&api.authorizers);", ""),
     "api: a quick create is not read": (A, 'r.attrs.text("target").filter(|_| is_api(r))', 'r.attrs.text("target").filter(|_| false)'),
     "api: a body that is not read is none": (A, "                    self.leave_document(r, api);\n                }\n", "                }\n"),
     "api: a body that is not whole is": (A, "            if read.unread {\n", "            if false {\n"),
     "api: a hidden body is none": (A, "                if text.is_some() || is_hidden {\n", "                if text.is_some() {\n"),
-    "api: a name elsewhere in a body is no trace": (A, "own.clone().all(|t| is_used(&t))", "own.clone().any(|t| is_used(&t))"),
+    "api: a name elsewhere in a body is no trace": (A, "self.names(t, d) && !is_used(t)", "self.names(t, d) && !is_used(t) && false"),
     "api: a body that is not read leaves its permission read": (A, "Some(api) => self.out.at(api, false).unread = true,", "Some(_) => {}"),
     "api: a REST API runs what the state holds": (A, 'api.attrs.text("protocol_type") == Some("HTTP")', 'api.attrs.text("protocol_type") != Some("WEBSOCKET")'),
     "api: a WebSocket API runs what the state holds": (A, 'api.attrs.text("protocol_type") == Some("HTTP")', 'api.attrs.text("protocol_type").is_some()'),
@@ -178,6 +178,16 @@ MISTAKES = {
     "api: a scheme in two places is the narrower": (B, "        .max()\n}", "        .min()\n}"),
     "api: an authorizer in a document is not read": (B, "authorizer.and_then(|a| text(a, \"authorizerUri\"))", "authorizer.and_then(|a| text(a, \"none\"))"),
     "api: a reference that leads out is none": (B, "        let Some(item) = follow(doc, item) else {\n            out.unread = true;\n", "        let Some(item) = follow(doc, item) else {\n"),
+    "api: a permission ends for any route": (A, "*of == to && is_by(by, door)", "*of == to"),
+    "api: a stage may hold a slash": (A, "is(at, PART) && *c != '/'", "is(at, PART)"),
+    "api: ANY is any word": (A, '        "ANY" => METHODS.to_vec(),', '        "ANY" => vec![PART],'),
+    "api: a path that is not known is any": (A, '.unwrap_or(HIDDEN)', '.unwrap_or("/{any+}")'),
+    "api: an authorizer that the state does not hold is read": (A, "                self.leave(r);\n            }\n            self.routes.push", "            }\n            self.routes.push"),
+    "api: an authorizer without a URI calls nobody": (A, "                self.parts.every_function(&mut any);\n", ""),
+    "api: a name by variables elsewhere in a body is no trace": (A, "            for part in loose {\n", "            for part in loose.into_iter().take(0) {\n"),
+    "api: a variable of AWS is no value": (B, '        out = out.replace(&format!("${{AWS::{name}}}"), value);\n', "        let _ = (name, value);\n"),
+    "api: an authorization in small letters is another one": (B, 'a.eq_ignore_ascii_case("NONE")', 'a == "NONE"'),
+    "api: an authorizer in a document without a URI is read": (B, "            out.unread |= calls && uri.is_none();\n", "            let _ = calls;\n"),
     # Names.
     "a name is of any Region": (C, "        && same(asked.region.or(region), own.region)\n", ""),
     "a name is of any account": (C, "        && same(asked.account, own.account);", ";"),
@@ -238,6 +248,8 @@ def seen(site, dst):
         by.append("callers.py")
     if "--tests" not in sys.argv and M.run(sys.executable, os.path.join(HERE, "senders.py"), b, "--seeds", "800", "--jobs", "4").returncode:
         by.append("senders.py")
+    if "--tests" not in sys.argv and M.run(sys.executable, os.path.join(HERE, "apis.py"), b, "--seeds", "4000", "--jobs", "4").returncode:
+        by.append("apis.py")
     # Those of the APIs first, as they see most mistakes in the code of the APIs.
     others = ["terraform_calls", "terraform_function_policy", "terraform_qsecure", "terraform_iam", "terraform_senders"]
     for tests in (["terraform_api"], others):

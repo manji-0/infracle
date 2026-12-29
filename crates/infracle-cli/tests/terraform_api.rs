@@ -866,6 +866,159 @@ fn which_traces_end() {
     ]);
 }
 
+/// A permission says by which route, or by which authorizer, the API calls: one that the state does not hold is a trace.
+#[test]
+fn a_permission_is_of_a_route_or_an_authorizer() {
+    let settled = "Iam[] > worker";
+    let traced = "Iam[] > worker; Calls[unread]";
+    let http = |key: &str, path: &str| {
+        vec![
+            api("HTTP"),
+            integration(json!({})),
+            route(
+                "r",
+                json!({"authorization_type": "AWS_IAM", "route_key": key}),
+            ),
+            stage(json!({})),
+            permission(json!({"source_arn": format!("{EXEC}/{path}")})),
+        ]
+    };
+    let rows = [
+        ("GET /r", "*", true),
+        ("GET /r", "*/*", true),
+        ("GET /r", "*/*/r", true),
+        ("GET /r", "prod/GET/r", true),
+        ("GET /r", "*/POST/r", false),
+        ("GET /r", "*/*/elsewhere", false),
+        ("GET /r", "authorizers/z9", false),
+        ("ANY /r", "*/POST/r", true),
+        ("GET /", "*/GET/", true),
+        ("GET /pets/{id}", "*/*/pets/{id}", true),
+        ("GET /pets/{id}", "*/GET/pets/*", true),
+        ("GET /pets/{id}", "*/GET/pats/*", false),
+        ("GET /pets/{id}", "*/GET/pets/*/toys", false),
+        ("GET /pets/{proxy+}", "*/GET/pets/*/toys", true),
+        ("GET /r", "pr*/G?T/r", true),
+        ("ANY /r", "*/pats/*", false),
+        ("ANY /{proxy+}", "*/*/{proxy+}", true),
+        ("$default", "*/$default", true),
+        ("$default", "*/*", true),
+    ];
+    let row = |(key, path, ends): (&'static str, &'static str, bool)| match ends {
+        true => (path, http(key, path), settled, "met"),
+        false => (path, http(key, path), traced, "not decided"),
+    };
+    check(rows.into_iter().map(row).collect());
+
+    // A REST API has the path in a resource of its own, and what it does is unread by its deployment.
+    let by_rest = |path: &str, resource: Option<&str>| {
+        let mut all = vec![
+            rest(json!({"root_resource_id": "r0"})),
+            method("m", json!({"authorization": "AWS_IAM"})),
+            calls_as("i", json!({})),
+            permission(json!({"source_arn": format!("{EXEC}/{path}")})),
+        ];
+        let of = |p: &str| {
+            res(
+                "aws_api_gateway_resource.r",
+                json!({"id": "r1", "rest_api_id": "a1", "path": p}),
+            )
+        };
+        all.extend(resource.map(of));
+        all
+    };
+    let settled = "Iam[unread] > worker";
+    let traced = "Iam[unread] > worker; Calls[unread]";
+    let maybe = "not decided";
+    check(vec![
+        ("its path", by_rest("*/POST/r", Some("/r")), settled, maybe),
+        (
+            "another path",
+            by_rest("*/POST/x", Some("/r")),
+            traced,
+            maybe,
+        ),
+        (
+            "another method",
+            by_rest("*/GET/r", Some("/r")),
+            traced,
+            maybe,
+        ),
+        (
+            "a path that is not known",
+            by_rest("*/POST/r", None),
+            traced,
+            maybe,
+        ),
+        ("any path", by_rest("*/POST/*", None), settled, maybe),
+    ]);
+}
+
+#[test]
+fn an_authorizer_that_is_not_read_is_a_trace() {
+    let custom = |more: Value| {
+        let mut to_other =
+            integration(json!({"id": "i2", "integration_uri": invoke(&arn_of("other"))}));
+        to_other["address"] = json!("aws_apigatewayv2_integration.second");
+        let asks = json!({"authorization_type": "CUSTOM", "authorizer_id": "z1", "target": "integrations/i2"});
+        vec![
+            api("HTTP"),
+            integration(json!({})),
+            route("r", json!({"authorization_type": "AWS_IAM"})),
+            stage(json!({})),
+            function("other"),
+            to_other,
+            with(route("x", asks), more),
+            permission(json!({})),
+        ]
+    };
+    let held = {
+        let mut all = custom(json!({}));
+        let z = json!({"id": "z1", "api_id": "a1", "authorizer_type": "REQUEST", "authorizer_uri": invoke(&arn_of("other"))});
+        all.push(res("aws_apigatewayv2_authorizer.z", z));
+        all
+    };
+    let alone = |ty: &str| {
+        let z = json!({"id": "z1", "api_id": "a1", "authorizer_type": ty, "authorizer_uri": null});
+        vec![api("HTTP"), res("aws_apigatewayv2_authorizer.z", z)]
+    };
+    let traced = "Iam[] > worker; Token[unread] > other; Calls[unread]";
+    let maybe = "not decided";
+    check(vec![
+        (
+            "one that the state does not hold",
+            custom(json!({})),
+            traced,
+            maybe,
+        ),
+        (
+            "one that the route does not name",
+            custom(json!({"authorizer_id": null})),
+            traced,
+            maybe,
+        ),
+        (
+            "one that it holds",
+            held,
+            "Open[all] > other; Iam[] > worker; Token[other unread] > other",
+            "met",
+        ),
+        (
+            "a token by JWT",
+            custom(json!({"authorization_type": "JWT"})),
+            "Iam[] > worker; Token[unread] > other",
+            "met",
+        ),
+        (
+            "a function that is not given",
+            alone("REQUEST"),
+            "Calls[unread]",
+            maybe,
+        ),
+        ("one that calls no function", alone("JWT"), "", "met"),
+    ]);
+}
+
 /// Whoever has `execute-api:Invoke` sends to the IAM channel, and whoever changes the API to each.
 #[test]
 fn who_sends_by_a_right() {
@@ -1186,9 +1339,9 @@ fn a_rest_api_is_read_by_its_methods() {
             "not decided",
         ),
         (
-            "a Lambda authorizer",
+            "a Lambda authorizer that it does not name",
             one("CUSTOM"),
-            "Token[unread] > worker",
+            "Token[unread] > worker; Calls[unread]",
             "not decided",
         ),
         (
@@ -2073,6 +2226,75 @@ fn a_document_holds_routes() {
         "Calls[unread]",
         "not decided",
     )]);
+    // "API Gateway resolves the variables when the API is imported."
+    let by_variables = |auth: Value| {
+        let uri =
+            invoke("arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:worker");
+        let uri = uri.replace(
+            "arn:aws:apigateway:ap-northeast-1",
+            "arn:${AWS::Partition}:apigateway:${AWS::Region}",
+        );
+        openapi(json!({"get": operation(auth, &uri)}))
+    };
+    let mut named = openapi(json!({"get": operation(json!([{"sigv4": []}]), &invoke(FN))}));
+    named["x-callback"] = json!("arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:worker");
+    let nowhere = {
+        let mut all = http(by_variables(json!(null)));
+        all[0] = with(
+            all[0].clone(),
+            json!({"region": null, "arn": null, "execution_arn": null}),
+        );
+        all
+    };
+    // "Values are case insensitive."
+    let says = |auth: &str| {
+        let mut o = operation(json!([{"sigv4": []}]), &invoke(FN));
+        o["x-amazon-apigateway-auth"] = json!({"type": auth});
+        http(openapi(json!({"get": o})))
+    };
+    let mut unsaid = openapi(json!({"get": operation(json!([{"sigv4": []}]), &invoke(FN))}));
+    unsaid["components"]["securitySchemes"]["own"] =
+        json!({"type": "apiKey", "x-amazon-apigateway-authorizer": {"type": "request"}});
+    check(vec![
+        (
+            "variables of AWS",
+            http(by_variables(json!(null))),
+            open,
+            "unmet",
+        ),
+        (
+            "variables, and IAM",
+            http(by_variables(json!([{"sigv4": []}]))),
+            iam,
+            "met",
+        ),
+        (
+            "a name by variables elsewhere in it",
+            http(named),
+            "Iam[] > worker; Calls[unread]",
+            "not decided",
+        ),
+        (
+            "variables of an unknown place",
+            nowhere,
+            "Calls[unread]",
+            "not decided",
+        ),
+        ("no authorization", says("NONE"), open, "unmet"),
+        (
+            "no authorization, in small letters",
+            says("none"),
+            open,
+            "unmet",
+        ),
+        ("IAM by both", says("aws_iam"), iam, "met"),
+        (
+            "an authorizer without a function",
+            http(unsaid),
+            "Iam[] > worker; Calls[unread]",
+            "not decided",
+        ),
+    ]);
     let twice = {
         // The function is named by a part of the document that is not read.
         let mut d = openapi(json!({"get": operation(json!([{"sigv4": []}]), &invoke(FN))}));

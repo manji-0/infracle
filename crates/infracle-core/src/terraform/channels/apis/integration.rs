@@ -260,7 +260,7 @@ impl<'a> Parts<'_, '_, 'a> {
         out
     }
 
-    fn every_function(&self, out: &mut Found<'a>) {
+    pub(super) fn every_function(&self, out: &mut Found<'a>) {
         let all = self.functions.iter();
         out.maybe.extend(all.map(|f| (&f.address, EVERY)));
     }

@@ -507,9 +507,10 @@ An open channel gives `IdentityAnyone` the `write`, marked, as an open URL does.
 2. A `$connect` route with an authorization, for a WebSocket API that had none in the state.
 3. A route or a method with an authorization, for an integration that had none.
 4. A stage with `auto_deploy: true`, for an HTTP or WebSocket API without a stage in the state.
-5. A load balancer or a VPC link that a null named.
+5. A load balancer or a VPC link that a null named, or that an integration named before the state held it.
+6. A route of a WebSocket API to an integration that had none: it asks for what `$connect` asks for, whatever its own authorization is.
 
-No open route, no permission and no right does.
+Apart from the sixth, no open route does, and no permission and no right.
 
 ### Limits foreseen
 
@@ -548,9 +549,9 @@ The user is to confirm them. Each reads more as reachable than the specification
 
 1. **The `security` of a whole document is not read, and such an operation is open.** The specification takes it where an operation has none. AWS: ["API Gateway doesn't use root level security defined in the OpenAPI specification"](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-known-issues.html). A note says so.
 2. **A stage variable in a URI is a trace on each function that the rest of the URI allows**, and one for a queue on each such queue. The specification leaves that to the permission, which may lie in another state. A version or an alias by a stage variable names the function.
-3. **The permission of an API of which something is not read stays a trace**: an integration by a stage variable, a route whose integration is not in the state, a document that is not read. Something of the API may call the function by a way that asks for less.
-4. **A null or an unmatched id widens.** A route that does not say to which integration it leads counts for each of its API. An integration to which no route surely leads is open as well. What does not say of which API it is leaves each API of its version unread.
-5. **A null or unread URI is a trace** on each function where the integration can only call one, and on each function, queue and topic where it cannot be told.
+3. **The permission of an API of which something is not read stays a trace**: an integration by a stage variable, a route whose integration is not in the state, a `CUSTOM` route whose authorizer is not, a document that is not read. Something of the API may call the function by a way that asks for less.
+4. **A null or an unmatched id widens.** A route that does not say to which integration it leads counts for each of its API. An integration to which no route surely leads is open as well. An integration, an authorizer or a document that does not say of which API it is leaves each API of its version unread, which keeps the traces of the permissions that name such an API (departure 3). It does not make their IAM channels `sendersUnread`: it opens no route that asks for IAM.
+5. **A null URI is a trace** on each function, queue and topic, since the subtype of an HTTP API may be null as well. One that is not read is a trace on each function where the integration can only call one. An authorizer of type `TOKEN` or `REQUEST` without a URI is a trace on each function.
 6. **A document that is not read, or not whole, is a trace on each function, queue and topic.** The specification asks for those that its text names. A queue by its path (`sqs:path/<account>/<name>`) and a stage variable are not found by a name.
 7. **A VPC link that the state does not hold or does not name** leads to the load balancer that the integration names, else to each that it may be, past the firewall. So does a listener in a URI without a word of a link.
 8. **Where an integration has several templates**, each has to say its queue or topic, else there is a trace on each. The request says which of them is used.
@@ -559,6 +560,8 @@ The user is to confirm them. Each reads more as reachable than the specification
 11. **The IAM channel of a WebSocket API is always unread.** The specification takes `auto_deploy: true` of its stages as proof that they run what the state holds. The page of the Terraform provider says of that attribute ["Applicable for HTTP APIs"](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/apigatewayv2_stage#auto_deploy-1), and no page of AWS that was read says that it works for others.
 12. **A scheme that a document holds in the places of both versions** is read as the more open of the two. One with `awsSigv4` and an authorizer is a token.
 13. **An API or a VPC link that is a `data` source** is read as one that is not in the state, as it does not show its routes, its subnets and its groups.
+14. **A permission ends only for the way that it names.** The specification ends it where some channel of the API delivers to the function. What follows the id in its `aws:SourceArn`, `<stage>/<method>/<path>` or `authorizers/<id>`, has to cover a route or an authorizer of the state that calls the function. A stage is not compared. A path that the state does not show, as it lacks the `aws_api_gateway_resource`, is covered by a `*` alone.
+15. **Two things of a document that the specification does not name.** The variables `${AWS::Partition}`, `${AWS::Region}` and `${AWS::AccountId}` are read as the place of the API: ["API Gateway resolves the variables when the API is imported"](https://docs.aws.amazon.com/apigateway/latest/developerguide/import-api-aws-variables.html). An operation with `x-amazon-apigateway-auth` of the type `NONE` is open, in any case of its letters: ["Values are case insensitive"](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-swagger-extensions-auth.html). The page does not say what holds beside a `security`, so the open one is taken.
 
 ### Limits of P54c
 

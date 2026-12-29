@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 /// One operation that has an integration.
 pub(super) struct Operation<'v> {
-    /// As a note names it: `GET /orders`.
+    /// As a note names it, and as a route key has it: `GET /orders`.
     pub name: String,
     pub kind: Kind,
     /// Why it is read as open, where the document does not say so.
@@ -71,7 +71,9 @@ fn kind_of(scheme: &Object) -> Kind {
 /// The most open of the alternatives of an operation, and why that is a guess.
 fn security(doc: &Value, operation: &Object) -> (Kind, Option<String>) {
     let auth = operation.get("x-amazon-apigateway-auth");
-    if auth.and_then(|a| a.get("type")?.as_str()) == Some("NONE") {
+    let auth = auth.and_then(|a| a.get("type")?.as_str());
+    // "Values are case insensitive."
+    if auth.is_some_and(|a| a.eq_ignore_ascii_case("NONE")) {
         return (Kind::Open, None);
     }
     let alternatives = match operation.get("security") {
@@ -128,6 +130,18 @@ fn integration(of: &Object) -> Integration<'_> {
     }
 }
 
+/// The text with the variables of AWS that `place` gives, the partition, the Region and the account: "API Gateway
+/// resolves the variables when the API is imported." One that is not known is left as any other variable.
+pub(super) fn resolved(text: &str, place: [Option<&str>; 3]) -> String {
+    let names = ["Partition", "Region", "AccountId"];
+    let mut out = text.to_string();
+    for (name, value) in names.iter().zip(place) {
+        let value = value.unwrap_or("${unknown}");
+        out = out.replace(&format!("${{AWS::{name}}}"), value);
+    }
+    out
+}
+
 /// Reads a document. `None`: it is no OpenAPI document in JSON.
 pub(super) fn read(doc: &Value) -> Option<Body<'_>> {
     let paths = doc.get("paths")?.as_object()?;
@@ -177,8 +191,11 @@ pub(super) fn read(doc: &Value) -> Option<Body<'_>> {
                 continue;
             };
             let authorizer = s.get(AUTHORIZER).and_then(|a| follow(doc, a));
-            out.authorizers
-                .extend(authorizer.and_then(|a| text(a, "authorizerUri")));
+            let uri = authorizer.and_then(|a| text(a, "authorizerUri"));
+            let calls = authorizer.and_then(|a| text(a, "type"));
+            let calls = calls.is_some_and(|t| ["token", "request"].contains(&&*t.to_lowercase()));
+            out.unread |= calls && uri.is_none();
+            out.authorizers.extend(uri);
         }
     }
     Some(out)

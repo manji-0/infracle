@@ -240,6 +240,9 @@ struct Api<'a> {
     to: BTreeMap<Kind, Vec<Dest<'a>>>,
     /// The functions of its Lambda authorizers.
     authorizers: BTreeSet<&'a Address>,
+    /// How it calls each part, as a permission has it after the id of the API: `<stage>/<method>/<path>` or
+    /// `authorizers/<id>`, with [`PART`] and [`REST_OF`] for what any request may have there.
+    doors: Vec<(String, &'a Address)>,
     /// Something of it may deliver where no channel says so: a permission that names it stays a trace.
     unread: bool,
 }
@@ -251,6 +254,7 @@ impl<'a> Api<'a> {
             is_adrift,
             to: BTreeMap::new(),
             authorizers: BTreeSet::new(),
+            doors: Vec::new(),
             unread: false,
         }
     }
@@ -282,6 +286,69 @@ struct Route<'a> {
     /// What says of which integration it is, as [`keys`] has it.
     keys: Vec<Option<String>>,
     kind: Kind,
+}
+
+/// A path that the state does not give: only a `*` covers it for sure.
+const HIDDEN: &str = "\u{0}";
+/// One part of a path, whatever it is: a stage, `{id}`.
+const PART: &str = "\u{1}";
+/// One part or more: `{proxy+}`.
+const REST_OF: &str = "\u{2}";
+
+/// What `ANY` stands for.
+const METHODS: [&str; 8] = [
+    "ANY", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT",
+];
+
+/// How a permission has a route, by its key: `GET /pets/{id}`, `$default` or the word of a WebSocket API.
+fn doors_of(key: Option<&str>) -> Vec<String> {
+    let Some(key) = key else {
+        return vec![format!("{PART}/{HIDDEN}")];
+    };
+    let Some((method, path)) = key.split_once(' ') else {
+        return vec![format!("{PART}/{key}")];
+    };
+    let path = path.strip_prefix('/').unwrap_or(path);
+    if path == "$default" {
+        // As a document has the default route of an HTTP API.
+        return vec![format!("{PART}/{path}")];
+    }
+    let parts = path.split('/').map(|p| match p.contains('{') {
+        true if p.ends_with("+}") => REST_OF,
+        true => PART,
+        false => p,
+    });
+    let path = parts.collect::<Vec<&str>>().join("/");
+    let methods = match method {
+        "ANY" => METHODS.to_vec(),
+        one => vec![one],
+    };
+    let of = |m: &str| format!("{PART}/{m}/{path}");
+    methods.into_iter().map(of).collect()
+}
+
+/// Whether the pattern of a permission covers some request that comes by the door.
+fn is_by(pattern: &str, door: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let d: Vec<char> = door.chars().collect();
+    let is = |c: Option<&char>, of: &str| c.is_some_and(|c| of.starts_with(*c));
+    // `fits[i][j]`: what is left of the pattern from `i` covers something that is left of the door from `j`.
+    let mut fits = vec![vec![false; d.len() + 1]; p.len() + 1];
+    for i in (0..=p.len()).rev() {
+        for j in (0..=d.len()).rev() {
+            let (own, at) = (p.get(i), d.get(j));
+            fits[i][j] = match (own, at) {
+                (None, None) => true,
+                (Some('*'), _) => fits[i + 1][j] || at.is_some() && fits[i][j + 1],
+                (None, _) | (_, None) => false,
+                (Some(c), _) if is(at, REST_OF) || is(at, PART) && *c != '/' => {
+                    fits[i + 1][j] || fits[i + 1][j + 1]
+                }
+                (Some(c), Some(k)) => (*c == '?' || c == k) && fits[i + 1][j + 1],
+            };
+        }
+    }
+    fits[0][0]
 }
 
 /// What a route and its integration have in common. `None`: the state does not give it.
@@ -334,14 +401,14 @@ impl<'a> Apis<'a> {
         &mut self.list[i]
     }
 
-    /// Whether `source`, a value of `aws:SourceArn`, names an API of the state by its id, of which some channel
-    /// delivers to `to`. One of which something is not read may call by another way too.
+    /// Whether `source`, a value of `aws:SourceArn`, names an API of the state by its id and a route or an authorizer
+    /// of it that calls `to`. An API of which something is not read may call by another way too.
     pub(super) fn deliver(&self, source: &str, to: &Address) -> bool {
         let parts: Vec<&str> = source.splitn(6, ':').collect();
         let ["arn", _, "execute-api", region, account, rest] = parts[..] else {
             return false;
         };
-        let id = rest.split('/').next().unwrap_or_default();
+        let (id, by) = rest.split_once('/').unwrap_or((rest, ""));
         self.list.iter().any(|a| {
             let [_, r, own] = place(a.at);
             let same = |known: Option<&str>, asked: &str| known.is_none_or(|k| k == asked);
@@ -350,7 +417,9 @@ impl<'a> Apis<'a> {
                 && a.at.id() == Some(id)
                 && same(r, region)
                 && same(own, account)
-                && a.to.values().flatten().any(|d| *d == Dest::Part(to))
+                && a.doors
+                    .iter()
+                    .any(|(door, of)| *of == to && is_by(by, door))
         })
     }
 }
@@ -419,6 +488,7 @@ impl<'a> Pages<'_, '_, 'a> {
         name: &str,
         api: Option<&'a Resource>,
         kinds: &[Kind],
+        doors: &[String],
         found: &Found<'a>,
     ) {
         for note in &found.notes {
@@ -456,6 +526,11 @@ impl<'a> Pages<'_, '_, 'a> {
             }
         };
         at.unread |= !found.maybe.is_empty();
+        for d in &found.to {
+            if let Dest::Part(to) = d {
+                at.doors.extend(doors.iter().map(|by| (by.clone(), *to)));
+            }
+        }
         for kind in kinds {
             found.to.iter().for_each(|d| at.add(*kind, *d));
         }
@@ -473,6 +548,18 @@ impl<'a> Pages<'_, '_, 'a> {
                     &r.address,
                     "the state does not give an authorization that is known; read as open to anyone",
                 );
+            }
+            // Its function runs on the token of whoever comes, and the state does not say which it is.
+            let named = r.attrs.text("authorizer_id");
+            let asks = r.attrs.text(key) == Some("CUSTOM") || kind.is_none() && named.is_some();
+            let mut all = managed(self.parts.ids, &AUTHORIZERS).into_iter();
+            if asks && !all.any(|a| is_rest(a) == is_rest(r) && named.is_some() && a.id() == named)
+            {
+                self.notes.other(
+                    &r.address,
+                    "its authorizer is not in the state, and which function that calls is not read",
+                );
+                self.leave(r);
             }
             self.routes.push(Route {
                 at: r,
@@ -507,7 +594,10 @@ impl<'a> Pages<'_, '_, 'a> {
             return kinds.into_iter().collect();
         }
         if protocol == Some("WEBSOCKET") {
-            kinds.retain(|_| !sure);
+            kinds.clear();
+            if !sure {
+                kinds.insert(Kind::Open);
+            }
         }
         // "Performed only at connection time": every route of a WebSocket API has the authorization of `$connect`.
         let mut connects = false;
@@ -528,6 +618,44 @@ impl<'a> Pages<'_, '_, 'a> {
         kinds.into_iter().collect()
     }
 
+    /// The ways by which the integration is called, as a permission has them.
+    fn doors(&self, r: &Resource) -> Vec<String> {
+        let own = keys(r);
+        let mut sure = false;
+        let mut out = Vec::new();
+        for route in self.routes.iter().filter(|x| is_rest(x.at) == is_rest(r)) {
+            match meets(&route.keys, &own) {
+                Named::No => continue,
+                Named::Yes => sure = true,
+                Named::Maybe => {}
+            }
+            let key = match is_rest(r) {
+                true => {
+                    let method = route.at.attrs.text("http_method").unwrap_or("ANY");
+                    Some(format!("{method} {}", self.path(route.at)))
+                }
+                false => route.at.attrs.text("route_key").map(str::to_string),
+            };
+            out.extend(doors_of(key.as_deref()));
+        }
+        if !sure {
+            out.extend(doors_of(None));
+        }
+        out
+    }
+
+    /// The path of the resource that a method of a REST API is on.
+    fn path(&self, method: &Resource) -> &'a str {
+        let id = method.attrs.text("resource_id");
+        let root = api_of(&self.apis, method).and_then(|a| a.attrs.text("root_resource_id"));
+        if id.is_some() && id == root {
+            return "/";
+        }
+        let mut all = self.parts.ids.of_type("aws_api_gateway_resource").iter();
+        let own = all.find(|p| id.is_some() && p.id() == id && api_id(p) == api_id(method));
+        own.and_then(|p| p.attrs.text("path")).unwrap_or(HIDDEN)
+    }
+
     fn integrations(&mut self) {
         let ids = self.parts.ids;
         for r in managed(ids, &INTEGRATIONS) {
@@ -537,7 +665,8 @@ impl<'a> Pages<'_, '_, 'a> {
             if api.is_none() {
                 self.leave(r);
             }
-            self.take(r, "", api, &kinds, &found);
+            let doors = self.doors(r);
+            self.take(r, "", api, &kinds, &doors, &found);
             self.settle(r, api, &found);
         }
         let own: Vec<_> = managed(ids, &INTEGRATIONS);
@@ -581,7 +710,11 @@ impl<'a> Pages<'_, '_, 'a> {
     /// The function of an authorizer runs on the token of whoever comes.
     fn authorizer(&mut self, by: &'a Resource, uri: &str, api: Option<&'a Resource>) -> Found<'a> {
         let found = self.parts.resolve(&Integration::quick(uri));
-        self.take(by, "", api, &[Kind::Open], &found);
+        let id = by
+            .id()
+            .filter(|_| AUTHORIZERS.contains(&by.tf_type.as_str()));
+        let door = format!("authorizers/{}", id.unwrap_or(PART));
+        self.take(by, "", api, &[Kind::Open], &[door], &found);
         if let Some(api) = api {
             let at = self.out.at(api, false);
             at.authorizers
@@ -602,6 +735,13 @@ impl<'a> Pages<'_, '_, 'a> {
             if let Some(uri) = r.attrs.text("authorizer_uri") {
                 let found = self.authorizer(r, uri, api);
                 self.settle(r, api, &found);
+                continue;
+            }
+            let ty = r.attrs.text("type").or(r.attrs.text("authorizer_type"));
+            if !ty.is_some_and(|t| ["JWT", "COGNITO_USER_POOLS"].contains(&t)) {
+                let mut any = Found::default();
+                self.parts.every_function(&mut any);
+                self.take(r, "", api, &[], &[], &any);
             }
         }
     }
@@ -619,10 +759,13 @@ impl<'a> Pages<'_, '_, 'a> {
             let mut found = Vec::new();
             if let Some(target) = r.attrs.text("target").filter(|_| is_api(r)) {
                 let quick = self.parts.resolve(&Integration::quick(target));
-                self.take(r, "", api, &[Kind::Open], &quick);
+                let key = r.attrs.text("route_key").unwrap_or("$default");
+                self.take(r, "", api, &[Kind::Open], &doors_of(Some(key)), &quick);
                 found.extend(quick.to);
             }
             let text = r.attrs.text("body");
+            let text = text.map(|t| body::resolved(t, place(api.unwrap_or(r))));
+            let text = text.as_deref();
             // The state writes a null where there is no document, and a resource of its own always has one.
             let is_hidden = text.is_none() && (!is_api(r) || r.attrs.is_partial("body"));
             let doc = text.map(serde_json::from_str::<serde_json::Value>);
@@ -667,7 +810,7 @@ impl<'a> Pages<'_, '_, 'a> {
                     let note = format!("{name}{why}; read as open to anyone");
                     self.notes.beside(&r.address, note);
                 }
-                self.take(r, &name, api, &[o.kind], &to);
+                self.take(r, &name, api, &[o.kind], &doors_of(Some(&o.name)), &to);
                 let texts = o.integration.uri.into_iter().chain(o.integration.texts());
                 let texts: Vec<&str> = texts.collect();
                 used.extend(to.to.iter().flat_map(|d| texts.iter().map(|t| (*t, *d))));
@@ -683,14 +826,22 @@ impl<'a> Pages<'_, '_, 'a> {
                 body::texts(doc, &mut held);
             }
             // What it names elsewhere may call it in a way that is not read.
-            found.retain(|d| {
-                let own = held.iter().filter(|t| self.names(t, d));
-                let is_used = |t: &&&str| {
+            let is_elsewhere = |d: &Dest<'a>| {
+                let is_used = |t: &str| {
                     let mut all = used.iter();
                     all.any(|(u, to)| to == d && std::ptr::eq(u.as_ptr(), t.as_ptr()))
                 };
-                own.clone().all(|t| is_used(&t))
-            });
+                held.iter().any(|t| self.names(t, d) && !is_used(t))
+            };
+            found.retain(|d| !is_elsewhere(d));
+            let all = self.parts.functions.iter().chain(self.parts.channels);
+            let all = all.map(|x| &x.address);
+            let loose: Vec<_> = all.filter(|a| is_elsewhere(&Dest::Part(a))).collect();
+            for part in loose {
+                // Not by the text of the state, which has the variables.
+                let of = self.traces.entry(part).or_default();
+                of.insert(format!("{} names it", r.address));
+            }
             self.settle(
                 r,
                 api,
@@ -927,7 +1078,9 @@ fn policies<'a>(ids: &Ids<'a>, api: &'a Resource) -> Vec<(&'a Resource, Option<S
     }
     let puts = managed(ids, &[PUT]).into_iter().filter(is_for);
     for r in std::iter::once(api).chain(puts) {
-        let doc = r.attrs.text("body").map(serde_json::from_str);
+        let text = r.attrs.text("body");
+        let text = text.map(|t| body::resolved(t, place(api)));
+        let doc = text.as_deref().map(serde_json::from_str);
         if let Some(Ok(serde_json::Value::Object(doc))) = doc {
             let policy = doc.get("x-amazon-apigateway-policy");
             out.extend(policy.map(|p| (r, Some(p.to_string()))));
