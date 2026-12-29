@@ -171,7 +171,7 @@ fn who_may_send_by_a_right_and_is_not_named_is_a_trace() {
     );
     let lambda = || service("lambda.amazonaws.com");
     let run_as = |r: &str| function("other", r, json!({}));
-    let cases: [(&str, Vec<Value>, &str); 12] = [
+    let cases: [(&str, Vec<Value>, &str); 13] = [
         (
             "a role that no part takes",
             vec![role_of("ci", A, service("ec2.amazonaws.com"), send())],
@@ -235,6 +235,16 @@ fn who_may_send_by_a_right_and_is_not_named_is_a_trace() {
         ("a user", vec![user, of_user], SOMEBODY),
         ("a group", vec![of_group], SOMEBODY),
         ("a role of another state", vec![elsewhere], SOMEBODY),
+        (
+            "a group that is denied",
+            vec![res(
+                "aws_iam_group_policy.p",
+                json!({"group": "ops", "name": "p", "policy": doc(json!([
+                    {"Effect": "Allow", "Action": "sqs:*", "Resource": "*"},
+                    {"Effect": "Deny", "Action": "sqs:*", "Resource": JOBS}]))}),
+            )],
+            NOBODY,
+        ),
         (
             "a right on another queue",
             vec![role_of("ci", A, lambda(), may("sqs:SendMessage", DEAD))],

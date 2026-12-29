@@ -45,7 +45,7 @@ MISTAKES = {
     # The policy of the function.
     "a service is nobody": (W, "        for who in service {\n", "        for who in service.iter().take(0) {\n"),
     "a service without a source is a trace": (W, "        let mut open = sources.is_empty() && others.is_empty();", "        let mut open = false;"),
-    "a source of any account is a trace": (W, "                open = true;\n", '                out.traces.insert(format!("{trace} for any"));\n'),
+    "a source of any account is a trace": (W, "                open = true;\n", '                out.way.traces.insert(format!("{trace} for any"));\n'),
     "a source account alone says who": (W, "        if sources.is_empty() && !others.is_empty() {\n", "        if false && sources.is_empty() {\n"),
     "a source that the state does not follow is nobody": (W, '                out.way.traces.insert(format!("{trace} for {source}"));\n', "" ),
     "a group is carried without a load balancer": (W, "        self.p.is_forwarded_to(&tg.address) && calling", "        true && calling"),
