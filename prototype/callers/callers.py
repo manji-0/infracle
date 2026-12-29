@@ -50,8 +50,9 @@ SOURCE_KEYS = {"aws:sourcearn", "aws:sourceaccount", "aws:sourceorgid", "aws:sou
 AUTH, VIA = "lambda:functionurlauthtype", "lambda:invokedviafunctionurl"
 BY_NAME, ON_MAPPINGS = "a Deny of a role against the policy of the function", "a Deny on the mappings by a pattern"
 EVERYTHING = "everything on * for one authorization of a URL"
+TOGETHER = "Denies that take a right away only together"
 # What the memo says the binary reads too wide. The first three are drawn often enough to be asked for.
-LIMITS = ("a mapping of another Region", "a mapping beside an alias", "a permission of no function", BY_NAME, ON_MAPPINGS, EVERYTHING)
+LIMITS = ("a mapping of another Region", "a mapping beside an alias", "a permission of no function", BY_NAME, ON_MAPPINGS, EVERYTHING, TOGETHER)
 GONE = "limit: a grant that a Deny takes went with its channel, and the answer moved"
 NAMELESS = "limit: a write by a permission of no function went with its sender, and the answer moved"
 OPEN, NAMED, UNREAD = "all", "senders", "unread"
@@ -268,6 +269,11 @@ class Reading:
                 against = [d for d in denies if "NotResource" not in d.st]
             for n, place in enumerate(places):
                 given = [on for on in place if st.covers(action, on)]
+                if TOGETHER in self.wide:
+                    # By its text a pattern of functions also names a mapping, of any Region it leaves open.
+                    odd = [f"arn:aws:lambda:{r}:{f.account}:event-source-mapping:function:z" for r in (R, R2)] if "Mapping" in action else []
+                    every = [on for on in place + odd if any(a.covers(action, on) for a in allows)]
+                    against = [d for d in against if all(d.covers(action, on) for on in every)]
                 if "a mapping beside an alias" in self.wide and place is qualified:
                     beside = any(a.covers(action, on) for a in allows for on in place)
                     given += [on for on in [f"{f.arn}:z:event-source-mapping:z"] if beside and st.covers(action, on)]
@@ -711,8 +717,11 @@ class Reading:
                 principals += self.service(self.without_url_keys(st), as_list(p["Service"]))
         for how, who in principals:
             if how == "topic":
-                self.delivers[f.address].add(who)
-                continue
+                if any(channel is self.calls[f.address] and not hidden for channel, _, hidden, _ in rights):
+                    self.delivers[f.address].add(who)
+                    continue
+                self.hit("service: a topic of the state, by a URL only")  # which no topic calls
+                how, who = UNREAD, None
             if how == "group":
                 if f.address in self.registered[who]:
                     self.hit("service: a target group of the state that a balancer forwards to")
@@ -1440,8 +1449,11 @@ class Draw:
             self.mapping()
         else:
             self.permission()
-            self.out[-1]["values"].update(principal=rng.choice(["sns.amazonaws.com", "*"]), source_arn=topic, action="lambda:InvokeFunction",
-                                          function_url_auth_type=None, invoked_via_function_url=None, principal_org_id=None, event_source_token=None)
+            by_url = rng.random() < 0.5  # which no topic calls: one more URL must not settle who does
+            action = rng.choice(["lambda:InvokeFunction", "lambda:InvokeFunctionUrl"]) if by_url else "lambda:InvokeFunction"
+            self.out[-1]["values"].update(principal=rng.choice(["sns.amazonaws.com", "*"]), source_arn=topic, action=action,
+                                          function_url_auth_type=None, invoked_via_function_url=by_url and action == "lambda:InvokeFunction" or None,
+                                          principal_org_id=None, event_source_token=None)
 
     def subscription(self, n, topic, protocol, endpoint):
         self.add("aws_sns_topic_subscription", f"n{n}", id=f"{topic}:n{n}", arn=f"{topic}:n{n}", topic_arn=topic, protocol=protocol, endpoint=endpoint,
@@ -1691,7 +1703,7 @@ policy of the function: NotPrincipal|policy of the function: a role or a user of
 policy of the function: a role or a user that is not in the state|policy of the function: another account|policy of the function: a unique id
 policy of the function: a federated or a canonical principal|policy of the function: a Deny is not read
 service: no condition|service: a condition that does not ask for its key|service: a value * narrows nothing|service: a source of any account
-service: a topic of the state|service: a target group of the state that a balancer forwards to|service: another source
+service: a topic of the state|service: a topic of the state, by a URL only|service: a target group of the state that a balancer forwards to|service: another source
 service: another condition alone|service: a text that is no ARN
 trace: an event source that is no queue of the state|event source: disabled, so nothing|event source: a queue of the state
 event source: a queue of the state, to an alias|subscription: a topic of the state|subscription: a topic of the state, to an alias

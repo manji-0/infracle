@@ -1006,6 +1006,40 @@ fn a_url_of_unknown_authorization_is_of_each() {
     assert_eq!(calls(&[via, url(json!("NONE"), json!(null))]), "none");
 }
 
+/// A topic calls by no URL, so a permission for one by a URL alone does not say who calls, and a URL more does not settle it.
+#[test]
+fn a_topic_by_a_url_alone_stays_a_trace_when_the_state_gains_the_url() {
+    let by = |action: &str| {
+        let who = json!({"action": action, "principal": "sns.amazonaws.com", "source_arn": TOPIC});
+        permission("p", who)
+    };
+    let with = |action: &str, auth: Option<&str>| {
+        let own = [by(action), topic("")];
+        let more = auth.map(|auth| url(json!(auth), json!(null)));
+        import(&own.into_iter().chain(more).collect::<Vec<_>>())
+    };
+    let alone = "lambda:InvokeFunctionUrl";
+    let not_said = |model: &str| {
+        assert!(line(model, "SnsTopicNews")
+            .unwrap()
+            .contains("deliversTo: []"));
+        assert!(claimed(model, ASK).starts_with("not decided"), "{model}");
+    };
+    not_said(&with(alone, None));
+    let model = with(alone, Some("AWS_IAM"));
+    not_said(&model);
+    assert_eq!(senders(&model, "LambdaFunctionUrlWorker"), UNREAD);
+    assert_eq!(claimed(&with(alone, Some("NONE")), ASK), "unmet");
+    // Where the statement lets it call the function itself, the topic is the way in and there is no trace.
+    for auth in [None, Some("AWS_IAM")] {
+        let model = with("lambda:Invoke*", auth);
+        assert!(line(&model, "SnsTopicNews")
+            .unwrap()
+            .contains("deliversTo: [SnsTopicNewsReaders]"));
+        assert_eq!(claimed(&model, ASK), "met", "{model}");
+    }
+}
+
 /// A URL that names two functions of the state takes no caller from the second.
 #[test]
 fn a_url_of_an_unclear_function_settles_nothing() {

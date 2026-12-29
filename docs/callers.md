@@ -317,7 +317,7 @@ Whoever holds one of these rows on a channel is a sender of it, a `grant` includ
 
 - **No such condition:** anyone, with a note.
 - **`aws:SourceArn` with a wildcard in it, and no account in it or a wildcard there** (`arn:aws:s3:::*`), and no other condition: anyone, since everybody may make such a resource. A text that is no ARN names something: a trace.
-- **`aws:SourceArn` is a topic of the state** and the service is Amazon SNS: the topic delivers to the function, with a subscription in the state or without.
+- **`aws:SourceArn` is a topic of the state** and the service is Amazon SNS: the topic delivers to the function, with a subscription in the state or without. Where the statement counts by a URL alone, it is a trace, on the channel of the URL or on the calls: a topic calls by no URL (*inference*), so the statement does not say who does.
 - **`aws:SourceArn` is a target group of the state** in which the function is registered and to which a load balancer of the state forwards, and the service is Elastic Load Balancing: nothing more, since the way through the load balancer is read (P54a, departure 11).
 - **Anything else** is a trace: a bucket, a rule, an API until P54c, `aws:SourceAccount` alone, an event source token.
 
@@ -348,10 +348,10 @@ A name, a partial ARN or an ARN, each with a version or an alias, names the func
 
 | Check | Result |
 |---|---|
-| [`callers.py`](../prototype/callers/callers.py): random states against a second reading in Python, written from this memo and the AWS pages without the Rust code | 40000 states, no difference beside the limits below, each of which is counted; no `met` where the state shows a caller |
-| The same script: one more URL, permission or right, for `resistsCompromise`, with permissions too, and `cannot`, with footholds too | 575000 questions, 82000 moves away from `met`, none toward it. One move from `unmet` to `not decided` is among the limits |
+| [`callers.py`](../prototype/callers/callers.py): random states against a second reading in Python, written from this memo and the AWS pages without the Rust code | 60000 states, no difference beside the limits below, each of which is counted; no `met` where the state shows a caller. Seeds beside the first ones showed that one URL more settled who calls by a permission that names a topic and counts by a URL alone. It is a trace since, and drawn more often |
+| The same script: one more URL, permission or right, for `resistsCompromise`, with permissions too, and `cannot`, with footholds too | 863000 questions, 122000 moves away from `met`, none toward it. One move from `unmet` to `not decided` is among the limits |
 | [`tracked.py`](../prototype/callers/tracked.py): the same on each tracked state with a function | 4 states, 336 additions, 149456 verdicts, none toward `met` |
-| [`mutants.py`](../prototype/callers/mutants.py): mistakes planted in the code | 62 mistakes: 60 seen, 51 of them by `callers.py` and the rest by a test. Two change nothing that is read, each with its reason in the script |
+| [`mutants.py`](../prototype/callers/mutants.py): mistakes planted in the code | 63 mistakes: 61 seen, 51 of them by `callers.py` and the rest by a test. Two change nothing that is read, each with its reason in the script |
 | [`terraform-function-calls`](../samples/terraform-function-calls/intent.infra): one function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/aws-function-calls/main.tf)) | 26 checks of who reaches it, and four of permissions |
 | Every tracked state against the code before | Four files change, `aws-iam-escalation` and `aws-serverless` with their mocks. The others are byte for byte the same |
 
@@ -379,6 +379,7 @@ The user is to confirm them. Without 1 to 9 and 11 a check says `met` wrongly.
 - **Five things turn `not decided` or `unmet` into `met`** though they are more in the state. They say who the caller is: the part that takes a role which nobody took; the load balancer that forwards to a target group; the topic that a permission names, or the queue that a mapping reads; the resource that a null named; and the whole policy that closes a URL without authorization. No URL, no permission and no right does.
 - A role whose policy is not read is a sender, and its permission set has no deed for it, as before for every deed (a note says so). So `cannot(X, "write", <Function>Calls)` does not see it.
 - **Read too wide, seen by the second reading:** a `Deny` of a role is not held against what the policy of the function gives that role by name. A `Deny` on `arn:aws:lambda:*` is not held against `lambda:UpdateEventSourceMapping` on `"*"`. An `Allow` of everything on `"*"` under `lambda:FunctionUrlAuthType` is a marked pattern, which covers a URL of the other authorization too. `lambda:UpdateEventSourceMapping` on the mappings of one Region counts for the functions of each. An `Allow` on `...:*:event-source-mapping:*` beside one on an alias that a `Deny` takes away still counts for the function. A permission that does not say of which function it is gives whom it names a marked `write` on the calls of each function that has a channel, so with permissions the check is `unmet` where the plain one is `not decided`. That goes when the named account is written no more, as where anyone may call the one function that names it.
+- **Two `Deny`s that take a right away only together** are each held against all that the `Allow`s give, so the right counts: toward reachable, seen by the second reading.
 - A `Deny` of the function's policy is not read (P50), nor a guardrail or a boundary of a caller: toward reachable.
 - `aws:PrincipalOrgID` and every other condition on `"*"` is read as letting anyone call, as for queues.
 - A bucket or a rule in `source_arn` is a trace, also where the state holds it. Whoever may write that bucket is not followed.

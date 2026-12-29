@@ -200,6 +200,12 @@ pub(in super::super) fn counts(st: &Statement, action: &str, auth: Option<&str>)
     }
 }
 
+/// Whether the statement lets whom it names call the function itself, and not by a URL alone.
+fn is_direct(st: &Statement) -> bool {
+    let action = "lambda:InvokeFunction";
+    st.action.covers(action, false) && counts(st, action, None)
+}
+
 /// The actions that count for a call through a URL, or that open one.
 const BY_URL: [&str; 3] = [
     "lambda:InvokeFunctionUrl",
@@ -620,8 +626,14 @@ impl<'a> Reader<'_, '_, 'a> {
             if !touches(st, c.function) || !ROWS.iter().any(lets) {
                 continue;
             }
-            let found = self.principals(st, owner, c.function, notes);
-            delivered.extend(found.topics.iter().map(|i| (*i, &c.function.address)));
+            let mut found = self.principals(st, owner, c.function, notes);
+            if c.target == Target::Calls {
+                delivered.extend(found.topics.iter().map(|i| (*i, &c.function.address)));
+            } else if !found.topics.is_empty() && !is_direct(st) {
+                // A topic calls by no URL, so the statement does not say who does.
+                let trace = format!("{owner} lets a topic call it, which calls by no URL");
+                found.traces.insert(trace);
+            }
             c.take(found);
         }
         if c.target == Target::Url && auth != Some("AWS_IAM") && !policy.known {
@@ -867,10 +879,7 @@ impl<'a> Reader<'_, '_, 'a> {
                 continue;
             }
             let mut found = self.principals(st, owner, c.function, &mut Notes::default());
-            // A topic calls by no URL, but where the statement says nothing else.
-            let direct = "lambda:InvokeFunction";
-            let direct = st.action.covers(direct, false) && counts(st, direct, None);
-            if found.senders.all || (!direct && !found.topics.is_empty()) {
+            if found.senders.all || (!is_direct(st) && !found.topics.is_empty()) {
                 found.senders.all = false;
                 found.traces.insert(format!(
                     "{owner} opens a URL of it that the state does not hold"

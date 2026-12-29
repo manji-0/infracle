@@ -23,6 +23,7 @@ MISTAKES = {
     "a statement counts for a URL of any authorization": (C, '                c.key != "lambda:functionurlauthtype"\n', '                true || c.key != "lambda:functionurlauthtype"\n'),
     "a condition with IfExists asks for its key": (C, '        && !c.operator.ends_with("IfExists")\n', ""),
     "a negated condition asks for its key": (C, '    !c.operator.contains("Not")\n        && ', "    "),
+    "a topic calls by a URL": (C, "            if c.target == Target::Calls {\n                delivered", "            if true {\n                delivered"),
     # Rights.
     "a grant makes no sender": (C, "let mine = |r: &&Row| r.target == c.target && matches!(r.deed, Deed::Write | Deed::Grant);", "let mine = |r: &&Row| r.target == c.target && matches!(r.deed, Deed::Write);"),
     "a grant of the policy lets nobody call": (C, "                r.target == c.target\n                    && matches!(r.deed, Deed::Write | Deed::Grant)", "                r.target == c.target\n                    && matches!(r.deed, Deed::Write)"),
