@@ -223,6 +223,7 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     // who may send.
     folded("aws_sqs_queue"),
     folded("aws_sqs_queue_policy"),
+    folded("aws_sqs_queue_redrive_policy"),
     folded("aws_sns_topic"),
     folded("aws_sns_topic_policy"),
     folded("aws_sns_topic_subscription"),

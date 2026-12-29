@@ -15,6 +15,9 @@ use super::takers::{self, Taker};
 use std::collections::{BTreeSet, HashMap};
 
 pub(super) mod calls;
+mod who;
+
+use who::{Reader, Subject, Traces, Way};
 
 /// The label of the external component that stands for another AWS account.
 pub(super) fn account_label(id: &str) -> String {
@@ -51,14 +54,6 @@ impl Kind {
             Kind::Topic => "topic",
         }
     }
-
-    /// The action that puts a message in.
-    fn send(self) -> &'static str {
-        match self {
-            Kind::Queue => "sqs:SendMessage",
-            Kind::Topic => "sns:Publish",
-        }
-    }
 }
 
 const USER: &str = "aws_iam_user";
@@ -71,10 +66,8 @@ struct Channel<'a> {
     /// The region its ARN names.
     region: &'a str,
     /// The components that take a role that may send, the other accounts a resource policy
-    /// lets send, and whether anyone may.
-    senders: Senders<'a>,
-    /// Those of the parts that the state does not prove.
-    assumed: takers::Assumed<'a>,
+    /// lets send, whether anyone may, and what the state shows of others.
+    way: Way<'a>,
     /// The functions, queues and topics it delivers to, in the order found.
     readers: Vec<&'a Address>,
 }
@@ -221,6 +214,8 @@ impl<'a> Iam<'a> {
         self.load(role, notes);
         let (mut allowed, mut denied) = (false, false);
         for policy in &self.read[&role.address] {
+            // One that is not read may allow it.
+            allowed |= policy.unread;
             for st in policy
                 .statements
                 .iter()
@@ -283,30 +278,36 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     let mut notes = Notes::default();
     let mut iam = Iam::new(ids);
     let takers = takers(p, &iam);
-    let mut traces = calls::Traces::new();
+    let mut traces = Traces::new();
     find_readers(ids, &mut channels, functions, &mut traces, &mut notes);
-    find_senders(ids, &mut channels, &takers, &mut iam, &mut notes);
-    note_untaken_roles(&channels, &takers, &mut iam, &mut notes);
-    note_pollers(p, &channels, &takers, &mut iam, &mut notes);
+    dead_letters(ids, &mut channels, &mut traces);
     calls::in_groups(p, functions, &mut traces);
-    calls::name_it(ids, functions, &mut traces);
+    let resources: Vec<&'a Resource> = channels.iter().map(|c| c.resource).collect();
+    calls::name_it(ids, functions, &resources, &mut traces);
     let topics = channels.iter().enumerate();
     let topics = topics.filter(|(_, c)| c.kind == Kind::Topic);
-    let reader = calls::Reader {
+    let reader = Reader {
         p,
         ids,
         takers: &takers,
         topics: topics.map(|(i, c)| (c.arn, i)).collect(),
     };
-    let (callees, delivered) = reader.find(&mut traces, &mut iam, &mut notes);
-    // A topic that a permission of the function names calls it, with its subscription in the state or without.
-    for (topic, function) in delivered {
-        if !channels[topic].readers.contains(&function) {
-            channels[topic].readers.push(function);
+    let mut delivered = find_senders(&reader, &mut channels, &mut traces, &mut iam, &mut notes);
+    note_pollers(p, &channels, &takers, &mut iam, &mut notes);
+    let (callees, called) = reader.find(&mut traces, &mut iam, &mut notes);
+    delivered.extend(called);
+    // A topic that the policy of a function or a queue names delivers to it, with its subscription in the state or without.
+    for (topic, reader) in delivered {
+        if !channels[topic].readers.contains(&reader) {
+            channels[topic].readers.push(reader);
         }
     }
-    let assumed = channels.iter().map(|c| (&c.resource.address, &c.assumed));
-    let of_calls = callees.iter().map(|c| (&c.resource.address, &c.assumed));
+    let assumed = channels
+        .iter()
+        .map(|c| (&c.resource.address, &c.way.assumed));
+    let of_calls = callees
+        .iter()
+        .map(|c| (&c.resource.address, &c.way.assumed));
     let assumed: Vec<_> = assumed.chain(of_calls).collect();
     takers::settle(p, &assumed, &mut notes);
     let called: Vec<[&Address; 1]> = callees.iter().map(|c| [&c.function.address]).collect();
@@ -323,8 +324,12 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     );
     declare_channels(p, &channels, &fulfils);
     declare_functions(p, functions, &fulfils, &mut notes)?;
-    let senders = channels.iter().map(|c| (&c.resource.address, &c.senders));
-    let of_calls = callees.iter().map(|c| (&c.resource.address, &c.senders));
+    let senders = channels
+        .iter()
+        .map(|c| (&c.resource.address, &c.way.senders));
+    let of_calls = callees
+        .iter()
+        .map(|c| (&c.resource.address, &c.way.senders));
     declare_accounts(p, &senders.chain(of_calls).collect::<Vec<_>>(), &mut notes);
     calls::declare(p, &callees)?;
     for url in ids.of_type(calls::URL) {
@@ -347,8 +352,7 @@ fn channels_of<'a>(ids: &'a Ids<'a>) -> Result<Vec<Channel<'a>>, BuildError> {
             kind,
             arn: r.arn().expect("arn_parts found it"),
             region,
-            senders: Senders::default(),
-            assumed: takers::Assumed::default(),
+            way: Way::default(),
             readers: Vec::new(),
         });
     }
@@ -398,7 +402,7 @@ fn find_readers<'a>(
     ids: &'a Ids<'a>,
     channels: &mut [Channel<'a>],
     functions: &[&'a Resource],
-    traces: &mut calls::Traces<'a>,
+    traces: &mut Traces<'a>,
     notes: &mut Notes,
 ) {
     let mut by_arn: HashMap<&str, Node<'a>> = HashMap::new();
@@ -468,6 +472,15 @@ fn find_readers<'a>(
             Some(Node::Channel(i)) => Some(i),
             _ => None,
         };
+        if (protocol == "sqs" || protocol.is_empty()) && s.attrs.text("endpoint").is_none() {
+            for c in channels.iter().filter(|c| c.kind == Kind::Queue) {
+                let of = traces.entry(&c.resource.address).or_default();
+                of.insert(format!(
+                    "{} does not say to which queue it sends",
+                    s.address
+                ));
+            }
+        }
         let calls_it = protocol == "lambda" || protocol.is_empty();
         if calls_it {
             let mut found = false;
@@ -490,6 +503,10 @@ fn find_readers<'a>(
             }
         }
         let Some(topic) = topic else {
+            if let Some(Node::Channel(i)) = node(s, "endpoint") {
+                let of = traces.entry(&channels[i].resource.address).or_default();
+                of.insert(format!("{} sends to it", s.address));
+            }
             continue;
         };
         match node(s, "endpoint") {
@@ -513,83 +530,175 @@ fn find_readers<'a>(
     }
 }
 
-/// Who may send to each channel: the parts whose role's policies allow it, and what the
-/// channel's resource policy allows.
+/// The queues to which messages go that nobody could handle: that of a queue by its redrive policy, and that of a topic by
+/// the one of a subscription. Whoever puts a message into the first has it in the second.
+fn dead_letters<'a>(ids: &'a Ids<'a>, channels: &mut [Channel<'a>], traces: &mut Traces<'a>) {
+    let of_queue = |url: Option<&str>| {
+        let mut all = channels.iter();
+        all.position(|c| url.is_some() && c.resource.attrs.text("url") == url)
+    };
+    let of_topic = |arn: Option<&str>| {
+        let mut all = channels.iter();
+        all.position(|c| c.kind == Kind::Topic && Some(c.arn) == arn)
+    };
+    let mut all: Vec<(&'a Resource, Option<usize>)> = Vec::new();
+    for (i, c) in channels.iter().enumerate() {
+        all.push((c.resource, Some(i)));
+    }
+    for r in ids.of_type("aws_sqs_queue_redrive_policy") {
+        all.push((r, of_queue(r.attrs.text("queue_url"))));
+    }
+    for s in ids.of_type("aws_sns_topic_subscription") {
+        all.push((s, of_topic(s.attrs.text("topic_arn"))));
+    }
+    for (r, from) in all {
+        let Some(policy) = r.attrs.text("redrive_policy") else {
+            continue;
+        };
+        let to = |c: &&Channel<'a>| c.kind == Kind::Queue && calls::holds(policy, c.arn);
+        let Some(to) = channels.iter().find(to).map(|c| &c.resource.address) else {
+            continue;
+        };
+        match from {
+            Some(from) if !channels[from].readers.contains(&to) => channels[from].readers.push(to),
+            Some(_) => {}
+            None => {
+                let of = traces.entry(to).or_default();
+                of.insert(format!("{} sends its dead letters to it", r.address));
+            }
+        }
+    }
+}
+
+/// What a sender of a queue or a topic does, as a note says it.
+const SEND: &str = "send to";
+
+/// Who may send to each channel, as who may call a function is read (docs/callers.md, Senders of queues and topics): by a
+/// right of its own, by the channel's resource policy, and what the state shows besides. With the queues to which a topic
+/// delivers because their policy names it.
 fn find_senders<'a>(
-    ids: &'a Ids<'a>,
+    reader: &Reader<'_, '_, 'a>,
     channels: &mut [Channel<'a>],
-    takers: &Takers<'a>,
+    traces: &mut Traces<'a>,
     iam: &mut Iam<'a>,
     notes: &mut Notes,
-) {
-    let own: BTreeSet<&str> = channels
+) -> Vec<(usize, &'a Address)> {
+    let ids = reader.ids;
+    let accounts: BTreeSet<&'a str> = channels
         .iter()
         .filter_map(|c| c.arn.split(':').nth(4))
         .collect();
     let policy_resources = ids.of_types(&["aws_sqs_queue_policy", "aws_sns_topic_policy"]);
+    let holders = ids.of_types(&["aws_iam_role", USER]);
+    let puts_in = |st: &Statement| {
+        let mut all = write_actions(Kind::Queue).chain(write_actions(Kind::Topic));
+        all.any(|a| st.action.covers(a, false))
+    };
+    let loose = reader.loose(iam, puts_in);
+    let mut delivered = Vec::new();
     for c in channels.iter_mut() {
-        let (action, arn) = (c.kind.send(), c.arn);
+        let arn = c.arn;
+        let address = &c.resource.address;
         let statements = resource_policy(c, &policy_resources, notes);
-        let here = c.arn.split(':').nth(4);
+        let here = arn.split(':').nth(4);
         let unknown = policy_unknown(&policy_owners(c.resource, &policy_resources));
-        for (role, parts) in takers {
-            if !iam.may_send(role, action, arn, notes) {
-                continue;
-            }
+        for role in &holders {
             // A role of another account sends only where the channel's policy also allows it
             // (docs/grant-scope.md, Scope: a cross-account name needs both sides).
             let role_arn = role.arn();
             let elsewhere = role_arn
                 .and_then(|a| a.split(':').nth(4))
                 .is_some_and(|a| !a.is_empty() && here.is_some_and(|h| h != a));
+            let admitted = |action: &str| {
+                statements.iter().any(|(_, st)| {
+                    st.effect == Effect::Allow
+                        && st.applies(action, arn)
+                        && role_arn.is_some_and(|r| admits(st, r).is_some())
+                })
+            };
+            let mut actions =
+                write_actions(c.kind).filter(|a| !elsewhere || unknown || admitted(a));
+            let Some(action) = actions.find(|a| iam.may_send(role, a, arn, notes)) else {
+                continue;
+            };
             if elsewhere && unknown {
                 notes.beside(
                     &role.address,
                     format!(
-                        "the resource policy of {} is not in the state; {action} from another \
-                         account is read as allowed by it",
-                        c.resource.address
+                        "the resource policy of {address} is not in the state; {action} from another \
+                         account is read as allowed by it"
                     ),
                 );
-            } else if elsewhere {
-                let admitted = statements.iter().any(|st| {
-                    st.effect == Effect::Allow
-                        && st.applies(action, arn)
-                        && role_arn.is_some_and(|r| admits(st, r).is_some())
-                });
-                if !admitted {
-                    continue;
-                }
             }
-            takers::add(parts, &mut c.senders.parts, &mut c.assumed);
+            reader.add(role, SEND, &mut c.way);
         }
-        for st in statements {
-            if st.effect == Effect::Allow && writes(&st, c.kind, arn) {
-                read_grant(c, &st, &own, takers, iam, notes);
+        for l in &loose {
+            let allowed = |action: &str| {
+                let mine = l.statements.iter().filter(|st| st.applies(action, arn));
+                let denies = |st: &Statement| st.effect == Effect::Deny && st.condition.is_none();
+                let (denied, allowed): (Vec<&Statement>, Vec<&Statement>) =
+                    mine.partition(|st| st.effect == Effect::Deny);
+                !allowed.is_empty() && !denied.into_iter().any(denies)
+            };
+            if write_actions(c.kind).any(allowed) {
+                c.way
+                    .traces
+                    .insert(format!("whoever {} is attached to may {SEND} it", l.owner));
             }
         }
-        if c.kind == Kind::Queue && c.readers.is_empty() {
+        let of = Subject {
+            at: c.resource,
+            verb: SEND,
+            read: &accounts,
+        };
+        for (owner, st) in &statements {
+            if st.effect == Effect::Allow && writes(st, c.kind, arn) {
+                let found = reader.principals(st, owner, &of, notes);
+                delivered.extend(found.topics.iter().map(|t| (*t, address)));
+                c.way.take(found.way);
+            }
+        }
+        if unknown {
+            let trace = "the state does not give its policy".to_string();
+            c.way.traces.insert(trace);
+        }
+        c.way
+            .traces
+            .extend(traces.remove(address).unwrap_or_default());
+        if c.way.is_unread() {
+            let all: Vec<&str> = c.way.traces.iter().map(String::as_str).collect();
+            notes.beside(
+                address,
+                format!(
+                    "the state does not show everyone who sends to it, so it has sendersUnread: {}",
+                    all.join("; ")
+                ),
+            );
+        }
+        let has_function = |a: &&Address| a.tf_type() == "aws_lambda_function";
+        if c.kind == Kind::Queue && !c.readers.iter().any(has_function) {
             notes.other(
-                &c.resource.address,
+                address,
                 "no event source mapping reads the queue; a reader that polls it is not in the state",
             );
         }
     }
+    delivered
 }
 
 /// The statements of a channel's resource policy: its own `policy` and its policy resources,
-/// each statement once (a refresh writes the one into the other).
+/// each statement once (a refresh writes the one into the other), with the resource that holds it.
 fn resource_policy(
     c: &Channel<'_>,
     policy_resources: &[&Resource],
     notes: &mut Notes,
-) -> Vec<Statement> {
-    let mut rows: Vec<Statement> = Vec::new();
+) -> Vec<(String, Statement)> {
+    let mut rows: Vec<(String, Statement)> = Vec::new();
     for owner in policy_owners(c.resource, policy_resources) {
         let text = owner.attrs.text("policy");
         for st in Iam::statements(owner.address.as_str(), text, notes) {
-            if !rows.contains(&st) {
-                rows.push(st);
+            if !rows.iter().any(|(_, s)| *s == st) {
+                rows.push((owner.address.to_string(), st));
             }
         }
     }
@@ -633,70 +742,6 @@ pub(super) fn policy_unknown(owners: &[&Resource]) -> bool {
                 .text("policy")
                 .is_some_and(|t| iam::statements(t).is_err())
         })
-}
-
-/// What one `Allow` of a resource policy adds to the channel: the parts that take a role of this
-/// state it names, another account, or anyone.
-fn read_grant<'a>(
-    c: &mut Channel<'a>,
-    st: &Statement,
-    own: &BTreeSet<&str>,
-    takers: &Takers<'a>,
-    iam: &mut Iam<'a>,
-    notes: &mut Notes,
-) {
-    let principals: Vec<&str> = match &st.principal {
-        Principal::Any => vec!["*"],
-        // Everyone but those it names.
-        Principal::None if st.not_principal => vec!["*"],
-        Principal::Object {
-            aws: Some(list), ..
-        } => list.iter().map(String::as_str).collect(),
-        Principal::Object { aws: None, .. } | Principal::None => Vec::new(),
-    };
-    for principal in principals {
-        if principal != "*" {
-            let account = account_of(principal);
-            if own.contains(account) {
-                let here = c.arn.split(':').nth(4);
-                for (role, parts) in takers {
-                    let arn = role.arn();
-                    if !arn.is_some_and(|a| a == principal || is_session_of(principal, a)) {
-                        continue;
-                    }
-                    // A role of another account needs its own allow too, of an action this
-                    // statement allows (docs/grant-scope.md, Scope).
-                    if here != Some(account) {
-                        let mine = write_actions(c.kind)
-                            .filter(|a| st.applies(a, c.arn))
-                            .any(|a| iam.may_send(role, a, c.arn, notes));
-                        if !mine {
-                            continue;
-                        }
-                    }
-                    takers::add(parts, &mut c.senders.parts, &mut c.assumed);
-                }
-            } else {
-                c.senders
-                    .outside
-                    .insert(Identity::Account(account.to_string()));
-            }
-            continue;
-        }
-        let keys: Vec<String> = st.condition_keys().into_iter().flatten().collect();
-        if open_to_anyone(st) {
-            c.senders.all = true;
-        }
-        if open_to_anyone(st) && !keys.is_empty() {
-            notes.beside(
-                &c.resource.address,
-                format!(
-                    "the condition on {} is not read; read as letting anyone send",
-                    keys.join(", ")
-                ),
-            );
-        }
-    }
 }
 
 /// Whether `principal` is a session of the role at `arn`. Whoever assumes a role chooses the session's
@@ -787,33 +832,6 @@ fn writes(st: &Statement, kind: Kind, arn: &str) -> bool {
     write_actions(kind).any(|a| st.applies(a, arn))
 }
 
-/// The roles no part of the state takes, that may send: someone outside the state takes them.
-fn note_untaken_roles<'a>(
-    channels: &[Channel<'a>],
-    takers: &Takers<'a>,
-    iam: &mut Iam<'a>,
-    notes: &mut Notes,
-) {
-    let taken = |r: &Resource| takers.iter().any(|(t, _)| t.address == r.address);
-    let untaken: Vec<&'a Resource> = iam.roles.iter().copied().filter(|r| !taken(r)).collect();
-    for role in untaken {
-        let reach: Vec<&str> = channels
-            .iter()
-            .filter(|c| iam.may_send(role, c.kind.send(), c.arn, notes))
-            .map(|c| c.resource.address.as_str())
-            .collect();
-        if !reach.is_empty() {
-            notes.other(
-                &role.address,
-                format!(
-                    "may send to {}; no part of the state takes the role",
-                    reach.join(", ")
-                ),
-            );
-        }
-    }
-}
-
 /// The compute of P51 that may take messages out of a queue. It is a reader that `deliversTo` cannot name, as it
 /// fulfils no role (docs/compute-roles.md, Decision 1), so what a message does to it is not followed.
 fn note_pollers<'a>(
@@ -857,12 +875,9 @@ fn declare_channels(
     let mut named = Vec::new();
     for c in channels {
         let region = p.region_named(c.region);
-        let mut fields = vec![
-            Field::Type(c.kind.word()),
-            Field::In(vec![region]),
-            c.senders.field(),
-            messaging::delivers_to(&c.resource.address, &c.readers),
-        ];
+        let mut fields = vec![Field::Type(c.kind.word()), Field::In(vec![region])];
+        fields.extend(c.way.fields());
+        fields.push(messaging::delivers_to(&c.resource.address, &c.readers));
         if let Some(roles) = fulfils.get(&c.resource.address) {
             fields.push(Field::Fulfils(roles.clone()));
         }

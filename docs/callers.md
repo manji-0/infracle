@@ -384,12 +384,55 @@ The user is to confirm them. Without 1 to 9 and 11 a check says `met` wrongly.
 - A `Deny` of the function's policy is not read (P50), nor a guardrail or a boundary of a caller: toward reachable.
 - `aws:PrincipalOrgID` and every other condition on `"*"` is read as letting anyone call, as for queues.
 - A bucket or a rule in `source_arn` is a trace, also where the state holds it. Whoever may write that bucket is not followed.
-- **A wrong `met` that is left: through a queue or a topic.** Their senders are read by S3b, more loosely than those of a function, and Decision 5 does not touch them. A policy that lets a service send without a source, and a role that no part takes, leave a note and no `sendersUnread`. In `qsecure` the role `ci`, which nobody in the state takes, may publish to `orders`, which delivers to `notifier`. `resistsCompromise(LambdaFunctionNotifier, 0)` is `not decided` as imported and `met` with `noUnseenCallers: true` on the account, though that word is to settle no trace (Decision 4). The same right on the function itself is a trace. The remedy would be the reading of this stage for the senders of queues and topics, which changes S3b and its pinned outputs, so it is for the user to decide.
+- **A wrong `met` through a queue or a topic** was left by P54b, as S3b read their senders more loosely. It is closed by [Senders of queues and topics](#senders-of-queues-and-topics).
 - An `override const` of a function that lists its `fulfils` by hand leaves the new role `<Function>CallsReaders` without a member, and `check` says `RoleUnderfilled`. The role goes into the list, as `<Queue>Readers` does.
 - An intent that names `<Function>Calls` stops loading (`UnknownReference`) when the state no longer shows a caller beside its URLs.
 - Roles that take another role by `sts:AssumeRole` are followed by the checks with permissions. The plain check has a trace.
 - `cost` asks for a `monthlyCost` of the channel of a URL, as of any component. It asks for none of `<Function>Calls`, which is a right and not a resource ([cost.md](./cost.md#missing-figures)).
 - `drift` does not report a declaration `(calls)` of the model that the state no longer makes. It names senders that are gone, so the model is the wider one.
+
+## Senders of queues and topics
+
+<!-- constrained-by #implemented-p54b -->
+<!-- constrained-by #decision-3-a-caller-that-the-state-shows-in-part -->
+<!-- constrained-by ./compromise.md#s3b-generation-from-aws -->
+
+P54b left a wrong `met`: whoever may send to a queue or a topic was read by S3b, more loosely than whoever may call a function, and a message that gets in runs the functions behind. The user decided on 2026-12-29 that the senders of queues and topics are read as the callers of a function are. `sendersUnread: true` is written beside `senders` where the state shows a trace, and a note on the queue or the topic lists the traces.
+
+**Which rights send.** `sqs:SendMessage` and `sns:Publish`, and the actions after which their holder lets himself send: `sqs:SetQueueAttributes` and `sqs:AddPermission`, `sns:SetTopicAttributes` and `sns:AddPermission`. Those are the `write` and `grant` rows of the action table on a queue and a topic. An `Allow` counts whatever its condition says, with a note. A `Deny` counts where it has no condition.
+
+**Who the senders are,** by a right of their own: the table [of the callers](#who-the-senders-are) holds row by row, but for a role of another account of the state. The state shows the policy of a queue or a topic whole, so such a role sends only where that policy lets it in as well, or is unknown (S3b).
+
+**An `Allow` of the policy of the queue or the topic,** for one of these actions:
+
+| Principal | Read as |
+|---|---|
+| `"*"`, or `NotPrincipal` | Anyone, with a note on a condition that is not read. Where every condition is on a source key, as a service |
+| A role or a user of the account of the queue or topic | As by a right of its own; without one in the state, a trace |
+| That account itself | Nothing beside the policies of its roles |
+| A role or a user of another account that has a queue or a topic in the state | The rule for a role of another account above; without one in the state, a trace. The account itself: nothing beside the policies of its roles |
+| Any other account, or a principal of one | A sender outside the state |
+| A unique id, a federated or a canonical principal | A trace |
+| A service, or `"*"` under source keys only | As for a function: anyone without a source that narrows it or with one of any account; for a queue, a topic of the state in `aws:SourceArn` delivers to it, with a subscription in the state or without; anything else is a trace |
+
+**A policy that the state does not give,** by a null, or that is no JSON, is a trace. `""` is no policy.
+
+**The policy that AWS gives each topic** lets `"*"` publish under `AWS:SourceOwner`, the account of the topic. By the table it is a trace. Amazon SNS says that the key is ["set by some AWS services when they publish"](https://docs.aws.amazon.com/sns/latest/dg/sns-access-policy-use-cases.html), and not whether a role of the account has it when it publishes.
+
+**Traces that are no permission:**
+
+- An `aws_sns_topic_subscription` that delivers to the queue from a topic outside the state, or one with the protocol `sqs`, or none, that does not name its endpoint.
+- Any other resource, of whatever provider, whose attributes hold the ARN of the queue or the topic: a bucket notification, a rule's target, an alarm, the destination or the dead-letter queue of a function or of an event source mapping. Not the types of `INERT`, as for a function. A resource of `awscc` for a queue or a topic also by the URL of the queue.
+
+**Dead letters.** A queue delivers to the queue that its `redrive_policy` names, or an `aws_sqs_queue_redrive_policy` for it, and a topic to the one that the `redrive_policy` of its subscription names: whoever puts a message into the first has it in the second. Pub/Sub is read so since S3c. Where the first is not in the state, it is a trace. No page says whether the policy of the dead-letter queue is asked, so it is not.
+
+### Limits of the senders
+
+- **The policy that AWS gives each topic keeps every topic unread.** `noUnseenCallers` settles no trace, so a function behind a topic with that policy is never `met` until the user writes `override <Topic> { sendersUnread: false }`.
+- A right of another state on a queue or a topic, of which this state shows nothing, is not doubted for the queue itself. For a function behind it `noUnseenCallers` is the word (Decision 4).
+- A null in a `redrive_policy` is read as none.
+- `cannot(X, "write", <Queue>)` reads the permission sets, in which a policy that is not read gives no deed, as before, and a note says so.
+- Pub/Sub topics are read as S3c reads them, until P54d.
 
 ## Stages
 
@@ -404,6 +447,7 @@ The user is to confirm them. Without 1 to 9 and 11 a check says `met` wrongly.
 |---|---|
 | P54a | The language and both checks: Decisions 2, 3 and 4 |
 | P54b | AWS functions: URLs, permissions and direct calls (Decision 5). [Implemented](#implemented-p54b) |
+| After P54b | [Senders of queues and topics](#senders-of-queues-and-topics), and no price for a right to call |
 | P54c | API Gateway, VPC links, and load balancers with a function as the target (Decisions 2 and 6) |
 | P54d | Cloud Run and Cloud Run functions (Decision 7) |
 

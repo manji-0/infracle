@@ -17,7 +17,7 @@ const SfnStateMachineFlow: Component = { label: "aws_sfn_state_machine.flow", ty
 const S3BucketUploads: Component = { label: "aws_s3_bucket.uploads", type: "s3", in: ApNortheast1, shareable: true, marked: true, terraform: "aws_s3_bucket.uploads" }
 const SecurityGroupApp: Firewall = { label: "aws_security_group.app", allowsAll: true, terraform: "aws_security_group.app" }
 const SecurityGroupLb: Firewall = { label: "aws_security_group.lb", allowsAll: true, terraform: "aws_security_group.lb" }
-const SnsTopicNews: Component = { label: "aws_sns_topic.news", type: "topic", in: ApNortheast1, senders: [], deliversTo: [SnsTopicNewsReaders], account: AwsAccount111111111111, shareable: true, marked: true, terraform: "aws_sns_topic.news" }
+const SnsTopicNews: Component = { label: "aws_sns_topic.news", type: "topic", in: ApNortheast1, senders: [], sendersUnread: true, deliversTo: [SnsTopicNewsReaders], account: AwsAccount111111111111, shareable: true, marked: true, terraform: "aws_sns_topic.news" }
 const SqsQueueJobs: Component = { label: "aws_sqs_queue.jobs", type: "queue", in: ApNortheast1, senders: [], deliversTo: [SqsQueueJobsReaders], account: AwsAccount111111111111, shareable: true, marked: true, terraform: "aws_sqs_queue.jobs" }
 const SnsTopicNewsReaders: Role = { label: "aws_sns_topic.news (readers)", needs: 1 }
 const SqsQueueJobsReaders: Role = { label: "aws_sqs_queue.jobs (readers)", needs: 1 }
@@ -104,6 +104,7 @@ const UnreadGuardrails2: Guardrail = { label: "resource control policies of 1111
 // note: aws_lambda_function_url.console: it asks for no authorization, and the state does not hold the policy of the function whole; read as open to anyone
 // note: aws_lambda_permission.anyones_rule: it lets events.amazonaws.com call aws_lambda_function.fn["anyones_rule"] for a resource of any account; read as letting anyone call it
 // note: aws_lambda_permission.org: the condition on aws:principalorgid is not read; read as letting anyone call aws_lambda_function.fn["org"]
+// note: aws_sns_topic.news: the state does not show everyone who sends to it, so it has sendersUnread: aws_sns_topic.news lets an AWS service send to it
 // note: Account444455556666: another account may send to aws_lambda_function.fn["partner"] (calls), aws_lambda_function_url.partner; read as a part an attacker may take over
 // note: aws_iam_role.ci: not read of its lambda actions: on a Lambda function (aws_lambda_function.fn["adds"], aws_lambda_function.fn["alias"], aws_lambda_function.fn["anyones_rule"] and 18 more), lambda:ListFunctions may read its settings and the values in them; lambda:AssociateRuntimeAlias, lambda:AssociateRuntimeVersion, lambda:CreateRuntime and 10 more by lambda:* may change the runtime it takes; lambda:DeleteFunctionConcurrency, lambda:PutFunctionConcurrency and lambda:PutFunctionScalingConfig may stop it by a limit of zero
 // note: aws_instance.app: the state gives null for its user data, as the provider also writes what is not set; it is read as giving nothing

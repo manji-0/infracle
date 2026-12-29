@@ -358,7 +358,7 @@ A function URL, an API gateway or a load balancer calls a function. A call is a 
 
 <!-- constrained-by ./callers.md#implemented-p54b -->
 
-`import terraform` writes these channels for AWS Lambda (P54b): `<Function>Calls` for the permissions and the rights to invoke, and one for each function URL. An API Gateway and Cloud Run are still to be written by hand. Where the state shows a trace of a caller, an API among them, the channel has `sendersUnread: true` and a note names the trace.
+`import terraform` writes these channels for AWS Lambda (P54b): `<Function>Calls` for the permissions and the rights to invoke, and one for each function URL. An API Gateway and Cloud Run are still to be written by hand. Where the state shows a trace of a caller, an API among them, the channel has `sendersUnread: true` and a note names the trace. The same goes for the SQS queues and SNS topics that it writes ([callers.md](./callers.md#senders-of-queues-and-topics)).
 
 ```text
 const Fns: Role = { label: "the function", needs: 1 }

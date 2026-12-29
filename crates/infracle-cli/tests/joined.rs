@@ -358,11 +358,31 @@ fn an_import_answers_both_forms_and_drift_compares_the_network_and_the_permissio
     let same = infracle(&["drift", path, state]);
     assert_eq!(same.code, 0, "{}", same.stdout);
     // Said by hand: nobody else calls the functions of the account. What the queue brings still gets there.
-    intent(
-        "override AwsAccount111122223333 { noUnseenCallers: true }\n\
-         cannot(Stranger, \"delete\", SqsQueueAudit).from(Internet).withFootholds(1)\n\
-         resistsCompromise(LambdaFunctionReporter, 2).withPermissions()",
+    // The role `ci` may send, and the state does not show who takes it: that is settled channel by channel.
+    let settled: String = [
+        "SnsTopicOrders",
+        "SqsQueueAudit",
+        "SqsQueueJobs",
+        "SqsQueuePartnerIn",
+        "SqsQueueResults",
+    ]
+    .iter()
+    .map(|c| format!("override {c} {{ sendersUnread: false }}\n"))
+    .collect();
+    let stranger = "cannot(Stranger, \"delete\", SqsQueueAudit) from Internet with footholds 1: ";
+    let claim = "override AwsAccount111122223333 { noUnseenCallers: true }\n\
+                 cannot(Stranger, \"delete\", SqsQueueAudit).from(Internet).withFootholds(1)\n";
+    intent(claim);
+    let got = checks(&infracle(&["verify", path]));
+    assert!(
+        got.contains(&format!("{stranger}not decided (the senders of ")),
+        "{got}"
     );
+    intent(&format!(
+        "{settled}override AwsAccount111122223333 {{ noUnseenCallers: true }}\n\
+         cannot(Stranger, \"delete\", SqsQueueAudit).from(Internet).withFootholds(1)\n\
+         resistsCompromise(LambdaFunctionReporter, 2).withPermissions()"
+    ));
     let got = checks(&infracle(&["verify", path]));
     assert!(got.contains(
         "cannot(Stranger, \"delete\", SqsQueueAudit) from Internet with footholds 1: met\n"

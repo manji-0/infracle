@@ -4,13 +4,13 @@
 //! of a queue. What the state shows of a caller and does not say whom it is, is a trace, and the channel is then
 //! `sendersUnread`: no trace may be left out, since a check would say `met` over it.
 
-use super::super::compute_aws::{self, some_of};
+use super::super::compute_aws::some_of;
 use super::super::iam::{Condition, Match, Template};
 use super::super::iam_actions::{Reading, Row, Target, ROWS};
-use super::super::iam_aws;
 use super::super::iam_aws::resource::{is_part_of, policy_of};
 use super::super::skeleton::Deed;
 use super::super::state::{Attr, Attrs, State};
+use super::who::{Loose, Reader, Subject, Traces, Way};
 use super::*;
 use std::collections::BTreeMap;
 
@@ -91,7 +91,7 @@ struct Called<'t> {
     qualifier: Option<&'t str>,
 }
 
-fn is_account(text: &str) -> bool {
+pub(super) fn is_account(text: &str) -> bool {
     text.len() == 12 && text.bytes().all(|b| b.is_ascii_digit())
 }
 
@@ -269,6 +269,9 @@ pub(in super::super) fn denies_by_url(st: &Statement) -> bool {
         && BY_URL.iter().any(|a| st.action.covers(a, false))
 }
 
+/// What a sender of these channels does, as a note says it.
+const CALL: &str = "call";
+
 // ---- who calls -----------------------------------------------------------------------------------------------
 
 /// The channel of the calls of a function, or of one of its URLs.
@@ -276,45 +279,26 @@ pub(super) struct Callee<'a> {
     pub resource: &'a Resource,
     pub function: &'a Resource,
     pub target: Target,
-    pub senders: Senders<'a>,
-    pub assumed: takers::Assumed<'a>,
-    /// What the state shows of callers it does not name.
-    traces: BTreeSet<String>,
+    pub way: Way<'a>,
 }
 
 impl<'a> Callee<'a> {
-    /// Adds whom an `Allow` lets call.
-    fn take(&mut self, found: Found<'a>) {
-        self.senders.all |= found.senders.all;
-        self.senders.outside.extend(found.senders.outside);
-        self.traces.extend(found.traces);
-        for part in found.senders.parts {
-            let known = self.senders.parts.contains(part) && !self.assumed.contains_key(part);
-            self.senders.parts.insert(part);
-            match found.assumed.get(part) {
-                None => {
-                    self.assumed.remove(part);
-                }
-                Some(by) if !known => {
-                    let mine = self.assumed.entry(part).or_default();
-                    mine.extend(by.iter().cloned());
-                }
-                Some(_) => {}
-            }
+    fn subject(&self) -> Subject<'static, 'a> {
+        static NONE: BTreeSet<&str> = BTreeSet::new();
+        Subject {
+            at: self.function,
+            verb: CALL,
+            read: &NONE,
         }
-    }
-
-    pub(super) fn is_unread(&self) -> bool {
-        !self.traces.is_empty() && !self.senders.all
     }
 
     /// Whether somebody may call by it. A URL is a channel all the same: it is there.
     fn is_used(&self) -> bool {
         self.target == Target::Url
-            || self.senders.all
-            || !self.traces.is_empty()
-            || !self.senders.parts.is_empty()
-            || !self.senders.outside.is_empty()
+            || self.way.senders.all
+            || !self.way.traces.is_empty()
+            || !self.way.senders.parts.is_empty()
+            || !self.way.senders.outside.is_empty()
     }
 
     fn word(&self) -> &'static str {
@@ -323,35 +307,6 @@ impl<'a> Callee<'a> {
             _ => "call",
         }
     }
-}
-
-/// What the state shows of the callers of each function without a permission: sources of events, subscriptions, target
-/// groups and what names the function.
-pub(super) type Traces<'a> = BTreeMap<&'a Address, BTreeSet<String>>;
-
-/// Whom one `Allow` lets call.
-#[derive(Default)]
-struct Found<'a> {
-    senders: Senders<'a>,
-    assumed: takers::Assumed<'a>,
-    traces: BTreeSet<String>,
-    /// The topics of the state that it is for, which are the way in.
-    topics: Vec<usize>,
-}
-
-/// A policy of the state whose holder is not in it: of a group, whose members it may not show, or attached to a role of
-/// another state.
-struct Loose {
-    owner: String,
-    statements: Vec<Statement>,
-}
-
-pub(super) struct Reader<'p, 's, 'a> {
-    pub p: &'p Pass<'a>,
-    pub ids: &'a Ids<'a>,
-    pub takers: &'s Takers<'a>,
-    /// The topics by ARN, with their place among the channels.
-    pub topics: HashMap<&'a str, usize>,
 }
 
 impl<'a> Reader<'_, '_, 'a> {
@@ -365,8 +320,8 @@ impl<'a> Reader<'_, '_, 'a> {
     ) -> (Vec<Callee<'a>>, Vec<(usize, &'a Address)>) {
         let mut out = Vec::new();
         let mut delivered = Vec::new();
-        let holders = self.holders(iam);
-        let loose = self.loose(iam);
+        let holders = self.holders(iam, is_on_calls);
+        let loose = self.loose(iam, is_on_calls);
         for r in self.ids.of_types(&[CALLS, URL]) {
             let Some(function) = function_of(self.ids, r) else {
                 continue;
@@ -379,16 +334,15 @@ impl<'a> Reader<'_, '_, 'a> {
                 resource: r,
                 function,
                 target,
-                senders: Senders::default(),
-                assumed: takers::Assumed::default(),
-                traces: BTreeSet::new(),
+                way: Way::default(),
             };
             self.by_identity(&mut c, &holders, &loose);
             self.by_policy(&mut c, &mut delivered, notes);
             if target == Target::Calls {
                 self.by_unseen_url(&mut c, &holders, &loose);
-                c.traces.extend(self.of_other_urls(function));
-                c.traces
+                c.way.traces.extend(self.of_other_urls(function));
+                c.way
+                    .traces
                     .extend(traces.remove(&function.address).unwrap_or_default());
             }
             if c.is_used() {
@@ -419,93 +373,6 @@ impl<'a> Reader<'_, '_, 'a> {
             .collect()
     }
 
-    /// The roles and the users of the state that hold some action on a function, each with its statements.
-    fn holders(&self, iam: &mut Iam<'a>) -> Vec<(&'a Resource, Vec<Statement>)> {
-        let quiet = &mut Notes::default();
-        let all = self.ids.of_types(&["aws_iam_role", USER]);
-        let read = all.into_iter().map(|r| {
-            iam.load(r, quiet);
-            let own = &iam.read[&r.address];
-            let statements = own.iter().flat_map(|p| &p.statements);
-            let mut statements: Vec<Statement> =
-                statements.filter(|st| is_on_calls(st)).cloned().collect();
-            if own.iter().any(|p| p.unread) {
-                // One that is not read may allow it.
-                statements.push(iam::allow_everything());
-            }
-            (r, statements)
-        });
-        let allows =
-            |(_, own): &(_, Vec<Statement>)| own.iter().any(|st| st.effect == Effect::Allow);
-        read.filter(allows).collect()
-    }
-
-    /// The policies that no role and no user of the state shows to be its own.
-    fn loose(&self, iam: &Iam<'a>) -> Vec<Loose> {
-        let ids = self.ids;
-        let mut out: Vec<(String, Vec<Statement>)> = Vec::new();
-        let read = |text: Option<&str>| match text.map(iam::statements) {
-            Some(Ok(list)) => list,
-            // One that is not read may allow it.
-            _ => vec![iam::allow_everything()],
-        };
-        let of_role = |r: &Resource| {
-            let role = r.attrs.text("role");
-            role.is_some_and(|n| !iam.names.roles(n, None).is_empty())
-        };
-        for r in ids.of_type("aws_iam_role_policy") {
-            if !of_role(r) {
-                out.push((r.address.to_string(), read(r.attrs.text("policy"))));
-            }
-        }
-        for ty in ["aws_iam_user_policy", "aws_iam_group_policy"] {
-            for r in ids.of_type(ty) {
-                out.push((r.address.to_string(), read(r.attrs.text("policy"))));
-            }
-        }
-        for r in ids.of_type("aws_ssoadmin_permission_set_inline_policy") {
-            out.push((r.address.to_string(), read(r.attrs.text("inline_policy"))));
-        }
-        for (ty, key) in [
-            ("aws_iam_role_policy_attachment", "policy_arn"),
-            ("aws_iam_user_policy_attachment", "policy_arn"),
-            ("aws_iam_group_policy_attachment", "policy_arn"),
-            ("aws_iam_policy_attachment", "policy_arn"),
-            (
-                "aws_ssoadmin_managed_policy_attachment",
-                "managed_policy_arn",
-            ),
-        ] {
-            for r in ids.of_type(ty) {
-                let mine = ty == "aws_iam_role_policy_attachment" && of_role(r);
-                let shared = ty == "aws_iam_policy_attachment"
-                    && r.attrs.texts("groups").is_empty()
-                    && r.attrs.texts("users").is_empty()
-                    && r.attrs
-                        .texts("roles")
-                        .iter()
-                        .all(|n| !iam.names.roles(n, None).is_empty());
-                if mine || shared {
-                    continue;
-                }
-                let arn = r.attrs.text(key).unwrap_or_default();
-                let statements = match iam.customer.get(arn) {
-                    Some(c) => read(c.attrs.text("policy")),
-                    None => iam_aws::managed_doc(ids, arn).statements(),
-                };
-                out.push((r.address.to_string(), statements));
-            }
-        }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        out.into_iter()
-            .map(|(owner, statements)| Loose {
-                owner,
-                statements: statements.into_iter().filter(is_on_calls).collect(),
-            })
-            .filter(|l| l.statements.iter().any(|st| st.effect == Effect::Allow))
-            .collect()
-    }
-
     /// The roles, the users and the loose policies that let somebody call by `c`. A role of another account is read as
     /// let in by the policy of the function, which the state never shows whole: an alias has one of its own.
     fn by_identity(
@@ -518,84 +385,17 @@ impl<'a> Reader<'_, '_, 'a> {
         let auth = auth_of(c.resource);
         for (r, own) in holders {
             if may_call(own, &rows, |st, a| counts(st, a, auth)) {
-                self.add(r, &mut c.senders.parts, &mut c.assumed, &mut c.traces);
+                self.add(r, CALL, &mut c.way);
             }
         }
         for l in loose {
             if may_call(&l.statements, &rows, |st, a| counts(st, a, auth)) {
                 let of = &l.owner;
-                c.traces
+                c.way
+                    .traces
                     .insert(format!("whoever {of} is attached to may call it"));
             }
         }
-    }
-
-    /// Adds the parts that act as the role or the user `r`, and says who else may.
-    fn add(
-        &self,
-        r: &'a Resource,
-        parts: &mut BTreeSet<&'a Address>,
-        assumed: &mut takers::Assumed<'a>,
-        traces: &mut BTreeSet<String>,
-    ) {
-        let mut all = self.takers.iter();
-        let by = all.find(|(t, _)| t.address == r.address);
-        let by = by.map_or(&[][..], |(_, by)| by.as_slice());
-        takers::add(by, parts, assumed);
-        let at = &r.address;
-        if r.tf_type == USER {
-            traces.insert(format!("whoever holds a login of {at} may call it"));
-        } else if by.is_empty() {
-            traces.insert(format!(
-                "{at} may call it, and no part of the state is all who take it"
-            ));
-        } else if let Some(who) = self.takes_too(r, by) {
-            traces.insert(format!("{at} may call it, and {who}"));
-        }
-    }
-
-    /// Who may act as the role beside the parts `by` that do, as far as its trust says.
-    fn takes_too(&self, role: &Resource, by: &[Taker<'a>]) -> Option<String> {
-        for t in by {
-            let compute = self.p.compute.get(t.part);
-            if compute.is_some_and(|c| c.target == Target::StateMachine) {
-                return Some(format!("whoever starts {} makes it do so", t.part));
-            }
-        }
-        let trust = role.attrs.text("assume_role_policy").map(iam::statements);
-        let Some(Ok(trust)) = trust else {
-            return Some("its trust is not read".to_string());
-        };
-        let types: Vec<&str> = by.iter().map(|t| t.part.tf_type()).collect();
-        for st in trust.iter().filter(|st| st.effect == Effect::Allow) {
-            let Principal::Object {
-                aws,
-                service,
-                federated,
-                canonical,
-            } = &st.principal
-            else {
-                return Some("its trust lets anybody take it".to_string());
-            };
-            let of_part = |s: &&String| {
-                let s = s.strip_suffix(".cn").unwrap_or(s);
-                let mut all = types.iter();
-                all.any(|ty| compute_aws::services_of(ty).contains(&s))
-            };
-            let of_pod = |f: &&String| {
-                let mut all = by.iter();
-                all.any(|t| matches!(&t.by, Identity::Credential(l) if l == *f))
-            };
-            let mut others = aws.iter().flatten().chain(canonical);
-            let mut others = others
-                .next()
-                .or_else(|| service.iter().find(|s| !of_part(s)));
-            others = others.or_else(|| federated.iter().find(|f| !of_pod(f)));
-            if let Some(who) = others {
-                return Some(format!("its trust lets {who} take it"));
-            }
-        }
-        None
     }
 
     /// What the resource policy of the function lets call by `c`.
@@ -610,7 +410,7 @@ impl<'a> Reader<'_, '_, 'a> {
         let auth = auth_of(c.resource);
         let maybe = self.unclear_policies(c.function);
         for (owner, why) in &maybe {
-            c.traces.insert(format!("{owner} {why}"));
+            c.way.traces.insert(format!("{owner} {why}"));
         }
         for (owner, st) in &policy.statements {
             if maybe.contains_key(owner) || st.effect != Effect::Allow {
@@ -626,20 +426,20 @@ impl<'a> Reader<'_, '_, 'a> {
             if !touches(st, c.function) || !ROWS.iter().any(lets) {
                 continue;
             }
-            let mut found = self.principals(st, owner, c.function, notes);
+            let mut found = self.principals(st, owner, &c.subject(), notes);
             if c.target == Target::Calls {
                 delivered.extend(found.topics.iter().map(|i| (*i, &c.function.address)));
             } else if !found.topics.is_empty() && !is_direct(st) {
                 // A topic calls by no URL, so the statement does not say who does.
                 let trace = format!("{owner} lets a topic call it, which calls by no URL");
-                found.traces.insert(trace);
+                found.way.traces.insert(trace);
             }
-            c.take(found);
+            c.way.take(found.way);
         }
         if c.target == Target::Url && auth != Some("AWS_IAM") && !policy.known {
             // "Your function's resource-based policy must grant public access before your function URL can receive
             // requests", and the console writes that policy.
-            if !c.senders.all {
+            if !c.way.senders.all {
                 notes.beside(
                     &c.resource.address,
                     match auth {
@@ -649,7 +449,7 @@ impl<'a> Reader<'_, '_, 'a> {
                     },
                 );
             }
-            c.senders.all = true;
+            c.way.senders.all = true;
         }
     }
 
@@ -684,164 +484,6 @@ impl<'a> Reader<'_, '_, 'a> {
         out
     }
 
-    /// Whom an `Allow` of the policy of `f` names.
-    fn principals(
-        &self,
-        st: &Statement,
-        owner: &str,
-        f: &'a Resource,
-        notes: &mut Notes,
-    ) -> Found<'a> {
-        let mut out = Found::default();
-        let home = f.arn().and_then(|a| a.split(':').nth(4)).unwrap_or("");
-        let Principal::Object {
-            aws,
-            service,
-            federated,
-            canonical,
-        } = &st.principal
-        else {
-            self.anyone(st, owner, f, &mut out, notes);
-            return out;
-        };
-        for who in aws.iter().flatten() {
-            let account = account_of(who);
-            if who == "*" {
-                self.anyone(st, owner, f, &mut out, notes);
-            } else if !is_account(account) {
-                out.traces.insert(format!("{owner} lets {who} call it"));
-            } else if account != home {
-                let of = Identity::Account(account.to_string());
-                out.senders.outside.insert(of);
-            } else if who != account && !who.ends_with(":root") {
-                // The account itself hands the right on to the policies of its roles, which are read.
-                let mut all = self.ids.of_types(&["aws_iam_role", USER]).into_iter();
-                let named = all.find(|r| {
-                    let arn = r.arn();
-                    arn.is_some_and(|a| a == who || is_session_of(who, a))
-                });
-                let Found {
-                    senders,
-                    assumed,
-                    traces,
-                    ..
-                } = &mut out;
-                match named {
-                    Some(r) => self.add(r, &mut senders.parts, assumed, traces),
-                    None => {
-                        traces.insert(format!("{owner} lets {who} call it"));
-                    }
-                }
-            }
-        }
-        for who in service {
-            self.service(st, Some(who), owner, f, &mut out, notes);
-        }
-        for who in federated.iter().chain(canonical) {
-            out.traces.insert(format!("{owner} lets {who} call it"));
-        }
-        if aws.is_none() && service.is_empty() && federated.is_empty() && canonical.is_empty() {
-            out.traces.insert(format!(
-                "{owner} names whom it lets call it in no way that is read"
-            ));
-        }
-        out
-    }
-
-    fn anyone(
-        &self,
-        st: &Statement,
-        owner: &str,
-        f: &'a Resource,
-        out: &mut Found<'a>,
-        notes: &mut Notes,
-    ) {
-        if for_services(st) {
-            self.service(st, None, owner, f, out, notes);
-            return;
-        }
-        out.senders.all = true;
-        let keys: Vec<String> = st.condition_keys().into_iter().flatten().collect();
-        let unread = keys.iter().map(String::as_str);
-        let unread: Vec<&str> = unread.filter(|k| !HOW.contains(k)).collect();
-        if !unread.is_empty() {
-            notes.beside(
-                owner,
-                format!(
-                    "the condition on {} is not read; read as letting anyone call {}",
-                    unread.join(", "),
-                    f.address
-                ),
-            );
-        }
-    }
-
-    /// An `Allow` for a service, or for anyone on behalf of a resource. The resource of the state that it names is the way
-    /// in. "If you grant permission to a service principal without specifying the source, other accounts could
-    /// potentially configure resources in their account to invoke your Lambda function" (AddPermission).
-    fn service(
-        &self,
-        st: &Statement,
-        service: Option<&str>,
-        owner: &str,
-        f: &'a Resource,
-        out: &mut Found<'a>,
-        notes: &mut Notes,
-    ) {
-        let who = service.unwrap_or("an AWS service");
-        let narrows = |c: &&Condition| is_strict(c) && !c.values.iter().any(|v| v == "*");
-        let strict: Vec<&Condition> = st.condition.iter().flatten().filter(narrows).collect();
-        let (sources, others): (Vec<&Condition>, Vec<&Condition>) =
-            strict.into_iter().partition(|c| c.key == "aws:sourcearn");
-        let mut open = sources.is_empty() && others.is_empty();
-        let trace = format!("{owner} lets {who} call it");
-        if sources.is_empty() && !others.is_empty() {
-            out.traces.insert(trace.clone());
-        }
-        for source in sources.first().iter().flat_map(|c| &c.values) {
-            let is =
-                |name: &str| service.is_none_or(|s| s.strip_suffix(".cn").unwrap_or(s) == name);
-            let account = source.split(':').nth(4).unwrap_or("");
-            let wild = |t: &str| t.contains(['*', '?']);
-            let of_any = source.starts_with("arn:") || source.starts_with(['*', '?']);
-            if others.is_empty() && of_any && wild(source) && (account.is_empty() || wild(account))
-            {
-                open = true;
-            } else if let (true, Some(topic)) = (
-                is("sns.amazonaws.com"),
-                self.topics.get(source.as_str()).copied(),
-            ) {
-                out.topics.push(topic);
-            } else if is("elasticloadbalancing.amazonaws.com") && self.is_carried(source, f) {
-                // The load balancer of the state calls it, by the target group that it fulfils.
-            } else {
-                out.traces.insert(format!("{trace} for {source}"));
-            }
-        }
-        if open {
-            out.senders.all = true;
-            notes.beside(
-                owner,
-                format!(
-                    "it lets {who} call {} for a resource of any account; read as letting anyone call it",
-                    f.address
-                ),
-            );
-        }
-    }
-
-    /// Whether a load balancer of the state forwards to the target group, and the function is in it.
-    fn is_carried(&self, group: &str, f: &Resource) -> bool {
-        let mut groups = self.ids.of_type("aws_lb_target_group").iter();
-        let Some(tg) = groups.find(|t| t.arn() == Some(group)) else {
-            return false;
-        };
-        let calling = f
-            .arn()
-            .map(|a| super::super::registry::target_groups_calling(a, self.ids));
-        self.p.is_forwarded_to(&tg.address) && calling.is_some_and(|all| all.contains(&&tg.address))
-    }
-
     /// Who may call the function by a URL alone, where no URL of the state is the one: there may be one elsewhere. Whom
     /// the state names is a sender here. A URL more takes nothing away that it does not say itself.
     fn by_unseen_url(
@@ -858,12 +500,12 @@ impl<'a> Reader<'_, '_, 'a> {
             |own: &[Statement]| may_call(own, &of_url, |st, a| by_url_alone(self.ids, f, st, a));
         for (r, own) in holders {
             if elsewhere(own) {
-                self.add(r, &mut c.senders.parts, &mut c.assumed, &mut c.traces);
+                self.add(r, CALL, &mut c.way);
             }
         }
         for l in loose {
             if elsewhere(&l.statements) {
-                c.traces.insert(format!(
+                c.way.traces.insert(format!(
                     "whoever {} is attached to may call a URL of it",
                     l.owner
                 ));
@@ -878,14 +520,14 @@ impl<'a> Reader<'_, '_, 'a> {
             if !touches(st, f) || !by_url(st).any(|(a, _)| by_url_alone(self.ids, f, st, a)) {
                 continue;
             }
-            let mut found = self.principals(st, owner, c.function, &mut Notes::default());
-            if found.senders.all || (!is_direct(st) && !found.topics.is_empty()) {
-                found.senders.all = false;
-                found.traces.insert(format!(
+            let mut found = self.principals(st, owner, &c.subject(), &mut Notes::default());
+            if found.way.senders.all || (!is_direct(st) && !found.topics.is_empty()) {
+                found.way.senders.all = false;
+                found.way.traces.insert(format!(
                     "{owner} opens a URL of it that the state does not hold"
                 ));
             }
-            c.take(found);
+            c.way.take(found.way);
         }
     }
 
@@ -902,8 +544,8 @@ impl<'a> Reader<'_, '_, 'a> {
     }
 
     fn note(&self, c: &Callee<'a>, notes: &mut Notes) {
-        if c.is_unread() {
-            let all: Vec<&str> = c.traces.iter().map(String::as_str).collect();
+        if c.way.is_unread() {
+            let all: Vec<&str> = c.way.traces.iter().map(String::as_str).collect();
             notes.beside(
                 match c.target {
                     Target::Url => &c.resource.address,
@@ -1028,28 +670,51 @@ fn texts_in<'t>(value: &'t Attr, out: &mut Vec<&'t str>) {
     }
 }
 
-/// Whether a text holds the ARN of the function, whole or before a version or an alias.
-fn holds(text: &str, arn: &str) -> bool {
-    text.match_indices(arn).any(|(at, _)| {
-        let next = text[at + arn.len()..].chars().next();
-        !next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+/// Whether a text holds the ARN or the URL of a resource, whole or before a version or an alias. A queue `x` is not the
+/// queue `x.fifo`.
+pub(super) fn holds(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        let rest = &text[at + name.len()..];
+        let next = rest.chars().next();
+        let longer = next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        !longer && !rest.starts_with(".fifo")
     })
 }
 
-/// What names a function and may call it: an API, a rule, a notification, a distribution whose requests a function
-/// answers at the edge, the destination of what another function returns. A resource of another provider is not read, so
-/// that it names the function is all there is.
-pub(super) fn name_it<'a>(ids: &'a Ids<'a>, functions: &[&'a Resource], traces: &mut Traces<'a>) {
-    for r in ids.resources() {
-        let mut texts = Vec::new();
-        if r.tf_type == "aws_lambda_function_event_invoke_config" {
-            // Its function calls the destination by its own role, which the state may not hold.
-            for block in r.attrs.blocks("destination_config") {
-                block.iter().for_each(|(_, a)| texts_in(a, &mut texts));
-            }
-        } else if !is_inert(&r.tf_type) {
-            r.attrs.iter().for_each(|(_, a)| texts_in(a, &mut texts));
+/// The texts by which a resource may say to whom it gives something. A function, its settings and an event source mapping
+/// name where what they could not handle goes, or what a function returns: whoever gives the function its event may have
+/// chosen it, and the function sends it by a role that the state may not hold.
+fn texts_of(r: &Resource) -> Vec<&str> {
+    let mut texts = Vec::new();
+    let block = match r.tf_type.as_str() {
+        "aws_lambda_function" => "dead_letter_config",
+        "aws_lambda_function_event_invoke_config" | "aws_lambda_event_source_mapping" => {
+            "destination_config"
         }
+        ty => {
+            if !is_inert(ty) {
+                r.attrs.iter().for_each(|(_, a)| texts_in(a, &mut texts));
+            }
+            return texts;
+        }
+    };
+    for b in r.attrs.blocks(block) {
+        b.iter().for_each(|(_, a)| texts_in(a, &mut texts));
+    }
+    texts
+}
+
+/// What names a function, a queue or a topic and may give it something: an API, a rule, a notification, an alarm, a
+/// distribution whose requests a function answers at the edge, the destination of what another function returns. A
+/// resource of another provider is not read, so that it names it is all there is.
+pub(super) fn name_it<'a>(
+    ids: &'a Ids<'a>,
+    functions: &[&'a Resource],
+    channels: &[&'a Resource],
+    traces: &mut Traces<'a>,
+) {
+    let all: Vec<&'a Resource> = functions.iter().chain(channels).copied().collect();
+    for r in ids.resources() {
         let of_one = OF_ANOTHER_PROVIDER.iter().find(|(ty, _)| r.tf_type == *ty);
         if let Some((_, key)) = of_one {
             for f in functions {
@@ -1058,15 +723,26 @@ pub(super) fn name_it<'a>(ids: &'a Ids<'a>, functions: &[&'a Resource], traces: 
                     of.insert(format!("{} names it", r.address));
                 }
             }
-            continue;
         }
-        texts.retain(|t| t.contains(":function:"));
+        let mut texts = texts_of(r);
+        // The policy of a queue names it by its URL there.
+        let by_url = r.tf_type.starts_with("awscc_sqs_");
+        texts.retain(|t| {
+            by_url
+                || [":function:", ":sqs:", ":sns:"]
+                    .iter()
+                    .any(|s| t.contains(s))
+        });
         if texts.is_empty() {
             continue;
         }
-        for f in functions {
-            let arn = f.arn().unwrap_or_default();
-            if texts.iter().any(|t| holds(t, arn)) {
+        for f in &all {
+            if of_one.is_some() && f.tf_type == FUNCTION {
+                continue;
+            }
+            let url = f.attrs.text("url").filter(|u| by_url && !u.is_empty());
+            let mut forms = f.arn().into_iter().chain(url);
+            if forms.any(|name| texts.iter().any(|t| holds(t, name))) {
                 let of = traces.entry(&f.address).or_default();
                 of.insert(format!("{} names it", r.address));
             }
@@ -1112,14 +788,8 @@ pub(super) fn declare(p: &mut Pass<'_>, callees: &[Callee<'_>]) -> Result<(), Bu
     let mut named = Vec::new();
     for c in callees {
         let region = p.region_named(arn_parts(c.function)?.0);
-        let mut fields = vec![
-            Field::Type(c.word()),
-            Field::In(vec![region]),
-            c.senders.field(),
-        ];
-        if c.is_unread() {
-            fields.push(Field::SendersUnread);
-        }
+        let mut fields = vec![Field::Type(c.word()), Field::In(vec![region])];
+        fields.extend(c.way.fields());
         let reads = [&c.function.address];
         fields.push(messaging::delivers_to(&c.resource.address, &reads));
         named.push(p.declare_channel(c.resource, Ty::Component, fields));

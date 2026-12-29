@@ -719,7 +719,9 @@ fn drift_takes_the_claim_as_the_users_word_and_compares_unread_senders() {
     assert!(drift("").is_empty());
     assert!(drift("override LambdaFunctionNotifier { noUnseenCallers: true }").is_empty());
     assert!(drift("override AwsAccount111122223333 { noUnseenCallers: true }").is_empty());
-    let unread = drift("override SqsQueueJobs { sendersUnread: true }");
+    // Anyone may send to it, so nobody is left whom the state does not name.
+    let open = "override SqsQueueOpen { sendersAll: false, senders: [], sendersUnread: true }";
+    let unread = drift(open);
     assert_eq!(unread.len(), 1, "{unread:?}");
     assert!(
         unread[0].contains("sendersUnread: model true, state false"),
