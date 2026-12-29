@@ -20,7 +20,7 @@ const Worker: Role = { label: "worker 関数", needs: 1, requires: [Store] }
 override const LambdaFunctionFnApi: Lambda = { label: "Lambda api", in: ApNortheast1,
   fulfils: [ApiFn, LambdaFunctionFnApiCallsReaders], terraform: "aws_lambda_function.fn[\"api\"]" }
 override const LambdaFunctionFnWorker: Lambda = { label: "Lambda worker", in: ApNortheast1,
-  fulfils: [SqsQueueOrdersReaders, Worker], terraform: "aws_lambda_function.fn[\"worker\"]" }
+  fulfils: [SqsQueueOrdersReaders, Worker, LambdaFunctionFnWorkerCallsReaders], terraform: "aws_lambda_function.fn[\"worker\"]" }
 // The generated queue and topic are plain Components with no figure; a user switches them to
 // the Sqs and Sns presets to get the SLA.
 override const SqsQueueOrders: Sqs = { label: "SQS orders", in: ApNortheast1,

@@ -1,0 +1,53 @@
+// expect: resistsCompromise(LambdaFunctionFnOpen, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnKeyed, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnQuick, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnGate, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnRestOpen, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnRestGate, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnRestPolicy, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnDocOpen, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnWorker, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnNews, 0) from Internet unmet; resistsCompromise(InstanceAppLinked, 0) from Internet unmet; resistsCompromise(InstanceAppClassic, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnIam, 0) from Internet met; resistsCompromise(LambdaFunctionFnSocket, 1) from Internet met; resistsCompromise(LambdaFunctionFnDocIam, 1) from Internet met; resistsCompromise(LambdaFunctionFnIdle, 1) from Internet met; resistsCompromise(LambdaFunctionFnToken, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnDocToken, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnRestPool, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnGuarded, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnGuarded, 1) from Internet unmet; resistsCompromise(LambdaFunctionFnRestGuarded, 1) from Internet unmet; resistsCompromise(LambdaFunctionFnManual, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnRestIam, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnPrivate, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnStageBlue, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnGone, 0) from Internet notdecided; can(IamRoleApp, "write", Apigatewayv2ApiWebIam) notdecided; cannot(IamRoleApp, "write", LambdaFunctionFnIam) met; cannot(IamRoleApp, "write", Apigatewayv2ApiWebToken) met
+// The hand-written part of the model of prototype/terraform/patterns/aws-api-gateway/state.json, with one function for
+// each form in which somebody may call through Amazon API Gateway (docs/callers.md, Implemented (P54c)).
+// The user says that the state holds every caller and every denial. That settles no trace of a caller in the state.
+extends "./generated.infra"
+
+const Internet: Network = { label: "internet" }
+override AwsAccount111111111111 { noUnseenCallers: true, noUnseenDenials: true }
+// Somebody else's machine on the internet, so that the network is one that somebody is on.
+const Edge: Component = { label: "edge", type: "external", scope: "external", attaches: [Internet], compromisable: false }
+
+// Anybody calls them: no authorization, a key, a quick create, a Lambda authorizer, a document without `security`, and a
+// resource policy that lets anyone in where the method asks for IAM.
+resistsCompromise(LambdaFunctionFnOpen, 0)
+resistsCompromise(LambdaFunctionFnKeyed, 0)
+resistsCompromise(LambdaFunctionFnQuick, 0)
+resistsCompromise(LambdaFunctionFnGate, 0)
+resistsCompromise(LambdaFunctionFnRestOpen, 0)
+resistsCompromise(LambdaFunctionFnRestGate, 0)
+resistsCompromise(LambdaFunctionFnRestPolicy, 0)
+resistsCompromise(LambdaFunctionFnDocOpen, 0)
+
+// By a queue and a topic that the API sends to, and by a VPC link of each version.
+resistsCompromise(LambdaFunctionFnWorker, 0)
+resistsCompromise(LambdaFunctionFnNews, 0)
+resistsCompromise(InstanceAppLinked, 0)
+resistsCompromise(InstanceAppClassic, 0)
+
+// They ask for IAM, and the stage runs what the state holds. Nobody calls them who has no right to.
+resistsCompromise(LambdaFunctionFnIam, 0)
+resistsCompromise(LambdaFunctionFnSocket, 1)
+resistsCompromise(LambdaFunctionFnDocIam, 1)
+resistsCompromise(LambdaFunctionFnIdle, 1)
+
+// Whoever has a token calls them, and the authorizer that says who has one is reached.
+resistsCompromise(LambdaFunctionFnToken, 0)
+resistsCompromise(LambdaFunctionFnDocToken, 0)
+resistsCompromise(LambdaFunctionFnRestPool, 0)
+resistsCompromise(LambdaFunctionFnGuarded, 0)
+resistsCompromise(LambdaFunctionFnGuarded, 1)
+resistsCompromise(LambdaFunctionFnRestGuarded, 1)
+
+// The state does not show who calls: an old deployment, a private API, a stage variable, an API that is not in the state.
+resistsCompromise(LambdaFunctionFnManual, 0)
+resistsCompromise(LambdaFunctionFnRestIam, 0)
+resistsCompromise(LambdaFunctionFnPrivate, 0)
+resistsCompromise(LambdaFunctionFnStageBlue, 0)
+resistsCompromise(LambdaFunctionFnGone, 0)
+
+// The right to call an API is a write of its channel, and no write of the function.
+can(IamRoleApp, "write", Apigatewayv2ApiWebIam)
+cannot(IamRoleApp, "write", LambdaFunctionFnIam)
+cannot(IamRoleApp, "write", Apigatewayv2ApiWebToken)

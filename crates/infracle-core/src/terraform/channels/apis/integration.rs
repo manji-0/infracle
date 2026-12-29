@@ -205,7 +205,14 @@ impl<'a> Parts<'_, '_, 'a> {
         if ty.as_deref() == Some("MOCK") {
             return out;
         }
-        if i.by_link {
+        // Only a link leads to these, so an integration that names one goes through one, whatever it says.
+        let private = [":elasticloadbalancing:", ":servicediscovery:"];
+        let named = i.uri.into_iter().chain(i.target);
+        if i.by_link
+            || named
+                .into_iter()
+                .any(|t| private.iter().any(|p| t.contains(p)))
+        {
             self.through_link(i, &mut out);
             return out;
         }

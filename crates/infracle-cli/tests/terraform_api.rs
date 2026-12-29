@@ -1683,6 +1683,17 @@ fn a_vpc_link_leads_to_the_load_balancer() {
             "unmet",
         ),
         (
+            "a listener without a word of a link",
+            app(
+                http(json!({"connection_type": null, "connection_id": null})),
+                alb(),
+                both(),
+            ),
+            vec![front],
+            vec![],
+            "unmet",
+        ),
+        (
             "a link that the state does not hold",
             app(http(json!({"connection_id": "l9"})), alb(), both()),
             vec![front],
@@ -2040,4 +2051,27 @@ fn a_document_holds_routes() {
             "not decided",
         ),
     ]);
+}
+
+/// Every form in one state, made with `terraform` and mock providers. The answers are in the header of the intent, which
+/// every sample's test reads.
+#[test]
+fn the_sample_is_what_the_import_writes() {
+    let state = "prototype/terraform/patterns/aws-api-gateway/state.json";
+    let r = infracle(&["import", "terraform", state]);
+    assert_eq!(
+        r.stdout,
+        sample_text("terraform-api-gateway/generated.infra")
+    );
+    // Of the 24 functions, the one behind a stage variable and the one of a lost API have a trace left.
+    let traced = r.stdout.matches(" type: \"call\"").count();
+    assert_eq!(traced, 2, "{}", r.stdout);
+    let calls = [
+        "LambdaFunctionFnGoneCalls",
+        "LambdaFunctionFnStageBlueCalls",
+    ];
+    calls.map(|c| component(&r.stdout, c));
+    let model = sample("terraform-api-gateway/intent.infra");
+    let r = infracle(&["drift", &model, state]);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
 }
