@@ -283,12 +283,10 @@ pub(super) struct Callee<'a> {
 }
 
 impl<'a> Callee<'a> {
-    fn subject(&self) -> Subject<'static, 'a> {
-        static NONE: BTreeSet<&str> = BTreeSet::new();
+    fn subject(&self) -> Subject<'a> {
         Subject {
             at: self.function,
             verb: CALL,
-            read: &NONE,
         }
     }
 
@@ -725,14 +723,9 @@ pub(super) fn name_it<'a>(
             }
         }
         let mut texts = texts_of(r);
-        // The policy of a queue names it by its URL there.
-        let by_url = r.tf_type.starts_with("awscc_sqs_");
-        texts.retain(|t| {
-            by_url
-                || [":function:", ":sqs:", ":sns:"]
-                    .iter()
-                    .any(|s| t.contains(s))
-        });
+        // A queue also by its URL.
+        const OF: [&str; 4] = [":function:", ":sqs:", ":sns:", "://"];
+        texts.retain(|t| OF.iter().any(|s| t.contains(s)));
         if texts.is_empty() {
             continue;
         }
@@ -740,7 +733,7 @@ pub(super) fn name_it<'a>(
             if of_one.is_some() && f.tf_type == FUNCTION {
                 continue;
             }
-            let url = f.attrs.text("url").filter(|u| by_url && !u.is_empty());
+            let url = f.attrs.text("url").filter(|u| !u.is_empty());
             let mut forms = f.arn().into_iter().chain(url);
             if forms.any(|name| texts.iter().any(|t| holds(t, name))) {
                 let of = traces.entry(&f.address).or_default();

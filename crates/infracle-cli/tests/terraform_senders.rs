@@ -317,6 +317,14 @@ fn whom_the_policy_of_a_queue_lets_in_is_read_as_that_of_a_function() {
             NOBODY,
         ),
         (
+            "another account",
+            from(
+                json!({"AWS": format!("arn:aws:iam::{B}:root")}),
+                json!(null),
+            ),
+            "senders: [Account222222222222]",
+        ),
+        (
             "a unique id",
             from(json!({"AWS": "AROAEXAMPLEEXAMPLE"}), json!(null)),
             SOMEBODY,
@@ -485,4 +493,56 @@ fn dead_letters_are_delivered() {
     );
     let model = with(json!(""), &[elsewhere]);
     assert_eq!(senders(&model, "SqsQueueJobs"), SOMEBODY);
+}
+
+/// One queue more of the account that may send says nothing of who is in that account.
+#[test]
+fn another_account_stays_a_sender_where_the_state_has_a_queue_of_it() {
+    let lets = json!(doc(
+        json!([{"Effect": "Allow", "Action": "sqs:SendMessage", "Resource": JOBS,
+            "Principal": {"AWS": format!("arn:aws:iam::{B}:root")}}])
+    ));
+    let mut theirs = queue("theirs", json!(""));
+    theirs["values"]["arn"] = json!(format!("arn:aws:sqs:ap-northeast-1:{B}:theirs"));
+    for more in [vec![], vec![theirs]] {
+        let model = with(lets.clone(), &more);
+        assert_eq!(
+            senders(&model, "SqsQueueJobs"),
+            "senders: [Account222222222222]"
+        );
+    }
+}
+
+/// What does not say of which queue it is may be of each.
+#[test]
+fn a_policy_or_a_redrive_that_names_no_queue_is_a_trace_on_each() {
+    let nameless = |ty: &str, values: Value| res(&format!("{ty}.x"), values);
+    let open =
+        doc(json!([{"Effect": "Allow", "Action": "sqs:*", "Resource": "*", "Principal": "*"}]));
+    for r in [
+        nameless(
+            "aws_sqs_queue_policy",
+            json!({"queue_url": null, "policy": open}),
+        ),
+        nameless(
+            "aws_sqs_queue_redrive_policy",
+            json!({"queue_url": URL, "redrive_policy": null}),
+        ),
+        nameless(
+            "aws_sqs_queue_redrive_policy",
+            json!({"queue_url": URL, "redrive_policy": "{oops"}),
+        ),
+    ] {
+        let model = with(json!(""), std::slice::from_ref(&r));
+        assert_eq!(senders(&model, "SqsQueueJobs"), SOMEBODY, "{r}");
+    }
+    // A policy resource sets the whole policy, so what the queue itself has is from before.
+    let whole = nameless(
+        "aws_sqs_queue_policy",
+        json!({"queue_url": URL, "policy": ""}),
+    );
+    assert_eq!(
+        senders(&with(json!(null), &[whole]), "SqsQueueJobs"),
+        NOBODY
+    );
 }

@@ -67,11 +67,9 @@ impl<'a> Way<'a> {
 }
 
 /// What a policy is asked for: the function, the queue or the topic, and what one does to it, as a note says it.
-pub(super) struct Subject<'s, 'a> {
+pub(super) struct Subject<'a> {
     pub at: &'a Resource,
     pub verb: &'static str,
-    /// The other accounts of the state whose roles and users are read against the policy one by one.
-    pub read: &'s BTreeSet<&'s str>,
 }
 
 /// Whom one `Allow` lets in.
@@ -250,7 +248,7 @@ impl<'a> Reader<'_, '_, 'a> {
         &self,
         st: &Statement,
         owner: &str,
-        of: &Subject<'_, 'a>,
+        of: &Subject<'a>,
         notes: &mut Notes,
     ) -> Found<'a> {
         let mut out = Found::default();
@@ -274,7 +272,7 @@ impl<'a> Reader<'_, '_, 'a> {
                 out.way
                     .traces
                     .insert(format!("{owner} lets {who} {verb} it"));
-            } else if account != home && !of.read.contains(account) {
+            } else if account != home {
                 let account = Identity::Account(account.to_string());
                 out.way.senders.outside.insert(account);
             } else if who != account && !who.ends_with(":root") {
@@ -285,8 +283,6 @@ impl<'a> Reader<'_, '_, 'a> {
                     arn.is_some_and(|a| a == who || is_session_of(who, a))
                 });
                 match named {
-                    // One of another account needs a right of its own besides, by which it is read.
-                    Some(_) if account != home => {}
                     Some(r) => self.add(r, verb, &mut out.way),
                     None => {
                         let trace = format!("{owner} lets {who} {verb} it");
@@ -315,7 +311,7 @@ impl<'a> Reader<'_, '_, 'a> {
         &self,
         st: &Statement,
         owner: &str,
-        of: &Subject<'_, 'a>,
+        of: &Subject<'a>,
         out: &mut Found<'a>,
         notes: &mut Notes,
     ) {
@@ -348,7 +344,7 @@ impl<'a> Reader<'_, '_, 'a> {
         st: &Statement,
         service: Option<&str>,
         owner: &str,
-        of: &Subject<'_, 'a>,
+        of: &Subject<'a>,
         out: &mut Found<'a>,
         notes: &mut Notes,
     ) {

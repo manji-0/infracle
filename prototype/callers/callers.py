@@ -55,6 +55,7 @@ TOGETHER = "Denies that take a right away only together"
 LIMITS = ("a mapping of another Region", "a mapping beside an alias", "a permission of no function", BY_NAME, ON_MAPPINGS, EVERYTHING, TOGETHER)
 GONE = "limit: a grant that a Deny takes went with its channel, and the answer moved"
 NAMELESS = "limit: a write by a permission of no function went with its sender, and the answer moved"
+SENDERS = "a queue or a topic whose senders are not all read (senders.py)"
 OPEN, NAMED, UNREAD = "all", "senders", "unread"
 RANK = {"unmet": 0, "not decided": 1, "met": 2}
 
@@ -1595,6 +1596,14 @@ def questions(reading, model):
     return out
 
 
+def behind(reading, model, f, why):
+    """Whether the answer rests on nothing but who sends to queues and topics from which messages come to the function.
+    Their senders are read a second time by senders.py."""
+    named = re.fullmatch(r"the senders of (.*) are not all read", why)
+    flows = {model.declared[c]["name"] for c in reading.flows(f)}
+    return named is not None and set(named[1].split(", ")) <= flows
+
+
 def one(binary, tmp, seed):
     """One seed: (rows hit, verdicts, moves, what is wrong)."""
     path = os.path.join(tmp, str(seed))
@@ -1631,7 +1640,9 @@ def one(binary, tmp, seed):
                     and (reading.calls[f.address].anyone or reading.calls[f.address].vague) and not reading.lets_anyone_be:
                 # The same trace: who may call by a URL that the state does not hold is nobody that it shows.
                 bad.append(("unmet by a trace", f"resistsCompromise({f.address}, 0).withPermissions() is unmet, and by the state it is {mine}"))
-            if says != "met" and says != mine:
+            if mine == "met" and says == "not decided" and behind(reading, model, f, why):
+                hits[SENDERS] += 1
+            elif says != "met" and says != mine:
                 bad.append(("verdict", f"resistsCompromise({f.address}, 0) is {says} ({why}), and the state says {mine}"))
         if not claim:
             got = dict(zip(asked, ask(binary, path, model, list(asked.values()), False)))

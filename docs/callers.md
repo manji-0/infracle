@@ -356,7 +356,7 @@ A name, a partial ARN or an ARN, each with a version or an alias, names the func
 | [`terraform-function-calls`](../samples/terraform-function-calls/intent.infra): one function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/aws-function-calls/main.tf)) | 26 checks of who reaches it, and four of permissions |
 | Every tracked state against the code before | Four files change, `aws-iam-escalation` and `aws-serverless` with their mocks. The others are byte for byte the same |
 
-What the second reading does not cover: compute other than instances, functions and state machines, chains of `sts:AssumeRole`, boundaries, guardrails, `can`, and the named senders of queues and topics.
+What the second reading does not cover: compute other than instances, functions and state machines, chains of `sts:AssumeRole`, boundaries, guardrails, `can`. [Senders of queues and topics](#senders-of-queues-and-topics) have a reading of their own.
 
 ### Departures of P54b
 
@@ -410,27 +410,28 @@ P54b left a wrong `met`: whoever may send to a queue or a topic was read by S3b,
 | `"*"`, or `NotPrincipal` | Anyone, with a note on a condition that is not read. Where every condition is on a source key, as a service |
 | A role or a user of the account of the queue or topic | As by a right of its own; without one in the state, a trace |
 | That account itself | Nothing beside the policies of its roles |
-| A role or a user of another account that has a queue or a topic in the state | The rule for a role of another account above; without one in the state, a trace. The account itself: nothing beside the policies of its roles |
-| Any other account, or a principal of one | A sender outside the state |
+| Another account, or a principal of one | A sender outside the state, also where the state holds that role or a queue of that account. S3b left the account out where it has a queue in the state, so that one unused queue more turned `unmet` into `met` |
 | A unique id, a federated or a canonical principal | A trace |
 | A service, or `"*"` under source keys only | As for a function: anyone without a source that narrows it or with one of any account; for a queue, a topic of the state in `aws:SourceArn` delivers to it, with a subscription in the state or without; anything else is a trace |
 
-**A policy that the state does not give,** by a null, or that is no JSON, is a trace. `""` is no policy.
+**A policy that the state does not give,** by a null, or that is no JSON, is a trace. `""` is no policy, and a policy resource sets the whole policy, so a null of the queue beside it says nothing. A policy resource that does not say of which queue or topic it is, is a trace on each.
 
 **The policy that AWS gives each topic** lets `"*"` publish under `AWS:SourceOwner`, the account of the topic. By the table it is a trace. Amazon SNS says that the key is ["set by some AWS services when they publish"](https://docs.aws.amazon.com/sns/latest/dg/sns-access-policy-use-cases.html), and not whether a role of the account has it when it publishes.
 
 **Traces that are no permission:**
 
-- An `aws_sns_topic_subscription` that delivers to the queue from a topic outside the state, or one with the protocol `sqs`, or none, that does not name its endpoint.
-- Any other resource, of whatever provider, whose attributes hold the ARN of the queue or the topic: a bucket notification, a rule's target, an alarm, the destination or the dead-letter queue of a function or of an event source mapping. Not the types of `INERT`, as for a function. A resource of `awscc` for a queue or a topic also by the URL of the queue.
+- An `aws_sns_topic_subscription` that delivers to the queue from a topic outside the state, or one with the protocol `sqs`, or none, that does not name its endpoint. One without a protocol whose endpoint is a queue is read as `sqs`.
+- Any other resource, of whatever provider, whose attributes hold the ARN of the queue or the topic: a bucket notification, a rule's target, an alarm, the destination or the dead-letter queue of a function or of an event source mapping. Not the types of `INERT`, as for a function. The URL of a queue names it as well.
 
-**Dead letters.** A queue delivers to the queue that its `redrive_policy` names, or an `aws_sqs_queue_redrive_policy` for it, and a topic to the one that the `redrive_policy` of its subscription names: whoever puts a message into the first has it in the second. Pub/Sub is read so since S3c. Where the first is not in the state, it is a trace. No page says whether the policy of the dead-letter queue is asked, so it is not.
+**Dead letters.** A queue delivers to the queue that its `redrive_policy` names, or an `aws_sqs_queue_redrive_policy` for it, and a topic to the one that the `redrive_policy` of its subscription names: whoever puts a message into the first has it in the second. Pub/Sub is read so since S3c. Where the first is not in the state, it is a trace, and one that does not say to which queue is a trace on each queue. No page says whether the policy of the dead-letter queue is asked, so it is not.
 
 ### Limits of the senders
 
 - **The policy that AWS gives each topic keeps every topic unread.** `noUnseenCallers` settles no trace, so a function behind a topic with that policy is never `met` until the user writes `override <Topic> { sendersUnread: false }`.
 - A right of another state on a queue or a topic, of which this state shows nothing, is not doubted for the queue itself. For a function behind it `noUnseenCallers` is the word (Decision 4).
-- A null in a `redrive_policy` is read as none.
+- A null in the `redrive_policy` of a queue or a subscription is read as none. The provider writes it where there is none.
+- **Whoever may redirect dead letters is no sender.** By `sqs:SetQueueAttributes` on some other queue of the account, he points its redrive policy at this one and lets his message fail there: a queue takes the dead letters of [all source queues by default](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html). No page says which rights that asks for (*inference*). This is a wrong `met` that is left.
+- A `Deny` of a role is not held against what the policy of the queue gives that role by name, as for a function.
 - `cannot(X, "write", <Queue>)` reads the permission sets, in which a policy that is not read gives no deed, as before, and a note says so.
 - Pub/Sub topics are read as S3c reads them, until P54d.
 

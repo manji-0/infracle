@@ -510,7 +510,7 @@ fn find_readers<'a>(
             continue;
         };
         match node(s, "endpoint") {
-            Some(target) if matches!(protocol, "sqs" | "lambda") => {
+            Some(target) if matches!(protocol, "sqs" | "lambda" | "") => {
                 let target = match target {
                     Node::Channel(i) => &channels[i].resource.address,
                     Node::Function(f) => &f.address,
@@ -552,10 +552,26 @@ fn dead_letters<'a>(ids: &'a Ids<'a>, channels: &mut [Channel<'a>], traces: &mut
         all.push((s, of_topic(s.attrs.text("topic_arn"))));
     }
     for (r, from) in all {
-        let Some(policy) = r.attrs.text("redrive_policy") else {
+        let policy = r.attrs.text("redrive_policy");
+        // The attribute is null or empty where there is none, and a resource of its own has one.
+        if policy.is_none_or(str::is_empty) && r.tf_type != "aws_sqs_queue_redrive_policy" {
+            continue;
+        }
+        let named = policy.and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok());
+        let named = named
+            .as_ref()
+            .and_then(|p| p["deadLetterTargetArn"].as_str());
+        let Some(named) = named else {
+            for c in channels.iter().filter(|c| c.kind == Kind::Queue) {
+                let of = traces.entry(&c.resource.address).or_default();
+                of.insert(format!(
+                    "{} does not say to which queue its dead letters go",
+                    r.address
+                ));
+            }
             continue;
         };
-        let to = |c: &&Channel<'a>| c.kind == Kind::Queue && calls::holds(policy, c.arn);
+        let to = |c: &&Channel<'a>| c.kind == Kind::Queue && c.arn == named;
         let Some(to) = channels.iter().find(to).map(|c| &c.resource.address) else {
             continue;
         };
@@ -584,10 +600,6 @@ fn find_senders<'a>(
     notes: &mut Notes,
 ) -> Vec<(usize, &'a Address)> {
     let ids = reader.ids;
-    let accounts: BTreeSet<&'a str> = channels
-        .iter()
-        .filter_map(|c| c.arn.split(':').nth(4))
-        .collect();
     let policy_resources = ids.of_types(&["aws_sqs_queue_policy", "aws_sns_topic_policy"]);
     let holders = ids.of_types(&["aws_iam_role", USER]);
     let puts_in = |st: &Statement| {
@@ -601,7 +613,15 @@ fn find_senders<'a>(
         let address = &c.resource.address;
         let statements = resource_policy(c, &policy_resources, notes);
         let here = arn.split(':').nth(4);
-        let unknown = policy_unknown(&policy_owners(c.resource, &policy_resources));
+        // A policy that does not say of which queue or topic it is may be of this one.
+        let mut stray = policy_resources.iter().filter(|p| match c.kind {
+            Kind::Queue => {
+                p.tf_type == "aws_sqs_queue_policy" && p.attrs.text("queue_url").is_none()
+            }
+            Kind::Topic => p.tf_type == "aws_sns_topic_policy" && p.attrs.text("arn").is_none(),
+        });
+        let unknown =
+            stray.next().is_some() || policy_unknown(&policy_owners(c.resource, &policy_resources));
         for role in &holders {
             // A role of another account sends only where the channel's policy also allows it
             // (docs/grant-scope.md, Scope: a cross-account name needs both sides).
@@ -649,7 +669,6 @@ fn find_senders<'a>(
         let of = Subject {
             at: c.resource,
             verb: SEND,
-            read: &accounts,
         };
         for (owner, st) in &statements {
             if st.effect == Effect::Allow && writes(st, c.kind, arn) {
