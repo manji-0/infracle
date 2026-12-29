@@ -455,7 +455,7 @@ fn find_readers<'a>(
             Some(Node::Channel(i)) => Some(i),
             _ => None,
         };
-        let calls_it = protocol == "lambda" || (protocol.is_empty() && !endpoint.is_empty());
+        let calls_it = protocol == "lambda" || protocol.is_empty();
         if calls_it {
             let mut found = false;
             for (function, sure) in named(s.attrs.text("endpoint"), s) {

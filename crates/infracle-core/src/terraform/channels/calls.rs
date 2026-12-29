@@ -532,10 +532,8 @@ impl<'a> Reader<'_, '_, 'a> {
         let policy = policy_of(ids, c.resource);
         let auth = auth_of(c.resource);
         let maybe = self.unclear_policies(c.function);
-        if c.target == Target::Calls || auth == Some("AWS_IAM") {
-            for (owner, why) in &maybe {
-                c.traces.insert(format!("{owner} {why}"));
-            }
+        for (owner, why) in &maybe {
+            c.traces.insert(format!("{owner} {why}"));
         }
         for (owner, st) in &policy.statements {
             if maybe.contains_key(owner) || st.effect != Effect::Allow {
@@ -983,21 +981,28 @@ pub(super) fn in_groups<'a>(p: &Pass<'a>, functions: &[&'a Resource], traces: &m
         let arn = a.attrs.text("target_group_arn");
         let mut groups = ids.of_type("aws_lb_target_group").iter();
         let group = groups.find(|t| arn.is_some() && t.arn() == arn);
-        if group.is_some_and(|t| p.is_forwarded_to(&t.address)) {
+        let on = a.attrs.text("target_id");
+        let of_functions = match on {
+            Some(on) => on.contains(":function:"),
+            None => {
+                let ty = group.and_then(|t| t.attrs.text("target_type"));
+                ty.is_none_or(|ty| ty == "lambda")
+            }
+        };
+        let is_read = on.is_some() && group.is_some_and(|t| p.is_forwarded_to(&t.address));
+        if is_read || !of_functions {
             continue;
         }
-        let on = a
-            .attrs
-            .text("target_id")
-            .filter(|t| t.contains(":function:"));
         for f in functions {
-            if on.is_some() && names(on, None, f) == Names::Yes {
-                let of = traces.entry(&f.address).or_default();
-                of.insert(format!(
+            let why = match names(on, None, f) {
+                Names::No => continue,
+                Names::Maybe => format!("{} does not say what it puts in its group", a.address),
+                Names::Yes => format!(
                     "{} is a target group that no load balancer of the state forwards to",
                     group.map_or(arn.unwrap_or("an unknown one"), |t| t.address.as_str())
-                ));
-            }
+                ),
+            };
+            traces.entry(&f.address).or_default().insert(why);
         }
     }
 }

@@ -807,6 +807,41 @@ fn drift_compares_the_channel_of_the_calls() {
     );
 }
 
+/// A null in the state may be this function.
+#[test]
+fn what_does_not_say_of_which_function_it_is_may_be_of_this_one() {
+    let unread = "senders: [], sendersUnread: true";
+    let group = |target: Value| {
+        res(
+            "aws_lb_target_group_attachment.fn",
+            json!({"target_group_arn": TG, "target_id": target, "region": "ap-northeast-1"}),
+        )
+    };
+    let of = |ty: &str| {
+        res(
+            "aws_lb_target_group.fn",
+            json!({"arn": TG, "target_type": ty, "region": "ap-northeast-1"}),
+        )
+    };
+    assert_eq!(calls(&[of("lambda"), group(json!(null))]), unread);
+    assert_eq!(calls(&[of("ip"), group(json!(null))]), "none");
+    assert_eq!(calls(&[of("ip"), group(json!("10.0.0.1"))]), "none");
+    let sent = res(
+        "aws_sns_topic_subscription.s",
+        json!({"topic_arn": null, "protocol": null, "endpoint": null}),
+    );
+    assert_eq!(calls(&[sent]), unread);
+    // An open URL that the whole policy closes, beside a permission that may be for it.
+    let closed = [url(json!("NONE"), json!(null)), policy(FN, json!([]))];
+    let of_url = |more: Option<Value>| {
+        let all: Vec<Value> = closed.iter().cloned().chain(more).collect();
+        senders(&import(&all), "LambdaFunctionUrlWorker")
+    };
+    assert_eq!(of_url(None), "senders: []");
+    let p = permission("p", json!({"function_name": null, "principal": "*"}));
+    assert_eq!(of_url(Some(p)), unread);
+}
+
 /// Every form in one state, made with `terraform` and mock providers. The answers are in the header of the intent, which
 /// every sample's test reads.
 #[test]
