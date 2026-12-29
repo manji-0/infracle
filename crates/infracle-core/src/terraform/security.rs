@@ -5,6 +5,7 @@
 //! instances, networks and roles, and its declarations go after every other.
 
 use super::build::Pass;
+use super::channels::apis::LINK_V2;
 use super::position::{declare_stands, At, From, Guard};
 use super::skeleton::{Field, Identity, Kind, Stand, Target, Ty};
 use super::state::{Address, Attrs, Resource};
@@ -147,6 +148,14 @@ fn aws(
                     missing.join(", ")
                 ));
             }
+        }
+    }
+
+    // A VPC link is declared later, and a rule may allow its groups by an id that the state does not hold.
+    for link in ids.of_type(LINK_V2) {
+        for g in link.attrs.texts("security_group_ids") {
+            let own = Identity::Resource(link.address.clone());
+            carriers.entry(g).or_default().push(own);
         }
     }
 

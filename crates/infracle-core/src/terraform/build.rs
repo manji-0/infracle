@@ -74,6 +74,8 @@ pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildE
     let state = completed.as_ref().unwrap_or(state);
     let completed = channels::calls::complete(state);
     let state = completed.as_ref().unwrap_or(state);
+    let completed = channels::apis::complete(state);
+    let state = completed.as_ref().unwrap_or(state);
     let ids = Ids::new(state);
     // The tables read by an earlier import on this thread are not this one's.
     super::iam::take_tables();
@@ -118,13 +120,15 @@ pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildE
     security::run(&mut pass);
     // The queues, topics and functions, and who may send to them (S3b), once the instances and
     // the groups they name are declared.
-    channels::run(&mut pass)?;
+    let late = channels::run(&mut pass)?;
     // The topics, services and functions of Google Cloud, and who may publish (S3c), after
     // S3b: their declarations and notes follow its.
     pubsub::run(&mut pass)?;
     // The entry of each load balancer and its dependency on what it forwards to, once every
     // `forwardsTo` and `fulfils` is written.
     pass.entries();
+    // The channels of the APIs and the VPC links, which name those entries (P54c).
+    late.declare(&mut pass);
     // The permission sets and the `runsAs` of the components (P45), once everything a statement
     // may name is declared; their notes follow every other.
     iam_sets::run(&mut pass);

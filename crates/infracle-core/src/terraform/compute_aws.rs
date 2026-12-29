@@ -96,6 +96,8 @@ pub(super) struct Computes<'a> {
     pub functions: Ways,
     /// The ways to say who calls a function that are not on the function.
     pub calls: Ways,
+    /// The ways to call an API and to change it, by its channel.
+    pub apis: HashMap<&'a Address, Ways>,
     /// What each is given, and an instance beside what it is given itself.
     pub given: BTreeMap<&'a Address, Sources<'a>>,
     /// The ways a role gets onto the instances of a group through its launch template.
@@ -351,6 +353,7 @@ impl<'a> Computes<'a> {
             instances: HashMap::new(),
             functions: Ways::new(),
             calls: Ways::new(),
+            apis: super::channels::apis::ways(ids),
             given: BTreeMap::new(),
             passed: HashMap::new(),
             cut_off: HashSet::new(),
@@ -479,13 +482,18 @@ pub(super) fn some_of(m: &Match, on: &str) -> bool {
         return m.covers_some(&Template(on), true);
     };
     let open = [":trigger/", ":sandbox/"].iter().any(|k| on.contains(k));
-    let parts: Vec<&str> = on.split(':').collect();
+    // The path of an API may hold a colon.
+    let is_api = [":execute-api:", ":apigateway:"]
+        .iter()
+        .any(|k| on.contains(k));
+    let most = if is_api { 6 } else { usize::MAX };
+    let parts: Vec<&str> = on.splitn(most, ':').collect();
     patterns.iter().any(|p| {
         let same = p.matches(':').count() == parts.len() - 1;
         if open && !(same && on.contains(":sandbox/")) {
             return some(p, on);
         }
-        aligned(&p.split(':').collect::<Vec<_>>(), &parts)
+        aligned(&p.splitn(most, ':').collect::<Vec<_>>(), &parts)
     })
 }
 

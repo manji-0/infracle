@@ -6,7 +6,7 @@ use super::super::compute_aws;
 use super::super::iam::Condition;
 use super::super::iam_actions::Target;
 use super::super::iam_aws;
-use super::calls::{is_account, is_strict, HOW};
+use super::calls::{self, is_account, is_strict, HOW};
 use super::*;
 use std::collections::BTreeMap;
 
@@ -86,6 +86,7 @@ pub(super) struct Reader<'p, 's, 'a> {
     pub takers: &'s Takers<'a>,
     /// The topics by ARN, with their place among the channels.
     pub topics: HashMap<&'a str, usize>,
+    pub apis: &'s super::apis::Apis<'a>,
 }
 
 impl<'a> Reader<'_, '_, 'a> {
@@ -376,6 +377,11 @@ impl<'a> Reader<'_, '_, 'a> {
                 out.topics.push(topic);
             } else if is("elasticloadbalancing.amazonaws.com") && self.is_carried(source, at) {
                 // The load balancer of the state calls it, by the target group that it fulfils.
+            } else if is("apigateway.amazonaws.com")
+                && (at.tf_type != "aws_lambda_function" || calls::is_direct(st))
+                && self.apis.deliver(source, &at.address)
+            {
+                // The API of the state calls it, by the channel of its routes. It calls by no URL.
             } else {
                 out.way.traces.insert(format!("{trace} for {source}"));
             }

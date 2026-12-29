@@ -10,13 +10,15 @@ use super::iam_names::{Names, On};
 use super::messaging::{self, Notes, Senders};
 use super::secrets::Login;
 use super::skeleton::{Field, Fulfil, Identity, Preset, Target, Ty};
-use super::state::{Address, Resource};
+use super::state::{Address, Attrs, Resource};
 use super::takers::{self, Taker};
 use std::collections::{BTreeSet, HashMap};
 
+pub(super) mod apis;
 pub(super) mod calls;
 mod who;
 
+use apis::Late;
 use who::{Reader, Subject, Traces, Way};
 
 /// The label of the external component that stands for another AWS account.
@@ -264,16 +266,16 @@ fn account_of(principal: &str) -> &str {
 }
 
 /// Declares the channels, the roles of their readers, the functions and the accounts, and writes
-/// their notes.
-pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
+/// their notes. Returns what is to be declared after them: the channels of the APIs, and the VPC links.
+pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<Late<'a>, BuildError> {
     let ids: &'a Ids<'a> = p.ids;
     let mut channels = channels_of(ids)?;
     let functions = ids.of_type("aws_lambda_function");
     for f in functions {
         arn_parts(f)?;
     }
-    if channels.is_empty() && functions.is_empty() {
-        return Ok(());
+    if channels.is_empty() && functions.is_empty() && !apis::has_some(ids) {
+        return Ok(Late::default());
     }
     let mut notes = Notes::default();
     let mut iam = Iam::new(ids);
@@ -283,7 +285,8 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     dead_letters(ids, &mut channels, &mut traces);
     calls::in_groups(p, functions, &mut traces);
     let resources: Vec<&'a Resource> = channels.iter().map(|c| c.resource).collect();
-    calls::name_it(ids, functions, &resources, &mut traces);
+    let read = apis::read(p, functions, &resources, &mut traces, &mut notes);
+    calls::name_it(ids, functions, &resources, &read.read, &mut traces);
     let topics = channels.iter().enumerate();
     let topics = topics.filter(|(_, c)| c.kind == Kind::Topic);
     let reader = Reader {
@@ -291,11 +294,13 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
         ids,
         takers: &takers,
         topics: topics.map(|(i, c)| (c.arn, i)).collect(),
+        apis: &read,
     };
     let mut delivered = find_senders(&reader, &mut channels, &mut traces, &mut iam, &mut notes);
     note_pollers(p, &channels, &takers, &mut iam, &mut notes);
     let (callees, called) = reader.find(&mut traces, &mut iam, &mut notes);
     delivered.extend(called);
+    let gates = apis::gates(&reader, &read, &mut iam, &mut notes);
     // A topic that the policy of a function or a queue names delivers to it, with its subscription in the state or without.
     for (topic, reader) in delivered {
         if !channels[topic].readers.contains(&reader) {
@@ -308,7 +313,8 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     let of_calls = callees
         .iter()
         .map(|c| (&c.resource.address, &c.way.assumed));
-    let assumed: Vec<_> = assumed.chain(of_calls).collect();
+    let of_apis = gates.iter().map(|g| (&g.channel.address, &g.way.assumed));
+    let assumed: Vec<_> = assumed.chain(of_calls).chain(of_apis).collect();
     takers::settle(p, &assumed, &mut notes);
     let called: Vec<[&Address; 1]> = callees.iter().map(|c| [&c.function.address]).collect();
     let fulfils = messaging::readers_fulfils(
@@ -320,7 +326,8 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
                     .iter()
                     .zip(&called)
                     .map(|(c, f)| (&c.resource.address, &f[..])),
-            ),
+            )
+            .chain(gates.iter().map(|g| (&g.channel.address, &g.parts[..]))),
     );
     declare_channels(p, &channels, &fulfils);
     declare_functions(p, functions, &fulfils, &mut notes)?;
@@ -330,15 +337,18 @@ pub(super) fn run<'a>(p: &mut Pass<'a>) -> Result<(), BuildError> {
     let of_calls = callees
         .iter()
         .map(|c| (&c.resource.address, &c.way.senders));
-    declare_accounts(p, &senders.chain(of_calls).collect::<Vec<_>>(), &mut notes);
+    let of_apis = gates.iter().map(|g| (&g.channel.address, &g.way.senders));
+    let senders: Vec<_> = senders.chain(of_calls).chain(of_apis).collect();
+    declare_accounts(p, &senders, &mut notes);
     calls::declare(p, &callees)?;
     for url in ids.of_type(calls::URL) {
         if calls::function_of(ids, url).is_none() {
             p.not_modeled(url);
         }
     }
+    let late = apis::write(p, &read, &gates, &mut notes);
     p.channel_notes(notes.sorted(ids));
-    Ok(())
+    Ok(late)
 }
 
 /// The queues and topics of the state, with no sender and no reader yet.
@@ -909,15 +919,16 @@ fn declare_channels(
     }
 }
 
-/// The functions: in their region, attached to the subnets of their `vpc_config` and guarded by
-/// its groups, fulfilling the readers roles of the channels that deliver to them.
-fn declare_functions<'a>(
-    p: &mut Pass<'a>,
-    functions: &[&'a Resource],
-    fulfils: &HashMap<&Address, Vec<Fulfil>>,
+/// The subnets that `r` attaches to and the security groups that guard it, by the attributes `keys` of `at`, a block of
+/// it or all of it.
+fn wiring(
+    p: &mut Pass<'_>,
+    r: &Resource,
+    at: &Attrs,
+    keys: [&str; 2],
     notes: &mut Notes,
-) -> Result<(), BuildError> {
-    let ids: &'a Ids<'a> = p.ids;
+) -> Vec<Field> {
+    let ids = p.ids;
     let subnets: HashMap<&str, &Address> = ids
         .of_type("aws_subnet")
         .iter()
@@ -928,50 +939,76 @@ fn declare_functions<'a>(
         .iter()
         .filter_map(|r| Some((r.id()?, &r.address)))
         .collect();
+    let mut fields = Vec::new();
+    let mut attaches = Vec::new();
+    // Where the state gives them, in a block of a function.
+    let within = if std::ptr::eq(at, &r.attrs) {
+        ""
+    } else {
+        "vpc_config."
+    };
+    let [subnet_ids, group_ids] = keys;
+    for id in at.texts(subnet_ids) {
+        match subnets.get(id) {
+            Some(subnet) => attaches.push(Target::Resource((*subnet).clone())),
+            None => notes.other(
+                &r.address,
+                format!("{within}{subnet_ids} {id} is not in the state"),
+            ),
+        }
+    }
+    let group_ids = at.texts(group_ids);
+    let missing: Vec<&str> = group_ids
+        .iter()
+        .copied()
+        .filter(|g| !groups.contains_key(g))
+        .collect();
+    let mut guards: Vec<&Address> = Vec::new();
+    if missing.is_empty() {
+        guards = group_ids.iter().map(|g| groups[g]).collect();
+        guards.sort_by_key(|a| p.name_of(a).map(|n| n.as_str().to_string()));
+    } else {
+        notes.other(
+            &r.address,
+            format!(
+                "security group {} is no security group of the state, so its rules are \
+                 unknown; no guardedBy is written and anyone the routes carry can connect",
+                missing.join(", ")
+            ),
+        );
+    }
+    if !attaches.is_empty() {
+        fields.push(Field::Attaches(attaches));
+    }
+    if !guards.is_empty() {
+        let groups = guards.iter().map(|a| Identity::Resource((*a).clone()));
+        fields.push(Field::GuardedBy(groups.collect()));
+    }
+    fields
+}
+
+/// The functions: in their region, attached to the subnets of their `vpc_config` and guarded by
+/// its groups, fulfilling the readers roles of the channels that deliver to them.
+fn declare_functions<'a>(
+    p: &mut Pass<'a>,
+    functions: &[&'a Resource],
+    fulfils: &HashMap<&Address, Vec<Fulfil>>,
+    notes: &mut Notes,
+) -> Result<(), BuildError> {
+    let ids: &'a Ids<'a> = p.ids;
     for f in functions {
         p.compare_guard(&f.address);
         let region = p.region_named(arn_parts(f)?.0);
         let mut fields = vec![Field::In(vec![region])];
         let vpc = f.attrs.blocks("vpc_config").into_iter().next();
-        let mut attaches = Vec::new();
-        for id in vpc.iter().flat_map(|v| v.texts("subnet_ids")) {
-            match subnets.get(id) {
-                Some(subnet) => attaches.push(Target::Resource((*subnet).clone())),
-                None => notes.other(
-                    &f.address,
-                    format!("vpc_config.subnet_ids {id} is not in the state"),
-                ),
-            }
-        }
-        let group_ids: Vec<&str> = vpc
-            .iter()
-            .flat_map(|v| v.texts("security_group_ids"))
-            .collect();
-        let missing: Vec<&str> = group_ids
-            .iter()
-            .copied()
-            .filter(|g| !groups.contains_key(g))
-            .collect();
-        let mut guards: Vec<&Address> = Vec::new();
-        if missing.is_empty() {
-            guards = group_ids.iter().map(|g| groups[g]).collect();
-            guards.sort_by_key(|a| p.name_of(a).map(|n| n.as_str().to_string()));
-        } else {
-            notes.other(
-                &f.address,
-                format!(
-                    "security group {} is no security group of the state, so its rules are \
-                     unknown; no guardedBy is written and anyone the routes carry can connect",
-                    missing.join(", ")
-                ),
-            );
-        }
-        if !attaches.is_empty() {
-            fields.push(Field::Attaches(attaches));
-        }
-        if !guards.is_empty() {
-            let groups = guards.iter().map(|a| Identity::Resource((*a).clone()));
-            fields.push(Field::GuardedBy(groups.collect()));
+        if let Some(vpc) = vpc {
+            fields.extend(wiring(
+                p,
+                f,
+                vpc,
+                ["subnet_ids", "security_group_ids"],
+                notes,
+            ));
         }
         let mut roles = fulfils.get(&f.address).cloned().unwrap_or_default();
         let calling = super::registry::target_groups_calling(require(f, "arn")?, ids);

@@ -5,7 +5,7 @@
 //! read as open, with a note that names it.
 
 use super::super::build::base_name;
-use super::super::channels::{calls, for_services, is_session_of};
+use super::super::channels::{apis, calls, for_services, is_session_of};
 use super::super::iam_actions::{Row, Target};
 use super::super::iam_sets::Unseen;
 use super::super::images;
@@ -198,6 +198,9 @@ fn grant(g: &Resource, key: &str) -> Option<Statement> {
 /// attribute, which may be from before that was attached (Decision 4d). That of the calls and of a URL is the
 /// policy of their function.
 pub(in super::super) fn policy_of(ids: &Ids<'_>, r: &Resource) -> ResourcePolicy {
+    if r.tf_type == apis::CHANNEL {
+        return apis::policy_of_api(ids, r);
+    }
     let of = calls::function_of(ids, r).unwrap_or(r);
     let parts = |ty: &str| -> Vec<&Resource> {
         ids.of_type(ty)
@@ -654,6 +657,10 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// an alias, and a statement on one, let the caller at a part of it.
     fn on_whole(&self, st: &Statement, owner: &str, address: &Address) -> (Statement, bool) {
         let x = self.declared_at(address);
+        if x.target == Target::Api {
+            // [`apis::policy_of_api`] put it on the methods of the API.
+            return (st.clone(), false);
+        }
         if x.target.is_call() {
             // Of the function, a version or an alias: of the function (docs/callers.md, Decision 5).
             let named = x.allowed(st.resource.as_ref(), Deed::Write);

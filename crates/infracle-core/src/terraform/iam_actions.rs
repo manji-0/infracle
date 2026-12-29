@@ -16,6 +16,8 @@ pub(super) enum Target {
     Calls,
     /// The URL of a function, a channel as well.
     Url,
+    /// A channel of an API of API Gateway, for the routes with one kind of authorization (docs/callers.md, Decision 6).
+    Api,
     Instance,
     /// An ECS service, or a task definition that no service names (docs/compute-roles.md, Decision 2).
     Ecs,
@@ -120,6 +122,7 @@ pub(super) fn compute_kind(target: Target) -> Option<&'static str> {
         | Target::Topic
         | Target::Calls
         | Target::Url
+        | Target::Api
         | Target::Database
         | Target::Cache
         | Target::Bucket
@@ -165,18 +168,18 @@ impl Target {
 
     /// It has a resource policy the import reads: what a `grant` on it rewrites (Decision 5).
     pub(super) fn has_policy(self) -> bool {
-        self.is_store() || matches!(self, Queue | Topic | Function | Calls | Url | Project)
+        self.is_store() || matches!(self, Queue | Topic | Function | Calls | Url | Api | Project)
     }
 
     /// No attribute of the component shows that policy: only a resource of its own does, and where none does the
     /// policy is not known. The service evaluates it for a part of the actions only.
     pub(super) fn hides_policy(self) -> bool {
-        matches!(self, Function | Calls | Url | Project)
+        matches!(self, Function | Calls | Url | Api | Project)
     }
 
-    /// A way to call a function, which the import makes a channel.
+    /// A way to call a function, directly or through an API, which the import makes a channel.
     pub(super) fn is_call(self) -> bool {
-        matches!(self, Calls | Url)
+        matches!(self, Calls | Url | Api)
     }
 
     /// The target of the rows that delete or replace its resource policy. The import reads no `Deny`
@@ -508,6 +511,48 @@ pub(super) const ROWS: &[Row] = &[
         Grant,
         Calls,
         &["eventSourceMapping"],
+        Inference,
+        NoStep,
+    ),
+    // ---- the channels of an API (docs/callers.md, Decision 6) ----
+    way(
+        "execute-api:Invoke",
+        Write,
+        Api,
+        &["execute-api-general"],
+        Page,
+        No,
+    ),
+    // Whoever changes the API takes its authorization off, or calls by a test of it.
+    way(
+        "apigateway:POST",
+        Grant,
+        Api,
+        &["Integrations"],
+        Inference,
+        NoStep,
+    ),
+    way(
+        "apigateway:PUT",
+        Grant,
+        Api,
+        &["Api", "RestApi"],
+        Inference,
+        NoStep,
+    ),
+    way(
+        "apigateway:PATCH",
+        Grant,
+        Api,
+        &["Api", "RestApi", "Route", "Method"],
+        Inference,
+        NoStep,
+    ),
+    way(
+        "apigateway:UpdateRestApiPolicy",
+        Grant,
+        Api,
+        &["RestApi"],
         Inference,
         NoStep,
     ),
@@ -2197,6 +2242,14 @@ mod tests {
             Function => &["function", ""],
             Calls => &["function", "eventSourceMapping", ""],
             Url => &["function"],
+            Api => &[
+                "execute-api-general",
+                "RestApi",
+                "Api",
+                "Integrations",
+                "Route",
+                "Method",
+            ],
             Instance => &[
                 "instance",
                 "volume",

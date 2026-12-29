@@ -114,6 +114,21 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     folded("aws_security_group"),
     folded("aws_security_group_rule"),
     folded("aws_vpc_security_group_ingress_rule"),
+    // What API Gateway calls (channels/apis.rs): a channel for each kind of authorization of an API, and a VPC link.
+    // One of an API that delivers to nothing of the state is listed as not modeled.
+    folded("aws_api_gateway_rest_api"),
+    folded("aws_api_gateway_rest_api_policy"),
+    folded("aws_api_gateway_rest_api_put"),
+    folded("aws_api_gateway_method"),
+    folded("aws_api_gateway_integration"),
+    folded("aws_api_gateway_authorizer"),
+    folded("aws_api_gateway_vpc_link"),
+    folded("aws_apigatewayv2_api"),
+    folded("aws_apigatewayv2_route"),
+    folded("aws_apigatewayv2_integration"),
+    folded("aws_apigatewayv2_authorizer"),
+    folded("aws_apigatewayv2_stage"),
+    folded("aws_apigatewayv2_vpc_link"),
     // ---- Google Cloud (T3) ----
     declares("google_compute_network", gcp::network),
     declares("google_compute_subnetwork", gcp::subnetwork),

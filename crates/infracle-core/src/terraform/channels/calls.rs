@@ -143,7 +143,12 @@ pub(in super::super) fn names(text: Option<&str>, region: Option<&str>, f: &Reso
 
 /// The qualifier in a name of a function: a version or an alias.
 pub(in super::super) fn has_qualifier(text: &str) -> bool {
-    called(text).qualifier.is_some()
+    qualifier_of(text).is_some()
+}
+
+/// The version or the alias in a name of a function.
+pub(super) fn qualifier_of(text: &str) -> Option<&str> {
+    called(text).qualifier
 }
 
 /// The function that `r` names by the attribute `arn`, else by `function_name`.
@@ -201,7 +206,7 @@ pub(in super::super) fn counts(st: &Statement, action: &str, auth: Option<&str>)
 }
 
 /// Whether the statement lets whom it names call the function itself, and not by a URL alone.
-fn is_direct(st: &Statement) -> bool {
+pub(super) fn is_direct(st: &Statement) -> bool {
     let action = "lambda:InvokeFunction";
     st.action.covers(action, false) && counts(st, action, None)
 }
@@ -586,7 +591,7 @@ fn is_on_calls(st: &Statement) -> bool {
 /// Whether the statements of one principal let it do some of `rows`: an `Allow` covers the action on one of its
 /// resources, and no `Deny` without a condition covers it on all that the `Allow`s do. A condition on an `Allow` is not
 /// read, but for those that say how the call comes, which `for_it` reads.
-fn may_call(
+pub(super) fn may_call(
     own: &[Statement],
     rows: &[(&Row, Vec<String>)],
     for_it: impl Fn(&Statement, &str) -> bool,
@@ -679,6 +684,12 @@ pub(super) fn holds(text: &str, name: &str) -> bool {
     })
 }
 
+/// Whether the text holds the ARN of the function, the queue or the topic `f`, or the URL of the queue.
+pub(super) fn is_named_in(f: &Resource, text: &str) -> bool {
+    let mut forms = f.arn().into_iter().chain(f.attrs.text("url"));
+    forms.any(|name| holds(text, name))
+}
+
 /// The texts by which a resource may say to whom it gives something. A function, its settings and an event source mapping
 /// name where what they could not handle goes, or what a function returns: whoever gives the function its event may have
 /// chosen it, and the function sends it by a role that the state may not hold.
@@ -704,11 +715,13 @@ fn texts_of(r: &Resource) -> Vec<&str> {
 
 /// What names a function, a queue or a topic and may give it something: an API, a rule, a notification, an alarm, a
 /// distribution whose requests a function answers at the edge, the destination of what another function returns. A
-/// resource of another provider is not read, so that it names it is all there is.
+/// resource of another provider is not read, so that it names it is all there is. `read`: the resources of API Gateway,
+/// each with what it was read to deliver to, which its channel says.
 pub(super) fn name_it<'a>(
     ids: &'a Ids<'a>,
     functions: &[&'a Resource],
     channels: &[&'a Resource],
+    read: &BTreeSet<(&'a Address, &'a Address)>,
     traces: &mut Traces<'a>,
 ) {
     let all: Vec<&'a Resource> = functions.iter().chain(channels).copied().collect();
@@ -730,12 +743,11 @@ pub(super) fn name_it<'a>(
             continue;
         }
         for f in &all {
-            if of_one.is_some() && f.tf_type == FUNCTION {
+            if of_one.is_some() && f.tf_type == FUNCTION || read.contains(&(&r.address, &f.address))
+            {
                 continue;
             }
-            let url = f.attrs.text("url").filter(|u| !u.is_empty());
-            let mut forms = f.arn().into_iter().chain(url);
-            if forms.any(|name| texts.iter().any(|t| holds(t, name))) {
+            if texts.iter().any(|t| is_named_in(f, t)) {
                 let of = traces.entry(&f.address).or_default();
                 of.insert(format!("{} names it", r.address));
             }

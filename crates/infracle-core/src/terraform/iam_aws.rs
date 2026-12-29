@@ -5,7 +5,7 @@
 
 use super::build::{camel, Ids, Pass};
 use super::channels::{
-    account_label, admits, calls, open_to_anyone, policy_owners, policy_unknown, Admits,
+    account_label, admits, apis, calls, open_to_anyone, policy_owners, policy_unknown, Admits,
 };
 use super::compute_actions;
 use super::compute_aws::{self, own_arn, some_of, Caller, Way, Ways};
@@ -773,6 +773,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             ("aws_lambda_function", Target::Function),
             (calls::CALLS, Target::Calls),
             (calls::URL, Target::Url),
+            (apis::CHANNEL, Target::Api),
             ("aws_instance", Target::Instance),
             ("aws_db_instance", Target::Database),
             ("aws_rds_cluster", Target::Database),
@@ -821,18 +822,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                     lists: r.tf_type == "aws_s3_bucket",
                     multi_region: r.attrs.flag("multi_region") == Some(true),
                     copies: copy_templates(self.ids, r, arn),
-                    replicas: match target.is_call() {
-                        true => {
+                    replicas: match target {
+                        // Its ARN and what follows it are among the ways.
+                        Target::Api => Vec::new(),
+                        Target::Calls | Target::Url => {
                             let f = calls::function_of(self.ids, r)?;
                             calls::forms(r, f).split_off(1)
                         }
-                        false => replicas_of(r, arn),
+                        _ => replicas_of(r, arn),
                     },
                     ways: match target {
                         Target::Instance => compute.instances.get(&r.address).map(|(_, w)| w),
                         Target::Role => compute.passed.get(&r.address),
                         Target::Function => Some(&compute.functions),
                         Target::Calls => Some(&compute.calls),
+                        Target::Api => compute.apis.get(&r.address),
                         Target::Repository => repositories.get(&r.address),
                         Target::Bucket => buckets.get(&r.address),
                         _ => None,
@@ -2022,6 +2026,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                     // Whether the service evaluates the policy for it no page says.
                     proof = Proof::Assumed;
                 }
+                if x.target == Target::Api {
+                    // Which stage and which path it is on is not read, nor what is deployed there.
+                    proof = Proof::Assumed;
+                }
                 if elsewhere && r.deed == Deed::Delete {
                     // "Cross-account use: No" (AWS KMS, ScheduleKeyDeletion), and Amazon SQS says the same of
                     // DeleteQueue. No page has been read for the others.
@@ -2296,7 +2304,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                             );
                         }
                         // An alias has a policy of its own as well, which may lie anywhere.
-                        Target::Calls | Target::Url => {
+                        Target::Calls | Target::Url | Target::Api => {
                             proof = self.notes.gives(
                                 owner,
                                 format!(
