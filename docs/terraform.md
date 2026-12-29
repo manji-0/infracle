@@ -103,6 +103,8 @@ The generator uses the built-in types of the `aws` module from [N2](./network.md
 | `aws_lb_target_group` | `Role` (`needs: 1`). `ElbMultiAz` is the role of the whole load balancer, separate from the target group |
 | `aws_security_group` | `Firewall` (S2a) |
 | `aws_lambda_function_url` | `Component` with `type: "url"`, a channel (P54b) |
+| `aws_apigatewayv2_api`, `aws_api_gateway_rest_api`, with their routes, integrations and authorizers | Up to three `Component`s with `type: "api"`, channels (P54c, [callers.md](./callers.md#implemented-p54c)) |
+| `aws_apigatewayv2_vpc_link` | `Component` with `type: "vpc-link"`, a relay (P54c) |
 | Region, zone, `Internet` | `Region`, `Zone`, `Network` |
 
 A built-in type supplies `type` and `mode`, so the generated declaration does not write them. Only declarations that use a type are listed in the leading `import { ... } from "aws"`.

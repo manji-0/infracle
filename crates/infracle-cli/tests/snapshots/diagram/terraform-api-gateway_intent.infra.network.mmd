@@ -1,0 +1,25 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph VpcMain["VpcMain<br/>aws_vpc.main"]
+    subgraph SubnetPrivateA["SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"]
+      InstanceAppCaller["InstanceAppCaller<br/>aws_instance.app[#quot;caller#quot;]"]
+      InstanceAppClassic["InstanceAppClassic<br/>aws_instance.app[#quot;classic#quot;]"]
+      InstanceAppLinked["InstanceAppLinked<br/>aws_instance.app[#quot;linked#quot;]"]
+    end
+    subgraph SubnetPrivateC["SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"]
+    end
+    LbFrontApplication["LbFrontApplication<br/>aws_lb.front[#quot;application#quot;]"]
+    LbFrontNetwork["LbFrontNetwork<br/>aws_lb.front[#quot;network#quot;]"]
+    Apigatewayv2VpcLinkMain["Apigatewayv2VpcLinkMain<br/>aws_apigatewayv2_vpc_link.main"]
+  end
+  subgraph Internet["Internet<br/>internet"]
+    Edge["Edge<br/>edge"]
+  end
+  LbFrontApplication --- SubnetPrivateC
+  LbFrontApplication --- SubnetPrivateA
+  LbFrontNetwork --- SubnetPrivateC
+  LbFrontNetwork --- SubnetPrivateA
+  Apigatewayv2VpcLinkMain --- SubnetPrivateC
+  Apigatewayv2VpcLinkMain --- SubnetPrivateA
+  classDef spof stroke:#c00,stroke-width:3px

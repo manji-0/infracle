@@ -2070,7 +2070,9 @@ fn the_sample_is_what_the_import_writes() {
         "LambdaFunctionFnGoneCalls",
         "LambdaFunctionFnStageBlueCalls",
     ];
-    calls.map(|c| component(&r.stdout, c));
+    for c in calls {
+        component(&r.stdout, c);
+    }
     let model = sample("terraform-api-gateway/intent.infra");
     let r = infracle(&["drift", &model, state]);
     assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);

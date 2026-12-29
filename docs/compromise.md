@@ -733,6 +733,7 @@ The "conditions that limit it to a service" reading is an inference. The [confus
 | `aws_lambda_function` | The built-in `Lambda`. `in` is the region of the ARN. If there is a `vpc_config`, `attaches` has its subnets (in the given order) and `guardedBy` has its groups (name order) |
 | Another account | `const Account<ID>: Component = { label: "arn:aws:iam::<ID>:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }`. Same shape as S2a's external source |
 | The calls of a function, `aws_lambda_function_url` (P54b) | A channel each, `type` `"call"` or `"url"`, with `sendersUnread` where the state shows a caller in part ([callers.md](./callers.md#what-is-written)) |
+| An API of Amazon API Gateway, `aws_apigatewayv2_vpc_link` (P54c) | A channel for each kind of authorization, `type` `"api"`, and a relay, `type` `"vpc-link"` ([callers.md](./callers.md#what-is-written-for-an-api)) |
 | `aws_iam_*`, `aws_sqs_queue_policy`, `aws_sns_topic_policy`, `aws_sns_topic_subscription`, `aws_lambda_event_source_mapping` | Not made into declarations. Used for the readings above. Removed from `// not modeled:` |
 
 **A state with nothing else:** so that a state with only queues, topics, functions, and IAM can be written, S3b writes the following.

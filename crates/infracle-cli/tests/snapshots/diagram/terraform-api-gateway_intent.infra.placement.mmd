@@ -1,0 +1,105 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetPrivateA{{"SubnetPrivateA<br/>aws_subnet.private[#quot;a#quot;]"}}
+      InstanceAppCaller["InstanceAppCaller<br/>aws_instance.app[#quot;caller#quot;]"]
+      InstanceAppClassic["InstanceAppClassic<br/>aws_instance.app[#quot;classic#quot;]<br/>fulfils LbTargetGroupAppNetwork"]
+      InstanceAppLinked["InstanceAppLinked<br/>aws_instance.app[#quot;linked#quot;]<br/>fulfils LbTargetGroupAppApplication"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
+    end
+    VpcMain{{"VpcMain<br/>aws_vpc.main"}}
+    LbFrontApplication["LbFrontApplication<br/>aws_lb.front[#quot;application#quot;]<br/>fulfils LbFrontApplicationEntry"]
+    LbFrontNetwork["LbFrontNetwork<br/>aws_lb.front[#quot;network#quot;]<br/>fulfils LbFrontNetworkEntry"]
+    SnsTopicNews["SnsTopicNews<br/>aws_sns_topic.news<br/>fulfils ApiGatewayRestApiShopOpenReaders"]
+    SqsQueueJobs["SqsQueueJobs<br/>aws_sqs_queue.jobs<br/>fulfils ApiGatewayRestApiShopOpenReaders"]
+    LambdaFunctionFnDocIam["LambdaFunctionFnDocIam<br/>aws_lambda_function.fn[#quot;doc_iam#quot;]<br/>fulfils Apigatewayv2ApiDocumentIamReaders"]
+    LambdaFunctionFnDocOpen["LambdaFunctionFnDocOpen<br/>aws_lambda_function.fn[#quot;doc_open#quot;]<br/>fulfils Apigatewayv2ApiDocumentOpenReaders"]
+    LambdaFunctionFnDocToken["LambdaFunctionFnDocToken<br/>aws_lambda_function.fn[#quot;doc_token#quot;]<br/>fulfils Apigatewayv2ApiDocumentTokenReaders"]
+    LambdaFunctionFnGate["LambdaFunctionFnGate<br/>aws_lambda_function.fn[#quot;gate#quot;]<br/>fulfils Apigatewayv2ApiWebOpenReaders"]
+    LambdaFunctionFnGone["LambdaFunctionFnGone<br/>aws_lambda_function.fn[#quot;gone#quot;]<br/>fulfils LambdaFunctionFnGoneCallsReaders"]
+    LambdaFunctionFnGuarded["LambdaFunctionFnGuarded<br/>aws_lambda_function.fn[#quot;guarded#quot;]<br/>fulfils Apigatewayv2ApiWebTokenReaders"]
+    LambdaFunctionFnIam["LambdaFunctionFnIam<br/>aws_lambda_function.fn[#quot;iam#quot;]<br/>fulfils Apigatewayv2ApiWebIamReaders"]
+    LambdaFunctionFnIdle["LambdaFunctionFnIdle<br/>aws_lambda_function.fn[#quot;idle#quot;]"]
+    LambdaFunctionFnKeyed["LambdaFunctionFnKeyed<br/>aws_lambda_function.fn[#quot;keyed#quot;]<br/>fulfils Apigatewayv2ApiWebOpenReaders"]
+    LambdaFunctionFnManual["LambdaFunctionFnManual<br/>aws_lambda_function.fn[#quot;manual#quot;]<br/>fulfils Apigatewayv2ApiManualIamReaders"]
+    LambdaFunctionFnNews["LambdaFunctionFnNews<br/>aws_lambda_function.fn[#quot;news#quot;]<br/>fulfils SnsTopicNewsReaders"]
+    LambdaFunctionFnOpen["LambdaFunctionFnOpen<br/>aws_lambda_function.fn[#quot;open#quot;]<br/>fulfils Apigatewayv2ApiWebOpenReaders"]
+    LambdaFunctionFnPrivate["LambdaFunctionFnPrivate<br/>aws_lambda_function.fn[#quot;private#quot;]<br/>fulfils ApiGatewayRestApiPrivateOpenReaders"]
+    LambdaFunctionFnQuick["LambdaFunctionFnQuick<br/>aws_lambda_function.fn[#quot;quick#quot;]<br/>fulfils Apigatewayv2ApiQuickOpenReaders"]
+    LambdaFunctionFnRestGate["LambdaFunctionFnRestGate<br/>aws_lambda_function.fn[#quot;rest_gate#quot;]<br/>fulfils ApiGatewayRestApiShopOpenReaders"]
+    LambdaFunctionFnRestGuarded["LambdaFunctionFnRestGuarded<br/>aws_lambda_function.fn[#quot;rest_guarded#quot;]<br/>fulfils ApiGatewayRestApiShopTokenReaders"]
+    LambdaFunctionFnRestIam["LambdaFunctionFnRestIam<br/>aws_lambda_function.fn[#quot;rest_iam#quot;]<br/>fulfils ApiGatewayRestApiShopIamReaders"]
+    LambdaFunctionFnRestOpen["LambdaFunctionFnRestOpen<br/>aws_lambda_function.fn[#quot;rest_open#quot;]<br/>fulfils ApiGatewayRestApiShopOpenReaders"]
+    LambdaFunctionFnRestPolicy["LambdaFunctionFnRestPolicy<br/>aws_lambda_function.fn[#quot;rest_policy#quot;]<br/>fulfils ApiGatewayRestApiPolicyIamReaders"]
+    LambdaFunctionFnRestPool["LambdaFunctionFnRestPool<br/>aws_lambda_function.fn[#quot;rest_pool#quot;]<br/>fulfils ApiGatewayRestApiShopTokenReaders"]
+    LambdaFunctionFnSocket["LambdaFunctionFnSocket<br/>aws_lambda_function.fn[#quot;socket#quot;]<br/>fulfils Apigatewayv2ApiSocketIamReaders"]
+    LambdaFunctionFnStageBlue["LambdaFunctionFnStageBlue<br/>aws_lambda_function.fn[#quot;stage_blue#quot;]<br/>fulfils LambdaFunctionFnStageBlueCallsReaders"]
+    LambdaFunctionFnToken["LambdaFunctionFnToken<br/>aws_lambda_function.fn[#quot;token#quot;]<br/>fulfils Apigatewayv2ApiWebTokenReaders"]
+    LambdaFunctionFnWorker["LambdaFunctionFnWorker<br/>aws_lambda_function.fn[#quot;worker#quot;]<br/>fulfils SqsQueueJobsReaders"]
+    LambdaFunctionFnGoneCalls["LambdaFunctionFnGoneCalls<br/>aws_lambda_function.fn[#quot;gone#quot;] (calls)"]
+    LambdaFunctionFnStageBlueCalls["LambdaFunctionFnStageBlueCalls<br/>aws_lambda_function.fn[#quot;stage_blue#quot;] (calls)"]
+    ApiGatewayRestApiPolicyIam["ApiGatewayRestApiPolicyIam<br/>aws_api_gateway_rest_api.policy (IAM)"]
+    ApiGatewayRestApiPrivateOpen["ApiGatewayRestApiPrivateOpen<br/>aws_api_gateway_rest_api.private (open)"]
+    ApiGatewayRestApiShopOpen["ApiGatewayRestApiShopOpen<br/>aws_api_gateway_rest_api.shop (open)"]
+    ApiGatewayRestApiShopIam["ApiGatewayRestApiShopIam<br/>aws_api_gateway_rest_api.shop (IAM)"]
+    ApiGatewayRestApiShopToken["ApiGatewayRestApiShopToken<br/>aws_api_gateway_rest_api.shop (token)"]
+    Apigatewayv2ApiDocumentOpen["Apigatewayv2ApiDocumentOpen<br/>aws_apigatewayv2_api.document (open)"]
+    Apigatewayv2ApiDocumentIam["Apigatewayv2ApiDocumentIam<br/>aws_apigatewayv2_api.document (IAM)"]
+    Apigatewayv2ApiDocumentToken["Apigatewayv2ApiDocumentToken<br/>aws_apigatewayv2_api.document (token)"]
+    Apigatewayv2ApiManualIam["Apigatewayv2ApiManualIam<br/>aws_apigatewayv2_api.manual (IAM)"]
+    Apigatewayv2ApiQuickOpen["Apigatewayv2ApiQuickOpen<br/>aws_apigatewayv2_api.quick (open)"]
+    Apigatewayv2ApiSocketIam["Apigatewayv2ApiSocketIam<br/>aws_apigatewayv2_api.socket (IAM)"]
+    Apigatewayv2ApiWebOpen["Apigatewayv2ApiWebOpen<br/>aws_apigatewayv2_api.web (open)"]
+    Apigatewayv2ApiWebIam["Apigatewayv2ApiWebIam<br/>aws_apigatewayv2_api.web (IAM)"]
+    Apigatewayv2ApiWebToken["Apigatewayv2ApiWebToken<br/>aws_apigatewayv2_api.web (token)"]
+    Apigatewayv2VpcLinkMain["Apigatewayv2VpcLinkMain<br/>aws_apigatewayv2_vpc_link.main<br/>fulfils Apigatewayv2VpcLinkMainEntry"]
+  end
+  Internet{{"Internet<br/>internet"}}
+  Edge["Edge<br/>edge"]
+  SubnetPrivateA ~~~ InstanceAppCaller
+  InstanceAppCaller ~~~ InstanceAppClassic
+  InstanceAppClassic ~~~ InstanceAppLinked
+  VpcMain ~~~ LbFrontApplication
+  LbFrontApplication ~~~ LbFrontNetwork
+  LbFrontNetwork ~~~ SnsTopicNews
+  SnsTopicNews ~~~ SqsQueueJobs
+  SqsQueueJobs ~~~ LambdaFunctionFnDocIam
+  LambdaFunctionFnDocOpen ~~~ LambdaFunctionFnDocToken
+  LambdaFunctionFnDocToken ~~~ LambdaFunctionFnGate
+  LambdaFunctionFnGate ~~~ LambdaFunctionFnGone
+  LambdaFunctionFnGone ~~~ LambdaFunctionFnGuarded
+  LambdaFunctionFnGuarded ~~~ LambdaFunctionFnIam
+  LambdaFunctionFnIdle ~~~ LambdaFunctionFnKeyed
+  LambdaFunctionFnKeyed ~~~ LambdaFunctionFnManual
+  LambdaFunctionFnManual ~~~ LambdaFunctionFnNews
+  LambdaFunctionFnNews ~~~ LambdaFunctionFnOpen
+  LambdaFunctionFnOpen ~~~ LambdaFunctionFnPrivate
+  LambdaFunctionFnQuick ~~~ LambdaFunctionFnRestGate
+  LambdaFunctionFnRestGate ~~~ LambdaFunctionFnRestGuarded
+  LambdaFunctionFnRestGuarded ~~~ LambdaFunctionFnRestIam
+  LambdaFunctionFnRestIam ~~~ LambdaFunctionFnRestOpen
+  LambdaFunctionFnRestOpen ~~~ LambdaFunctionFnRestPolicy
+  LambdaFunctionFnRestPool ~~~ LambdaFunctionFnSocket
+  LambdaFunctionFnSocket ~~~ LambdaFunctionFnStageBlue
+  LambdaFunctionFnStageBlue ~~~ LambdaFunctionFnToken
+  LambdaFunctionFnToken ~~~ LambdaFunctionFnWorker
+  LambdaFunctionFnWorker ~~~ LambdaFunctionFnGoneCalls
+  LambdaFunctionFnStageBlueCalls ~~~ ApiGatewayRestApiPolicyIam
+  ApiGatewayRestApiPolicyIam ~~~ ApiGatewayRestApiPrivateOpen
+  ApiGatewayRestApiPrivateOpen ~~~ ApiGatewayRestApiShopOpen
+  ApiGatewayRestApiShopOpen ~~~ ApiGatewayRestApiShopIam
+  ApiGatewayRestApiShopIam ~~~ ApiGatewayRestApiShopToken
+  Apigatewayv2ApiDocumentOpen ~~~ Apigatewayv2ApiDocumentIam
+  Apigatewayv2ApiDocumentIam ~~~ Apigatewayv2ApiDocumentToken
+  Apigatewayv2ApiDocumentToken ~~~ Apigatewayv2ApiManualIam
+  Apigatewayv2ApiManualIam ~~~ Apigatewayv2ApiQuickOpen
+  Apigatewayv2ApiQuickOpen ~~~ Apigatewayv2ApiSocketIam
+  Apigatewayv2ApiWebOpen ~~~ Apigatewayv2ApiWebIam
+  Apigatewayv2ApiWebIam ~~~ Apigatewayv2ApiWebToken
+  Apigatewayv2ApiWebToken ~~~ Apigatewayv2VpcLinkMain
+  Internet ~~~ Edge
+  classDef spof stroke:#c00,stroke-width:3px

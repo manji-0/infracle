@@ -1,0 +1,55 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: none
+  %% single points of failure of required flows only: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      InstanceAppCaller["InstanceAppCaller<br/>aws_instance.app[#quot;caller#quot;]"]
+      InstanceAppClassic["InstanceAppClassic<br/>aws_instance.app[#quot;classic#quot;]"]
+      InstanceAppLinked["InstanceAppLinked<br/>aws_instance.app[#quot;linked#quot;]"]
+    end
+    LbFrontApplication["LbFrontApplication<br/>aws_lb.front[#quot;application#quot;]"]
+    LbFrontNetwork["LbFrontNetwork<br/>aws_lb.front[#quot;network#quot;]"]
+    LambdaFunctionFnDocIam["LambdaFunctionFnDocIam<br/>aws_lambda_function.fn[#quot;doc_iam#quot;]"]
+    LambdaFunctionFnDocOpen["LambdaFunctionFnDocOpen<br/>aws_lambda_function.fn[#quot;doc_open#quot;]"]
+    LambdaFunctionFnDocToken["LambdaFunctionFnDocToken<br/>aws_lambda_function.fn[#quot;doc_token#quot;]"]
+    LambdaFunctionFnGone["LambdaFunctionFnGone<br/>aws_lambda_function.fn[#quot;gone#quot;]"]
+    LambdaFunctionFnIam["LambdaFunctionFnIam<br/>aws_lambda_function.fn[#quot;iam#quot;]"]
+    LambdaFunctionFnIdle["LambdaFunctionFnIdle<br/>aws_lambda_function.fn[#quot;idle#quot;]"]
+    LambdaFunctionFnManual["LambdaFunctionFnManual<br/>aws_lambda_function.fn[#quot;manual#quot;]"]
+    LambdaFunctionFnNews["LambdaFunctionFnNews<br/>aws_lambda_function.fn[#quot;news#quot;]"]
+    LambdaFunctionFnPrivate["LambdaFunctionFnPrivate<br/>aws_lambda_function.fn[#quot;private#quot;]"]
+    LambdaFunctionFnQuick["LambdaFunctionFnQuick<br/>aws_lambda_function.fn[#quot;quick#quot;]"]
+    LambdaFunctionFnRestIam["LambdaFunctionFnRestIam<br/>aws_lambda_function.fn[#quot;rest_iam#quot;]"]
+    LambdaFunctionFnRestPolicy["LambdaFunctionFnRestPolicy<br/>aws_lambda_function.fn[#quot;rest_policy#quot;]"]
+    LambdaFunctionFnSocket["LambdaFunctionFnSocket<br/>aws_lambda_function.fn[#quot;socket#quot;]"]
+    LambdaFunctionFnStageBlue["LambdaFunctionFnStageBlue<br/>aws_lambda_function.fn[#quot;stage_blue#quot;]"]
+    LambdaFunctionFnWorker["LambdaFunctionFnWorker<br/>aws_lambda_function.fn[#quot;worker#quot;]"]
+    LambdaFunctionFnGoneCalls["LambdaFunctionFnGoneCalls<br/>aws_lambda_function.fn[#quot;gone#quot;] (calls)"]
+    LambdaFunctionFnStageBlueCalls["LambdaFunctionFnStageBlueCalls<br/>aws_lambda_function.fn[#quot;stage_blue#quot;] (calls)"]
+    ApiGatewayRestApiPolicyIam["ApiGatewayRestApiPolicyIam<br/>aws_api_gateway_rest_api.policy (IAM)"]
+    ApiGatewayRestApiPrivateOpen["ApiGatewayRestApiPrivateOpen<br/>aws_api_gateway_rest_api.private (open)"]
+    ApiGatewayRestApiShopOpen["ApiGatewayRestApiShopOpen<br/>aws_api_gateway_rest_api.shop (open)"]
+    ApiGatewayRestApiShopIam["ApiGatewayRestApiShopIam<br/>aws_api_gateway_rest_api.shop (IAM)"]
+    ApiGatewayRestApiShopToken["ApiGatewayRestApiShopToken<br/>aws_api_gateway_rest_api.shop (token)"]
+    Apigatewayv2ApiDocumentOpen["Apigatewayv2ApiDocumentOpen<br/>aws_apigatewayv2_api.document (open)"]
+    Apigatewayv2ApiDocumentIam["Apigatewayv2ApiDocumentIam<br/>aws_apigatewayv2_api.document (IAM)"]
+    Apigatewayv2ApiDocumentToken["Apigatewayv2ApiDocumentToken<br/>aws_apigatewayv2_api.document (token)"]
+    Apigatewayv2ApiManualIam["Apigatewayv2ApiManualIam<br/>aws_apigatewayv2_api.manual (IAM)"]
+    Apigatewayv2ApiQuickOpen["Apigatewayv2ApiQuickOpen<br/>aws_apigatewayv2_api.quick (open)"]
+    Apigatewayv2ApiSocketIam["Apigatewayv2ApiSocketIam<br/>aws_apigatewayv2_api.socket (IAM)"]
+    Apigatewayv2ApiWebOpen["Apigatewayv2ApiWebOpen<br/>aws_apigatewayv2_api.web (open)"]
+    Apigatewayv2ApiWebIam["Apigatewayv2ApiWebIam<br/>aws_apigatewayv2_api.web (IAM)"]
+    Apigatewayv2ApiWebToken["Apigatewayv2ApiWebToken<br/>aws_apigatewayv2_api.web (token)"]
+    Apigatewayv2VpcLinkMain["Apigatewayv2VpcLinkMain<br/>aws_apigatewayv2_vpc_link.main"]
+    ApiGatewayRestApiShopOpenReaders(["ApiGatewayRestApiShopOpenReaders<br/>aws_api_gateway_rest_api.shop (open) (readers)<br/>1 of 4"])
+    ApiGatewayRestApiShopTokenReaders(["ApiGatewayRestApiShopTokenReaders<br/>aws_api_gateway_rest_api.shop (token) (readers)<br/>1 of 2"])
+    Apigatewayv2ApiWebOpenReaders(["Apigatewayv2ApiWebOpenReaders<br/>aws_apigatewayv2_api.web (open) (readers)<br/>1 of 3"])
+    Apigatewayv2ApiWebTokenReaders(["Apigatewayv2ApiWebTokenReaders<br/>aws_apigatewayv2_api.web (token) (readers)<br/>1 of 2"])
+  end
+  Edge["Edge<br/>edge"]
+  LbFrontApplication --> InstanceAppLinked
+  LbFrontNetwork --> InstanceAppClassic
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000

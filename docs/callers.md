@@ -6,7 +6,7 @@
 <!-- constrained-by ./permission-questions.md#departures-from-decisions-9-and-10 -->
 <!-- constrained-by ./data-policies.md#decision-8-a-functions-resource-policy -->
 
-Status: **the user took every recommended Decision (2026-12-29). P54a is [implemented](#implemented-p54a), with departures to confirm.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
+Status: **the user took every recommended Decision (2026-12-29). P54a, P54b and P54c are implemented ([P54a](#implemented-p54a), [P54b](#implemented-p54b), [P54c](#implemented-p54c)); the departures of P54c are to be confirmed.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
 
 A function in a VPC with a function URL that is open to everybody counts as out of reach. `resistsCompromise` and `cannot(...).withFootholds(n)` are `met` where an attacker needs no takeover at all. The import does not read the URL, and the way to write it by hand that the documentation advised gives the same wrong `met`.
 
@@ -457,7 +457,7 @@ What `import terraform` reads of API Gateway, settled on 2026-12-29 before the c
 - A channel is written only where one of its routes delivers to a part of the state. None has `terraform`.
 - **What is deployed may not be what the state holds.** ["A deployment is a snapshot of your API configuration"](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-stages.html), and a REST API runs the one of its stage, so a method that asks for `AWS_IAM` in the state may be open still. The IAM channel therefore has `sendersUnread: true`, with a note, unless the API is an HTTP or WebSocket API of which the state holds a stage and each of them has `auto_deploy: true`. No attribute of `aws_api_gateway_deployment` says what it holds. `sendersUnread: false` is the user's word that it is deployed.
 - **A private REST API** (`endpoint_configuration.types` holds `PRIVATE`): the open channel is `senders: []`, `sendersUnread: true` instead of `sendersAll`. The IAM channel is unread as well.
-- **A WebSocket API:** every route has the kind of `$connect`, as authorization is ["performed only at connection time"](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api-lambda-auth.html). Without a `$connect` route in the state, open. An authorization on another route is not read, with a note.
+- **A WebSocket API:** every route has the kind of `$connect`, as authorization is ["performed only at connection time"](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api-route-keys-connect-disconnect.html). Without a `$connect` route in the state, open. An authorization on another route is not read, with a note.
 - `execute-api:Invoke` counts on any `arn:aws:execute-api:<region>:<account>:<api>/...` that may name a part of the API. A stage or a path in it is not read: toward reachable, and marked. `execute-api:ManageConnections` sends to the clients and calls nothing.
 - **Whoever may change the API** is a sender of each of its channels, by a `grant`: `apigateway:POST`, `PUT` and `PATCH` on some `arn:aws:apigateway:<region>::/restapis/<api>...` or `/apis/<api>...`, and `apigateway:UpdateRestApiPolicy` for the IAM channel. The ARNs are those of the [service reference](https://servicereference.us-east-1.amazonaws.com/v1/apigateway/apigateway.json). He takes the authorization off, or calls by `TestInvokeMethod`, which asks for `apigateway:POST` (*inference*).
 
@@ -522,6 +522,63 @@ No open route, no permission and no right does.
 
 Custom domains, base path mappings, usage plans and WAF: none closes a way, and none opens one that the API does not have. Mutual TLS and a switched-off default endpoint narrow, and are not read. The availability of an API is a stage of its own (Decision 6).
 
+## Implemented (P54c)
+
+<!-- derived-from #specification-of-p54c -->
+<!-- constrained-by #implemented-p54b -->
+
+Branch `p54c-impl`, 2026-12-29. `import terraform` writes who may call Lambda functions, queues, topics and load balancers through Amazon API Gateway, as [specified](#specification-of-p54c) but for the [departures](#departures-of-p54c). The language and the checks did not change. A state without a resource of API Gateway imports byte for byte as before.
+
+### What is written for an API
+
+- **Up to three channels for each API**, `<Api>Open`, `<Api>Iam` and `<Api>Token`, each with the role `<Channel>Readers` that the functions, queues and topics behind it fulfil. The entry role of a VPC link or of a load balancer stands beside it in `deliversTo`.
+- **An `aws_apigatewayv2_vpc_link`** with the role `<Link>Entry`, where a channel leads to it.
+- **They come after every other declaration of the resources**, and the names of what an earlier import wrote stay. The permission sets stay last.
+- **A resource whose API delivers to nothing of the state** is listed under `// not modeled:`, as before. `aws_api_gateway_resource`, deployments, stages of a REST API and custom domains always are.
+- **An integration that names a VPC link and whose API is not in the state** has an open channel of its own, `<Integration>Open`, unread, so that the load balancer is reached.
+- `drift` compares the channels and the link by their labels, with what they deliver and forward to.
+
+### When a trace ends
+
+The code that reads an integration, an authorizer, a quick create or a document returns the pairs of that resource and what it delivers to, and the search for names of P54b leaves out those pairs and nothing else. A document is of a pair only where every text in it that names the function was read. A permission for API Gateway with the id of one API in its `aws:SourceArn` ends where a channel of that API delivers to the function and nothing of the API is unread.
+
+### Departures of P54c
+
+The user is to confirm them. Each reads more as reachable than the specification.
+
+1. **The `security` of a whole document is not read, and such an operation is open.** The specification takes it where an operation has none. AWS: ["API Gateway doesn't use root level security defined in the OpenAPI specification"](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-known-issues.html). A note says so.
+2. **A stage variable in a URI is a trace on each function that the rest of the URI allows**, and one for a queue on each such queue. The specification leaves that to the permission, which may lie in another state. A version or an alias by a stage variable names the function.
+3. **The permission of an API of which something is not read stays a trace**: an integration by a stage variable, a route whose integration is not in the state, a document that is not read. Something of the API may call the function by a way that asks for less.
+4. **A null or an unmatched id widens.** A route that does not say to which integration it leads counts for each of its API. An integration to which no route surely leads is open as well. What does not say of which API it is leaves each API of its version unread.
+5. **A null or unread URI is a trace** on each function where the integration can only call one, and on each function, queue and topic where it cannot be told.
+6. **A document that is not read, or not whole, is a trace on each function, queue and topic.** The specification asks for those that its text names. A queue by its path (`sqs:path/<account>/<name>`) and a stage variable are not found by a name.
+7. **A VPC link that the state does not hold or does not name** leads to the load balancer that the integration names, else to each that it may be, past the firewall. So does a listener in a URI without a word of a link.
+8. **Where an integration has several templates**, each has to say its queue or topic, else there is a trace on each. The request says which of them is used.
+9. **`<Link>Entry` is written only where a channel leads to the link.** A role that nothing names would ask for a member without need.
+10. **The policy of a private API** adds whom it names to the IAM channel, and anyone in it makes the channel unread, not `sendersAll`.
+
+### Limits of P54c
+
+- The [limits foreseen](#limits-foreseen) hold.
+- **What a client may choose.** Where no template fits the type of a request, API Gateway may pass its body on, and a request to Amazon SQS or Amazon SNS then names its destination itself. A template may also take it from a variable of its own. Neither is read.
+- **A `Deny` in the resource policy of an API is not read:** toward reachable, with a note.
+- An integration of the provider `awscc` is seen where it holds the ARN of a function, a queue or a topic, as in P54b, and not where it names a queue by its path.
+- `aws_alb` and `aws_alb_listener`, the other names of the types of load balancers, are not read by any stage, so a link to one gets a note.
+- An intent that restates a function by `override const` has to list the new role in `fulfils`, as for the roles of P54b.
+
+### Checked for P54c
+
+| Check | Result |
+|---|---|
+| `crates/infracle-cli/tests/terraform_api.rs`: a table for each part of the specification, each row with the channels, and with the verdict where a wrong `met` is near | 19 tests |
+| [`terraform-api-gateway`](../samples/terraform-api-gateway/intent.infra): one function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/aws-api-gateway/main.tf)) | 27 checks of who reaches it, and three of permissions. Two of its 24 functions keep a trace: one behind a stage variable, one with a permission for an API that is not in the state |
+| `probe.py --strict` | Passes. Both functions behind an HTTP API are `unmet` |
+| `callers.py`, `senders.py`, 800 states each | No difference. No line of them changed: they draw integrations of an API that the state does not hold, whose traces stay |
+| `tracked.py`, with the new state | 5 states, 792 additions, 499664 verdicts, none toward `met` |
+| Every tracked state against the code before | `aws-serverless` and its mock change. Its integration has an invented URI, so the second function gets a trace as well, and two routes without an authorization get a note. The others are byte for byte the same |
+
+No second reading of an API has been written against this code yet, and no mistakes have been planted in it.
+
 ## Stages
 
 <!-- derived-from #decision-2-between-calls-and-connections -->
@@ -536,7 +593,7 @@ Custom domains, base path mappings, usage plans and WAF: none closes a way, and 
 | P54a | The language and both checks: Decisions 2, 3 and 4 |
 | P54b | AWS functions: URLs, permissions and direct calls (Decision 5). [Implemented](#implemented-p54b) |
 | After P54b | [Senders of queues and topics](#senders-of-queues-and-topics), and no price for a right to call |
-| P54c | API Gateway, VPC links, and load balancers with a function as the target (Decisions 2 and 6) |
+| P54c | API Gateway, VPC links, and load balancers with a function as the target (Decisions 2 and 6). [Implemented](#implemented-p54c) |
 | P54d | Cloud Run and Cloud Run functions (Decision 7) |
 
 Ahead of these stages, on 2026-12-29: a function fulfils its target group (Decision 2), so `check` takes the model. Since P54a the way in through a balancer of the state is read (departure 11). That a balancer of another state may forward to the same group is said in a note.
@@ -545,7 +602,7 @@ Ahead of these stages, on 2026-12-29: a function fulfils its target group (Decis
 
 - **The rule of the findings, on random states:** add a URL, a permission or a route, and no verdict may move toward `met`.
 - **Against a second implementation:** `semantics.py` and `compromise_proto.py` get the rules of Decisions 2 and 3, written from this memo.
-- **`probe.py --strict`** has to pass after P54c. The two hand-written forms of the old advice are shown there and not counted.
-- **A state from a real `plan`** with every form above, made as `qsecure` was. The one tracked state with an API, `aws-serverless`, has invented values: its `integration_uri` is `mdf3v9m4`.
+- **`probe.py --strict`** has to pass after P54c, and does. The two hand-written forms of the old advice are shown there and not counted.
+- **A state from a real `plan`** with every form above, made as `qsecure` was. For an API it is [`aws-api-gateway`](../prototype/terraform/patterns/aws-api-gateway/main.tf), as `aws-serverless` has invented values: its `integration_uri` is `mdf3v9m4`.
 - **Mistakes planted in the code**, as in every stage since P49.
 - **Cost.** A state where many roles have `lambda:*` gets a channel per function with all of them as senders, and each check with a function is asked twice. P54a times 200 functions and 200 roles against the budgets of [P49](./sat-performance.md) before the import writes any of it. P54b: the import of such a state takes 2.4 s, and took 5.0 s before the stage. A plain check of one function takes 0.6 s with the import's channels.
