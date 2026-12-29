@@ -2236,7 +2236,7 @@ fn a_document_holds_routes() {
         );
         openapi(json!({"get": operation(auth, &uri)}))
     };
-    let mut named = openapi(json!({"get": operation(json!([{"sigv4": []}]), &invoke(FN))}));
+    let mut named = by_variables(json!([{"sigv4": []}]));
     named["x-callback"] = json!("arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:worker");
     let nowhere = {
         let mut all = http(by_variables(json!(null)));

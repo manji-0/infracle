@@ -719,6 +719,14 @@ class Reading(senders.Reading):
                 sts = read(text)
                 self.form("policy: " + ("not read" if any(st.unread for st in sts) else "of an API"))
                 api.statements += sts
+        for r in self.by["aws_api_gateway_rest_api_put"]:  # one that does not say of which API it is may set the policy of this one
+            try:
+                policy = json.loads(r["values"].get("body") or "").get("x-amazon-apigateway-policy") if r["values"].get("rest_api_id") is None else None
+            except (AttributeError, ValueError):
+                policy = None
+            if policy is not None:
+                self.form("policy: in a document of no API that it names")
+                api.statements += read(json.dumps(policy))
 
     def places(self, api, sts, prefix):
         """ARNs of the parts of an API, those that the patterns of the statements tell apart among them."""
@@ -1536,7 +1544,10 @@ def compare(reading, model):
         differ("an API delivers to", c.address, model.readers(c.address), c.to, c.why)
         differ("sendersAll of an API", c.address, have.get("sendersAll") == "true", c.all, c.why)
         if not c.all and have.get("sendersAll") != "true":
-            differ("senders of an API", c.address, {model.who(n) for n in model.items(have.get("senders", "[]"))}, c.senders, c.why)
+            who = {model.who(n) for n in model.items(have.get("senders", "[]"))}
+            # Of an API that the state does not hold it gives no partition: an Allow counts in one, and its Deny may be of another.
+            # The binary asks both of all partitions together, which is wider, beside a trace that is there anyway.
+            differ("senders of an API", c.address, who & c.senders if c in reading.own and c.unread else who, c.senders, c.why)
             differ("sendersUnread of an API", c.address, have.get("sendersUnread") == "true", c.unread, c.why)
     for key, have in model.declared.items():
         if have.get("type") == "api" and key not in known:

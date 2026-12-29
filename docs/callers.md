@@ -577,16 +577,15 @@ The user is to confirm them. Each reads more as reachable than the specification
 
 | Check | Result |
 |---|---|
-| `crates/infracle-cli/tests/terraform_api.rs`: a table for each part of the specification, each row with the channels, and with the verdict where a wrong `met` is near | 20 tests |
+| `crates/infracle-cli/tests/terraform_api.rs`: a table for each part of the specification, each row with the channels, and with the verdict where a wrong `met` is near | 22 tests |
 | [`terraform-api-gateway`](../samples/terraform-api-gateway/intent.infra): one function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/aws-api-gateway/main.tf)) | 27 checks of who reaches it, and three of permissions. Two of its 24 functions keep a trace: one behind a stage variable, one with a permission for an API that is not in the state |
 | `probe.py --strict` | Passes. Both functions behind an HTTP API are `unmet` |
 | [`sources.py --rows`](../prototype/callers/sources.py): the rows against the service reference of AWS | 5 rows, 8 writing actions that act on an API, each with a row or a reason |
 | `callers.py`, `senders.py`, 800 states each | No difference. No line of them changed: they draw integrations of an API that the state does not hold, whose traces stay |
 | `tracked.py`, with the new state | 5 states, 792 additions, 499664 verdicts, none toward `met` |
 | Every tracked state against the code before | `aws-serverless` and its mock change. Its integration has an invented URI, so the second function gets a trace as well, and two routes without an authorization get a note. The others are byte for byte the same |
-| [`mutants.py`](../prototype/callers/mutants.py) | 72 mistakes in the code of the APIs. The tests saw 57 at first and 69 with the rows added since. The other three change no verdict, each with its reason in the script |
-
-No second reading of an API has been written against this code yet.
+| [`mutants.py`](../prototype/callers/mutants.py) | 82 mistakes in the code of the APIs, of which the tests see 79. The other three change no verdict, each with its reason in the script |
+| [`apis.py`](../prototype/callers/apis.py): a second reading, written from this memo and the pages of AWS without the code | It found four ways to a wrong `met`, all corrected: the variables of AWS in a document, `none` in small letters, a `CUSTOM` route whose authorizer the state does not hold, an authorizer without a URI. A permission for a route or an authorizer that the state does not hold was the fifth (departure 14). Since then no wrong `met` in 40000 new states with 480000 verdicts |
 
 ## Stages
 
