@@ -224,7 +224,7 @@ fn field(field: &Field, names: &Names) -> Option<String> {
             "forwardsTo: [{}]",
             roles
                 .iter()
-                .map(|r| names.resource(r))
+                .map(|r| names.of_identity(r.clone()))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),

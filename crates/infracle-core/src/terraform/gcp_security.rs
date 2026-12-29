@@ -471,6 +471,7 @@ pub(super) fn gcp(
             }
         }
         if !roles.is_empty() {
+            let roles = roles.into_iter().map(Identity::Resource).collect();
             let mut fields = vec![Field::ForwardsTo(roles)];
             if passthrough {
                 fields.push(Field::Passthrough);

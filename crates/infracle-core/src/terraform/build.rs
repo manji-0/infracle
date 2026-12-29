@@ -20,8 +20,8 @@ use super::registry::{self, Disposition};
 use super::secrets::{self, Unlocks};
 use super::security;
 use super::skeleton::{
-    Assumed, Decl, DeclName, Field, Fulfil, Hold, Identity, Kind, NotModeled, Place, Preset,
-    RouteEntry, RouteKey, Skeleton, Stand, Target, Ty, Wrap,
+    entry_label, Assumed, Decl, DeclName, Field, Fulfil, Hold, Identity, Kind, NotModeled, Place,
+    Preset, RouteEntry, RouteKey, Skeleton, Stand, Target, Ty, Wrap,
 };
 use super::state::{is_google_limit, Address, Resource, State};
 use infracle_syntax::escape;
@@ -731,7 +731,16 @@ impl<'a> Pass<'a> {
     /// Whether a load balancer declared so far forwards to the target group at `address`.
     pub(super) fn is_forwarded_to(&self, address: &Address) -> bool {
         let mut fields = self.decls.iter().flat_map(|d| &d.fields);
-        fields.any(|f| matches!(f, Field::ForwardsTo(roles) if roles.contains(address)))
+        let role = Identity::Resource(address.clone());
+        fields.any(|f| matches!(f, Field::ForwardsTo(roles) if roles.contains(&role)))
+    }
+
+    /// Whether the load balancer at `address` has an entry, or gets one ([`Self::entries`]).
+    pub(super) fn has_entry(&self, address: &Address) -> bool {
+        ENTRY_TYPES.contains(&address.tf_type())
+            && self
+                .index_of(address)
+                .is_some_and(|i| forwards_to(&self.decls[i]).is_some())
     }
 
     /// Whether the channel at `address` is declared as one that anyone may send to.
@@ -1068,10 +1077,7 @@ impl<'a> Pass<'a> {
                     continue;
                 }
             };
-            let Some(roles) = decl.fields.iter().find_map(|f| match f {
-                Field::ForwardsTo(roles) if !roles.is_empty() => Some(roles.clone()),
-                _ => None,
-            }) else {
+            let Some(roles) = forwards_to(&decl).map(<[Identity]>::to_vec) else {
                 self.decls.push(decl);
                 continue;
             };
@@ -1086,8 +1092,7 @@ impl<'a> Pass<'a> {
                     )
                 })
                 .expect("the relay has forwardsTo");
-            let requires = roles.iter().cloned().map(Identity::Resource).collect();
-            decl.fields.insert(at, Field::Requires(requires));
+            decl.fields.insert(at, Field::Requires(roles.clone()));
             let entry = Fulfil {
                 role: Identity::Entry(address.clone()),
                 wrap: Wrap::Plain,
@@ -1102,6 +1107,7 @@ impl<'a> Pass<'a> {
             if roles.len() > 1 {
                 let listed: Vec<&str> = roles
                     .iter()
+                    .filter_map(Identity::source)
                     .map(|r| self.named.get(r).map_or(r.as_str(), |n| n.as_str()))
                     .collect();
                 self.entry_notes.push(format!(
@@ -1111,7 +1117,7 @@ impl<'a> Pass<'a> {
                     listed.join(", ")
                 ));
             }
-            let label = format!("{address} (entry)");
+            let label = entry_label(&address);
             let name = self
                 .names
                 .claim(format!("{}Entry", decl.name.as_str()), &label);
@@ -1334,6 +1340,14 @@ impl<'a> Pass<'a> {
             tables: Vec::new(),
         }
     }
+}
+
+/// The roles a relay forwards to: one that has some gets an entry.
+fn forwards_to(decl: &Decl) -> Option<&[Identity]> {
+    decl.fields.iter().find_map(|f| match f {
+        Field::ForwardsTo(roles) if !roles.is_empty() => Some(&roles[..]),
+        _ => None,
+    })
 }
 
 /// The attribute a mapping cannot do without.

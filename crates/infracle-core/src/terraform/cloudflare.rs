@@ -608,6 +608,7 @@ pub(super) fn relays(p: &mut Pass<'_>) -> Vec<String> {
             continue;
         }
         if let Some(i) = p.index_of(&zone.address) {
+            let roles = roles.into_iter().map(Identity::Resource).collect();
             p.add_fields(i, vec![Field::ForwardsTo(roles)]);
         }
     }

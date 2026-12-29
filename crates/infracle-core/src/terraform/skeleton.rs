@@ -522,8 +522,9 @@ pub enum Field {
     /// (docs/compromise.md, S2a), the firewall rules of Google Cloud by name, or the implied
     /// deny of its networks (S2b).
     GuardedBy(Vec<Identity>),
-    /// The target groups a load balancer forwards to, as roles, in the order found.
-    ForwardsTo(Vec<Address>),
+    /// The target groups a load balancer forwards to, as roles, in the order found. A VPC link forwards to the
+    /// [entry](Identity::Entry) of each load balancer behind it.
+    ForwardsTo(Vec<Identity>),
     /// `keepsSource: true`: a Network Load Balancer that keeps the client's address.
     KeepsSource,
     /// `passthrough: true`: a GCP passthrough Network Load Balancer (docs/compromise.md, S2b).
@@ -854,6 +855,11 @@ impl Identity {
     }
 }
 
+/// The label of [`Identity::Entry`].
+pub(super) fn entry_label(of: &Address) -> String {
+    format!("{of} (entry)")
+}
+
 /// A declaration the generator writes. `label` is the text of the `label` field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decl {
@@ -1001,7 +1007,7 @@ impl Decl {
 
     /// The roles a load balancer forwards to, whether it keeps the source, and whether it passes
     /// it through.
-    pub fn relay(&self) -> (Vec<&Address>, bool, bool) {
+    pub fn relay(&self) -> (Vec<&Identity>, bool, bool) {
         let roles = self
             .fields
             .iter()

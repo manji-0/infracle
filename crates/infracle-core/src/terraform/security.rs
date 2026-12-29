@@ -288,10 +288,11 @@ fn aws(
         let Some(tgs) = forwards.get(&lb.address) else {
             continue;
         };
-        let mut roles: Vec<Address> = Vec::new();
+        let mut roles: Vec<Identity> = Vec::new();
         for t in tgs {
-            if !roles.contains(&t.address) {
-                roles.push(t.address.clone());
+            let role = Identity::Resource(t.address.clone());
+            if !roles.contains(&role) {
+                roles.push(role);
             }
         }
         if roles.is_empty() {

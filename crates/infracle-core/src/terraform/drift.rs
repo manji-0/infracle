@@ -23,8 +23,8 @@ use super::gcp_security::implied_deny_label;
 use super::given;
 use super::secrets::login_label;
 use super::skeleton::{
-    Decl, Deed, Field, Grantee, Hold, Identity, KeyNeed, Kind, Origin, Preset, RouteKey, Skeleton,
-    Target, Ty,
+    entry_label, Decl, Deed, Field, Grantee, Hold, Identity, KeyNeed, Kind, Origin, Preset,
+    RouteKey, Skeleton, Target, Ty,
 };
 use super::state::{Address, State};
 use crate::diag::Code;
@@ -973,6 +973,7 @@ fn identity_key(identity: &Identity) -> String {
         Identity::Stand(stand) => stand.label().to_string(),
         Identity::Door(label) => label.clone(),
         Identity::Internet => INTERNET_KEY.to_string(),
+        Identity::Entry(of) => entry_label(of),
         Identity::Account(id) => account_label(id),
         // The label the generator gives it: the `member` of the grant.
         Identity::Principal(member) => member.clone(),
@@ -1340,9 +1341,6 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .collect()
     });
     let origins = decl.origins();
-    let address_keys = |addresses: Vec<&Address>| -> BTreeSet<String> {
-        addresses.into_iter().map(|a| a.to_string()).collect()
-    };
     let identity_keys = |identities: Vec<&Identity>| -> BTreeSet<String> {
         identities.into_iter().map(identity_key).collect()
     };
@@ -1366,7 +1364,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         .filter(|a| skeleton.relays.contains(*a))
         .map(|_| {
             let (roles, keeps, passthrough) = decl.relay();
-            (address_keys(roles), keeps, passthrough)
+            (identity_keys(roles), keeps, passthrough)
         });
     let channel = decl
         .channel()
