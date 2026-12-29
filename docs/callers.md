@@ -237,7 +237,7 @@ Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra
 - **One case in which one caller more turns `not decided` into `met`:** a part that somebody wrote by hand, on no network and with nothing said of how it is entered, gets its first channel. That is the rule of [S3b](./compromise.md#additions-to-s3a) and P52e. The other is `the origin reaches no component`, which a new relay on a network that the origin reaches ends, and in a hand-written model a new open channel.
 - **A build project and a Cloud Run job** are started by a permission and are not called. In a VPC a check may be `met` though somebody who may start one is in no model. A generated ECS service, a machine and a database keep the doubt of P52e.
 - With `sendersUnread` the model says that somebody may send, and not whether that takes a takeover. The check is asked with nobody and with anybody.
-- The import writes neither field yet: P54b.
+- The import writes no `sendersUnread` in this stage: P54b. It never writes `noUnseenCallers`, which is the user's word.
 
 ### Checked
 
@@ -247,6 +247,123 @@ Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra
 - **Mistakes planted in the code:** `mutants.py 'calls: *'`.
 
 The commands and results are in [the README](../prototype/permissions/language/README.md#results-with-p54a-2026-12-29).
+
+## Implemented (P54b)
+
+<!-- derived-from #decision-5-who-may-call-by-a-permission -->
+<!-- constrained-by #decision-3-a-caller-that-the-state-shows-in-part -->
+<!-- constrained-by #decision-4-a-caller-that-no-state-shows -->
+<!-- constrained-by ./iam-import.md#the-action-table -->
+
+Branch `p54b-impl`, 2026-12-29: `import terraform` reads who may call an AWS Lambda function. The code is [`channels/calls.rs`](../crates/infracle-core/src/terraform/channels/calls.rs).
+
+### What is written
+
+| Declaration | When | Name, label, `type` |
+|---|---|---|
+| The calls of a function | Somebody may call it by a permission or a right of the state, or the state shows a trace of a caller | `<Function>Calls`, `<address> (calls)`, `"call"`, with no `terraform` |
+| A URL | Always, where its function is in the state. Otherwise it is listed as `not modeled` | From its address, `terraform`, `"url"` |
+
+Each has a role of its readers, `<Name>Readers`, which the function fulfils. They are named last, so that no declaration of an earlier import changes its name.
+
+**The senders,** in this order: `sendersAll: true` alone where anybody may call. Else `senders`, and `sendersUnread: true` beside them where the state shows a trace of a caller and not who it is. A note on the function lists the traces. The import never writes `noUnseenCallers`, which is the user's word, and that word settles no trace (Decision 4).
+
+### Which rights call
+
+| Action | Deed, on which channel | Remark |
+|---|---|---|
+| `lambda:InvokeFunction` | `write` on the calls | It proves the deed on the ARN of the function. On an alias or a version it is marked |
+| `lambda:InvokeFunctionUrl` | `write` on the URL | Always marked, since a URL made after October 2025 asks for the other action too |
+| `lambda:AddPermission` | `grant` on the calls and on each URL, beside that on the function | Whoever has it lets anybody call |
+| `lambda:CreateFunctionUrlConfig` | `grant` on the calls | A URL of his own (*inference*) |
+| `lambda:UpdateFunctionUrlConfig` | `grant` on the URL | It turns the authorization off (*inference*) |
+| `lambda:CreateEventSourceMapping`, on `"*"` only, and `lambda:UpdateEventSourceMapping`, on some mapping | `grant` on the calls | A source of events that he fills (*inference*) |
+| `lambda:PutResourcePolicy` | none | It asks for `lambda:AddPermission` besides, which has the row |
+| `lambda:InvokeAsync` | none | The operation of that name asks for `lambda:InvokeFunction` |
+
+Whoever holds one of these rows on a channel is a sender of it, a `grant` included. An `Allow` counts whatever its condition says, but for the two keys below. A `Deny` counts where it has no condition and covers all that the `Allow`s of that principal give of the action, on the function or on its aliases and versions, each for itself.
+
+**The two statements of an open URL.** The console and the CLI write `lambda:InvokeFunctionUrl` under `lambda:FunctionUrlAuthType: NONE`, and `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl: true`.
+
+- `lambda:InvokeFunction` under a condition on either key, by an operator that asks for the key, lets nobody call directly.
+- `lambda:InvokeFunctionUrl` under `lambda:FunctionUrlAuthType` counts for the URLs of that authorization.
+- A statement or a right that counts by a URL only, where no URL of the state is the one: whom it names is a sender of the calls, and for `"*"` it is a trace. For `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl` alone, only a URL that asks for no authorization is the one.
+
+### Who the senders are
+
+| In the state | Read as |
+|---|---|
+| A role that parts of the state take | Those parts. In addition a trace, where its trust lets in somebody else: an account, a role or a user, `"*"`, an identity provider that is not that of a cluster which takes it, a service that is none of the services of those parts; where the trust is not read; and where a state machine takes it, since whoever starts the machine makes it call |
+| A role that no part takes | A trace |
+| A user | The parts that hold a login of it, and always a trace: a person has one |
+| A role of another account of the state, by its own right | As one of the same account, marked. The policy of an alias may lie anywhere |
+| A policy on a role that is not in the state, on a user by a resource of its own, on a group, or on a permission set of IAM Identity Center | A trace, where it allows some call. A document that is not read allows everything |
+| A policy that is attached to nothing | Nothing |
+
+**An `Allow` of the function's policy**, by an `aws_lambda_permission` or an `aws_lambda_resource_policy`, for some action of the rows above:
+
+| Principal | Read as |
+|---|---|
+| `"*"`, or `NotPrincipal` | Anyone, with a note on a condition that is not read, `aws:PrincipalOrgID` among them. Where every condition is on a source key, as a service |
+| A role or a user of the function's account | As by a right of its own; without one in the state, a trace |
+| The function's own account | Nothing beside the policies of its roles |
+| Another account, or a principal of one | A sender outside the state, as for a queue |
+| A unique id, a federated or a canonical principal | A trace |
+| A service, or `"*"` under source keys only | See below |
+
+**A service.** Only conditions that ask for their key count, by an operator that is not negated, not `...IfExists`, not `ForAllValues` and not `Null`; and a value `"*"` narrows nothing.
+
+- **No such condition:** anyone, with a note.
+- **`aws:SourceArn` with a wildcard in it, and no account in it or a wildcard there** (`arn:aws:s3:::*`), and no other condition: anyone, since everybody may make such a resource. A text that is no ARN names something: a trace.
+- **`aws:SourceArn` is a topic of the state** and the service is Amazon SNS: the topic delivers to the function, with a subscription in the state or without.
+- **`aws:SourceArn` is a target group of the state** in which the function is registered and to which a load balancer of the state forwards, and the service is Elastic Load Balancing: nothing more, since the way through the load balancer is read (P54a, departure 11).
+- **Anything else** is a trace: a bucket, a rule, an API until P54c, `aws:SourceAccount` alone, an event source token.
+
+**Traces that are no permission:**
+
+- An `aws_lambda_event_source_mapping` that is not disabled, from anything but a queue of the state.
+- An `aws_sns_topic_subscription` to the function from a topic outside the state.
+- An `aws_lb_target_group_attachment` of the function, where no load balancer of the state forwards to the group.
+- Any other AWS resource whose attributes hold the ARN of the function, with a version or an alias perhaps: a bucket notification, a rule's target, an integration, a CloudFront distribution, the destination of another function. Not those that only describe it or whose own role calls it: IAM, `aws_lambda_*`, dashboards and logs of CloudWatch, SQS, SNS, SSM parameters, Secrets Manager, KMS, instances and launch templates, ECS, CodeBuild.
+- A permission, a policy or a mapping that does not say of which function it is, whom it lets in or what it allows, where the state gives a null or a text that is not read.
+- A URL that does not say of which function it is.
+
+### URLs
+
+| `authorization_type` | Read as |
+|---|---|
+| `NONE` | Anyone, with a note where no statement of the state says so. Only an `aws_lambda_resource_policy` for the ARN of the URL (with the alias, for one on an alias), that is read and holds no `Deny` on a call, shows whom it lets in; then the statements count, those of every other permission beside them |
+| `AWS_IAM` | Whom the rights and the policy above name |
+| Null, or another word | As `NONE` |
+
+An open URL gives `IdentityAnyone` the `write`, marked, and so does each channel that anyone may send to by the reading above.
+
+### Names of a function
+
+A name, a partial ARN or an ARN, each with a version or an alias, names the function whose name it is and whose Region and account it does not contradict. A bare name is read with the `region` of its resource, and without one names each function of that name. A null may be any function. A version or an alias is read as the function: event source mappings, subscriptions, target groups, permissions, policies and URLs alike.
+
+### Departures from this memo
+
+The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
+
+1. **A role that somebody else takes is a trace**, and so is every user. The table of Decision 5 reads "roles of the state" as those of a queue, where such a role gets a note alone.
+2. **A `grant` makes a sender**: `lambda:AddPermission`, the actions on URLs and those on event source mappings. For a queue only the resource policy counts a `grant` in `senders`, and the right of a role counts by the permission to send.
+3. **What names the function calls it.** Decision 8 says that CloudFront, S3 events and the rest need a permission on the function. For a function at the edge the page asks for a trust of the role and for no such permission, and a notification may be in the state while its permission lies in another.
+4. **An event source that is no queue of the state is a trace.** The memo does not name them.
+5. **A topic that a permission names delivers to the function without a subscription.** As a trace, the subscription would have moved the check from `not decided` to `met`.
+6. **A service with a source of any account is read as one without a source** (`arn:aws:s3:::*`).
+7. **A URL that the state does not hold**, by a permission that counts for a URL alone.
+8. **An alias in an event source mapping or a subscription.** The queue or the topic delivers to the function. Until now neither was read, a wrong `met` that had nothing to do with permissions.
+9. **A right or a permission for the function counts for the URL on an alias**, and the other way round, toward reachable and marked.
+
+### Limits of P54b
+
+- **Three things turn `not decided` into `met`** though they are more in the state. They say who the caller is: the part that takes a role which nobody took; the load balancer that forwards to a target group; the resource that a null named. No URL, no permission and no right does.
+- A `Deny` of the function's policy is not read (P50), nor a guardrail or a boundary of a caller: toward reachable.
+- `aws:PrincipalOrgID` and every other condition on `"*"` is read as letting anyone call, as for queues.
+- A bucket or a rule in `source_arn` is a trace, also where the state holds it. Whoever may write that bucket is not followed.
+- Roles that take another role by `sts:AssumeRole` are followed by the checks with permissions. The plain check has a trace.
+- `drift` does not report a declaration `(calls)` of the model that the state no longer makes. It names senders that are gone, so the model is the wider one.
 
 ## Stages
 
