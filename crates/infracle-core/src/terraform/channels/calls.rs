@@ -171,9 +171,10 @@ pub(super) fn is_strict(c: &Condition) -> bool {
 pub(in super::super) const HOW: [&str; 2] =
     ["lambda:functionurlauthtype", "lambda:invokedviafunctionurl"];
 
-/// The authorization of a URL, where the state gives one.
+/// The authorization of a URL, where the state gives one that is known. One that it does not give may be any.
 pub(in super::super) fn auth_of(r: &Resource) -> Option<&str> {
-    r.attrs.text("authorization_type")
+    let auth = r.attrs.text("authorization_type");
+    auth.filter(|a| ["NONE", "AWS_IAM"].contains(a))
 }
 
 /// Whether an `Allow` of `action` counts for a call of the function itself, or for one through a URL of the authorization
@@ -225,17 +226,40 @@ fn by_url_alone(ids: &Ids<'_>, f: &Resource, st: &Statement, action: &str) -> bo
     let mut urls = urls.filter(|u| url_names(u, f) == Names::Yes);
     by_url(st).any(|(a, _)| a == action)
         && !urls.any(|u| match action {
-            "lambda:InvokeFunction" => auth_of(u) != Some("AWS_IAM"),
+            // Where the policy closes the URL, the statement is for another one.
+            "lambda:InvokeFunction" => auth_of(u) != Some("AWS_IAM") && !policy_of(ids, u).known,
             _ => counts(st, action, auth_of(u)),
         })
 }
 
-/// What the statement gives on the calls `c` through a URL, of this state or not.
-pub(in super::super) fn given_by_url(ids: &Ids<'_>, c: &Resource, st: &Statement) -> Vec<Deed> {
-    match function_of(ids, c).is_some_and(|f| touches(st, f)) {
-        true => by_url(st).map(|(_, deed)| deed).collect(),
-        false => Vec::new(),
-    }
+/// What the statement gives on the calls `c` through a URL, of this state or not, beside the `Deny`s of its holder.
+pub(in super::super) fn given_by_url(
+    ids: &Ids<'_>,
+    c: &Resource,
+    st: &Statement,
+    denies: &[Statement],
+) -> Vec<Deed> {
+    let Some(f) = function_of(ids, c) else {
+        return Vec::new();
+    };
+    let on = forms(c, f);
+    let allows = [st.resource.clone().unwrap_or(Match::Not(Vec::new()))];
+    let left: Vec<&String> = on.iter().filter(|arn| some_of(&allows[0], arn)).collect();
+    let is_denied = |action: &str, arn: &str| {
+        let mut all = denies.iter().filter(|d| d.action.covers(action, false));
+        all.any(|d| Match::covers_every_of(d.resource.as_ref(), &allows, &Template(arn), true))
+    };
+    by_url(st)
+        .filter(|(action, _)| left.iter().any(|arn| !is_denied(action, arn)))
+        .map(|(_, deed)| deed)
+        .collect()
+}
+
+/// Whether the statement is a `Deny` without a condition of an action that counts through a URL.
+pub(in super::super) fn denies_by_url(st: &Statement) -> bool {
+    st.effect == Effect::Deny
+        && st.condition.iter().flatten().next().is_none()
+        && BY_URL.iter().any(|a| st.action.covers(a, false))
 }
 
 // ---- who calls -----------------------------------------------------------------------------------------------

@@ -884,6 +884,14 @@ fn a_right_on_a_url_outside_the_state_is_an_unsure_write_of_the_calls() {
     let (from, set) = of(by_url, &[url(json!("AWS_IAM"), json!(null))]);
     assert_eq!(from, "none");
     assert!(!set.contains(write), "{set}");
+    // A `Deny` of the one action takes the write with it, and leaves that of the other.
+    let denied = json!([{"Effect": "Allow", "Action": "lambda:InvokeFunctionUrl", "Resource": FN},
+                        {"Effect": "Deny", "Action": "lambda:InvokeFunctionUrl", "Resource": FN},
+                        {"Effect": "Allow", "Action": "lambda:UpdateFunctionUrlConfig", "Resource": FN}]);
+    let mut all = machine("app");
+    all.push(role("app", "ec2.amazonaws.com", denied));
+    let set = line(&import(&all), "IamRoleApp").unwrap().to_string();
+    assert!(!set.contains(write), "{set}");
     // Whoever may open a URL lets anybody call.
     let opens =
         json!({"Effect": "Allow", "Action": "lambda:UpdateFunctionUrlConfig", "Resource": FN});
@@ -959,6 +967,34 @@ fn a_deny_on_one_alias_leaves_the_others() {
     };
     assert_eq!(with(&format!("{FN}:old")), "senders: [InstanceApp]");
     assert_eq!(with(&format!("{FN}:*")), "none");
+}
+
+/// The state may give an authorization that is not known, and a URL that its policy closes is not the one that a
+/// statement for a URL is for.
+#[test]
+fn a_url_of_unknown_authorization_is_of_each() {
+    let closed = policy(FN, json!([]));
+    for auth in [json!(null), json!("OTHER")] {
+        for of in ["NONE", "AWS_IAM"] {
+            let p = json!({"principal": "*", "action": "lambda:InvokeFunctionUrl", "function_url_auth_type": of});
+            let all = [
+                url(auth.clone(), json!(null)),
+                closed.clone(),
+                permission("p", p),
+            ];
+            assert_eq!(
+                senders(&import(&all), "LambdaFunctionUrlWorker"),
+                ALL,
+                "{auth} {of}"
+            );
+        }
+    }
+    let via = json!({"principal": "*", "invoked_via_function_url": true});
+    let via = permission("p", via);
+    assert_eq!(calls(&[via.clone(), closed.clone()]), UNREAD);
+    let with = [via.clone(), closed, url(json!("NONE"), json!(null))];
+    assert_eq!(calls(&with), UNREAD);
+    assert_eq!(calls(&[via, url(json!("NONE"), json!(null))]), "none");
 }
 
 /// Whom the state shows a policy to be on, and not who that is.

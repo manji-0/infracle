@@ -287,8 +287,8 @@ Whoever holds one of these rows on a channel is a sender of it, a `grant` includ
 
 - `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl: true` lets nobody call directly. By an operator that asks for the key, `lambda:FunctionUrlAuthType` on this action lets nobody call at all: the [service reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html) gives it no such key.
 - `lambda:InvokeFunctionUrl` under `lambda:FunctionUrlAuthType` counts for the URLs of that authorization.
-- **A URL that the state does not hold.** A statement or a right that counts by a URL only, where no URL of the state is the one: whom it names is a sender of the calls, and for `"*"` it is a trace. For `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl` alone, only a URL that asks for no authorization is the one. For `lambda:UpdateFunctionUrlConfig` any URL of the function is. A condition with a negated operator is not read and counts for every URL.
-- **The marked deeds on the calls stay when the state gains the URL.** Otherwise `cannot(X, "write", <Function>Calls)` would move toward `met` by one URL more.
+- **A URL that the state does not hold.** A statement or a right that counts by a URL only, where no URL of the state is the one: whom it names is a sender of the calls, and for `"*"` it is a trace. For `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl` alone, only a URL that asks for no authorization, and that no whole policy closes, is the one. For `lambda:UpdateFunctionUrlConfig` any URL of the function is. A condition with a negated operator is not read and counts for every URL.
+- **The marked deeds on the calls stay when the state gains the URL.** Otherwise `cannot(X, "write", <Function>Calls)` would move toward `met` by one URL more. A `Deny` without a condition of the same action takes them away. For `"*"` there is no such deed: the trace says it, and an open URL gives anyone the `write` on its own channel.
 
 ### Who the senders are
 
@@ -336,7 +336,7 @@ Whoever holds one of these rows on a channel is a sender of it, a `grant` includ
 |---|---|
 | `NONE` | Anyone, with a note where no statement of the state says so. Only an `aws_lambda_resource_policy` for the ARN of the URL (with the alias, for one on an alias), that is read and holds no `Deny` on a call, shows whom it lets in, and only while no other `aws_lambda_resource_policy` of the function, as for an alias, is unread or holds one; then the statements count, those of every other permission beside them |
 | `AWS_IAM` | Whom the rights and the policy above name |
-| Null, or another word | As `NONE` |
+| Null, or another word | As `NONE`, and a condition on `lambda:FunctionUrlAuthType` counts for it whatever it asks |
 
 An open URL gives `IdentityAnyone` the `write`, marked, and so does each channel that anyone may send to by the reading above.
 
@@ -362,6 +362,7 @@ The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
 
 - **Three things turn `not decided` into `met`** though they are more in the state. They say who the caller is: the part that takes a role which nobody took; the load balancer that forwards to a target group; the resource that a null named. No URL, no permission and no right does.
 - A role whose policy is not read is a sender, and its permission set has no deed for it, as before for every deed (a note says so). So `cannot(X, "write", <Function>Calls)` does not see it.
+- **Read too wide, seen by the second reading:** `lambda:UpdateEventSourceMapping` on the mappings of one Region counts for the functions of each. An `Allow` on `...:*:event-source-mapping:*` beside one on an alias that a `Deny` takes away still counts for the function. A permission that does not say of which function it is gives anyone a marked `write`, so with permissions the check is `unmet` where the plain one is `not decided`.
 - A `Deny` of the function's policy is not read (P50), nor a guardrail or a boundary of a caller: toward reachable.
 - `aws:PrincipalOrgID` and every other condition on `"*"` is read as letting anyone call, as for queues.
 - A bucket or a rule in `source_arn` is a trace, also where the state holds it. Whoever may write that bucket is not followed.

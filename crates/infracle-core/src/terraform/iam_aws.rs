@@ -617,6 +617,8 @@ pub(super) struct Reading<'p, 'a> {
     /// What the statements of each set allow of the actions that are the second half of a row
     /// ([`Way::also`]).
     seconds: HashMap<&'a Address, Vec<Statement>>,
+    /// The `Deny`s without a condition of each set on what calls a function through a URL.
+    denied_urls: HashMap<&'a Address, Vec<Statement>>,
 }
 
 /// One `Allow` of a channel's resource policy that lets a principal of another account take an
@@ -698,6 +700,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             data_api: HashSet::new(),
             in_ceiling: false,
             seconds: HashMap::new(),
+            denied_urls: HashMap::new(),
             channel_accounts: ids
                 .of_types(&["aws_sqs_queue", "aws_sns_topic"])
                 .iter()
@@ -1986,7 +1989,17 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
             if x.target == Target::Calls {
                 // The function may be called so, whichever URL it is: one that the state gains takes nothing away.
-                for deed in calls::given_by_url(self.ids, self.resource(x.address), st) {
+                // For `"*"` such a URL is a trace, and one that is there gives anyone what it opens.
+                let is_anyone =
+                    only.is_some() && resource::principals_of(st).iter().any(|p| p == "*");
+                let denies = match who {
+                    Who::Set(set) if only.is_none() => self.denied_urls.get(set),
+                    _ => None,
+                };
+                let denies = denies.map_or(&[][..], Vec::as_slice);
+                let calls = self.resource(x.address);
+                let given = calls::given_by_url(self.ids, calls, st, denies);
+                for deed in given.into_iter().filter(|_| !is_anyone) {
                     let target = Identity::Resource(x.address.clone());
                     items.push(Item {
                         conditions: conditions.clone(),
@@ -3423,6 +3436,16 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The statements of each set that may allow the second action of some way.
     fn find_seconds(&mut self, principals: &[&'a Resource], policies: &[Vec<Policy>]) {
+        for (r, policies) in principals.iter().zip(policies) {
+            let statements = policies.iter().flat_map(|p| &p.statements);
+            let denies: Vec<Statement> = statements
+                .filter(|st| calls::denies_by_url(st))
+                .cloned()
+                .collect();
+            if !denies.is_empty() {
+                self.denied_urls.insert(&r.address, denies);
+            }
+        }
         let actions: BTreeSet<&str> = self.second_actions().iter().map(|(a, _)| *a).collect();
         if actions.is_empty() {
             return;
