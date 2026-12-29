@@ -145,9 +145,8 @@ resource "aws_apigatewayv2_api" "socket" {
   route_selection_expression = "$request.body.action"
 }
 resource "aws_apigatewayv2_stage" "socket" {
-  api_id      = aws_apigatewayv2_api.socket.id
-  name        = "prod"
-  auto_deploy = true
+  api_id = aws_apigatewayv2_api.socket.id
+  name   = "prod"
 }
 resource "aws_apigatewayv2_integration" "socket" {
   api_id           = aws_apigatewayv2_api.socket.id

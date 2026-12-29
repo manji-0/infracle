@@ -4,7 +4,7 @@
 use super::super::super::state::{Attr, Attrs};
 use super::super::calls::{self, holds, Names as Named};
 use super::super::*;
-use super::{LINK_V1, LINK_V2};
+use super::{managed, LINK_V1, LINK_V2};
 
 /// An integration, whichever resource or document it is written in.
 pub(super) struct Integration<'t> {
@@ -273,10 +273,12 @@ impl<'a> Parts<'_, '_, 'a> {
         let mut found = false;
         for f in self.functions {
             if !is_open(base) {
-                if calls::names(Some(base.trim_end_matches(':')), region, f) == Named::Yes {
-                    out.to.push(Dest::Part(&f.address));
-                    found = true;
+                match calls::names(Some(base.trim_end_matches(':')), region, f) {
+                    Named::Yes => out.to.push(Dest::Part(&f.address)),
+                    Named::Maybe => out.maybe.push((&f.address, EVERY)),
+                    Named::No => continue,
                 }
+                found = true;
                 continue;
             }
             let pattern = pattern(text);
@@ -489,7 +491,8 @@ impl<'a> Parts<'_, '_, 'a> {
 
     fn through_link(&self, i: &Integration<'_>, out: &mut Found<'a>) {
         let by_id = |ty: &str| {
-            let mut all = self.ids.of_type(ty).iter().copied();
+            // One that another state holds shows no network and no group: it is read as one that is not here.
+            let mut all = managed(self.ids, &[ty]).into_iter();
             all.find(|l| i.link.is_some() && l.id() == i.link)
         };
         let is_network = |b: &Resource| {

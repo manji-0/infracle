@@ -40,14 +40,16 @@ fn text<'v>(of: &'v Object, key: &str) -> Option<&'v str> {
     of.get(key)?.as_str().filter(|t| !t.is_empty())
 }
 
-/// The scheme of a security requirement, by its name.
-fn scheme<'v>(doc: &'v Value, name: &str) -> Option<&'v Object> {
+/// What the scheme of that name asks for. A document that holds it in the place of the other version too is read by the
+/// more open one.
+fn scheme(doc: &Value, name: &str) -> Option<Kind> {
     let places = [
         doc.pointer("/components/securitySchemes"),
         doc.get("securityDefinitions"),
     ];
-    let mut all = places.into_iter().flatten().filter_map(|p| p.get(name));
-    all.find_map(|s| follow(doc, s))
+    let all = places.into_iter().flatten().filter_map(|p| p.get(name));
+    all.map(|s| follow(doc, s).map_or(Kind::Open, kind_of))
+        .max()
 }
 
 const AUTHORIZER: &str = "x-amazon-apigateway-authorizer";
@@ -55,7 +57,7 @@ const AUTHTYPE: &str = "x-amazon-apigateway-authtype";
 
 /// What a scheme asks for.
 fn kind_of(scheme: &Object) -> Kind {
-    if text(scheme, AUTHTYPE) == Some("awsSigv4") {
+    if text(scheme, AUTHTYPE) == Some("awsSigv4") && !scheme.contains_key(AUTHORIZER) {
         return Kind::Iam;
     }
     let plain = !scheme.contains_key(AUTHTYPE) && !scheme.contains_key(AUTHORIZER);
@@ -87,7 +89,7 @@ fn security(doc: &Value, operation: &Object) -> (Kind, Option<String>) {
         let mut asked = Vec::new();
         for name in names {
             match scheme(doc, name) {
-                Some(s) => asked.push(kind_of(s)),
+                Some(s) => asked.push(s),
                 None => {
                     let why = format!("the document does not hold its scheme {name}");
                     return (Kind::Open, Some(why));

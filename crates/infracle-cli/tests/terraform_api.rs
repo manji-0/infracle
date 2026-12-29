@@ -386,8 +386,9 @@ fn a_websocket_api_asks_at_connect_alone() {
                 "WEBSOCKET",
                 vec![connect("AWS_IAM"), on("say", json!("say"), "NONE", to())],
             ),
-            "Iam[] > worker",
-            "met",
+            // It deploys by hand, so what it runs may ask for nothing.
+            "Iam[unread] > worker",
+            "not decided",
         ),
         (
             "a route that asks under an open $connect",
@@ -407,7 +408,7 @@ fn a_websocket_api_asks_at_connect_alone() {
         (
             "an integration without a route",
             ws("WEBSOCKET", vec![connect("AWS_IAM")]),
-            "Open[all] > worker; Iam[] > worker",
+            "Open[all] > worker; Iam[unread] > worker",
             "unmet",
         ),
         (
@@ -416,13 +417,13 @@ fn a_websocket_api_asks_at_connect_alone() {
                 "WEBSOCKET",
                 vec![connect("AWS_IAM"), on("say", json!(null), "NONE", to())],
             ),
-            "Open[all] > worker; Iam[] > worker",
+            "Open[all] > worker; Iam[unread] > worker",
             "unmet",
         ),
         (
             "a protocol that the state does not give",
             ws("", vec![on("say", json!("say"), "AWS_IAM", to())]),
-            "Open[all] > worker; Iam[] > worker",
+            "Open[all] > worker; Iam[unread] > worker",
             "unmet",
         ),
     ]);
@@ -1805,6 +1806,47 @@ fn a_vpc_link_leads_to_the_load_balancer() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// What another state holds is no part of this one, and neither an API nor a link by it is silence.
+#[test]
+fn a_data_source_is_not_the_resource() {
+    let data = |mut r: Value| {
+        r["mode"] = json!("data");
+        r["address"] = json!(format!("data.{}", r["address"].as_str().unwrap()));
+        r
+    };
+    let model = imported(&[
+        function("worker"),
+        data(rest(json!({}))),
+        method("m", json!({"authorization": "AWS_IAM"})),
+        calls_as("i", json!({})),
+    ]);
+    assert_eq!(channels(&model), "Calls[unread]", "{model}");
+    assert!(!model.contains("data.aws_api_gateway"), "{model}");
+
+    let through = json!({"integration_type": "HTTP_PROXY", "connection_type": "VPC_LINK", "connection_id": "l1",
+                         "integration_uri": listener_arn("application")});
+    let mut all = behind("application", json!(listener_arn("application")));
+    all.extend([
+        api("HTTP"),
+        integration(through),
+        route("r", json!({})),
+        data(link_v2(json!({}))),
+    ]);
+    let model = imported(&all);
+    assert!(!model.contains("vpc-link"), "{model}");
+    assert_eq!(
+        names(component(&model, "Apigatewayv2ApiAOpen"), "deliversTo"),
+        ["LbFrontEntry"]
+    );
+    assert_eq!(ask(&model, "InstanceApp", 0), "unmet");
+    // One that nothing uses changes no import.
+    let link = data(link_v2(json!({})));
+    assert_eq!(
+        imported(&[function("worker"), link]),
+        imported(&[function("worker")])
+    );
+}
+
 #[test]
 fn a_vpc_link_is_written_as_a_part() {
     let through = json!({"integration_type": "HTTP_PROXY", "connection_type": "VPC_LINK", "connection_id": "l1",
@@ -1978,6 +2020,28 @@ fn a_document_holds_routes() {
             get(json!([{"gone": []}])),
             open,
             "unmet",
+        ),
+        (
+            "a scheme that is another one in the place of the other version",
+            {
+                let mut d = swagger(json!({"get": operation(json!([{"sigv4": []}]), &invoke(FN))}));
+                d["securityDefinitions"]["sigv4"] = schemes()["key"].clone();
+                d["components"]["securitySchemes"] = schemes();
+                http(d)
+            },
+            open,
+            "unmet",
+        ),
+        (
+            "IAM with an authorizer",
+            {
+                let mut d = openapi(json!({"get": operation(json!([{"sigv4": []}]), &invoke(FN))}));
+                d["components"]["securitySchemes"]["sigv4"]["x-amazon-apigateway-authorizer"] =
+                    json!({"type": "jwt"});
+                http(d)
+            },
+            token,
+            "not decided",
         ),
         (
             "any method",

@@ -82,6 +82,13 @@ impl Kind {
 
 // ---- the resources of the channels ---------------------------------------------------------------------------
 
+/// The resources of these types that the state holds itself. What another state holds shows less than its own.
+fn managed<'a>(ids: &Ids<'a>, types: &[&str]) -> Vec<&'a Resource> {
+    let mut all = ids.of_types(types);
+    all.retain(|r| !r.is_data());
+    all
+}
+
 fn is_rest(r: &Resource) -> bool {
     r.tf_type.starts_with("aws_api_gateway_")
 }
@@ -154,8 +161,8 @@ pub(in super::super) fn complete(state: &State) -> Option<State> {
 /// Whether the state has something that [`read`] or [`write`] reads.
 pub(super) fn has_some(ids: &Ids<'_>) -> bool {
     !ids.of_type(CHANNEL).is_empty()
-        || !ids.of_type(LINK_V2).is_empty()
-        || !ids.of_types(&READ).is_empty()
+        || !managed(ids, &[LINK_V2]).is_empty()
+        || !managed(ids, &READ).is_empty()
 }
 
 /// What the state does not say of an ARN, as a template has it.
@@ -367,7 +374,7 @@ pub(super) fn read<'a>(
     notes: &mut Notes,
 ) -> Apis<'a> {
     let ids: &'a Ids<'a> = p.ids;
-    let mut apis = ids.of_types(&[REST, V2]);
+    let mut apis = managed(ids, &[REST, V2]);
     apis.retain(|r| is_api(r));
     let out = Apis {
         list: apis.iter().map(|a| Api::new(a, false)).collect(),
@@ -456,7 +463,7 @@ impl<'a> Pages<'_, '_, 'a> {
     }
 
     fn routes(&mut self) {
-        for r in self.parts.ids.of_types(&ROUTES) {
+        for r in managed(self.parts.ids, &ROUTES) {
             let key = match is_rest(r) {
                 true => "authorization",
                 false => "authorization_type",
@@ -524,7 +531,7 @@ impl<'a> Pages<'_, '_, 'a> {
 
     fn integrations(&mut self) {
         let ids = self.parts.ids;
-        for r in ids.of_types(&INTEGRATIONS) {
+        for r in managed(ids, &INTEGRATIONS) {
             let api = api_of(&self.apis, r);
             let found = self.parts.resolve(&Integration::of(r));
             let kinds = self.kinds(r, api);
@@ -534,7 +541,7 @@ impl<'a> Pages<'_, '_, 'a> {
             self.take(r, "", api, &kinds, &found);
             self.settle(r, api, &found);
         }
-        let own: Vec<_> = ids.of_types(&INTEGRATIONS);
+        let own: Vec<_> = managed(ids, &INTEGRATIONS);
         let own: Vec<_> = own.iter().map(|r| (is_rest(r), keys(r))).collect();
         for i in 0..self.routes.len() {
             let Route { at, ref keys, .. } = self.routes[i];
@@ -588,7 +595,7 @@ impl<'a> Pages<'_, '_, 'a> {
     }
 
     fn authorizers(&mut self) {
-        for r in self.parts.ids.of_types(&AUTHORIZERS) {
+        for r in managed(self.parts.ids, &AUTHORIZERS) {
             let api = api_of(&self.apis, r);
             if api.is_none() {
                 self.leave(r);
@@ -604,7 +611,7 @@ impl<'a> Pages<'_, '_, 'a> {
     /// deployed.
     fn documents(&mut self) {
         let mut all: Vec<&'a Resource> = self.apis.clone();
-        all.extend(self.parts.ids.of_type(PUT));
+        all.extend(managed(self.parts.ids, &[PUT]));
         for r in all {
             let api = match is_api(r) {
                 true => Some(r),
@@ -742,14 +749,16 @@ fn is_on_apis(st: &Statement) -> bool {
     rows.any(|r| st.action.covers(r.action, false))
 }
 
-/// Whether each stage of the API is of what the state holds: "Automatic deployment" of an HTTP or a WebSocket API. A
-/// REST API runs the deployment of its stage, and no attribute of one says what it holds.
+/// Whether each stage of the API runs what the state holds: "Automatic deployment", which is for HTTP APIs. A REST and a
+/// WebSocket API run the deployment of their stage, and no attribute of one says what it holds.
 fn is_deployed(ids: &Ids<'_>, api: &Resource) -> bool {
-    let stages = ids.of_type(STAGE).iter();
+    let stages = managed(ids, &[STAGE]).into_iter();
     // One that does not say of which API it is may be of this one.
     let mut mine = stages.filter(|s| api_id(s).is_none() || api_id(s) == api.id());
-    let is_auto = |s: &&Resource| s.attrs.flag("auto_deploy") == Some(true);
-    !is_rest(api) && mine.clone().any(|s| api_id(s).is_some()) && mine.all(is_auto)
+    let is_auto = |s: &Resource| s.attrs.flag("auto_deploy") == Some(true);
+    api.attrs.text("protocol_type") == Some("HTTP")
+        && mine.clone().any(|s| api_id(s).is_some())
+        && mine.all(is_auto)
 }
 
 /// The channels of the APIs that deliver to something of the state, with who sends to each.
@@ -775,7 +784,10 @@ pub(super) fn gates<'a>(
             let of = |c: &&Resource| {
                 kind_of(c) == Some(kind) && c.attrs.text(OF) == Some(api.at.address.as_str())
             };
-            let channel = channels.find(of).expect("complete() made it");
+            // What is no integration of an API that the state does not hold has none.
+            let Some(channel) = channels.find(of) else {
+                continue;
+            };
             let mut way = Way::default();
             by_right(reader, channel, &holders, &loose, &mut way);
             let mut why = Vec::new();
@@ -903,9 +915,9 @@ fn by_policy<'a>(
 
 /// The policies that the state gives an API, each with the resource that holds it. `None`: it does not say what it is.
 fn policies<'a>(ids: &Ids<'a>, api: &'a Resource) -> Vec<(&'a Resource, Option<String>)> {
-    let is_for = |r: &&&'a Resource| api_id(r).is_none() || api_id(r) == api.id();
+    let is_for = |r: &&'a Resource| api_id(r).is_none() || api_id(r) == api.id();
     let mut out: Vec<(&'a Resource, Option<String>)> = Vec::new();
-    for r in ids.of_type(POLICY).iter().filter(is_for) {
+    for r in managed(ids, &[POLICY]).into_iter().filter(is_for) {
         let text = r.attrs.text("policy").filter(|_| api_id(r).is_some());
         out.push((r, text.map(str::to_string)));
     }
@@ -914,7 +926,7 @@ fn policies<'a>(ids: &Ids<'a>, api: &'a Resource) -> Vec<(&'a Resource, Option<S
     if own && api.attrs.get("policy") != Some(&Attr::Text(String::new())) {
         out.push((api, api.attrs.text("policy").map(str::to_string)));
     }
-    let puts = ids.of_type(PUT).iter().filter(is_for).copied();
+    let puts = managed(ids, &[PUT]).into_iter().filter(is_for);
     for r in std::iter::once(api).chain(puts) {
         let doc = r.attrs.text("body").map(serde_json::from_str);
         if let Some(Ok(serde_json::Value::Object(doc))) = doc {
@@ -1013,7 +1025,7 @@ pub(super) fn write<'a>(
             role: readers.map(|r| (format!("{of} (readers)"), "Readers", r)),
         });
     }
-    for link in ids.of_type(LINK_V2) {
+    for link in managed(ids, &[LINK_V2]) {
         let mut fields = wiring(
             p,
             link,
@@ -1049,8 +1061,8 @@ pub(super) fn write<'a>(
             .iter()
             .any(|g| g.channel.attrs.text(OF) == Some(a.as_str()))
     };
-    let known: Vec<&Resource> = ids.of_types(&[REST, V2]);
-    for r in ids.of_types(&READ) {
+    let known: Vec<&Resource> = managed(ids, &[REST, V2]);
+    for r in managed(ids, &READ) {
         let is_read = match r.tf_type.as_str() {
             LINK_V1 => apis.first_links.contains(&r.address),
             _ if is_written(&r.address) => true,

@@ -556,11 +556,15 @@ The user is to confirm them. Each reads more as reachable than the specification
 8. **Where an integration has several templates**, each has to say its queue or topic, else there is a trace on each. The request says which of them is used.
 9. **`<Link>Entry` is written only where a channel leads to the link.** A role that nothing names would ask for a member without need.
 10. **The policy of a private API** adds whom it names to the IAM channel, and anyone in it makes the channel unread, not `sendersAll`.
+11. **The IAM channel of a WebSocket API is always unread.** The specification takes `auto_deploy: true` of its stages as proof that they run what the state holds. The page of the Terraform provider says of that attribute ["Applicable for HTTP APIs"](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/apigatewayv2_stage#auto_deploy-1), and no page of AWS that was read says that it works for others.
+12. **A scheme that a document holds in the places of both versions** is read as the more open of the two. One with `awsSigv4` and an authorizer is a token.
+13. **An API or a VPC link that is a `data` source** is read as one that is not in the state, as it does not show its routes, its subnets and its groups.
 
 ### Limits of P54c
 
 - The [limits foreseen](#limits-foreseen) hold.
 - **What a client may choose.** Where no template fits the type of a request, API Gateway may pass its body on, and a request to Amazon SQS or Amazon SNS then names its destination itself. A template may also take it from a variable of its own. Neither is read.
+- **`apigateway:DELETE` makes no sender.** To delete the route `$connect` of a WebSocket API takes its authorization away once somebody deploys it, for which `apigateway:POST` or `PATCH` is needed.
 - **A `Deny` in the resource policy of an API is not read:** toward reachable, with a note.
 - An integration of the provider `awscc` is seen where it holds the ARN of a function, a queue or a topic, as in P54b, and not where it names a queue by its path.
 - `aws_alb` and `aws_alb_listener`, the other names of the types of load balancers, are not read by any stage, so a link to one gets a note.
@@ -570,9 +574,10 @@ The user is to confirm them. Each reads more as reachable than the specification
 
 | Check | Result |
 |---|---|
-| `crates/infracle-cli/tests/terraform_api.rs`: a table for each part of the specification, each row with the channels, and with the verdict where a wrong `met` is near | 19 tests |
+| `crates/infracle-cli/tests/terraform_api.rs`: a table for each part of the specification, each row with the channels, and with the verdict where a wrong `met` is near | 20 tests |
 | [`terraform-api-gateway`](../samples/terraform-api-gateway/intent.infra): one function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/aws-api-gateway/main.tf)) | 27 checks of who reaches it, and three of permissions. Two of its 24 functions keep a trace: one behind a stage variable, one with a permission for an API that is not in the state |
 | `probe.py --strict` | Passes. Both functions behind an HTTP API are `unmet` |
+| [`sources.py --rows`](../prototype/callers/sources.py): the rows against the service reference of AWS | 5 rows, 8 writing actions that act on an API, each with a row or a reason |
 | `callers.py`, `senders.py`, 800 states each | No difference. No line of them changed: they draw integrations of an API that the state does not hold, whose traces stay |
 | `tracked.py`, with the new state | 5 states, 792 additions, 499664 verdicts, none toward `met` |
 | Every tracked state against the code before | `aws-serverless` and its mock change. Its integration has an invented URI, so the second function gets a trace as well, and two routes without an authorization get a note. The others are byte for byte the same |
