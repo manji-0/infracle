@@ -388,7 +388,7 @@ The user is to confirm them. Without 1 to 9 and 11 a check says `met` wrongly.
 - An `override const` of a function that lists its `fulfils` by hand leaves the new role `<Function>CallsReaders` without a member, and `check` says `RoleUnderfilled`. The role goes into the list, as `<Queue>Readers` does.
 - An intent that names `<Function>Calls` stops loading (`UnknownReference`) when the state no longer shows a caller beside its URLs.
 - Roles that take another role by `sts:AssumeRole` are followed by the checks with permissions. The plain check has a trace.
-- `cost` asks for a `monthlyCost` of these channels, as of any component. `override X { monthlyCost: 0 }` is the answer for a right to call.
+- `cost` asks for a `monthlyCost` of the channel of a URL, as of any component. It asks for none of `<Function>Calls`, which is a right and not a resource ([cost.md](./cost.md#missing-figures)).
 - `drift` does not report a declaration `(calls)` of the model that the state no longer makes. It names senders that are gone, so the model is the wider one.
 
 ## Stages

@@ -1447,9 +1447,9 @@ impl<'m> Analysis<'m> {
         let priced = m
             .components
             .iter()
-            .map(|c| (&c.name, &c.monthly_cost, true))
+            .map(|c| (&c.name, &c.monthly_cost, !c.is_right_to_call()))
             .chain(m.links.iter().map(|l| (&l.name, &l.monthly_cost, true)))
-            // A network without a price is not counted.
+            // A network without a price is not counted, nor is a right to call.
             .chain(m.networks.iter().map(|n| (&n.name, &n.monthly_cost, false)));
         for (name, price, required) in priced {
             match price {

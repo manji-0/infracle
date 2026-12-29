@@ -123,6 +123,32 @@ const L: Link = { label: "l", between: [N1, N2] }
     );
 }
 
+/// The calls of a function as `import terraform` writes them: the right to call, which nobody is billed for.
+#[test]
+fn a_right_to_call_is_priced_only_when_it_has_a_price() {
+    let calls = |ty: &str, price: &str| {
+        cost_of(&format!(
+            r#"{ONE_VM}
+const VmCalls: Component = {{ label: "calls", type: "{ty}", in: Az1, senders: [], deliversTo: [App]{price} }}
+"#
+        ))
+    };
+    let run = calls("call", "");
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(line(&run.stdout, "infrastructure:"), "100.00 per month");
+    assert!(!run.stdout.contains("VmCalls"), "{}", run.stdout);
+    let run = calls("call", ", monthlyCost: 5");
+    assert_eq!(line(&run.stdout, "infrastructure:"), "105.00 per month");
+    // A queue is billed, and so may be a part that only has the word.
+    let missing = "not decided (CostMissing: VmCalls)";
+    let run = calls("queue", "");
+    assert_eq!(line(&run.stdout, "infrastructure:"), missing);
+    let run = cost_of(&format!(
+        "{ONE_VM}\nconst VmCalls: Component = {{ label: \"x\", type: \"call\", in: Az1 }}\n"
+    ));
+    assert_eq!(line(&run.stdout, "infrastructure:"), missing);
+}
+
 #[test]
 fn a_network_is_priced_only_when_it_has_a_price() {
     let base = ONE_VM.to_string() + "const N: Network = { label: \"n\" }\n";

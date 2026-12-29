@@ -35,7 +35,7 @@ A month is 730 hours, one twelfth of the 8760-hour year in [outage.md](./outage.
 
 | Quantity | Formula |
 |---|---|
-| Infrastructure | `Σ monthlyCost` over every `Component`, `Link`, and priced `Network` in the model |
+| Infrastructure | `Σ monthlyCost` over every `Component`, `Link`, and priced `Network` in the model. A right to call counts only with a price ([missing figures](#missing-figures)) |
 | Downtime of service `S` | `U(S) × 730 × downtimeCost(S)` |
 | Total | Infrastructure `+ Σ_S` downtime of `S` |
 
@@ -53,6 +53,7 @@ A missing price is never read as 0. Write `monthlyCost: 0` for a part that costs
 | Missing | Result |
 |---|---|
 | `monthlyCost` on a `Component` or `Link` | Infrastructure is `not decided (CostMissing: A, B)`, with the parts named |
+| `monthlyCost` on a channel of `type: "call"` | Nothing. The import writes one for the right to call a function ([callers.md](./callers.md#what-is-written)), and nobody is billed for a right. A function URL (`type: "url"`) is a resource of the state and wants a price, like a queue |
 | `monthlyCost` on a `Network` | Nothing. A network without a price is not counted. Most providers do not bill a VPC or a subnet. A billed gateway is written as a component |
 | `downtimeCost` on a `Service` | That service's downtime is `not decided (CostMissing: S)` |
 | Availability or the failover term of `S` | That service's downtime is `not decided` with the same reason as `avail` |

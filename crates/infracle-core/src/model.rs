@@ -252,6 +252,12 @@ pub struct KeyUse {
 }
 
 impl Component {
+    /// Whether it stands for the right to call a function, as the import writes it (`type: "call"`): a channel that no
+    /// resource backs, so nobody is billed for it (docs/cost.md, Missing figures).
+    pub fn is_right_to_call(&self) -> bool {
+        self.ty.as_deref() == Some("call") && !self.delivers_to.is_empty()
+    }
+
     /// The keys of which a reader of the data needs one itself: every key, when each is written
     /// `caller(K)`. None when some key is not, since the data may be under that one alone.
     pub fn caller_keys(&self) -> impl Iterator<Item = ComponentId> + '_ {
