@@ -106,6 +106,8 @@ def main():
     binary = os.path.abspath(args[0])
     work, states = [], 0
     for path in sorted(glob.glob(ROOT + "/prototype/terraform/*.tfstate.json") + glob.glob(ROOT + "/prototype/**/state.json", recursive=True)):
+        if "/out/" in path:  # the copies of mutants.py
+            continue
         state = json.load(open(path))
         resources = state["values"]["root_module"].get("resources", [])
         if not any(r["type"] == "aws_lambda_function" for r in resources):
