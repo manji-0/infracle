@@ -221,6 +221,7 @@ In `d-kms-01` the administrator still reaches the key: it can take over the role
 
 - **Their `Allow`s are read** by the action table, like those of `aws_lambda_permission`. The state may hold a permission beside the policy, and then both count.
 - **A policy of a version or an alias, and a statement on one, is read as of the function**, toward reachable, and marked: "Resource-based policies apply to a single Lambda resource" ([PutResourcePolicy](https://docs.aws.amazon.com/lambda/latest/api/API_PutResourcePolicy.html)).
+- **To call the function is a right on its channel** since P54b, and `lambda:InvokeFunction` in such a policy says who calls ([callers.md](./callers.md#who-the-senders-are)).
 - **So is an `aws_lambda_permission` with a `qualifier`**, or with one in its `function_name`. It proved the right on the function itself before, a false `met` of `can`.
 - **An action that no page says such a policy may allow proves nothing for `can`.** Lambda [lists the actions](https://docs.aws.amazon.com/lambda/latest/dg/access-control-resource-based.html), without `UpdateFunctionConfiguration` and `AddPermission`. Of a project AWS says "[a consumer cannot edit or run a project](https://docs.aws.amazon.com/codebuild/latest/userguide/project-sharing.html)". `cannot` reads what the policy says.
 - **Whoever may write a project's policy reads the project** (`codebuild:PutResourcePolicy`, decided 2026-12-28). It is a row for `read` and no `grant`, which would give `write` and `delete` as well.

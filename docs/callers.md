@@ -47,7 +47,7 @@ A function in a VPC with a function URL that is open to everybody counts as out 
 
 ## What the providers document
 
-Pages read on 2026-12-29 through a fetching agent. No script checks these quotes yet: P54b adds them to `sources.py`.
+Pages read on 2026-12-29 through a fetching agent. [`sources.py`](../prototype/callers/sources.py) looks for each on its page.
 
 | Fact | Source |
 |---|---|
@@ -342,7 +342,7 @@ An open URL gives `IdentityAnyone` the `write`, marked, and so does each channel
 
 A name, a partial ARN or an ARN, each with a version or an alias, names the function whose name it is and whose Region and account it does not contradict. A bare name is read with the `region` of its resource, and without one names each function of that name. A null may be any function. A version or an alias is read as the function: event source mappings, subscriptions, target groups, permissions, policies and URLs alike.
 
-### Departures from this memo
+### Departures of P54b
 
 The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
 
@@ -363,6 +363,7 @@ The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
 - `aws:PrincipalOrgID` and every other condition on `"*"` is read as letting anyone call, as for queues.
 - A bucket or a rule in `source_arn` is a trace, also where the state holds it. Whoever may write that bucket is not followed.
 - Roles that take another role by `sts:AssumeRole` are followed by the checks with permissions. The plain check has a trace.
+- `cost` asks for a `monthlyCost` of these channels, as of any component. `override X { monthlyCost: 0 }` is the answer for a right to call.
 - `drift` does not report a declaration `(calls)` of the model that the state no longer makes. It names senders that are gone, so the model is the wider one.
 
 ## Stages
@@ -377,7 +378,7 @@ The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
 | Stage | Content |
 |---|---|
 | P54a | The language and both checks: Decisions 2, 3 and 4 |
-| P54b | AWS functions: URLs, permissions and direct calls (Decision 5) |
+| P54b | AWS functions: URLs, permissions and direct calls (Decision 5). [Implemented](#implemented-p54b) |
 | P54c | API Gateway, VPC links, and load balancers with a function as the target (Decisions 2 and 6) |
 | P54d | Cloud Run and Cloud Run functions (Decision 7) |
 
@@ -390,4 +391,4 @@ Ahead of these stages, on 2026-12-29: a function fulfils its target group (Decis
 - **`probe.py --strict`** has to pass after P54c. The two hand-written forms of the old advice are shown there and not counted.
 - **A state from a real `plan`** with every form above, made as `qsecure` was. The one tracked state with an API, `aws-serverless`, has invented values: its `integration_uri` is `mdf3v9m4`.
 - **Mistakes planted in the code**, as in every stage since P49.
-- **Cost, not tried yet.** A state where many roles have `lambda:*` gets a channel per function with all of them as senders, and each check with a function is asked twice. P54a times 200 functions and 200 roles against the budgets of [P49](./sat-performance.md) before the import writes any of it.
+- **Cost.** A state where many roles have `lambda:*` gets a channel per function with all of them as senders, and each check with a function is asked twice. P54a times 200 functions and 200 roles against the budgets of [P49](./sat-performance.md) before the import writes any of it. P54b: the import of such a state takes 2.4 s, and took 5.0 s before the stage. A plain check of one function takes 0.6 s with the import's channels.

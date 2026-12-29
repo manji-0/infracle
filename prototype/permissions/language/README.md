@@ -26,6 +26,8 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | `share.py` | How much `can` would decide of the tracked states, and how much once the user settles what no state shows | `python3 prototype/permissions/language/share.py B [STATE ...]` |
 | `notes.py`, `data/notes.txt` | Which way each note of the import errs. With files, it sorts their notes | `python3 prototype/permissions/language/notes.py [FILE.infra ...]` |
 
+The callers of a function in a state (P54b) have checks of their own in [`../../callers`](../../callers): `probe.py` (the cases of the design), `callers.py` (random states against a second reading of the state, and the rule of the findings), `mutants.py` (mistakes in the import, each of which `callers.py` or a test must see) and `sources.py` (the quotes of [callers.md](../../../docs/callers.md)).
+
 ## Results with P54a (2026-12-29)
 
 `R` is the binary of `8a553fa`.

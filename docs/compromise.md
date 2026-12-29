@@ -721,6 +721,7 @@ The "conditions that limit it to a service" reading is an inference. The [confus
 - Permissions boundaries, SCPs, session policies, `sts:AssumeRole` chains, and KMS key policies are not read. All of them either reduce who can send or belong to the credentials of a different stage.
 - When a role that no component assumes can send, the check leaves only a `// note:` (someone outside the state, such as CI, assumes it).
 - For paths where a service sends, only SNS subscriptions are read. S3 event notifications, EventBridge rules, Lambda asynchronous invocation destinations, and queue dead-letter queues (redrive) are not read. This is a limit on the side that under-reaches. A `"*"` with an `aws:SourceArn` condition does not count as a sender, whether or not the resource it names is in the state. Paths that send from that resource fall under this limit.
+- **Who calls a function without a message** is read since P54b: its URLs, its permissions, the rights of the state and what names it, S3 notifications and EventBridge rules among them ([callers.md](./callers.md#implemented-p54b)). An event source mapping and a subscription name the function also by an alias, a version or its name alone. For the senders of a queue or a topic the limits above hold unchanged.
 - A disabled event source mapping (`enabled` is false) does not count as a receiver and leaves a `// note:`. This is the same as C2 not making a role from a disabled load balancer.
 
 ### S3b generation
@@ -732,6 +733,7 @@ The "conditions that limit it to a service" reading is an inference. The [confus
 | A queue with no receiver | `deliversTo: []` and a `// note:` |
 | `aws_lambda_function` | The built-in `Lambda`. `in` is the region of the ARN. If there is a `vpc_config`, `attaches` has its subnets (in the given order) and `guardedBy` has its groups (name order) |
 | Another account | `const Account<ID>: Component = { label: "arn:aws:iam::<ID>:root", type: "external", scope: "external", attaches: [Internet], compromisable: true }`. Same shape as S2a's external source |
+| The calls of a function, `aws_lambda_function_url` (P54b) | A channel each, `type` `"call"` or `"url"`, with `sendersUnread` where the state shows a caller in part ([callers.md](./callers.md#what-is-written)) |
 | `aws_iam_*`, `aws_sqs_queue_policy`, `aws_sns_topic_policy`, `aws_sns_topic_subscription`, `aws_lambda_event_source_mapping` | Not made into declarations. Used for the readings above. Removed from `// not modeled:` |
 
 **A state with nothing else:** so that a state with only queues, topics, functions, and IAM can be written, S3b writes the following.
@@ -761,7 +763,7 @@ I checked this by applying it temporarily. The existing 1228 outputs of `scripts
 
 As in S2a, the check compares only when the model has at least one `resistsCompromise` or `cannot` with footholds.
 
-- `senders`, `sendersAll` and, since P54a, `sendersUnread` of channels. Where the state does not show who else sends, what an `override` says of it is the user's word and no difference, as long as it names those whom the state shows. Components are compared by `terraform` address, and other accounts by `label`.
+- `senders`, `sendersAll` and, since P54a, `sendersUnread` of channels. Where the state does not show who else sends, what an `override` says of it is the user's word and no difference, as long as it names those whom the state shows. Components are compared by `terraform` address, and other accounts by `label`. The channel of the calls of a function, which no resource of the state is, is compared by its `label` too (P54b): one that no declaration has is `DriftUnmodeled`.
 - `deliversTo` of a channel is compared as the set of addresses of the receiver role's members. The receiver role itself and the members' `fulfils` are not compared separately, so one change gives one diagnostic.
 - `attaches` and `guardedBy` of functions are compared with the existing comparison used for instances.
 - Components not in the state (already `DriftMissing` themselves) are dropped from `senders` and receivers before comparing (same as S2c).

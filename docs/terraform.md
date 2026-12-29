@@ -102,6 +102,7 @@ The generator uses the built-in types of the `aws` module from [N2](./network.md
 | `aws_lb` | `Component` with `type: "lb"`. `ElbSingleAz` is a type placed in one zone, and a load balancer sits in a region, so it is not used |
 | `aws_lb_target_group` | `Role` (`needs: 1`). `ElbMultiAz` is the role of the whole load balancer, separate from the target group |
 | `aws_security_group` | `Firewall` (S2a) |
+| `aws_lambda_function_url` | `Component` with `type: "url"`, a channel (P54b) |
 | Region, zone, `Internet` | `Region`, `Zone`, `Network` |
 
 A built-in type supplies `type` and `mode`, so the generated declaration does not write them. Only declarations that use a type are listed in the leading `import { ... } from "aws"`.
@@ -813,6 +814,7 @@ The table above left these points open. The implementation reads them as below.
 - Since P51g the compute has `codeFrom`: the buckets and the repositories of images of the state that it takes its code from. What the state only does not rule out is among them, with a `// note:`, and what is outside the state has a note alone ([compute-roles.md](./compute-roles.md#where-the-code-of-a-component-is-named)).
 - Since P51g `aws_s3_bucket_replication_configuration` gives a bucket the `codeFrom` of the one that is replicated into it, and `aws_ecr_lifecycle_policy` says whether a push alone replaces an image whose tag is immutable ([compute-roles.md](./compute-roles.md#what-replaces-an-image)).
 - Since P51h `aws_datasync_task` with its locations and `google_storage_transfer_job` give a bucket the `codeFrom` of the one that they copy into it, and `aws_s3_bucket_versioning` and `aws_s3_bucket_lifecycle_configuration` say who empties a bucket that holds code, whose name is then free ([compute-roles.md](./compute-roles.md#implemented-p51h)). Of any other bucket the last two change nothing.
+- Since P54b who may call an `aws_lambda_function` is a channel: `<Function>Calls`, whose label is `<address> (calls)` and which has no `terraform`, and one for each `aws_lambda_function_url`. They come from the URLs, the permissions, the rights of the state and what names the function ([callers.md](./callers.md#implemented-p54b)). An `aws_lambda_alias` stays `// not modeled:`; what it names is read as the function.
 - Groups, policies, memberships and grants are folded into the sets; none is `// not modeled:`.
 
 `drift` compares the sets by `terraform` address, identities by `label`, only for a model with a `cannot`, a `can`, or a `resistsCompromise` with `.withPermissions()`. An IAM role, user or service account in the state that no declaration writes is `DriftUnmodeled` in any model.

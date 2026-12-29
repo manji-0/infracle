@@ -356,6 +356,10 @@ resistsCompromise(Orders, 1).from(CorpLan)
 
 A function URL, an API gateway or a load balancer calls a function. A call is a message and no connection: the function's security group does not stop it. Write the way in as a channel (P54).
 
+<!-- constrained-by ./callers.md#implemented-p54b -->
+
+`import terraform` writes these channels for AWS Lambda (P54b): `<Function>Calls` for the permissions and the rights to invoke, and one for each function URL. An API Gateway and Cloud Run are still to be written by hand. Where the state shows a trace of a caller, an API among them, the channel has `sendersUnread: true` and a note names the trace.
+
 ```text
 const Fns: Role = { label: "the function", needs: 1 }
 const Fn: Component = { label: "fn", type: "function", attaches: [Private], guardedBy: [Shut], fulfils: [Fns] }

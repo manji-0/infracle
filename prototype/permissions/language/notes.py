@@ -16,7 +16,8 @@ where the import has to write a mark.
 
 Run: python3 prototype/permissions/language/notes.py [FILE.infra ...]
 Without files it reads data/notes.txt, one note of each shape that the binary printed on 2026-12-26 for
-the states of ../audit, ../datastores, ../compute, ../guardrails and the tracked generated models.
+the states of ../audit, ../datastores, ../compute, ../guardrails and the tracked generated models, and since P54b of
+samples/terraform-function-calls.
 Fails on a note that no row knows, and, without files, on a row that no note uses.
 """
 import os
@@ -26,6 +27,10 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROWS = [
+    # Who calls a function (docs/callers.md, P54b).
+    ("beside", r": the state does not show everyone who calls it, so its channel has sendersUnread: "),
+    ("beside", r"; read as open to anyone$"),
+    ("beside", r"; read as letting anyone call "),
     ("beside", r"a Deny denies no (pass|grant|revoke) "),
     ("beside", r" is read as (pass|grant)$"),
     ("beside", r"LeaveOrganization is read as possible|every member account may be a delegated administrator"),

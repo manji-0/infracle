@@ -121,6 +121,12 @@
 // note: aws_kms_key.k: no action writes a key, so a `cannot` that asks for "write" on it is met but for who may change its policy
 // note: aws_kms_key.k: the grants AWS services create on it, and an account it is shared with by AWS RAM, are not in a state; who reaches it only through them is not read
 // note: aws_kms_key.k: whoever may create a grant on it is read as reading the secret RDS manages for aws_db_instance.orders: a grant to a principal that reads the secret RDS manages for aws_db_instance.orders opens it
+// note: aws_lambda_function.fn["bucket"]: the state does not show everyone who calls it, so its channel has sendersUnread: aws_lambda_permission.bucket lets s3.amazonaws.com call it for arn:aws:s3:::function-calls-uploads; aws_s3_bucket_notification.uploads names it
+// note: aws_lambda_function.fn["ci"]: the state does not show everyone who calls it, so its channel has sendersUnread: aws_iam_role.ci may call it, and no part of the state is all who take it
+// note: aws_lambda_function_url.api: the state does not give its authorization; read as open to anyone
+// note: aws_lambda_function_url.console: it asks for no authorization, and the state does not hold the policy of the function whole; read as open to anyone
+// note: aws_lambda_permission.anyones_rule: it lets events.amazonaws.com call aws_lambda_function.fn["anyones_rule"] for a resource of any account; read as letting anyone call it
+// note: aws_lambda_permission.org: the condition on aws:principalorgid is not read; read as letting anyone call aws_lambda_function.fn["org"]
 // note: aws_lb_listener.http: a forward action names no target group the state has
 // note: aws_organizations_organization.org: the delegation policy (aws_organizations_resource_policy) is not in the state, so every member account may be a delegated administrator of policies
 // note: aws_organizations_policy.guard: a Deny denies no pass on aws_iam_role.admin: ec2:CreateLaunchTemplateVersion also give it, and no Deny of the document covers them there
