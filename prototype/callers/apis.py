@@ -9,9 +9,10 @@ them, and which functions, queues and topics keep a trace. Then it asks the verd
                 anybody, or somebody it does not name, reach the function: by an API, a queue or a topic behind one, or a
                 load balancer behind a VPC link
   one more      a route, an integration, a permission, a right, an API, a statement, a stage, an authorizer or a part of a VPC
-                link is added, and no verdict moves toward `met`, but for the five exceptions of the memo, counted by reason
+                link is added, and no verdict moves toward `met`, but for the exceptions of the memo, counted by reason
 
-This file was written from the memo and the pages, not from the Rust code. "Choice:" marks what the memo leaves open; the
+This file was written from the memo and the pages, not from the Rust code. `lets_in`, parts that name no API, a null URI, a
+`$connect` without an API and an unknown partition were changed later by whoever had read that code. "Choice:" marks what the memo leaves open; the
 reading is then the one by which somebody may call. A difference says whether the binary is `NARROWER` than the state, from
 which a wrong `met` comes, or `wider`. All about principals, functions, queues and topics is that of callers.py and
 senders.py. Pages beside those that the memo names:

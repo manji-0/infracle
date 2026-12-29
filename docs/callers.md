@@ -541,7 +541,7 @@ Branch `p54c-impl`, 2026-12-29. `import terraform` writes who may call Lambda fu
 
 ### When a trace ends
 
-The code that reads an integration, an authorizer, a quick create or a document returns the pairs of that resource and what it delivers to, and the search for names of P54b leaves out those pairs and nothing else. A document is of a pair only where every text in it that names the function was read. A permission for API Gateway with the id of one API in its `aws:SourceArn` ends where a channel of that API delivers to the function and nothing of the API is unread.
+The code that reads an integration, an authorizer, a quick create or a document returns the pairs of that resource and what it delivers to, and the search for names of P54b leaves out those pairs and nothing else. A document is of a pair only where every text in it that names the function was read. A permission for API Gateway with the id of one API in its `aws:SourceArn` ends where what follows the id covers a route or an authorizer of that API that calls the function (departure 14), and nothing of the API is unread.
 
 ### Departures of P54c
 
@@ -570,6 +570,7 @@ The user is to confirm them. Each reads more as reachable than the specification
 - **`apigateway:DELETE` makes no sender.** To delete the route `$connect` of a WebSocket API takes its authorization away once somebody deploys it, for which `apigateway:POST` or `PATCH` is needed.
 - **A `Deny` in the resource policy of an API is not read:** toward reachable, with a note.
 - An integration of the provider `awscc` is seen where it holds the ARN of a function, a queue or a topic, as in P54b, and not where it names a queue by its path.
+- **A scheme of `type: http`**, as `bearer`, without an authorizer is read as a token, so `not decided`. AWS says that `securitySchemes` [must be `apiKey`](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-known-issues.html), so it may protect nothing and the way may be open.
 - `aws_alb` and `aws_alb_listener`, the other names of the types of load balancers, are not read by any stage, so a link to one gets a note.
 - An intent that restates a function by `override const` has to list the new role in `fulfils`, as for the roles of P54b.
 
@@ -585,7 +586,7 @@ The user is to confirm them. Each reads more as reachable than the specification
 | `tracked.py`, with the new state | 5 states, 792 additions, 499664 verdicts, none toward `met` |
 | Every tracked state against the code before | `aws-serverless` and its mock change. Its integration has an invented URI, so the second function gets a trace as well, and two routes without an authorization get a note. The others are byte for byte the same |
 | [`mutants.py`](../prototype/callers/mutants.py) | 82 mistakes in the code of the APIs, of which the tests see 79. The other three change no verdict, each with its reason in the script |
-| [`apis.py`](../prototype/callers/apis.py): a second reading, written from this memo and the pages of AWS without the code | It found four ways to a wrong `met`, all corrected: the variables of AWS in a document, `none` in small letters, a `CUSTOM` route whose authorizer the state does not hold, an authorizer without a URI. A permission for a route or an authorizer that the state does not hold was the fifth (departure 14). Since then no wrong `met` in 40000 new states with 480000 verdicts |
+| [`apis.py`](../prototype/callers/apis.py): a second reading, written from this memo and the pages of AWS without the code. What it reads of the path in a permission, of parts that name no API, of a null URI, of a `$connect` without an API and of an unknown partition was changed afterwards by whoever had read the code | It found four ways to a wrong `met`, all corrected: the variables of AWS in a document, `none` in small letters, a `CUSTOM` route whose authorizer the state does not hold, an authorizer without a URI. A permission for a route or an authorizer that the state does not hold was the fifth (departure 14). Since then no wrong `met` in 40000 new states with 480000 verdicts |
 
 ## Stages
 
