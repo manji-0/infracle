@@ -167,6 +167,10 @@ pub(super) fn is_strict(c: &Condition) -> bool {
         && c.operator != "Null"
 }
 
+/// The keys that say how a call comes.
+pub(in super::super) const HOW: [&str; 2] =
+    ["lambda:functionurlauthtype", "lambda:invokedviafunctionurl"];
+
 /// The authorization of a URL, where the state gives one.
 pub(in super::super) fn auth_of(r: &Resource) -> Option<&str> {
     r.attrs.text("authorization_type")
@@ -677,9 +681,8 @@ impl<'a> Reader<'_, '_, 'a> {
         }
         out.senders.all = true;
         let keys: Vec<String> = st.condition_keys().into_iter().flatten().collect();
-        let own = ["lambda:functionurlauthtype", "lambda:invokedviafunctionurl"];
-        let unread: Vec<&str> = keys.iter().map(String::as_str).collect();
-        let unread: Vec<&str> = unread.into_iter().filter(|k| !own.contains(k)).collect();
+        let unread = keys.iter().map(String::as_str);
+        let unread: Vec<&str> = unread.filter(|k| !HOW.contains(k)).collect();
         if !unread.is_empty() {
             notes.beside(
                 owner,

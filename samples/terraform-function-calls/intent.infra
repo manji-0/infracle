@@ -1,0 +1,47 @@
+// expect: resistsCompromise(LambdaFunctionFnOpenUrl, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnConsoleUrl, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnOrg, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnAnyonesRule, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnBalanced, 0) from Internet unmet; resistsCompromise(LambdaFunctionFnDirect, 0) from Internet met; resistsCompromise(LambdaFunctionFnDirect, 1) from Internet unmet; resistsCompromise(LambdaFunctionFnAlias, 0) from Internet met; resistsCompromise(LambdaFunctionFnAlias, 1) from Internet unmet; resistsCompromise(LambdaFunctionFnAdds, 0) from Internet met; resistsCompromise(LambdaFunctionFnAdds, 1) from Internet unmet; resistsCompromise(LambdaFunctionFnPartner, 0) from Internet met; resistsCompromise(LambdaFunctionFnPartner, 1) from Internet unmet; resistsCompromise(LambdaFunctionFnPartnerUrl, 0) from Internet met; resistsCompromise(LambdaFunctionFnPartnerUrl, 1) from Internet unmet; resistsCompromise(LambdaFunctionFnFlow, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnBucket, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnRule, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnCi, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnOldNews, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnStream, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnEdge, 0) from Internet notdecided; resistsCompromise(LambdaFunctionFnIdle, 1) from Internet met; resistsCompromise(LambdaFunctionFnClosedUrl, 1) from Internet met; resistsCompromise(LambdaFunctionFnJobs, 1) from Internet met; resistsCompromise(LambdaFunctionFnNews, 1) from Internet met; cannot(IamRoleApp, "write", LambdaFunctionFnDirect) met; cannot(IamRoleApp, "write", LambdaFunctionFnAdds) unmet; can(IamRoleApp, "write", LambdaFunctionFnDirectCalls) met; can(IamRoleApp, "write", LambdaFunctionFnAliasCalls) notdecided
+// The hand-written part of the model of prototype/terraform/patterns/aws-function-calls/state.json, with one function for
+// each form in which somebody may call one (docs/callers.md, Implemented (P54b)).
+// The user says that the state holds every caller and every denial. That settles no trace of a caller in the state.
+extends "./generated.infra"
+
+override AwsAccount111111111111 { noUnseenCallers: true, noUnseenDenials: true }
+
+// Anybody calls them.
+resistsCompromise(LambdaFunctionFnOpenUrl, 0)
+resistsCompromise(LambdaFunctionFnConsoleUrl, 0)
+resistsCompromise(LambdaFunctionFnOrg, 0)
+resistsCompromise(LambdaFunctionFnAnyonesRule, 0)
+resistsCompromise(LambdaFunctionFnBalanced, 0)
+
+// Whoever has taken over a machine or another account calls them, and nobody without.
+resistsCompromise(LambdaFunctionFnDirect, 0)
+resistsCompromise(LambdaFunctionFnDirect, 1)
+resistsCompromise(LambdaFunctionFnAlias, 0)
+resistsCompromise(LambdaFunctionFnAlias, 1)
+resistsCompromise(LambdaFunctionFnAdds, 0)
+resistsCompromise(LambdaFunctionFnAdds, 1)
+resistsCompromise(LambdaFunctionFnPartner, 0)
+resistsCompromise(LambdaFunctionFnPartner, 1)
+resistsCompromise(LambdaFunctionFnPartnerUrl, 0)
+resistsCompromise(LambdaFunctionFnPartnerUrl, 1)
+
+// The state shows a trace of a caller and not who it is.
+resistsCompromise(LambdaFunctionFnFlow, 0)
+resistsCompromise(LambdaFunctionFnBucket, 0)
+resistsCompromise(LambdaFunctionFnRule, 0)
+resistsCompromise(LambdaFunctionFnCi, 0)
+resistsCompromise(LambdaFunctionFnOldNews, 0)
+resistsCompromise(LambdaFunctionFnStream, 0)
+resistsCompromise(LambdaFunctionFnEdge, 0)
+
+// Nobody calls them, or by a queue and a topic to which nobody may send.
+resistsCompromise(LambdaFunctionFnIdle, 1)
+resistsCompromise(LambdaFunctionFnClosedUrl, 1)
+resistsCompromise(LambdaFunctionFnJobs, 1)
+resistsCompromise(LambdaFunctionFnNews, 1)
+
+// To call a function is no write of it. An alias proves nothing of the function.
+cannot(IamRoleApp, "write", LambdaFunctionFnDirect)
+can(IamRoleApp, "write", LambdaFunctionFnDirectCalls)
+can(IamRoleApp, "write", LambdaFunctionFnAliasCalls)
+cannot(IamRoleApp, "write", LambdaFunctionFnAdds)

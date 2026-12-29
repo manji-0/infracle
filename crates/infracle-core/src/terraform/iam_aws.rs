@@ -2349,6 +2349,21 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.gather_notes(st, set);
             }
         }
+        // How a call comes is read ([`calls::counts`]).
+        let on_calls = |i: &Item| match &i.target {
+            Grantee::Decl(Identity::Resource(a)) => {
+                let mut all = self.declared.iter();
+                all.any(|d| d.address == a && d.target.is_call())
+            }
+            _ => false,
+        };
+        let unread: Vec<String> = match items.iter().all(on_calls) {
+            true => unread
+                .into_iter()
+                .filter(|k| !calls::HOW.contains(&k.as_str()))
+                .collect(),
+            false => unread,
+        };
         if !unread.is_empty() && !items.is_empty() {
             // Each of the items is marked: see `is_read`.
             self.notes.gave(
@@ -2796,6 +2811,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 if arns.iter().any(|a| iam::glob(pattern, a, true))
                     || self.declared.iter().any(|d| {
                         (d.target == Target::Secret && d.allowed(Some(&one), Deed::Read))
+                            || (d.target.is_call() && d.allowed(Some(&one), Deed::Write))
                             || d.dbuser
                             .as_ref()
                             .is_some_and(|(t, _)| one.covers_some(&Template(t), true))

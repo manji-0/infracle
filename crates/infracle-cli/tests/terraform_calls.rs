@@ -806,3 +806,18 @@ fn drift_compares_the_channel_of_the_calls() {
         "{out}"
     );
 }
+
+/// Every form in one state, made with `terraform` and mock providers. The answers are in the header of the intent, which
+/// every sample's test reads.
+#[test]
+fn the_sample_is_what_the_import_writes() {
+    let state = "prototype/terraform/patterns/aws-function-calls/state.json";
+    let r = infracle(&["import", "terraform", state]);
+    assert_eq!(
+        r.stdout,
+        sample_text("terraform-function-calls/generated.infra")
+    );
+    let model = sample("terraform-function-calls/intent.infra");
+    let r = infracle(&["drift", &model, state]);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+}
