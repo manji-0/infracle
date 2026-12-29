@@ -351,7 +351,7 @@ A name, a partial ARN or an ARN, each with a version or an alias, names the func
 | [`callers.py`](../prototype/callers/callers.py): random states against a second reading in Python, written from this memo and the AWS pages without the Rust code | 40000 states, no difference beside the limits below, each of which is counted; no `met` where the state shows a caller |
 | The same script: one more URL, permission or right, for `resistsCompromise`, with permissions too, and `cannot`, with footholds too | 575000 questions, 82000 moves away from `met`, none toward it. One move from `unmet` to `not decided` is among the limits |
 | [`tracked.py`](../prototype/callers/tracked.py): the same on each tracked state with a function | 4 states, 336 additions, 149456 verdicts, none toward `met` |
-| [`mutants.py`](../prototype/callers/mutants.py): mistakes planted in the code | MUTANTS |
+| [`mutants.py`](../prototype/callers/mutants.py): mistakes planted in the code | 62 mistakes: 60 seen, 51 of them by `callers.py` and the rest by a test. Two change nothing that is read, each with its reason in the script |
 | [`terraform-function-calls`](../samples/terraform-function-calls/intent.infra): one function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/aws-function-calls/main.tf)) | 26 checks of who reaches it, and four of permissions |
 | Every tracked state against the code before | Four files change, `aws-iam-escalation` and `aws-serverless` with their mocks. The others are byte for byte the same |
 

@@ -890,8 +890,17 @@ fn a_right_on_a_url_outside_the_state_is_an_unsure_write_of_the_calls() {
                         {"Effect": "Allow", "Action": "lambda:UpdateFunctionUrlConfig", "Resource": FN}]);
     let mut all = machine("app");
     all.push(role("app", "ec2.amazonaws.com", denied));
-    let set = line(&import(&all), "IamRoleApp").unwrap().to_string();
-    assert!(!set.contains(write), "{set}");
+    let model = import(&all);
+    let policies = model
+        .lines()
+        .filter(|l| l.contains(": PermissionSet = ") || l.contains(": Policy = "));
+    let given: Vec<&str> = policies.filter(|l| l.contains("WorkerCalls")).collect();
+    assert_eq!(given.len(), 1, "{model}");
+    assert!(
+        given[0].contains("grant(LambdaFunctionWorkerCalls)"),
+        "{model}"
+    );
+    assert!(!given[0].contains(write), "{model}");
     // Whoever may open a URL lets anybody call.
     let opens =
         json!({"Effect": "Allow", "Action": "lambda:UpdateFunctionUrlConfig", "Resource": FN});
