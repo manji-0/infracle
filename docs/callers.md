@@ -359,7 +359,7 @@ What the second reading does not cover: compute other than instances, functions 
 
 ### Departures of P54b
 
-The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
+The user is to confirm them. Without 1 to 9 and 11 a check says `met` wrongly.
 
 1. **A role that somebody else takes is a trace**, and so is every user. The table of Decision 5 reads "roles of the state" as those of a queue, where such a role gets a note alone.
 2. **A `grant` makes a sender**: `lambda:AddPermission`, the actions on URLs and those on event source mappings. For a queue only the resource policy counts a `grant` in `senders`, and the right of a role counts by the permission to send.
@@ -369,17 +369,21 @@ The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
 6. **A service with a source of any account is read as one without a source** (`arn:aws:s3:::*`).
 7. **A URL that the state does not hold**, by a permission that counts for a URL alone.
 8. **An alias in an event source mapping or a subscription.** The queue or the topic delivers to the function. Until now neither was read, a wrong `met` that had nothing to do with permissions.
-9. **A right or a permission for the function counts for the URL on an alias**, and the other way round, toward reachable and marked.
+9. **A URL without a known authorization counts as each kind**, and **a role whose policy the state gives as null or as no JSON may call.**
+10. **A right by a URL is a marked deed on the calls** as well, so that a URL that the state gains takes nothing from a `cannot`.
+11. **The list of types that name a function without calling it** (`INERT`) is a judgement of this stage. A type that calls and is on it would be a wrong `met`, as the rotation of a secret was at first; one that is not on it costs a trace at most.
+12. **A right or a permission for the function counts for the URL on an alias**, and the other way round, toward reachable and marked.
 
 ### Limits of P54b
 
-- **Four things turn `not decided` or `unmet` into `met`** though they are more in the state. They say who the caller is: the part that takes a role which nobody took; the load balancer that forwards to a target group; the resource that a null named; and the whole policy that closes a URL without authorization. No URL, no permission and no right does.
+- **Five things turn `not decided` or `unmet` into `met`** though they are more in the state. They say who the caller is: the part that takes a role which nobody took; the load balancer that forwards to a target group; the topic that a permission names, or the queue that a mapping reads; the resource that a null named; and the whole policy that closes a URL without authorization. No URL, no permission and no right does.
 - A role whose policy is not read is a sender, and its permission set has no deed for it, as before for every deed (a note says so). So `cannot(X, "write", <Function>Calls)` does not see it.
 - **Read too wide, seen by the second reading:** a `Deny` of a role is not held against what the policy of the function gives that role by name. A `Deny` on `arn:aws:lambda:*` is not held against `lambda:UpdateEventSourceMapping` on `"*"`. An `Allow` of everything on `"*"` under `lambda:FunctionUrlAuthType` is a marked pattern, which covers a URL of the other authorization too. `lambda:UpdateEventSourceMapping` on the mappings of one Region counts for the functions of each. An `Allow` on `...:*:event-source-mapping:*` beside one on an alias that a `Deny` takes away still counts for the function. A permission that does not say of which function it is gives whom it names a marked `write` on the calls of each function that has a channel, so with permissions the check is `unmet` where the plain one is `not decided`. That goes when the named account is written no more, as where anyone may call the one function that names it.
 - A `Deny` of the function's policy is not read (P50), nor a guardrail or a boundary of a caller: toward reachable.
 - `aws:PrincipalOrgID` and every other condition on `"*"` is read as letting anyone call, as for queues.
 - A bucket or a rule in `source_arn` is a trace, also where the state holds it. Whoever may write that bucket is not followed.
-- **The callers of a queue or a topic are read by S3b**, more loosely than those of a function. A policy that lets a service send without a source, and a role that no part takes, leave a note and no `sendersUnread`. So with `noUnseenCallers` a function behind such a topic is `met`, where the same right on the function itself is a trace.
+- **A wrong `met` that is left: through a queue or a topic.** Their senders are read by S3b, more loosely than those of a function, and Decision 5 does not touch them. A policy that lets a service send without a source, and a role that no part takes, leave a note and no `sendersUnread`. In `qsecure` the role `ci`, which nobody in the state takes, may publish to `orders`, which delivers to `notifier`. `resistsCompromise(LambdaFunctionNotifier, 0)` is `not decided` as imported and `met` with `noUnseenCallers: true` on the account, though that word is to settle no trace (Decision 4). The same right on the function itself is a trace. The remedy would be the reading of this stage for the senders of queues and topics, which changes S3b and its pinned outputs, so it is for the user to decide.
+- An `override const` of a function that lists its `fulfils` by hand leaves the new role `<Function>CallsReaders` without a member, and `check` says `RoleUnderfilled`. The role goes into the list, as `<Queue>Readers` does.
 - An intent that names `<Function>Calls` stops loading (`UnknownReference`) when the state no longer shows a caller beside its URLs.
 - Roles that take another role by `sts:AssumeRole` are followed by the checks with permissions. The plain check has a trace.
 - `cost` asks for a `monthlyCost` of these channels, as of any component. `override X { monthlyCost: 0 }` is the answer for a right to call.

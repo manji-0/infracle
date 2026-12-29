@@ -143,7 +143,7 @@ for f in ("notifier", "worker"):
         integration_uri=f"arn:aws:apigateway:{REGION}:lambda:path/2015-03-31/functions/{arn}/invocations")
     add(s, "aws_apigatewayv2_route", f, id=f"r{f}", api_id="a1", route_key=f"POST /{f}", authorization_type="NONE",
         target=f"integrations/i{f}", region=REGION)
-case("both functions behind an HTTP API with open routes", s, ASKS, [UNMET, UNMET])
+case("both functions behind an HTTP API with open routes (P54c)", s, ASKS, [UNMET, UNMET])
 
 s = copy.deepcopy(QSECURE)
 tg = f"arn:aws:elasticloadbalancing:{REGION}:{ACCOUNT}:targetgroup/fn/1"

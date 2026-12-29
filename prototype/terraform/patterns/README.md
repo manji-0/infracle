@@ -37,6 +37,7 @@ The experiments found these limits of the tool. All come from the mock, not from
 | `aws-single-nat` | Exact | From the generated paths, it correctly found that the app in zone 1c depends on the NAT in 1a |
 | `aws-ecs-aurora-redis` | Only the network and the ALB | ECS, Aurora, and ElastiCache are not mapped. Deleting the Aurora reader leaves `drift` at `ok`. Aurora and ElastiCache are mapped since P28 |
 | `aws-serverless` | Lambda, SQS, and SNS are exact | API Gateway and DynamoDB are not mapped. No view draws the message flow |
+| `aws-function-calls` | One function for each way to call one (P54b) | Made for `import terraform`, with no `expected.md`. The model and its verdicts are in `samples/terraform-function-calls` |
 | `aws-static-site` | Nothing is mapped | CloudFront, S3, and Route 53 are all `// not modeled` |
 | `aws-multiregion-dr` | Both regions are exact | The cross-region replica becomes a standalone DB with no link to its source |
 | `aws-tgw-hub-spoke` | Placement is exact | Transit Gateway routes are not mapped, and every flow is `Unreachable`. Fixing it by hand loses the zone distinction |

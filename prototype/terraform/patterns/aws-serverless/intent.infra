@@ -18,7 +18,7 @@ const Worker: Role = { label: "worker 関数", needs: 1, requires: [Store] }
 
 // Generated declarations, restated with the roles they fill and a human label.
 override const LambdaFunctionFnApi: Lambda = { label: "Lambda api", in: ApNortheast1,
-  fulfils: [ApiFn], terraform: "aws_lambda_function.fn[\"api\"]" }
+  fulfils: [ApiFn, LambdaFunctionFnApiCallsReaders], terraform: "aws_lambda_function.fn[\"api\"]" }
 override const LambdaFunctionFnWorker: Lambda = { label: "Lambda worker", in: ApNortheast1,
   fulfils: [SqsQueueOrdersReaders, Worker], terraform: "aws_lambda_function.fn[\"worker\"]" }
 // The generated queue and topic are plain Components with no figure; a user switches them to
