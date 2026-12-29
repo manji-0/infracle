@@ -435,6 +435,66 @@ P54b left a wrong `met`: whoever may send to a queue or a topic was read by S3b,
 - `cannot(X, "write", <Queue>)` reads the permission sets, in which a policy that is not read gives no deed, as before, and a note says so.
 - Pub/Sub topics are read as S3c reads them, until P54d.
 
+## Specification of P54c
+
+<!-- constrained-by #decision-2-between-calls-and-connections -->
+<!-- constrained-by #decision-6-api-gateway -->
+<!-- constrained-by #implemented-p54b -->
+<!-- constrained-by #senders-of-queues-and-topics -->
+
+What `import terraform` reads of API Gateway, settled on 2026-12-29 before the code. API means `aws_api_gateway_rest_api` (REST) or `aws_apigatewayv2_api` (HTTP and WebSocket).
+
+**One correction of Decision 6.** It says that a resource policy is not read and that this errs toward reachable. For `AWS_IAM` it does not: ["either the IAM user policies or the resource policy must explicitly allow the caller"](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-authorization-flow.html) of the same account. So the policy adds callers, and its `Allow`s are read. Where a policy only takes callers away, as with `NONE`, it is still not read, with a note.
+
+### Channels of an API
+
+| Kind | Name, label, `type` | Its routes | Senders |
+|---|---|---|---|
+| Open | `<Api>Open`, `<address> (open)`, `"api"` | Authorization `NONE`, with an API key or without; null, empty or another word, with a note; and the function of a Lambda authorizer | `sendersAll: true` |
+| IAM | `<Api>Iam`, `<address> (IAM)`, `"api"` | `AWS_IAM` | Whoever has `execute-api:Invoke` on the API, and whom the resource policy lets in, read as [the callers of a function](#who-the-senders-are) are |
+| Token | `<Api>Token`, `<address> (token)`, `"api"` | `JWT`, `COGNITO_USER_POOLS`, `CUSTOM` | `senders: []`, `sendersUnread: true` |
+
+- A channel is written only where one of its routes delivers to a part of the state. None has `terraform`.
+- **A private REST API** (`endpoint_configuration.types` holds `PRIVATE`): the open channel is `senders: []`, `sendersUnread: true` instead of `sendersAll`. The IAM channel is unread as well.
+- **A WebSocket API:** every route has the kind of `$connect`, as authorization is ["performed only at connection time"](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api-lambda-auth.html). Without a `$connect` route in the state, open. An authorization on another route is not read, with a note.
+- `execute-api:Invoke` counts on any `arn:aws:execute-api:<region>:<account>:<api>/...` that may name a part of the API. A stage or a path in it is not read: toward reachable, and marked. `execute-api:ManageConnections` sends to the clients and calls nothing.
+- **Whoever may change the API** is a sender of each of its channels, by a `grant`: `apigateway:POST`, `PUT` and `PATCH` on some `arn:aws:apigateway:<region>::/restapis/<api>...` or `/apis/<api>...`, and `apigateway:UpdateRestApiPolicy` for the IAM channel. He takes the authorization off, or calls by `TestInvokeMethod`, which asks for `apigateway:POST` (*inference*).
+
+### Where it delivers
+
+An integration belongs to a route: by `rest_api_id`, `resource_id` and `http_method` for REST, by `target: "integrations/<id>"` for V2.
+
+| Integration | Delivers to |
+|---|---|
+| A URI that holds the ARN of a function of the state, of a version or an alias too; quick create, `target` of `aws_apigatewayv2_api` | The function |
+| Amazon SQS: `integration_subtype` `SQS-SendMessage` with `QueueUrl`; a REST URI `...:sqs:path/<account>/<name>`, or `...:sqs:action/SendMessage` or `path//` with the URL of a queue in its parameters or templates | The queue. Where it does not say which, a trace on each queue |
+| Amazon SNS: a REST URI `...:sns:...` with the ARN of a topic in its parameters or templates | The topic, and as for a queue |
+| `connection_type: VPC_LINK` | The VPC link or the load balancer, below |
+| Another AWS service, HTTP, Cloud Map, `MOCK` | Nothing, with a note for all but `MOCK`. A function that such a service calls has a trace of its own |
+
+- **A stage variable in a URI** (`${stageVariables.x}`) names no function. The permission of the function that names the API is then a trace, as today.
+- **An authorizer** of type `TOKEN`, `REQUEST` whose `authorizer_uri` holds the ARN of a function: the open channel delivers to it.
+- **An OpenAPI `body`** of an API or of `aws_api_gateway_rest_api_put` that is JSON: each operation with `x-amazon-apigateway-integration` is a route, with the fields of the same names. Its `security`, else that of the document, says the kind: none or empty, open; a scheme with `x-amazon-apigateway-authtype: awsSigv4`, IAM; any other, token. A scheme with `x-amazon-apigateway-authorizer` that holds the URI of a function is an authorizer. Resources beside a body count as well, as either may be what is deployed.
+- A body that is not JSON, or that is unknown: whatever function, queue or topic its text names has a trace, and so has each that names the API in a permission.
+- **A route without an integration of the state**, an integration without a route: a route, and one of kind open, toward reachable, with a note.
+
+### VPC links
+
+- **`aws_apigatewayv2_vpc_link`** is a `Component` of `type: "vpc-link"` with `terraform`, `attaches` to its subnets, `guardedBy` its security groups as a load balancer has them, and `forwardsTo` the entry role of each load balancer of the state to which an integration through it leads. The load balancer is that of the listener in `integration_uri` (V2), or `integration_target` (REST). The channel delivers to a role of its own, `<Link>Entry`, which the link fulfils. A link that no integration uses is written without `forwardsTo`.
+- **`aws_api_gateway_vpc_link`** (V1) has no network interface and no group in the state. The channel delivers to the entry role of the Network Load Balancers in `target_arns`, past their firewalls, with a note.
+- An integration that names a load balancer or a Cloud Map service outside the state gets a note.
+
+### What it settles
+
+- **A permission for `apigateway.amazonaws.com`** whose `aws:SourceArn` names an API of the state: nothing more, where some channel of that API delivers to the function. Else a trace, as today. The same for an integration, an authorizer or an API that names the function: a trace only where it is not read.
+- **A permission without a source** stays `sendersAll`.
+- Without a permission the channel stays as well (Decision 6).
+- **One API more never moves a check toward `met`,** but for this: a trace that names the API ends when the state holds the API, which then says who calls.
+
+### Left out
+
+Custom domains, base path mappings, stages and deployments, usage plans and WAF: none closes a way, and none opens one that the API does not have. Mutual TLS and a switched-off default endpoint narrow, and are not read. The availability of an API is a stage of its own (Decision 6).
+
 ## Stages
 
 <!-- derived-from #decision-2-between-calls-and-connections -->
