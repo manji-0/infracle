@@ -902,6 +902,125 @@ fn a_right_on_a_url_outside_the_state_is_an_unsure_write_of_the_calls() {
     assert_eq!(from, "none");
 }
 
+/// Only a condition that asks for its key says who calls.
+#[test]
+fn a_condition_that_asks_for_no_key_narrows_nothing() {
+    let with = |condition: Value| {
+        let st = json!([{"Effect": "Allow", "Principal": {"Service": "s3.amazonaws.com"}, "Resource": FN,
+                         "Action": "lambda:InvokeFunction", "Condition": condition}]);
+        calls(&[policy(FN, st)])
+    };
+    let of = |operator: &str| with(json!({operator: {"aws:SourceAccount": A}}));
+    assert_eq!(of("StringEquals"), UNREAD);
+    for open in [
+        "StringEqualsIfExists",
+        "StringNotEquals",
+        "ForAllValues:StringEquals",
+    ] {
+        assert_eq!(of(open), ALL, "{open}");
+    }
+    assert_eq!(with(json!({"Null": {"aws:SourceAccount": "true"}})), ALL);
+}
+
+/// The policy may let somebody say who calls, and may name those whom no resource of the state is.
+#[test]
+fn whom_a_whole_policy_names() {
+    let with = |action: &str, who: Value| {
+        policy(
+            FN,
+            json!([{"Effect": "Allow", "Principal": who, "Action": action, "Resource": FN}]),
+        )
+    };
+    let far = json!({"AWS": format!("arn:aws:iam::{X}:root")});
+    let named = format!("senders: [Account{X}]");
+    assert_eq!(calls(&[with("lambda:AddPermission", far.clone())]), named);
+    assert_eq!(calls(&[with("lambda:GetFunction", far)]), "none");
+    let login = json!({"Federated": "cognito-identity.amazonaws.com"});
+    assert_eq!(calls(&[with("lambda:InvokeFunction", login)]), UNREAD);
+    let user = res(
+        "aws_iam_user.u",
+        json!({"name": "u", "arn": format!("arn:aws:iam::{A}:user/u")}),
+    );
+    let who = json!({"AWS": format!("arn:aws:iam::{A}:user/u")});
+    assert_eq!(calls(&[user, with("lambda:InvokeFunction", who)]), UNREAD);
+}
+
+/// A `Deny` counts where it covers all that is allowed.
+#[test]
+fn a_deny_on_one_alias_leaves_the_others() {
+    let with = |denied: &str| {
+        let st = json!([
+            {"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": format!("{FN}:*")},
+            {"Effect": "Deny", "Action": "lambda:InvokeFunction", "Resource": denied}
+        ]);
+        let mut all = machine("app");
+        all.push(role("app", "ec2.amazonaws.com", st));
+        calls(&all)
+    };
+    assert_eq!(with(&format!("{FN}:old")), "senders: [InstanceApp]");
+    assert_eq!(with(&format!("{FN}:*")), "none");
+}
+
+/// Whom the state shows a policy to be on, and not who that is.
+#[test]
+fn a_policy_whose_holder_is_not_in_the_state_is_a_trace() {
+    let own = |ty: &str, holder: &str, action: &str| {
+        let mut v = json!({"name": "p", "policy": doc(may(action, FN))});
+        v[holder] = json!("gone");
+        res(&format!("{ty}.p"), v)
+    };
+    let attached = |ty: &str, holder: &str| {
+        let arn = format!("arn:aws:iam::{A}:policy/c");
+        let policy = doc(may("lambda:InvokeFunction", FN));
+        let mut v = json!({"policy_arn": arn});
+        v[holder] = json!("gone");
+        let customer = json!({"name": "c", "arn": arn, "policy": policy});
+        calls(&[
+            res("aws_iam_policy.c", customer),
+            res(&format!("{ty}.p"), v),
+        ])
+    };
+    for (ty, holder) in [
+        ("aws_iam_role_policy", "role"),
+        ("aws_iam_user_policy", "user"),
+        ("aws_iam_group_policy", "group"),
+    ] {
+        let calling = own(ty, holder, "lambda:InvokeFunction");
+        assert_eq!(calls(&[calling]), UNREAD, "{ty}");
+        assert_eq!(calls(&[own(ty, holder, "s3:GetObject")]), "none", "{ty}");
+        assert_eq!(
+            attached(&format!("{ty}_attachment"), holder),
+            UNREAD,
+            "{ty}"
+        );
+        let mut unread = own(ty, holder, "s3:GetObject");
+        unread["values"]["policy"] = json!(null);
+        assert_eq!(calls(&[unread]), UNREAD, "{ty}");
+    }
+}
+
+/// A trust that the state does not give, and a URL that does not say of what it is.
+#[test]
+fn what_the_state_leaves_out_is_a_trace() {
+    let mut own = role("app", "ec2.amazonaws.com", may("lambda:InvokeFunction", FN));
+    let mut all = machine("app");
+    all.push(own.clone());
+    assert_eq!(calls(&all), "senders: [InstanceApp]");
+    own["values"]["assume_role_policy"] = json!(null);
+    *all.last_mut().unwrap() = own;
+    let got = calls(&all);
+    assert!(got.contains("sendersUnread: true"), "{got}");
+    let mut lost = url(json!("NONE"), json!(null));
+    lost["values"]["function_name"] = json!(null);
+    lost["values"]["function_arn"] = json!(null);
+    assert_eq!(calls(&[lost]), UNREAD);
+    // What another function returns goes to this one, by a role that the state may not hold.
+    let sent = json!([{"on_success": [{"destination": FN}], "on_failure": []}]);
+    let by = json!({"function_name": "other", "destination_config": sent});
+    let invoke = res("aws_lambda_function_event_invoke_config.i", by);
+    assert_eq!(calls(&[invoke]), UNREAD);
+}
+
 /// What calls a function by its own resource, without a permission in the state.
 #[test]
 fn a_rotation_a_filter_and_a_hook_call_the_function_they_name() {

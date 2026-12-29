@@ -4,7 +4,8 @@ Each of MISTAKES is put into a copy of the crates, one at a time, and asked of c
 of the import. It says which of the two saw it: what callers.py alone does not see, its draw does not reach. Fails when
 neither does, and when the code without a mistake is seen by one.
 
-Run from the repository root:  python3 prototype/callers/mutants.py [--jobs N] [--list] [PART OF A NAME...]
+Run from the repository root:  python3 prototype/callers/mutants.py [--jobs N] [--list] [--tests] [PART OF A NAME...]
+--tests: the tests alone, which is quicker.
 """
 import os
 import re
@@ -80,6 +81,13 @@ MISTAKES = {
 }
 
 
+# The mistakes that nothing sees, each with why it is none.
+UNSEEN = {
+    "a group is carried without a load balancer":
+        "the attachment to a group that no load balancer of the state forwards to is a trace of its own (in_groups)",
+}
+
+
 def sites():
     out = {}
     for name, (path, code, mistake) in MISTAKES.items():
@@ -111,7 +119,7 @@ def seen(site, dst):
         return [M.NO_BUILD]
     b = os.path.join(dst, "target", "release", "infracle")
     by = []
-    if M.run(sys.executable, os.path.join(HERE, "callers.py"), b, "--seeds", "600", "--jobs", "4").returncode:
+    if "--tests" not in sys.argv and M.run(sys.executable, os.path.join(HERE, "callers.py"), b, "--seeds", "600", "--jobs", "4").returncode:
         by.append("callers.py")
     test = M.run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", "--test", "terraform_calls", "--test",
                  "terraform_function_policy", "--test", "terraform_qsecure", "--test", "terraform_iam")
@@ -122,6 +130,6 @@ def seen(site, dst):
 
 
 if __name__ == "__main__":
-    M.HERE, M.sites, M.seen, M.UNSEEN = HERE, sites, seen, {}
+    M.HERE, M.sites, M.seen, M.UNSEEN = HERE, sites, seen, UNSEEN
     M.ROOT = os.path.join(HERE, "out", "mark-source")
     sys.exit(M.main())
