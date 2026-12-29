@@ -25,7 +25,8 @@ relays that keep the source or pass it through, and channels. What must hold:
              verdict toward `met`, but for the two cases that `EXEMPT` counts (docs/callers.md, Implemented (P54a))
 
 Most models have what docs/callers.md adds: functions of an import on a network or on none, APIs, relays that a message gets
-to, relays that call, senders that are not read, and claims.
+to, relays that call, senders that are not read, and claims. In some a relay calls a function, and only from the function
+does one get any further.
 
 `--readings` counts for each rejected reading of the join, or `--reading NAME` for one, the models in which it changes a verdict.
 """
@@ -194,6 +195,19 @@ def calls(rng, m):
                 m.components[f"Api{i}"] = written({**blank("gateway", []), "delivers_to": [f"Two{i}"], "senders": []}, {"sendersUnread": "true"})
     if rng.random() < 0.1:  # a function that sends on, as an `override` may say
         senders(m.components[fns[0]])["delivers_to"] = [rng.choice(olds or ways)]
+    if rng.random() < 0.3:  # what lets in only the function that a relay calls
+        own = [rng.choice(nets)] if rng.random() < 0.8 else []
+        fn = m.components["Clerk"] = {**blank("function", own), "guarded_by": rng.choice([["Shut"], ["Shut"], []]) if own else [], "account": account()}
+        if rng.random() < 0.85:
+            written(fn, {"marked": "true"})
+            if rng.random() < 0.8:
+                written(fn, {"noUnseenCallers": "true"})
+        if rng.random() < 0.15:
+            fn["compromisable"] = False
+        m.roles["Clerks"] = ["Clerk"]
+        m.components["Door"] = {**relay(["Clerks"], [rng.choice(["Internet", rng.choice(nets)])]), "guarded_by": rng.choice([[], ["FwA"], ["FwB"]])}
+        m.firewalls["FwTill"] = (False, ["Clerk"])
+        m.components["Till"] = {**blank("rdbms", own or [rng.choice(nets)]), "guarded_by": ["FwTill"]}
     for r, cs in m.roles.items():
         for c in cs:
             comp = m.components[c]
@@ -547,9 +561,10 @@ def questions(rng, m):
         out[1] = {"kind": "cannot", "origin": rng.choice([None, "Internet"]), "footholds": rng.choice([1, 2, 2, 3]), "subject": "Nobody",
                   "subject_is_pattern": False, "both": deeds}
     for i in range(3):
-        t = "Vault" if i == 0 and "Vault" in m.components else rng.choice(comps + sorted(m.roles))
+        t = "Vault" if i == 0 and "Vault" in m.components else "Till" if i == 1 and "Till" in m.components else rng.choice(comps + sorted(m.roles))
+        at = m.components["Door"]["attaches"][0] if t == "Till" and rng.random() < 0.6 else rng.choice(["Internet"] + nets)
         out.append({"kind": "resistsCompromise", "action": "any", "target": t, "target_is_pattern": False, "n": rng.choice([0, 1, 1, 2]),
-                    "origin": rng.choice(["Internet"] + nets), "permissions": True})
+                    "origin": at, "permissions": True})
     return out
 
 
@@ -740,6 +755,11 @@ def one(args):
             hold("plain", p["v"] != "unmet" or reached, says(c))
             count["plain: unmet with permissions alone"] += p["v"] == "met" and reached
             settled(lang, rel[1], p, hold, count)
+            if c["target"] == "Till":  # that the relay calls the function, and does not connect to it, decides the check
+                other = S.Language(loaded, "relay-connects-to-a-function")
+                other.near_alone = lang.near_alone
+                count["joined: past a function that a relay calls"] += reached and other.verdict(c) != b["v"]
+                count["plain: past a function that a relay calls"] += p["v"] == "unmet" and other.verdict(rel[1]) != p["v"]
             count["plain: a call"] += p["v"] == "not decided" and ("callers" in p["why"] or "senders" in p["why"])
             if p["sets"] or p["v"] != "not decided":
                 hold("sets", sorted(p["sets"]) == sorted(lang.minimal_sets(rel[1])), says(rel[1]), p["sets"], lang.minimal_sets(rel[1]))
@@ -826,7 +846,8 @@ NEEDED = ("cannot unmet", "cannot met", "cannot not decided, no way from the ori
           "grown", "chain: a takeover without a hole", "chain: several holes", "chain: a place that was gained", "chain: a message",
           "chain: compute that is started connects", "chain: through a relay by a source it kept", "chain: a key on an owned component",
           "chain: the code on a component does the deed to it", "zero: unmet with footholds 0 alone", "plain: unmet with permissions alone",
-          "cannot not decided, a call", "resistsCompromise not decided, a call", "plain: a call", "doubt: a channel", "doubt: a called part",
+          "cannot not decided, a call", "resistsCompromise not decided, a call", "plain: a call", "joined: past a function that a relay calls",
+          "plain: past a function that a relay calls", "doubt: a channel", "doubt: a called part",
           "doubt: several", "doubt: with one on no network", "chain: a relay calls", "chain: code on a relay calls", "chain: a relay calls a function", "chain: a message runs a function that sends on", "chain: a message for a relay",
           "chain: by a source that a message does not say", "toward", "toward: channel changed a verdict", "toward: sender changed a verdict",
           "toward: unread changed a verdict", "toward: relay changed a verdict", "toward: relay calls changed a verdict",

@@ -40,6 +40,10 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 | The last code: `load.py --core B` | 343 checks, 123 rejected readings, all asked of the binary, failures 0 |
 | The last code: `mutants.py 'calls: *'` and the older mistakes of the join | 124 mistakes, 3 unseen. Two got a case in `calls.infra` (`I11Db`, `I12Any`), one had to be placed again after its code moved; all three are seen |
 | The last code: `../perf/smt2_check.py z3 B Z3` on 24 models of `joined.py`, and on `calls.infra` with each `override` in a file that extends the rest | 11,096 and 3,515 queries, files where z3 differs 0 |
+| `joined.py B 150 77`, since it draws a function behind a relay with a store that admits the function alone | differences 0, every form tried. In 7 plain checks and 4 with permissions the answer turns on the relay calling the function |
+| The same on a binary in which a relay calls no function that it forwards to, which `joined.py` did not see before | differences 29 |
+| `mutants.py` on the 18 mistakes that only `joined.py` had seen, with the models as they are drawn now | unseen 0 |
+| `joined.py B 300` with seeds 61 and 62 | differences 0. Neither has a chain that needs a source that a message does not say, a form that came up 3 times in 1,490 models before the change and 6 times in 1,050 since |
 | `marks.py models R B` | 1,630 models: 20 differ, all of them with an imported function or service, or with the list of fields in an error. In 18 of them no verdict does |
 | 500 models of the `joined.py` before P54a, on `R` and `B` | 14 differ beyond the new warning `ConnectsToFunction`. In each a channel delivers to a relay or to another channel, or a relay forwards to a channel |
 | `../../forwarding/oracle.py B 300` | diffs 0 |
