@@ -656,12 +656,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let x = self.declared_at(address);
         if x.target.is_call() {
             // Of the function, a version or an alias: of the function (docs/callers.md, Decision 5).
-            let some = |m: &Match| {
-                x.names(Deed::Write)
-                    .iter()
-                    .any(|a| m.covers_some(&Template(a), true))
-            };
-            let named = st.resource.as_ref().is_none_or(some);
+            let named = x.allowed(st.resource.as_ref(), Deed::Write);
             let whole = is_for_whole(self.resource(&Address::new(owner.to_string())), x.arn);
             let exact = st.resource.as_ref().is_none_or(|m| m.covers(x.arn, true));
             let mut st = st.clone();

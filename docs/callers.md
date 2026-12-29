@@ -273,10 +273,10 @@ Each has a role of its readers, `<Name>Readers`, which the function fulfils. The
 | Action | Deed, on which channel | Remark |
 |---|---|---|
 | `lambda:InvokeFunction` | `write` on the calls | It proves the deed on the ARN of the function. On an alias or a version it is marked |
-| `lambda:InvokeFunctionUrl` | `write` on the URL | Always marked, since a URL made after October 2025 asks for the other action too |
+| `lambda:InvokeFunctionUrl` | `write` on the URL, and on the calls where they have a channel | Always marked, since a URL made after October 2025 asks for the other action too |
 | `lambda:AddPermission` | `grant` on the calls and on each URL, beside that on the function | Whoever has it lets anybody call |
 | `lambda:CreateFunctionUrlConfig` | `grant` on the calls | A URL of his own (*inference*) |
-| `lambda:UpdateFunctionUrlConfig` | `grant` on the URL | It turns the authorization off (*inference*) |
+| `lambda:UpdateFunctionUrlConfig` | `grant` on the URL, and on the calls where they have a channel, marked | It turns the authorization off (*inference*) |
 | `lambda:CreateEventSourceMapping`, on `"*"` only, and `lambda:UpdateEventSourceMapping`, on some mapping | `grant` on the calls | A source of events that he fills (*inference*) |
 | `lambda:PutResourcePolicy` | none | It asks for `lambda:AddPermission` besides, which has the row |
 | `lambda:InvokeAsync` | none | The operation of that name asks for `lambda:InvokeFunction` |
@@ -285,9 +285,10 @@ Whoever holds one of these rows on a channel is a sender of it, a `grant` includ
 
 **The two statements of an open URL.** The console and the CLI write `lambda:InvokeFunctionUrl` under `lambda:FunctionUrlAuthType: NONE`, and `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl: true`.
 
-- `lambda:InvokeFunction` under a condition on either key, by an operator that asks for the key, lets nobody call directly.
+- `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl: true` lets nobody call directly. By an operator that asks for the key, `lambda:FunctionUrlAuthType` on this action lets nobody call at all: the [service reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html) gives it no such key.
 - `lambda:InvokeFunctionUrl` under `lambda:FunctionUrlAuthType` counts for the URLs of that authorization.
-- A statement or a right that counts by a URL only, where no URL of the state is the one: whom it names is a sender of the calls, and for `"*"` it is a trace. For `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl` alone, only a URL that asks for no authorization is the one.
+- **A URL that the state does not hold.** A statement or a right that counts by a URL only, where no URL of the state is the one: whom it names is a sender of the calls, and for `"*"` it is a trace. For `lambda:InvokeFunction` under `lambda:InvokedViaFunctionUrl` alone, only a URL that asks for no authorization is the one. For `lambda:UpdateFunctionUrlConfig` any URL of the function is. A condition with a negated operator is not read and counts for every URL.
+- **The marked deeds on the calls stay when the state gains the URL.** Otherwise `cannot(X, "write", <Function>Calls)` would move toward `met` by one URL more.
 
 ### Who the senders are
 
@@ -298,6 +299,7 @@ Whoever holds one of these rows on a channel is a sender of it, a `grant` includ
 | A user | The parts that hold a login of it, and always a trace: a person has one |
 | A role of another account of the state, by its own right | As one of the same account, marked. The policy of an alias may lie anywhere |
 | A policy on a role that is not in the state, on a user by a resource of its own, on a group, or on a permission set of IAM Identity Center | A trace, where it allows some call. A document that is not read allows everything |
+| A policy of a role that the state gives as null or as no JSON | The role may call |
 | A policy that is attached to nothing | Nothing |
 
 **An `Allow` of the function's policy**, by an `aws_lambda_permission` or an `aws_lambda_resource_policy`, for some action of the rows above:
@@ -324,7 +326,7 @@ Whoever holds one of these rows on a channel is a sender of it, a `grant` includ
 - An `aws_lambda_event_source_mapping` that is not disabled, from anything but a queue of the state.
 - An `aws_sns_topic_subscription` to the function from a topic outside the state.
 - An `aws_lb_target_group_attachment` of the function, where no load balancer of the state forwards to the group.
-- Any other AWS resource whose attributes hold the ARN of the function, with a version or an alias perhaps: a bucket notification, a rule's target, an integration, a CloudFront distribution, the destination of another function. Not those that only describe it or whose own role calls it: IAM, `aws_lambda_*`, dashboards and logs of CloudWatch, SQS, SNS, SSM parameters, Secrets Manager, KMS, instances and launch templates, ECS, CodeBuild.
+- Any other AWS resource whose attributes hold the ARN of the function, with a version or an alias perhaps: a bucket notification, a rule's target, an integration, a CloudFront distribution, the destination of another function. The rotation of a secret, the subscription filter of a log group and the hook of an ECS service are among them. Not those that only describe it or whose own role calls it, a list by type in the code (`INERT`): IAM, `aws_lambda_*`, SQS, SNS, KMS, CodeBuild, instances and launch templates, ECS task definitions, dashboards, log groups, SSM parameters, secrets with their versions and policies.
 - A permission, a policy or a mapping that does not say of which function it is, whom it lets in or what it allows, where the state gives a null or a text that is not read.
 - A URL that does not say of which function it is.
 
@@ -332,7 +334,7 @@ Whoever holds one of these rows on a channel is a sender of it, a `grant` includ
 
 | `authorization_type` | Read as |
 |---|---|
-| `NONE` | Anyone, with a note where no statement of the state says so. Only an `aws_lambda_resource_policy` for the ARN of the URL (with the alias, for one on an alias), that is read and holds no `Deny` on a call, shows whom it lets in; then the statements count, those of every other permission beside them |
+| `NONE` | Anyone, with a note where no statement of the state says so. Only an `aws_lambda_resource_policy` for the ARN of the URL (with the alias, for one on an alias), that is read and holds no `Deny` on a call, shows whom it lets in, and only while no other `aws_lambda_resource_policy` of the function, as for an alias, is unread or holds one; then the statements count, those of every other permission beside them |
 | `AWS_IAM` | Whom the rights and the policy above name |
 | Null, or another word | As `NONE` |
 
@@ -359,6 +361,7 @@ The user is to confirm them. Without 1 to 7 a check says `met` wrongly.
 ### Limits of P54b
 
 - **Three things turn `not decided` into `met`** though they are more in the state. They say who the caller is: the part that takes a role which nobody took; the load balancer that forwards to a target group; the resource that a null named. No URL, no permission and no right does.
+- A role whose policy is not read is a sender, and its permission set has no deed for it, as before for every deed (a note says so). So `cannot(X, "write", <Function>Calls)` does not see it.
 - A `Deny` of the function's policy is not read (P50), nor a guardrail or a boundary of a caller: toward reachable.
 - `aws:PrincipalOrgID` and every other condition on `"*"` is read as letting anyone call, as for queues.
 - A bucket or a rule in `source_arn` is a trace, also where the state holds it. Whoever may write that bucket is not followed.

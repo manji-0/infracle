@@ -105,6 +105,8 @@ const RECEIVE: &str = "sqs:ReceiveMessage";
 struct Policy {
     owner: String,
     statements: Vec<Statement>,
+    /// The text is no policy that is read.
+    unread: bool,
 }
 
 impl<'a> Iam<'a> {
@@ -165,15 +167,24 @@ impl<'a> Iam<'a> {
             };
             let mut statements = Self::statements(&owner, p.text, notes);
             statements.retain(|st| sure || st.effect == Effect::Allow);
-            policies.push(Policy { owner, statements });
+            policies.push(Policy {
+                owner,
+                statements,
+                // The provider writes an empty block for a role that shall have none.
+                unread: p.text != Some("") && !matches!(p.text.map(iam::statements), Some(Ok(_))),
+            });
         }
         attached.sort_by_key(|a| a.what.arn);
         for On { what, sure } in attached {
             let arn = what.arn;
             let mut policy = if let Some(c) = self.customer.get(arn) {
                 let owner = c.address.to_string();
-                let statements = Self::statements(&owner, c.attrs.text("policy"), notes);
-                Policy { owner, statements }
+                let text = c.attrs.text("policy");
+                Policy {
+                    statements: Self::statements(&owner, text, notes),
+                    unread: !matches!(text.map(iam::statements), Some(Ok(_))),
+                    owner,
+                }
             } else if let doc @ (super::iam_aws::ManagedDoc::State(..)
             | super::iam_aws::ManagedDoc::Table(_)) =
                 super::iam_aws::managed_doc(self.ids, arn)
@@ -181,6 +192,7 @@ impl<'a> Iam<'a> {
                 Policy {
                     owner: arn.to_string(),
                     statements: doc.read(arn, &r.address, notes).0,
+                    unread: false,
                 }
             } else {
                 notes.beside(
@@ -192,6 +204,7 @@ impl<'a> Iam<'a> {
                 Policy {
                     owner: arn.to_string(),
                     statements: vec![iam::allow_everything()],
+                    unread: false,
                 }
             };
             let allows = |st: &Statement| st.effect == Effect::Allow;

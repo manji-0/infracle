@@ -105,6 +105,8 @@ impl<'a> Declared<'a> {
     fn allowed(&self, m: Option<&Match>, deed: Deed) -> bool {
         self.names(deed).iter().any(|a| {
             m.is_none_or(|m| match a.contains(['*', '?']) {
+                // The name of a version or an alias has no colon.
+                true if self.target.is_call() => compute_aws::some_of(m, a),
                 true => m.covers_some(&Template(a), true),
                 false => m.covers(a, true),
             })
@@ -1982,6 +1984,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                     (Some(mine), Some(theirs)) => mine != theirs,
                     _ => false,
                 };
+            if x.target == Target::Calls {
+                // The function may be called so, whichever URL it is: one that the state gains takes nothing away.
+                for deed in calls::given_by_url(self.ids, self.resource(x.address), st) {
+                    let target = Identity::Resource(x.address.clone());
+                    items.push(Item {
+                        conditions: conditions.clone(),
+                        ..Item::on(deed, target, Proof::Assumed)
+                    });
+                }
+            }
             for r in rows.iter().copied() {
                 if x.target.is_call()
                     && !calls::counts(st, r.action, calls::auth_of(self.resource(x.address)))

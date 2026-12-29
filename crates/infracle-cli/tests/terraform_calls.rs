@@ -842,6 +842,106 @@ fn what_does_not_say_of_which_function_it_is_may_be_of_this_one() {
     assert_eq!(of_url(Some(p)), unread);
 }
 
+/// A policy of a role that the state gives in no form that is read may allow a call.
+#[test]
+fn a_policy_that_is_not_read_may_let_its_role_call() {
+    let with = |text: Value| {
+        let own = json!({"role": "app", "name": "p", "policy": text});
+        let mut all = vec![
+            role("app", "ec2.amazonaws.com", json!([])),
+            res("aws_iam_role_policy.p", own),
+        ];
+        all.extend(machine("app"));
+        calls(&all)
+    };
+    let allowed = "senders: [InstanceApp]";
+    assert_eq!(with(json!("{oops")), allowed);
+    assert_eq!(with(json!(null)), allowed);
+    let read = with(json!(doc(may("s3:GetObject", "*"))));
+    assert_eq!(read, "none");
+}
+
+/// Who may call by a URL that the state does not hold writes the calls, as far as the state shows.
+#[test]
+fn a_right_on_a_url_outside_the_state_is_an_unsure_write_of_the_calls() {
+    let of = |st: Value, more: &[Value]| {
+        let mut all = vec![role("app", "ec2.amazonaws.com", json!([st]))];
+        all.extend(machine("app"));
+        all.extend(more.iter().cloned());
+        let model = import(&all);
+        let set = line(&model, "IamRoleApp").unwrap().to_string();
+        (senders(&model, "LambdaFunctionWorkerCalls"), set)
+    };
+    let write = "write(LambdaFunctionWorkerCalls).uncertain()";
+    let by_url = json!({"Effect": "Allow", "Action": "lambda:InvokeFunctionUrl", "Resource": FN});
+    let via = json!({"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": FN,
+                     "Condition": {"Bool": {"lambda:InvokedViaFunctionUrl": "true"}}});
+    for st in [&by_url, &via] {
+        let (from, set) = of(st.clone(), &[]);
+        assert_eq!(from, "senders: [InstanceApp]");
+        assert!(set.contains(write), "{set}");
+    }
+    let (from, set) = of(by_url, &[url(json!("AWS_IAM"), json!(null))]);
+    assert_eq!(from, "none");
+    assert!(!set.contains(write), "{set}");
+    // Whoever may open a URL lets anybody call.
+    let opens =
+        json!({"Effect": "Allow", "Action": "lambda:UpdateFunctionUrlConfig", "Resource": FN});
+    let (from, set) = of(opens, &[]);
+    assert_eq!(from, "senders: [InstanceApp]");
+    assert!(
+        set.contains("grant(LambdaFunctionWorkerCalls).uncertain()"),
+        "{set}"
+    );
+    // The action has no such key, so the condition is never true.
+    let never = json!({"Effect": "Allow", "Action": "lambda:InvokeFunction", "Resource": FN,
+                       "Condition": {"StringEquals": {"lambda:FunctionUrlAuthType": "NONE"}}});
+    assert_eq!(of(never, &[]).0, "none");
+    // Who may call an open URL may do so without the right.
+    let (from, _) = of(via, &[url(json!("NONE"), json!(null))]);
+    assert_eq!(from, "none");
+}
+
+/// What calls a function by its own resource, without a permission in the state.
+#[test]
+fn a_rotation_a_filter_and_a_hook_call_the_function_they_name() {
+    let hook = json!([{"lifecycle_hook": [{"hook_target_arn": FN}]}]);
+    for (address, values, traced) in [
+        (
+            "aws_secretsmanager_secret_rotation.r",
+            json!({"rotation_lambda_arn": FN}),
+            true,
+        ),
+        (
+            "aws_cloudwatch_log_subscription_filter.f",
+            json!({"destination_arn": FN}),
+            true,
+        ),
+        (
+            "aws_ecs_service.s",
+            json!({"deployment_configuration": hook}),
+            true,
+        ),
+        (
+            "aws_secretsmanager_secret_version.v",
+            json!({"secret_string": FN}),
+            false,
+        ),
+        (
+            "aws_cloudwatch_log_group.g",
+            json!({"tags": {"of": FN}}),
+            false,
+        ),
+    ] {
+        let want = if traced {
+            "senders: [], sendersUnread: true"
+        } else {
+            "none"
+        };
+        assert_eq!(calls(&[res(address, values)]), want, "{address}");
+    }
+}
+
 /// Every form in one state, made with `terraform` and mock providers. The answers are in the header of the intent, which
 /// every sample's test reads.
 #[test]

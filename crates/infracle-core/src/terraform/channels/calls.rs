@@ -199,6 +199,45 @@ pub(in super::super) fn counts(st: &Statement, action: &str, auth: Option<&str>)
     }
 }
 
+/// The actions that count for a call through a URL, or that open one.
+const BY_URL: [&str; 3] = [
+    "lambda:InvokeFunctionUrl",
+    "lambda:InvokeFunction",
+    "lambda:UpdateFunctionUrlConfig",
+];
+
+/// The deeds on the calls of a function that a statement gives through a URL alone, each with its action.
+/// `lambda:InvokeFunction` has no key `lambda:FunctionUrlAuthType`: a condition that asks for it is never true.
+fn by_url(st: &Statement) -> impl Iterator<Item = (&'static str, Deed)> + '_ {
+    let mut read = st.condition.iter().flatten().filter(|c| is_strict(c));
+    let never = read.any(|c| c.key == "lambda:functionurlauthtype");
+    let covered = BY_URL.iter().filter(|a| st.action.covers(a, false));
+    covered.filter_map(move |a| match *a {
+        "lambda:InvokeFunction" if never || counts(st, a, None) => None,
+        "lambda:UpdateFunctionUrlConfig" => Some((*a, Deed::Grant)),
+        _ => Some((*a, Deed::Write)),
+    })
+}
+
+/// Whether no URL of `f` in the state is the one for which the statement gives `action`: there may be one elsewhere.
+fn by_url_alone(ids: &Ids<'_>, f: &Resource, st: &Statement, action: &str) -> bool {
+    let urls = ids.of_type(URL).iter();
+    let mut urls = urls.filter(|u| url_names(u, f) == Names::Yes);
+    by_url(st).any(|(a, _)| a == action)
+        && !urls.any(|u| match action {
+            "lambda:InvokeFunction" => auth_of(u) != Some("AWS_IAM"),
+            _ => counts(st, action, auth_of(u)),
+        })
+}
+
+/// What the statement gives on the calls `c` through a URL, of this state or not.
+pub(in super::super) fn given_by_url(ids: &Ids<'_>, c: &Resource, st: &Statement) -> Vec<Deed> {
+    match function_of(ids, c).is_some_and(|f| touches(st, f)) {
+        true => by_url(st).map(|(_, deed)| deed).collect(),
+        false => Vec::new(),
+    }
+}
+
 // ---- who calls -----------------------------------------------------------------------------------------------
 
 /// The channel of the calls of a function, or of one of its URLs.
@@ -355,8 +394,15 @@ impl<'a> Reader<'_, '_, 'a> {
         let all = self.ids.of_types(&["aws_iam_role", USER]);
         let read = all.into_iter().map(|r| {
             iam.load(r, quiet);
-            let own = iam.read[&r.address].iter().flat_map(|p| &p.statements);
-            (r, own.filter(|st| is_on_calls(st)).cloned().collect())
+            let own = &iam.read[&r.address];
+            let statements = own.iter().flat_map(|p| &p.statements);
+            let mut statements: Vec<Statement> =
+                statements.filter(|st| is_on_calls(st)).cloned().collect();
+            if own.iter().any(|p| p.unread) {
+                // One that is not read may allow it.
+                statements.push(iam::allow_everything());
+            }
+            (r, statements)
         });
         let allows =
             |(_, own): &(_, Vec<Statement>)| own.iter().any(|st| st.effect == Effect::Allow);
@@ -440,12 +486,12 @@ impl<'a> Reader<'_, '_, 'a> {
         let rows = self.rows(c);
         let auth = auth_of(c.resource);
         for (r, own) in holders {
-            if may_call(own, &rows, auth) {
+            if may_call(own, &rows, |st, a| counts(st, a, auth)) {
                 self.add(r, &mut c.senders.parts, &mut c.assumed, &mut c.traces);
             }
         }
         for l in loose {
-            if may_call(&l.statements, &rows, auth) {
+            if may_call(&l.statements, &rows, |st, a| counts(st, a, auth)) {
                 let of = &l.owner;
                 c.traces
                     .insert(format!("whoever {of} is attached to may call it"));
@@ -767,20 +813,12 @@ impl<'a> Reader<'_, '_, 'a> {
         holders: &[(&'a Resource, Vec<Statement>)],
         loose: &[Loose],
     ) {
-        let all = self.ids.of_type(URL).iter().copied();
-        let urls: Vec<Option<&str>> = all
-            .filter(|u| url_names(u, c.function) == Names::Yes)
-            .map(auth_of)
-            .collect();
-        let direct = self.rows(c);
-        let mut rows = ROWS.iter();
-        let row = rows.find(|r| r.action == "lambda:InvokeFunctionUrl");
-        let by_url = [(row.expect("a row"), forms(c.resource, c.function))];
-        let elsewhere = |own: &[Statement]| {
-            may_call(own, &by_url, None)
-                && !may_call(own, &direct, None)
-                && !urls.iter().any(|auth| may_call(own, &by_url, *auth))
-        };
+        let f = c.function;
+        let on = forms(c.resource, f);
+        let of_url = ROWS.iter().filter(|r| BY_URL.contains(&r.action));
+        let of_url: Vec<_> = of_url.map(|r| (r, on.clone())).collect();
+        let elsewhere =
+            |own: &[Statement]| may_call(own, &of_url, |st, a| by_url_alone(self.ids, f, st, a));
         for (r, own) in holders {
             if elsewhere(own) {
                 self.add(r, &mut c.senders.parts, &mut c.assumed, &mut c.traces);
@@ -796,22 +834,11 @@ impl<'a> Reader<'_, '_, 'a> {
         }
         let maybe = self.unclear_policies(c.function);
         for (owner, st) in &policy_of(self.ids, c.resource).statements {
-            if maybe.contains_key(owner) || !touches(st, c.function) {
+            if maybe.contains_key(owner) || st.effect != Effect::Allow {
                 continue;
             }
-            let covers = |a: &str| st.action.covers(a, false);
-            let (direct, url) = (
-                covers("lambda:InvokeFunction"),
-                covers("lambda:InvokeFunctionUrl"),
-            );
-            if !(direct || url) || (direct && counts(st, "lambda:InvokeFunction", None)) {
-                continue;
-            }
-            let is_there = urls.iter().any(|auth| match url {
-                true => counts(st, "lambda:InvokeFunctionUrl", *auth),
-                false => *auth != Some("AWS_IAM"),
-            });
-            if is_there {
+            let f = c.function;
+            if !touches(st, f) || !by_url(st).any(|(a, _)| by_url_alone(self.ids, f, st, a)) {
                 continue;
             }
             let mut found = self.principals(st, owner, c.function, &mut Notes::default());
@@ -870,7 +897,7 @@ fn touches(st: &Statement, f: &Resource) -> bool {
     let part = format!("{arn}:?*");
     st.resource
         .as_ref()
-        .is_none_or(|m| m.covers(arn, true) || m.covers_some(&Template(&part), true))
+        .is_none_or(|m| m.covers(arn, true) || some_of(m, &part))
 }
 
 /// Whether the statement covers some action that calls a function, or that says who may.
@@ -881,15 +908,19 @@ fn is_on_calls(st: &Statement) -> bool {
 
 /// Whether the statements of one principal let it do some of `rows`: an `Allow` covers the action on one of its
 /// resources, and no `Deny` without a condition covers it on all that the `Allow`s do. A condition on an `Allow` is not
-/// read, but for those that say how the call comes ([`counts`]).
-fn may_call(own: &[Statement], rows: &[(&Row, Vec<String>)], auth: Option<&str>) -> bool {
+/// read, but for those that say how the call comes, which `for_it` reads.
+fn may_call(
+    own: &[Statement],
+    rows: &[(&Row, Vec<String>)],
+    for_it: impl Fn(&Statement, &str) -> bool,
+) -> bool {
     let every = || Match::Not(Vec::new());
     rows.iter().any(|(row, on)| {
         let of = |effect: Effect| {
             let mine = own.iter().filter(move |st| st.effect == effect);
             mine.filter(|st| st.action.covers(row.action, false))
         };
-        let allows = of(Effect::Allow).filter(|st| counts(st, row.action, auth));
+        let allows = of(Effect::Allow).filter(|st| for_it(st, row.action));
         let allows: Vec<Match> = allows
             .map(|st| st.resource.clone().unwrap_or_else(every))
             .collect();
@@ -911,24 +942,36 @@ fn may_call(own: &[Statement], rows: &[(&Row, Vec<String>)], auth: Option<&str>)
 }
 
 /// The types of the resources that name a function and do not call it by that: what calls it does so as a role, by a
-/// permission or by a source of events, which are read by themselves, or it only describes it.
+/// permission or by a source of events, which are read by themselves, or it only describes it. One that ends with `_` is
+/// each type that starts so. A type beside these that is no caller costs a trace too many, one here that is a caller a
+/// wrong `met`: the rotation of a secret, the subscription of a log group and the hook of an ECS service call.
 const INERT: &[&str] = &[
     "aws_lambda_",
     "aws_iam_",
-    "aws_cloudwatch_dashboard",
-    "aws_cloudwatch_log_",
-    "aws_sns_topic_subscription",
-    "aws_lb_target_group_attachment",
-    "aws_ssm_parameter",
-    "aws_secretsmanager_",
     "aws_kms_",
-    "aws_instance",
-    "aws_launch_",
-    "aws_ecs_",
-    "aws_codebuild_",
     "aws_sqs_",
     "aws_sns_",
+    "aws_codebuild_",
+    "aws_launch_",
+    "aws_cloudwatch_dashboard",
+    "aws_cloudwatch_log_group",
+    "aws_cloudwatch_log_resource_policy",
+    "aws_ecs_express_gateway_service",
+    "aws_ecs_task_definition",
+    "aws_instance",
+    "aws_lb_target_group_attachment",
+    "aws_secretsmanager_secret",
+    "aws_secretsmanager_secret_policy",
+    "aws_secretsmanager_secret_version",
+    "aws_ssm_parameter",
 ];
+
+fn is_inert(ty: &str) -> bool {
+    INERT.iter().any(|t| match t.ends_with('_') {
+        true => ty.starts_with(t),
+        false => ty == *t,
+    })
+}
 
 fn texts_in<'t>(value: &'t Attr, out: &mut Vec<&'t str>) {
     match value {
@@ -957,7 +1000,7 @@ pub(super) fn name_it<'a>(ids: &'a Ids<'a>, functions: &[&'a Resource], traces: 
             for block in r.attrs.blocks("destination_config") {
                 block.iter().for_each(|(_, a)| texts_in(a, &mut texts));
             }
-        } else if r.tf_type.starts_with("aws_") && !INERT.iter().any(|t| r.tf_type.starts_with(t)) {
+        } else if r.tf_type.starts_with("aws_") && !is_inert(&r.tf_type) {
             r.attrs.iter().for_each(|(_, a)| texts_in(a, &mut texts));
         }
         texts.retain(|t| t.contains(":function:"));

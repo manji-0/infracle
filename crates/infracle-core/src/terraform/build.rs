@@ -728,7 +728,6 @@ impl<'a> Pass<'a> {
         self.named.clone()
     }
 
-    /// Whether a declaration writes the resource `address` as `terraform`.
     /// Whether a load balancer declared so far forwards to the target group at `address`.
     pub(super) fn is_forwarded_to(&self, address: &Address) -> bool {
         let mut fields = self.decls.iter().flat_map(|d| &d.fields);
@@ -742,6 +741,7 @@ impl<'a> Pass<'a> {
         channel.is_some_and(|d| d.fields.contains(&Field::SendersAll))
     }
 
+    /// Whether a declaration writes the resource `address` as `terraform`.
     pub(super) fn is_declared(&self, address: &Address) -> bool {
         self.named.contains_key(address)
     }
