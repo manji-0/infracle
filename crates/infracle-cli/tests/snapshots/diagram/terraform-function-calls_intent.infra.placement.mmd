@@ -1,0 +1,99 @@
+flowchart TB
+  %% infracle diagram --view placement
+  %% single points of failure: none
+  subgraph ApNortheast1["ApNortheast1<br/>ap-northeast-1"]
+    subgraph ApNortheast1a["ApNortheast1a<br/>ap-northeast-1a"]
+      SubnetPublicA{{"SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"}}
+      InstanceApp["InstanceApp<br/>aws_instance.app"]
+    end
+    subgraph ApNortheast1c["ApNortheast1c<br/>ap-northeast-1c"]
+      SubnetPublicC{{"SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"}}
+    end
+    VpcMain{{"VpcMain<br/>aws_vpc.main"}}
+    InternetGatewayMain["InternetGatewayMain<br/>aws_internet_gateway.main"]
+    LbWeb["LbWeb<br/>aws_lb.web<br/>fulfils LbWebEntry"]
+    SfnStateMachineFlow["SfnStateMachineFlow<br/>aws_sfn_state_machine.flow"]
+    S3BucketUploads["S3BucketUploads<br/>aws_s3_bucket.uploads"]
+    SnsTopicNews["SnsTopicNews<br/>aws_sns_topic.news"]
+    SqsQueueJobs["SqsQueueJobs<br/>aws_sqs_queue.jobs"]
+    LambdaFunctionFnAdds["LambdaFunctionFnAdds<br/>aws_lambda_function.fn[#quot;adds#quot;]<br/>fulfils LambdaFunctionFnAddsCallsReaders"]
+    LambdaFunctionFnAlias["LambdaFunctionFnAlias<br/>aws_lambda_function.fn[#quot;alias#quot;]<br/>fulfils LambdaFunctionFnAliasCallsReaders"]
+    LambdaFunctionFnAnyonesRule["LambdaFunctionFnAnyonesRule<br/>aws_lambda_function.fn[#quot;anyones_rule#quot;]<br/>fulfils LambdaFunctionFnAnyonesRuleCallsReaders"]
+    LambdaFunctionFnBalanced["LambdaFunctionFnBalanced<br/>aws_lambda_function.fn[#quot;balanced#quot;]<br/>fulfils LbTargetGroupFn"]
+    LambdaFunctionFnBucket["LambdaFunctionFnBucket<br/>aws_lambda_function.fn[#quot;bucket#quot;]<br/>fulfils LambdaFunctionFnBucketCallsReaders"]
+    LambdaFunctionFnCi["LambdaFunctionFnCi<br/>aws_lambda_function.fn[#quot;ci#quot;]<br/>fulfils LambdaFunctionFnCiCallsReaders"]
+    LambdaFunctionFnClosedUrl["LambdaFunctionFnClosedUrl<br/>aws_lambda_function.fn[#quot;closed_url#quot;]<br/>fulfils LambdaFunctionUrlClosedReaders"]
+    LambdaFunctionFnConsoleUrl["LambdaFunctionFnConsoleUrl<br/>aws_lambda_function.fn[#quot;console_url#quot;]<br/>fulfils LambdaFunctionUrlConsoleReaders"]
+    LambdaFunctionFnDirect["LambdaFunctionFnDirect<br/>aws_lambda_function.fn[#quot;direct#quot;]<br/>fulfils LambdaFunctionFnDirectCallsReaders"]
+    LambdaFunctionFnEdge["LambdaFunctionFnEdge<br/>aws_lambda_function.fn[#quot;edge#quot;]<br/>fulfils LambdaFunctionFnEdgeCallsReaders"]
+    LambdaFunctionFnFlow["LambdaFunctionFnFlow<br/>aws_lambda_function.fn[#quot;flow#quot;]<br/>fulfils LambdaFunctionFnFlowCallsReaders"]
+    LambdaFunctionFnIdle["LambdaFunctionFnIdle<br/>aws_lambda_function.fn[#quot;idle#quot;]"]
+    LambdaFunctionFnJobs["LambdaFunctionFnJobs<br/>aws_lambda_function.fn[#quot;jobs#quot;]<br/>fulfils SqsQueueJobsReaders"]
+    LambdaFunctionFnNews["LambdaFunctionFnNews<br/>aws_lambda_function.fn[#quot;news#quot;]<br/>fulfils SnsTopicNewsReaders"]
+    LambdaFunctionFnOldNews["LambdaFunctionFnOldNews<br/>aws_lambda_function.fn[#quot;old_news#quot;]<br/>fulfils LambdaFunctionFnOldNewsCallsReaders"]
+    LambdaFunctionFnOpenUrl["LambdaFunctionFnOpenUrl<br/>aws_lambda_function.fn[#quot;open_url#quot;]<br/>fulfils LambdaFunctionUrlOpenReaders"]
+    LambdaFunctionFnOrg["LambdaFunctionFnOrg<br/>aws_lambda_function.fn[#quot;org#quot;]<br/>fulfils LambdaFunctionFnOrgCallsReaders"]
+    LambdaFunctionFnPartner["LambdaFunctionFnPartner<br/>aws_lambda_function.fn[#quot;partner#quot;]<br/>fulfils LambdaFunctionFnPartnerCallsReaders"]
+    LambdaFunctionFnPartnerUrl["LambdaFunctionFnPartnerUrl<br/>aws_lambda_function.fn[#quot;partner_url#quot;]<br/>fulfils LambdaFunctionUrlPartnerReaders"]
+    LambdaFunctionFnRule["LambdaFunctionFnRule<br/>aws_lambda_function.fn[#quot;rule#quot;]<br/>fulfils LambdaFunctionFnRuleCallsReaders"]
+    LambdaFunctionFnStream["LambdaFunctionFnStream<br/>aws_lambda_function.fn[#quot;stream#quot;]<br/>fulfils LambdaFunctionFnStreamCallsReaders"]
+    LambdaFunctionFnAddsCalls["LambdaFunctionFnAddsCalls<br/>aws_lambda_function.fn[#quot;adds#quot;] (calls)"]
+    LambdaFunctionFnAliasCalls["LambdaFunctionFnAliasCalls<br/>aws_lambda_function.fn[#quot;alias#quot;] (calls)"]
+    LambdaFunctionFnAnyonesRuleCalls["LambdaFunctionFnAnyonesRuleCalls<br/>aws_lambda_function.fn[#quot;anyones_rule#quot;] (calls)"]
+    LambdaFunctionFnBucketCalls["LambdaFunctionFnBucketCalls<br/>aws_lambda_function.fn[#quot;bucket#quot;] (calls)"]
+    LambdaFunctionFnCiCalls["LambdaFunctionFnCiCalls<br/>aws_lambda_function.fn[#quot;ci#quot;] (calls)"]
+    LambdaFunctionFnDirectCalls["LambdaFunctionFnDirectCalls<br/>aws_lambda_function.fn[#quot;direct#quot;] (calls)"]
+    LambdaFunctionFnEdgeCalls["LambdaFunctionFnEdgeCalls<br/>aws_lambda_function.fn[#quot;edge#quot;] (calls)"]
+    LambdaFunctionFnFlowCalls["LambdaFunctionFnFlowCalls<br/>aws_lambda_function.fn[#quot;flow#quot;] (calls)"]
+    LambdaFunctionFnOldNewsCalls["LambdaFunctionFnOldNewsCalls<br/>aws_lambda_function.fn[#quot;old_news#quot;] (calls)"]
+    LambdaFunctionFnOrgCalls["LambdaFunctionFnOrgCalls<br/>aws_lambda_function.fn[#quot;org#quot;] (calls)"]
+    LambdaFunctionFnPartnerCalls["LambdaFunctionFnPartnerCalls<br/>aws_lambda_function.fn[#quot;partner#quot;] (calls)"]
+    LambdaFunctionFnRuleCalls["LambdaFunctionFnRuleCalls<br/>aws_lambda_function.fn[#quot;rule#quot;] (calls)"]
+    LambdaFunctionFnStreamCalls["LambdaFunctionFnStreamCalls<br/>aws_lambda_function.fn[#quot;stream#quot;] (calls)"]
+    LambdaFunctionUrlClosed["LambdaFunctionUrlClosed<br/>aws_lambda_function_url.closed"]
+    LambdaFunctionUrlConsole["LambdaFunctionUrlConsole<br/>aws_lambda_function_url.console"]
+    LambdaFunctionUrlOpen["LambdaFunctionUrlOpen<br/>aws_lambda_function_url.open"]
+    LambdaFunctionUrlPartner["LambdaFunctionUrlPartner<br/>aws_lambda_function_url.partner"]
+  end
+  Internet{{"Internet<br/>インターネット"}}
+  Account444455556666["Account444455556666<br/>arn:aws:iam::444455556666:root"]
+  SubnetPublicA ~~~ InstanceApp
+  VpcMain ~~~ InternetGatewayMain
+  InternetGatewayMain ~~~ LbWeb
+  LbWeb ~~~ SfnStateMachineFlow
+  SfnStateMachineFlow ~~~ S3BucketUploads
+  S3BucketUploads ~~~ SnsTopicNews
+  SqsQueueJobs ~~~ LambdaFunctionFnAdds
+  LambdaFunctionFnAdds ~~~ LambdaFunctionFnAlias
+  LambdaFunctionFnAlias ~~~ LambdaFunctionFnAnyonesRule
+  LambdaFunctionFnAnyonesRule ~~~ LambdaFunctionFnBalanced
+  LambdaFunctionFnBalanced ~~~ LambdaFunctionFnBucket
+  LambdaFunctionFnCi ~~~ LambdaFunctionFnClosedUrl
+  LambdaFunctionFnClosedUrl ~~~ LambdaFunctionFnConsoleUrl
+  LambdaFunctionFnConsoleUrl ~~~ LambdaFunctionFnDirect
+  LambdaFunctionFnDirect ~~~ LambdaFunctionFnEdge
+  LambdaFunctionFnEdge ~~~ LambdaFunctionFnFlow
+  LambdaFunctionFnIdle ~~~ LambdaFunctionFnJobs
+  LambdaFunctionFnJobs ~~~ LambdaFunctionFnNews
+  LambdaFunctionFnNews ~~~ LambdaFunctionFnOldNews
+  LambdaFunctionFnOldNews ~~~ LambdaFunctionFnOpenUrl
+  LambdaFunctionFnOpenUrl ~~~ LambdaFunctionFnOrg
+  LambdaFunctionFnPartner ~~~ LambdaFunctionFnPartnerUrl
+  LambdaFunctionFnPartnerUrl ~~~ LambdaFunctionFnRule
+  LambdaFunctionFnRule ~~~ LambdaFunctionFnStream
+  LambdaFunctionFnStream ~~~ LambdaFunctionFnAddsCalls
+  LambdaFunctionFnAddsCalls ~~~ LambdaFunctionFnAliasCalls
+  LambdaFunctionFnAnyonesRuleCalls ~~~ LambdaFunctionFnBucketCalls
+  LambdaFunctionFnBucketCalls ~~~ LambdaFunctionFnCiCalls
+  LambdaFunctionFnCiCalls ~~~ LambdaFunctionFnDirectCalls
+  LambdaFunctionFnDirectCalls ~~~ LambdaFunctionFnEdgeCalls
+  LambdaFunctionFnEdgeCalls ~~~ LambdaFunctionFnFlowCalls
+  LambdaFunctionFnOldNewsCalls ~~~ LambdaFunctionFnOrgCalls
+  LambdaFunctionFnOrgCalls ~~~ LambdaFunctionFnPartnerCalls
+  LambdaFunctionFnPartnerCalls ~~~ LambdaFunctionFnRuleCalls
+  LambdaFunctionFnRuleCalls ~~~ LambdaFunctionFnStreamCalls
+  LambdaFunctionFnStreamCalls ~~~ LambdaFunctionUrlClosed
+  LambdaFunctionUrlConsole ~~~ LambdaFunctionUrlOpen
+  LambdaFunctionUrlOpen ~~~ LambdaFunctionUrlPartner
+  Internet ~~~ Account444455556666
+  classDef spof stroke:#c00,stroke-width:3px

@@ -1,0 +1,23 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+    Account444455556666["Account444455556666<br/>arn:aws:iam::444455556666:root"]
+  end
+  subgraph VpcMain["VpcMain<br/>aws_vpc.main"]
+    subgraph SubnetPublicA["SubnetPublicA<br/>aws_subnet.public[#quot;a#quot;]"]
+      InstanceApp["InstanceApp<br/>aws_instance.app"]
+    end
+    subgraph SubnetPublicC["SubnetPublicC<br/>aws_subnet.public[#quot;c#quot;]"]
+    end
+    LbWeb["LbWeb<br/>aws_lb.web"]
+  end
+  InternetGatewayMain["InternetGatewayMain<br/>aws_internet_gateway.main"]
+  InternetGatewayMain --- VpcMain
+  InternetGatewayMain --- Internet
+  LbWeb --- SubnetPublicA
+  LbWeb --- SubnetPublicC
+  Internet -.->|"SubnetPublicA, SubnetPublicC"| InternetGatewayMain
+  SubnetPublicA -.->|default| InternetGatewayMain
+  SubnetPublicC -.->|default| InternetGatewayMain
+  classDef spof stroke:#c00,stroke-width:3px
