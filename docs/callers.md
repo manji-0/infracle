@@ -6,7 +6,7 @@
 <!-- constrained-by ./permission-questions.md#departures-from-decisions-9-and-10 -->
 <!-- constrained-by ./data-policies.md#decision-8-a-functions-resource-policy -->
 
-Status: **the user took every recommended Decision (2026-12-29). P54a, P54b and P54c are implemented ([P54a](#implemented-p54a), [P54b](#implemented-p54b), [P54c](#implemented-p54c)), and the user confirmed their departures. P54d is implemented ([P54d](#implemented-p54d)); its [departures](#departures-of-p54d) wait for the user.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
+Status: **the user took every recommended Decision (2026-12-29). P54a, P54b, P54c and P54d are implemented ([P54a](#implemented-p54a), [P54b](#implemented-p54b), [P54c](#implemented-p54c), [P54d](#implemented-p54d)), and the user confirmed their departures.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
 
 A function in a VPC with a function URL that is open to everybody counts as out of reach. `resistsCompromise` and `cannot(...).withFootholds(n)` are `met` where an attacker needs no takeover at all. The import does not read the URL, and the way to write it by hand that the documentation advised gives the same wrong `met`.
 
@@ -818,7 +818,7 @@ The code is `crates/infracle-core/src/terraform/iam_gcp/holders.rs` (who holds a
 
 ### Departures of P54d
 
-Each is where the specification is silent, or where the code reads more as reachable than it. The user has not confirmed them.
+Each is where the specification is silent, or where the code reads more as reachable than it. The user confirmed all 18 on 2026-12-30, and with them the [changed verdicts](#changed-verdicts-of-p54d).
 
 1. **`write` on the calls is proven only where the state shows `INGRESS_TRAFFIC_ALL` or `ALLOW_ALL`.** A null or an unknown word reads as open to a caller, and does not prove that he gets in.
 2. **The deeds on a function by the service below it come from every grant on that service**, one on its project included, and all are marked. The specification names them for a grant on the service itself.
