@@ -357,9 +357,9 @@ def seen(site, dst):
         by.append("senders.py")
     if draws and M.run(sys.executable, os.path.join(HERE, "apis.py"), b, "--seeds", "4000", "--jobs", "4").returncode:
         by.append("apis.py")
-    google = bool(site) and site[0].startswith(("pubsub", "iam_gcp", "gcp_names", "secrets/google"))
+    google = not site or site[0].startswith(("pubsub", "iam_gcp", "gcp_names", "secrets/google"))
     if google and "--tests" not in sys.argv:
-        draw = [os.path.join(HERE, "gcp.py"), b, "--first", "1", "--seeds", "3000", "--jobs", "4", "--narrow", "shared-host,idle-default"]
+        draw = [os.path.join(HERE, "gcp.py"), b, "--first", "1", "--seeds", "4000", "--jobs", "4", "--narrow", "shared-host,idle-default"]
         if M.run(sys.executable, *draw).returncode:
             by.append("gcp.py")
     if "--draws" in sys.argv:
@@ -368,7 +368,7 @@ def seen(site, dst):
     # is asked of its own second reading and its own tests.
     others = ["terraform_calls", "terraform_function_policy", "terraform_qsecure", "terraform_iam", "terraform_senders"]
     of_google = ["terraform_run_calls"], ["terraform_pgsecure", "terraform_iam"]
-    for tests in of_google if google else (["terraform_api"], ["terraform_run_calls"], others):
+    for tests in of_google if google and site else (["terraform_api"], ["terraform_run_calls"], others):
         named = [x for t in tests for x in ("--test", t)]
         test = M.run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", *named)
         failed = re.findall(r"^    ([\w:]+)$", test.stdout, re.M)

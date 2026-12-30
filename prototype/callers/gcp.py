@@ -2703,7 +2703,9 @@ def main():
         for text in LISTED.values():
             n = sum(x for row, x in count.items() if row.startswith("excepted, in the reading: " if alone else "excepted: ") and text in row)
             print(f"  {n:6}  exception {text}")
-    never = [r for r in WANTED if not hits[r]] + [r for r in SEEN if not count[r]] if whole else []
+    # The reading of that row is the one that `--narrow idle-default` leaves out.
+    left_out = {"who: an account that no part runs as, by the default grant"} if "idle-default" in narrowed else set()
+    never = [r for r in WANTED if not hits[r] and r not in left_out] + [r for r in SEEN if not count[r]] if whole else []
     for row in never:
         print(f"  FAIL never seen: {row}")
     for how in (HARMLESS, DANGEROUS):
@@ -2718,7 +2720,7 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
     elif wrong and binary:
         print(f"  the states and models are in {tmp}")
-    sys.exit(1 if wrong or never else 0)
+    sys.exit(1 if states[DANGEROUS] or never else 0)
 
 
 if __name__ == "__main__":

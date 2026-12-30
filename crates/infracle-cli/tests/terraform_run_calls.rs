@@ -1913,6 +1913,8 @@ fn a_right_on_a_folder_reaches_the_accounts_of_a_project_that_only_a_grant_names
         "{}",
         ann(&model)
     );
+    // Nothing shows a default account of the partner.
+    assert!(!model.contains("ComputePartner"), "{model}");
     // The account of App Engine lies in the project it is named by.
     let app = on_service(
         INVOKER,
@@ -1931,15 +1933,24 @@ fn a_right_on_a_folder_reaches_the_accounts_of_a_project_that_only_a_grant_names
         ann(&model)
     );
     // An agent of Google lies in a project of Google.
-    let agent = "serviceAccount:service-77@gcp-sa-pubsub.iam.gserviceaccount.com";
-    let right = grant(
-        "folder",
-        folder.clone(),
-        maker,
-        json!("user:ann@example.com"),
-    );
-    let model = with(json!({}), &[apart, on_service(INVOKER, agent), right]);
-    assert!(!ann(&model).contains("assume("), "{}", ann(&model));
+    for service in ["gcp-sa-pubsub", "serverless-robot-prod"] {
+        let agent = format!("serviceAccount:service-77@{service}.iam.gserviceaccount.com");
+        let right = grant(
+            "folder",
+            folder.clone(),
+            maker,
+            json!("user:ann@example.com"),
+        );
+        let model = with(
+            json!({}),
+            &[apart.clone(), on_service(INVOKER, &agent), right],
+        );
+        assert!(
+            !ann(&model).contains("assume("),
+            "{service}: {}",
+            ann(&model)
+        );
+    }
 }
 
 /// A part that is given a key calls as its account, also where a whole policy alone names that.
@@ -1964,6 +1975,27 @@ fn a_key_of_an_account_that_only_a_policy_names() {
         ],
     );
     assert!(api(&model).contains("CloudRunV2ServiceJob"), "{model}");
+}
+
+/// "either the full email address of the service account or its name", also of one that the state names alone.
+#[test]
+fn a_key_names_an_account_of_a_grant_by_the_short_name() {
+    let partner = on_service(
+        INVOKER,
+        "serviceAccount:sync@partner.iam.gserviceaccount.com",
+    );
+    let of = |id: &str| {
+        let key = res(
+            "google_service_account_key.k",
+            json!({"service_account_id": id}),
+        );
+        api(&with(json!({}), &[partner.clone(), key])).to_string()
+    };
+    assert_eq!(
+        of("sync"),
+        "senders: [PrincipalSyncPartner], sendersUnread: true"
+    );
+    assert_eq!(of("other"), "senders: [PrincipalSyncPartner]");
 }
 
 /// The Editor that an agent of Google is assumed to hold is no reason to leave out what the state gives it.
