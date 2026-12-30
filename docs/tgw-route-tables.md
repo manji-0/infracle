@@ -119,7 +119,7 @@ Written before the implementation, independent of it:
 
 <!-- derived-from #design -->
 
-The language, the import and `drift` follow the design above. `p41-checks/run.sh` prints exactly what `hub-spoke.expected` and `isolated.expected` state. Every other model gives the same `check`, `verify`, `avail` and `paths` as before, and every other state imports byte for byte. `import --check` and `drift` on the two new outputs are clean. Where the design left a point open, or the implementation reads it differently, it is listed here.
+The language, the import and `drift` follow the design above. `p41-checks/run.sh` prints exactly what `hub-spoke.expected` and `isolated.expected` state. `crates/infracle-cli/tests/terraform_tgw_checks.rs` holds the two files and the blackhole to that in every run of the tests. Every other model gives the same `check`, `verify`, `avail` and `paths` as before, and every other state imports byte for byte. `import --check` and `drift` on the two new outputs are clean. Where the design left a point open, or the implementation reads it differently, it is listed here.
 
 - **Labels.** A zone copy's `label` is `<address> (<zone>)`. The default table's is `<gateway address> default route table (<zone>)`. An attachment in appliance mode keeps its address as its label. `drift` pairs copies by label.
 - **`terraform` addresses.** Every zone copy writes its resource's address. The default table writes the gateway's. The resolver accepts one address on several declarations only when each is `partOf` a network that a `Link` is also `partOf` (a gateway in the network form), or `partOf` the first declaration of the address (the default table under its gateway). Two subnets with one address are still `InvalidClause`.
