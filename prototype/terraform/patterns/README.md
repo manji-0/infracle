@@ -45,7 +45,8 @@ The experiments found these limits of the tool. All come from the mock, not from
 | `aws-eks` | Exact down to the child modules | The EKS cluster and node groups are not mapped |
 | `aws-single-az` | Fully exact | The only differences are in the diagrams |
 | `gcp-global-lb-2region` | Exact | The MIG role is empty. The load balancer does not depend on the backend |
-| `gcp-cloudrun-sql` | Cloud Run and Cloud SQL are exact | Memorystore is not mapped. It is since P28 |
+| `gcp-cloudrun-sql` | Cloud Run and Cloud SQL are exact | Memorystore is not mapped. It is since P28. The serverless endpoint group is read since P54d, so the generated model alone passes `check` |
+| `gcp-run-calls` | One Cloud Run service or function for each way to call one (P54d) | Made for `import terraform`, with no `expected.md`. The model and its verdicts are in `samples/terraform-run-calls` |
 | `cloudflare-front-aws` | Resolves origins across modules | The root-domain CNAME becomes an invented external origin |
 
 ## Gaps found
@@ -80,7 +81,7 @@ The docs say these are not mapped, and a `// not modeled` line shows it. Many ha
 | Memorystore | `MemorystoreRedisStandardHa`. **Mapped in P28** |
 | EKS, API Gateway | `EksControlPlane`, `ApiGateway` (both exist in `aws`; the experiment said none) |
 
-An ASG, MIG, ECS, EKS node group, or serverless NEG becomes a role with no members. A model that is only generated fails `check` with `RoleUnderfilled`, and no diagram can be drawn. [terraform.md](../../../docs/terraform.md#mapping-table-t1-aws) calls this diagnostic `EmptyRole`. The name does not match the actual one.
+An ASG, MIG, ECS, EKS node group, or serverless NEG becomes a role with no members. (Since P54d a serverless NEG of a service of the state has one.) A model that is only generated fails `check` with `RoleUnderfilled`, and no diagram can be drawn. [terraform.md](../../../docs/terraform.md#mapping-table-t1-aws) calls this diagnostic `EmptyRole`. The name does not match the actual one.
 
 ### 3. What the language cannot write
 

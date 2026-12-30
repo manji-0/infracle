@@ -590,7 +590,7 @@ Resources not in the mapping table are listed under `// not modeled:`, as in T1.
 
 - **HA VPN, Classic VPN, Cloud Interconnect, VPC network peering, BGP of Cloud Router.** This is the GCP version of T2, and it becomes a separate stage (T3b). The built-in types `HaVpn` and `ClassicVpn` exist.
 - **Read replicas (Cloud SQL with `master_instance_name`).** A `// note:` remains.
-- **Backends of network endpoint groups (NEG), target pools.** The backend members cannot be decided, so a `// note:` remains.
+- **Backends of network endpoint groups (NEG), target pools.** The backend members cannot be decided, so a `// note:` remains. Since P54d a serverless group of a Cloud Run service or a function of the state is read: the service fulfils the backend service ([callers.md](./callers.md#load-balancers-in-front-of-a-service)).
 - **Instances of managed instance groups.** They are not in the state, so the role's members are empty. `check` raises the `RoleUnderfilled` error. This is the same reading as Auto Scaling in T1. The subnet is known from the instance template, but it is not used for the `attaches` of a load balancer, because a template does not show that an instance exists.
 - **Firewall rules.** They were out of scope in T3. The compromise-resistance stage S2b models them as `Firewall` and `guardedBy` ([compromise.md](./compromise.md#s2b-generation-from-gcp)). Firewall policies, target pools, and TCP and SSL proxy resources stay under `// not modeled:`.
 
@@ -799,7 +799,7 @@ The table above left these points open. The implementation reads them as below.
 
 - `samples/terraform-aurora-redis/` and `samples/terraform-memorystore/` are generated from the states of the pattern experiments `aws-ecs-aurora-redis` and `gcp-cloudrun-sql`. Their `intent.infra` names only the data store roles, so `crates/infracle-cli/tests/terraform_datastores.rs` checks it against the file each changed state generates: reader removed, instances in one zone, one cache node, automatic failover off, Multi-AZ off, a global cluster, Memorystore `BASIC` and a second replica. Cluster mode (`num_node_groups` 3) has its own hand-written half in the test, since its role takes no `switchover`: each shard's does.
 - A generated half of a sample does not check alone, since the ElastiCache role waits for the `switchover` its intent writes. The test walkers of the language server and of the core skip a generated file outside a model directory, as `common::sample_models` already did.
-- In `samples/terraform-memorystore/`, `drift` reports the hand-written Cloud Run member of the backend service, because the serverless endpoint group is not read ([patterns/README.md](../prototype/terraform/patterns/README.md#2-unmapped-resources)). Nothing else differs.
+- In `samples/terraform-memorystore/`, `drift` reported the hand-written Cloud Run member of the backend service until P54d, which reads the serverless endpoint group. Now nothing differs.
 
 ## Permission sets (P45)
 

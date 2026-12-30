@@ -1,4 +1,4 @@
-"""Does some check see a mistake in how the import reads who calls a function (docs/callers.md, Implemented (P54b))?
+"""Does some check see a mistake in how the import reads who calls a function (docs/callers.md, Implemented (P54b) to (P54d))?
 
 Each of MISTAKES is put into a copy of the crates, one at a time, and asked of callers.py, senders.py and apis.py beside this file,
 and of the tests of the import. It says which of them saw it: what the tests alone see, no draw reaches. Fails when none
@@ -16,6 +16,8 @@ sys.path.insert(0, os.path.join(HERE, "..", "permissions", "language"))
 import import_mutants as M  # noqa: E402  the copies and the builds
 
 C, W, R, I = "channels/calls.rs", "channels/who.rs", "channels.rs", "iam_aws.rs"
+G, K, E, L, Q = "pubsub/groups.rs", "pubsub/callees.rs", "pubsub/named.rs", "pubsub/who.rs", "pubsub.rs"
+H, S = "iam_gcp/holders.rs", "iam_gcp/calls.rs"
 A, N, B = "channels/apis.rs", "channels/apis/integration.rs", "channels/apis/body.rs"
 MISTAKES = {
     # What a statement counts for.
@@ -195,6 +197,64 @@ MISTAKES = {
     # What is written.
     "the trace is not written": (W, "self.is_unread().then_some(Field::SendersUnread)", "None::<Field>"),
     "a call of the function is a write of it": ("iam_actions.rs", 'row("lambda:InvokeFunction", Write, Calls, Page, Alone)', 'row("lambda:InvokeFunction", Write, Function, Page, Alone)'),
+    # Google Cloud (P54d). Who holds the right.
+    "run: an invoker calls nothing": (H, "    (INVOKE, Kind::Calls),\n", '    ("nothing", Kind::Calls),\n'),
+    "run: whoever changes the policy calls nothing": (H, '    ("run.services.setIamPolicy", Kind::Calls),\n', '    ("nothing", Kind::Calls),\n'),
+    "run: whoever opens the ingress calls nothing": (H, '    ("run.services.update", Kind::Calls),\n', '    ("nothing", Kind::Calls),\n'),
+    "run: whoever opens the ingress of a function calls nothing": (H, '    ("cloudfunctions.functions.update", Kind::Calls),\n', '    ("nothing", Kind::Calls),\n'),
+    "run: the call of the 1st generation is nothing": (H, "    (CALL, Kind::Calls),\n", '    ("nothing", Kind::Calls),\n'),
+    "run: whoever changes the policy of a topic publishes nothing": (H, '    ("pubsub.topics.setIamPolicy", Kind::Topic),\n', '    ("nothing", Kind::Topic),\n'),
+    "run: a grant that does not say to whom is of nobody": (H, "    for r in p.ids.of_types(&GRANTS) {\n        if !ON_CHANNELS", "    for r in p.ids.of_types(&GRANTS).into_iter().take(0) {\n        if !ON_CHANNELS"),
+    "run: a grant that does not say on what is on nothing": (H, "let anywhere = r.attrs.text(names_target(&r.tf_type)).is_none();", "let anywhere = false;"),
+    "run: a role that is not read holds nothing": (H, "RoleContent::Unknown(_) => (read_permissions(), true),", "RoleContent::Unknown(_) => (Default::default(), true),"),
+    "run: a right to act as an account is none": (H, "all.filter(move |h| !h.assumed && h.member.as_deref() != Some(own.as_str()))", "all.filter(move |h| false && !h.assumed && h.member.as_deref() != Some(own.as_str()))"),
+    "run: whoever makes a key does not act as the account": (H, '    "iam.serviceAccountKeys.create",\n', '    "iam.serviceAccountKeys.nothing",\n'),
+    "run: an account of the project is another one": (H, "                .is_some_and(is),\n", "                .is_some_and(|_| false),\n"),
+    "run: no older grant is on the service": ("gcp_names.rs", 'SERVICE_V1_GRANTS: &str = "google_cloud_run_service_iam_"', 'SERVICE_V1_GRANTS: &str = "google_cloud_run_service_iam_none_"'),
+    # Whom it lets.
+    "run: an account that nothing runs as is nobody": (L, "} else if is_own || is_agent(email) {\n", "} else if (is_own || is_agent(email)) && way.traces.len() > 99 {\n"),
+    "run: an account of the project that nothing runs as costs a part": (L, "} else if is_own || is_agent(email) {\n", "} else if is_agent(email) {\n"),
+    "run: an agent of Google costs a part": (L, "} else if is_own || is_agent(email) {\n", "} else if is_own {\n"),
+    "run: an account by which something calls is a trace": (L, "(is_own && self.called_by.contains(email))", "(false && self.called_by.contains(email))"),
+    "run: any account by which something calls is known": (L, "(is_own && self.called_by.contains(email))", "self.called_by.contains(email)"),
+    "run: an agent is nobody": (L, "            Member::Managed | Member::Unread => {\n                way.traces\n", "            Member::Managed | Member::Unread => {\n                Way::default().traces\n"),
+    "run: a user is nobody": (L, "            Member::Outside => {\n                way.senders.outside.insert(outside());", "            Member::Outside => {\n                let _ = outside();"),
+    "run: whoever may act as the account is not seen": (L, "        if !account.others.is_empty() {\n", "        if false && !account.others.is_empty() {\n"),
+    "run: a key of an account is not seen": (L, "            for k in self.ids.of_type(KEY) {\n", "            for k in self.ids.of_type(KEY).iter().take(0) {\n"),
+    "run: a key that does not say of whom is of nobody": (L, "if of.is_none_or(is) {", "if of.is_some_and(is) {"),
+    "run: what holds the email is not seen": (L, "            others.extend(self.emails.holding(email, is_read));\n", "            let _ = self.emails.holding(email, is_read);\n"),
+    # What gets to the service.
+    "run: the ingress does not matter": (Q, "way.senders.all = is_open && ingress == Ingress::Open;", "way.senders.all = is_open;"),
+    "run: a closed ingress lets nobody in": (Q, "            if is_open && ingress != Ingress::Open {\n", "            if false && is_open && ingress != Ingress::Open {\n"),
+    "run: an ingress that is not known lets nobody in": (K, "        _ => Ingress::Open,\n", "        _ if !shows_open(r) => Ingress::Internal,\n        _ => Ingress::Open,\n"),
+    "run: a service that asks nobody asks": (K, 'r.attrs.flag("invoker_iam_disabled") == Some(true)', 'r.attrs.flag("invoker_iam_disabled") == Some(true) && false'),
+    "run: the proxy on a service calls nothing": (Q, 'if c.of.attrs.flag("iap_enabled") == Some(true) {', 'if false && c.of.attrs.flag("iap_enabled") == Some(true) {'),
+    "run: a grant on the function counts for its service": (Q, "                    } else if h.on_function {\n", "                    } else if h.on_function && false {\n"),
+    "run: a function is not the service below it": (K, "            true => is_below(ids, names, self.calls),", "            true => Same::No,"),
+    # What names it.
+    "run: what names a service calls nothing": (E, '                out[i].insert(format!("{} names it", r.address));\n', "                continue;\n"),
+    "run: a name in Base64 is not seen": (E, "        out.extend(decoded.map(Cow::Owned));\n", "        let _ = decoded;\n"),
+    "run: a document that is not read names nothing": (E, "            } else if s.hidden {\n", "            } else if false && s.hidden {\n"),
+    "run: a tag in front of the host is of another service": (K, "    host.split_once(\"---\").map_or(host, |(_, host)| host)", "    host"),
+    "run: an address by the number of the project is of nobody": (K, "            return self.is_by_number(ids, service, number, region);", "            let _ = self.is_by_number(ids, service, number, region);\n            return Same::No;"),
+    "run: a domain that is not known is of nobody": (K, "            Same::No => Same::Maybe,\n            is => is,", "            Same::No => Same::No,\n            is => is,"),
+    "run: a trigger for a bucket calls nothing": (Q, '                self.trace(&to, format!("{} calls it for its events", t.address));\n', ""),
+    "run: an event that is no topic of the state calls nothing": (Q, '                    self.trace(&[i], format!("its event_trigger calls it for {what}"));\n', "                    let _ = what;\n"),
+    "run: a push from a topic outside the state calls nothing": (Q, "        if !sure {\n            let what = format!(\n                \"{} pushes to it from", "        if false && !sure {\n            let what = format!(\n                \"{} pushes to it from"),
+    "run: a push that is not settled calls nothing": (Q, "        if !settled {\n", "        if false && !settled {\n"),
+    "run: a source of the topic fills nothing": (E, '    if t.attrs.is_set("ingestion_data_source_settings")\n', '    if false && t.attrs.is_set("ingestion_data_source_settings")\n'),
+    "run: what names a topic fills nothing": (E, "        if texts_of(r).into_iter().any(names) {\n", "        if false && texts_of(r).into_iter().any(names) {\n"),
+    "run: a sink that does not say to which topic sends nothing": (E, "        } else if missing {\n", "        } else if false && missing {\n"),
+    # Behind a load balancer.
+    "run: a load balancer lets anyone in to a private service": (G, "    if opened.peek().is_none() {\n", "    if false && opened.peek().is_none() {\n"),
+    "run: a load balancer lets nobody in to an open service": (G, "    if opened.peek().is_none() {\n", "    if true {\n"),
+    "run: a load balancer from outside passes an internal ingress": (G, 'ingress != Ingress::Internal || scheme.is_none_or(|s| s.starts_with("INTERNAL"))', "true || scheme.is_none() || ingress == Ingress::Open"),
+    "run: the proxy on a load balancer asks nobody": (G, "    if has_iap(backend) {\n        return Some", "    if false && has_iap(backend) {\n        return Some"),
+    "run: the proxy on a load balancer calls nothing": (Q, "                    self.trace(&[i], what);\n", "                    let _ = what;\n"),
+    "run: a backend beside the services is shut with them": (G, "if mine.is_empty() || !alone {", "if mine.is_empty() || (!alone && false) {"),
+    "run: a group that may be of a service is of none": (Q, '            self.trace(&g.maybe, format!("{} may send to it", g.of.address));\n', ""),
+    # What is written.
+    "run: a call of the service is a write of it": (S, "(INVOKE, Deed::Write, Kind::Calls, Page, When(LetsAnybodyIn))", "(INVOKE, Deed::Write, Kind::Function, Page, No)"),
 }
 
 
@@ -244,15 +304,20 @@ def seen(site, dst):
         return [M.NO_BUILD]
     b = os.path.join(dst, "target", "release", "infracle")
     by = []
-    if "--tests" not in sys.argv and M.run(sys.executable, os.path.join(HERE, "callers.py"), b, "--seeds", "600", "--jobs", "4").returncode:
+    # What a draw of functions of AWS says of a mistake in the reading of Google Cloud is nothing.
+    draws = "--tests" not in sys.argv and not (site and site[0].startswith(("pubsub", "iam_gcp", "gcp_names")))
+    if draws and M.run(sys.executable, os.path.join(HERE, "callers.py"), b, "--seeds", "600", "--jobs", "4").returncode:
         by.append("callers.py")
-    if "--tests" not in sys.argv and M.run(sys.executable, os.path.join(HERE, "senders.py"), b, "--seeds", "800", "--jobs", "4").returncode:
+    if draws and M.run(sys.executable, os.path.join(HERE, "senders.py"), b, "--seeds", "800", "--jobs", "4").returncode:
         by.append("senders.py")
-    if "--tests" not in sys.argv and M.run(sys.executable, os.path.join(HERE, "apis.py"), b, "--seeds", "4000", "--jobs", "4").returncode:
+    if draws and M.run(sys.executable, os.path.join(HERE, "apis.py"), b, "--seeds", "4000", "--jobs", "4").returncode:
         by.append("apis.py")
-    # Those of the APIs first, as they see most mistakes in the code of the APIs.
+    google = bool(site) and site[0].startswith(("pubsub", "iam_gcp", "gcp_names"))
+    # Those of the APIs first, as they see most mistakes in the code of the APIs. A mistake in the reading of Google Cloud
+    # is asked of its own tests alone.
     others = ["terraform_calls", "terraform_function_policy", "terraform_qsecure", "terraform_iam", "terraform_senders"]
-    for tests in (["terraform_api"], others):
+    of_google = ["terraform_run_calls"], ["terraform_pgsecure", "terraform_iam"]
+    for tests in of_google if google else (["terraform_api"], ["terraform_run_calls"], others):
         named = [x for t in tests for x in ("--test", t)]
         test = M.run("cargo", "test", *manifest, "--no-fail-fast", "-p", "infracle-cli", *named)
         failed = re.findall(r"^    ([\w:]+)$", test.stdout, re.M)

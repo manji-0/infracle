@@ -23,10 +23,14 @@ flowchart TB
     ForwardingRuleAdmin["ForwardingRuleAdmin<br/>google_compute_forwarding_rule.admin<br/>fulfils ForwardingRuleAdminEntry"]
     ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch<br/>fulfils ForwardingRuleBatchEntry"]
     RegionInstanceGroupManagerBatch["RegionInstanceGroupManagerBatch<br/>google_compute_region_instance_group_manager.batch"]
-    CloudRunV2ServiceIntake["CloudRunV2ServiceIntake<br/>google_cloud_run_v2_service.intake<br/>fulfils PubsubTopicOpenReaders"]
-    CloudRunV2ServiceWorker["CloudRunV2ServiceWorker<br/>google_cloud_run_v2_service.worker<br/>fulfils PubsubTopicJobsReaders"]
-    Cloudfunctions2FunctionNotifier["Cloudfunctions2FunctionNotifier<br/>google_cloudfunctions2_function.notifier<br/>fulfils PubsubTopicOrdersReaders"]
-    Cloudfunctions2FunctionPartnerSync["Cloudfunctions2FunctionPartnerSync<br/>google_cloudfunctions2_function.partner_sync<br/>fulfils PubsubTopicPartnerInReaders"]
+    CloudRunV2ServiceIntake["CloudRunV2ServiceIntake<br/>google_cloud_run_v2_service.intake<br/>fulfils PubsubTopicOpenReaders, CloudRunV2ServiceIntakeCallsReaders"]
+    CloudRunV2ServiceWorker["CloudRunV2ServiceWorker<br/>google_cloud_run_v2_service.worker<br/>fulfils PubsubTopicJobsReaders, CloudRunV2ServiceWorkerCallsReaders"]
+    Cloudfunctions2FunctionNotifier["Cloudfunctions2FunctionNotifier<br/>google_cloudfunctions2_function.notifier<br/>fulfils PubsubTopicOrdersReaders, Cloudfunctions2FunctionNotifierCallsReaders"]
+    Cloudfunctions2FunctionPartnerSync["Cloudfunctions2FunctionPartnerSync<br/>google_cloudfunctions2_function.partner_sync<br/>fulfils PubsubTopicPartnerInReaders, Cloudfunctions2FunctionPartnerSyncCallsReaders"]
+    CloudRunV2ServiceIntakeCalls["CloudRunV2ServiceIntakeCalls<br/>google_cloud_run_v2_service.intake (calls)"]
+    CloudRunV2ServiceWorkerCalls["CloudRunV2ServiceWorkerCalls<br/>google_cloud_run_v2_service.worker (calls)"]
+    Cloudfunctions2FunctionNotifierCalls["Cloudfunctions2FunctionNotifierCalls<br/>google_cloudfunctions2_function.notifier (calls)"]
+    Cloudfunctions2FunctionPartnerSyncCalls["Cloudfunctions2FunctionPartnerSyncCalls<br/>google_cloudfunctions2_function.partner_sync (calls)"]
   end
   Internet{{"Internet<br/>インターネット"}}
   NetworkOps{{"NetworkOps<br/>google_compute_network.ops"}}
@@ -60,6 +64,9 @@ flowchart TB
   CloudRunV2ServiceIntake ~~~ CloudRunV2ServiceWorker
   CloudRunV2ServiceWorker ~~~ Cloudfunctions2FunctionNotifier
   Cloudfunctions2FunctionNotifier ~~~ Cloudfunctions2FunctionPartnerSync
+  CloudRunV2ServiceIntakeCalls ~~~ CloudRunV2ServiceWorkerCalls
+  CloudRunV2ServiceWorkerCalls ~~~ Cloudfunctions2FunctionNotifierCalls
+  Cloudfunctions2FunctionNotifierCalls ~~~ Cloudfunctions2FunctionPartnerSyncCalls
   Internet ~~~ NetworkOps
   NetworkOps ~~~ NetworkShop
   NetworkShop ~~~ GlobalForwardingRuleApp

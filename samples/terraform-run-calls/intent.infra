@@ -1,0 +1,49 @@
+// expect: resistsCompromise(CloudRunV2ServiceSOpen, 0) from Internet unmet; resistsCompromise(CloudRunV2ServiceSUnchecked, 0) from Internet unmet; resistsCompromise(CloudRunV2ServiceSBehind, 0) from Internet unmet; resistsCompromise(Cloudfunctions2FunctionFFnOpen, 0) from Internet unmet; resistsCompromise(CloudRunV2ServiceSPrivate, 0) from Internet met; resistsCompromise(CloudRunV2ServiceSPrivate, 1) from Internet met; resistsCompromise(CloudRunV2ServiceSPushed, 1) from Internet met; resistsCompromise(CloudRunV2ServiceSEvented, 1) from Internet met; resistsCompromise(Cloudfunctions2FunctionFFnIdle, 1) from Internet met; resistsCompromise(CloudRunV2ServiceSCalled, 1) from Internet met; resistsCompromise(CloudRunV2ServiceSPartner, 0) from Internet met; resistsCompromise(CloudRunV2ServiceSPartner, 1) from Internet unmet; resistsCompromise(CloudRunV2ServiceSOlder, 0) from Internet met; resistsCompromise(CloudRunV2ServiceSOlder, 1) from Internet unmet; resistsCompromise(CloudRunV2ServiceSGuarded, 0) from Internet notdecided; resistsCompromise(CloudRunV2ServiceSIap, 0) from Internet notdecided; resistsCompromise(CloudRunV2ServiceSNetworks, 0) from Internet notdecided; resistsCompromise(CloudRunV2ServiceSActing, 0) from Internet notdecided; resistsCompromise(CloudRunV2ServiceSUnrun, 0) from Internet notdecided; resistsCompromise(CloudRunV2ServiceSScheduled, 0) from Internet notdecided; resistsCompromise(CloudRunV2ServiceSStored, 0) from Internet notdecided; resistsCompromise(Cloudfunctions2FunctionFFnLogged, 0) from Internet notdecided; resistsCompromise(Cloudfunctions2FunctionFFnStored, 0) from Internet notdecided; resistsCompromise(Cloudfunctions2FunctionFFnItself, 0) from Internet notdecided; can(ServiceAccountACaller, "write", CloudRunV2ServiceSCalledCalls) notdecided; cannot(ServiceAccountACaller, "write", CloudRunV2ServiceSCalled) met; cannot(ServiceAccountARunner, "write", CloudRunV2ServiceSCalledCalls) met
+// The hand-written part of the model of prototype/terraform/patterns/gcp-run-calls/state.json, with one service or function
+// for each form in which somebody may call it (docs/callers.md, Implemented (P54d)).
+// The user says that the state holds every caller and every denial. That settles no trace of a caller in the state.
+extends "./generated.infra"
+
+override GcpProjectPatternsSynthetic { noUnseenCallers: true, noUnseenDenials: true }
+// Somebody else's machine on the internet, so that the network is one that somebody is on.
+const Edge: Component = { label: "edge", type: "external", scope: "external", attaches: [Internet], compromisable: false }
+
+// Anybody calls them: a grant to anyone, a service that asks nobody, one behind a load balancer that lets in no other call,
+// and a function by a grant on the service below it.
+resistsCompromise(CloudRunV2ServiceSOpen, 0)
+resistsCompromise(CloudRunV2ServiceSUnchecked, 0)
+resistsCompromise(CloudRunV2ServiceSBehind, 0)
+resistsCompromise(Cloudfunctions2FunctionFFnOpen, 0)
+
+// Nobody calls them: a private service behind a load balancer, one that only a push subscription calls, one that a trigger
+// calls for a topic to which nobody publishes, and a function without a trigger.
+resistsCompromise(CloudRunV2ServiceSPrivate, 0)
+resistsCompromise(CloudRunV2ServiceSPrivate, 1)
+resistsCompromise(CloudRunV2ServiceSPushed, 1)
+resistsCompromise(CloudRunV2ServiceSEvented, 1)
+resistsCompromise(Cloudfunctions2FunctionFFnIdle, 1)
+
+// By a service of the state that nobody calls, and by a principal outside it, which costs one part to take over.
+resistsCompromise(CloudRunV2ServiceSCalled, 1)
+resistsCompromise(CloudRunV2ServiceSPartner, 0)
+resistsCompromise(CloudRunV2ServiceSPartner, 1)
+resistsCompromise(CloudRunV2ServiceSOlder, 0)
+resistsCompromise(CloudRunV2ServiceSOlder, 1)
+
+// The state shows a caller that it does not name: Identity-Aware Proxy, the networks of the project, an account as which
+// somebody else may act, one that nothing runs as, a scheduler job, an event, a log sink, and a grant on the function itself.
+resistsCompromise(CloudRunV2ServiceSGuarded, 0)
+resistsCompromise(CloudRunV2ServiceSIap, 0)
+resistsCompromise(CloudRunV2ServiceSNetworks, 0)
+resistsCompromise(CloudRunV2ServiceSActing, 0)
+resistsCompromise(CloudRunV2ServiceSUnrun, 0)
+resistsCompromise(CloudRunV2ServiceSScheduled, 0)
+resistsCompromise(CloudRunV2ServiceSStored, 0)
+resistsCompromise(Cloudfunctions2FunctionFFnLogged, 0)
+resistsCompromise(Cloudfunctions2FunctionFFnStored, 0)
+resistsCompromise(Cloudfunctions2FunctionFFnItself, 0)
+
+// The right to call a service is a write of its channel, and no write of the service.
+can(ServiceAccountACaller, "write", CloudRunV2ServiceSCalledCalls)
+cannot(ServiceAccountACaller, "write", CloudRunV2ServiceSCalled)
+cannot(ServiceAccountARunner, "write", CloudRunV2ServiceSCalledCalls)

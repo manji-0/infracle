@@ -859,7 +859,7 @@ As the S3 rules say, permissions alone decide whether something can be put into 
 
 - **The service account a component runs as:** for an instance, the `email` of `service_account`. For a Cloud Run service, `template.service_account`. For a function, `service_config.service_account_email`. A service with no service account specified runs as the Compute Engine default service account ("If you don't specify a service account when the Cloud Run resource is created, Cloud Run uses this service account", [Cloud Run document](https://docs.cloud.google.com/run/docs/securing/service-identity), read on 2026-12-07). Refresh writes that value into the state, so generation reads the state value.
 - **Grants:** the union of the topic's `google_pubsub_topic_iam_member`, `google_pubsub_topic_iam_binding`, and `google_pubsub_topic_iam_policy` (the `bindings` in the `policy_data` JSON), and the project's `google_project_iam_member` and `google_project_iam_binding`. A project grant applies only to topics of that project. A topic or subscription is the same whether written with its short name (`orders`) or its full name (`projects/<P>/topics/orders`). For a short name, the project is the `project` of the resource that wrote it.
-- **Folder and organization grants and IAM deny policies are not read.** They are normally not in the state. Not reading deny policies is a rule that resolves toward reachable.
+- **Folder and organization grants and IAM deny policies are not read.** They are normally not in the state. Not reading deny policies is a rule that resolves toward reachable. **Replaced in P54d** ([callers.md](./callers.md#publishers-of-a-topic)): every grant that the permission sets read counts, those on folders and organizations, `google_project_iam_policy` and `pubsub.topics.setIamPolicy` among them. Deny policies stay unread here.
 - **Conditions (`condition`) are not read.** A conditional grant is read as granted, and leaves a `// note:`. Same as S3b.
 
 **Roles that include publish:** the Pub/Sub roles page ([IAM roles and permissions: Pub/Sub](https://docs.cloud.google.com/iam/docs/roles-permissions/pubsub), read on 2026-12-07) lists, for each permission, the predefined roles that include it. Generation holds the rows for `pubsub.topics.publish` and `pubsub.subscriptions.consume` in a table in code.
@@ -873,7 +873,7 @@ As the S3 rules say, permissions alone decide whether something can be put into 
 - A predefined role (`roles/...`) not in the table is read as neither publishing nor receiving. This is the opposite of S3b's "a managed policy with unknown contents allows everything". Google publishes the list of roles that include a permission, so the table can be complete. Reading a role not in the table as "can publish" would raise the senders in the [S3c example](#s3c-example) from 9 to 25, because of roles that only write logs or metrics.
 - For a custom role (`google_project_iam_custom_role`), the check reads `permissions` in the state. A custom role not in the state (`projects/<P>/roles/...` and `organizations/<O>/roles/...`) has unknown contents, so it is read as able to publish and receive, and leaves a `// note:`.
 
-**Grant principals (`member`):**
+**Grant principals (`member`):** since P54d, a service agent, a service account of the project as which nothing runs, and any other form are a trace: `sendersUnread: true` with a note, so a `met` that rests on it is `not decided` ([who the callers are](./callers.md#who-the-callers-are)). The table is what S3c read before.
 
 | Principal | Reading |
 |---|---|
@@ -903,7 +903,7 @@ The receivers of a topic are the targets its subscriptions deliver to, and the f
 
 **A topic with no receiver:** write `deliversTo: []` and a `// note:`. As with S3b's queue with no receiver, the verdict as a target is `not decided`.
 
-**Cloud Run services and functions attach to no network.** Requests arrive through Google's frontend, not at a VPC address. `vpc_access` and `direct_vpc_network_interface` are for outbound traffic, so they are not written in `attaches`. When `ingress` is `INGRESS_TRAFFIC_ALL` (for a function, `ingress_settings` is `ALLOW_ALL`), leave a `// note:` that it can be called from the internet. S3c does not read that path (invoke IAM, `roles/run.invoker`).
+**Cloud Run services and functions attach to no network.** Requests arrive through Google's frontend, not at a VPC address. `vpc_access` and `direct_vpc_network_interface` are for outbound traffic, so they are not written in `attaches`. When `ingress` is `INGRESS_TRAFFIC_ALL` (for a function, `ingress_settings` is `ALLOW_ALL`), leave a `// note:` that it can be called from the internet. S3c does not read that path (invoke IAM, `roles/run.invoker`). **Since P54d** it is read, whatever the ingress, as a channel `<Service>Calls` in the place of the note ([callers.md](./callers.md#implemented-p54d)).
 
 ### S3c generation
 
@@ -911,13 +911,14 @@ The receivers of a topic are the targets its subscriptions deliver to, and the f
 |---|---|
 | `google_pubsub_topic` | `Component`. `type: "topic"`, `scope: "global"` (a topic has no region). Write, in order, `senders` (name order) or `sendersAll: true`, `deliversTo`, `fulfils` if it is a dead letter receiver, and `terraform` |
 | A topic with receivers | A receiver role `<topic name>Readers` (`label` is `"<address> (readers)"`, `needs: 1`). Same shape as S3b |
-| `google_cloud_run_v2_service` | The built-in `CloudRun`. `in` is the region of `location`. `fulfils` if it is a receiver |
+| `google_cloud_run_v2_service` | The built-in `CloudRun`. `in` is the region of `location`. `fulfils` if it is a receiver. Since P54d also the backend service in front of it and the role of its calls |
+| Whoever may call a service or a function (P54d) | A channel `<Service>Calls`, `type` `"call"`, and its role `<Service>CallsReaders`, after every other declaration of the resources |
 | `google_cloudfunctions2_function` | The built-in `CloudFunctions`. Same |
 | An instance that is a receiver | Add the receiver role after the `fulfils` of its existing declaration |
 | A service account of another project, a person | `const Principal<Name>: Component = { label: "<member>", type: "external", scope: "external", attaches: [Internet], compromisable: true }` |
 | `google_pubsub_subscription`, `google_pubsub_*_iam_*`, `google_project_iam_*`, `google_service_account` | Not made into declarations. Used for the readings above. Removed from `// not modeled:` |
 
-**Order:** after the other declarations, write topics (state order), receiver roles (topic order), Cloud Run services and functions (state order), and external principals (name order). `// note:` lines go after the other `// note:` lines and before `// not modeled:`, in the state order of the resources they name, with notes for external principals last. Add `CloudRun` and `CloudFunctions` to the `gcp` import, and declare the region of `location` if it is missing. If there is an external principal, declare `Internet` (same as S3b).
+**Order:** after the other declarations, write topics (state order), receiver roles (topic order), Cloud Run services and functions (state order), and external principals (name order). `// note:` lines go after the other `// note:` lines and before `// not modeled:`, in the state order of the resources they name, with notes for external principals last. Since P54d the calls and the principals that only call come after them. Add `CloudRun` and `CloudFunctions` to the `gcp` import, and declare the region of `location` if it is missing. If there is an external principal, declare `Internet` (same as S3b).
 
 **Note sentences:** they are as in [pg_import.py](../prototype/terraform/pg_import.py).
 
@@ -925,7 +926,7 @@ The receivers of a topic are the targets its subscriptions deliver to, and the f
 
 <!-- constrained-by #s3b-drift-check -->
 
-The comparison is the same as S3b. It compares a topic's `senders`, `sendersAll`, and `deliversTo` (the set of receiver addresses), and compares external principals by `label`. It compares Cloud Run services and functions with the existing comparison (`in`).
+The comparison is the same as S3b. It compares a topic's `senders`, `sendersAll`, `sendersUnread` (P54d), and `deliversTo` (the set of receiver addresses), and compares external principals by `label`. It compares Cloud Run services and functions with the existing comparison (`in`).
 
 This table is checked with [pgsecure.tfstate.json](../prototype/terraform/pgsecure.tfstate.json) and the model of the [S3c example](#s3c-example). The implementation checked the diagnostic counts in this table. The tests are `every_row_of_the_drift_table_gives_one_finding` and `without_resists_compromise_only_a_removed_resource_is_found` in `crates/infracle-cli/tests/terraform_pgsecure.rs`.
 
@@ -933,7 +934,7 @@ This table is checked with [pgsecure.tfstate.json](../prototype/terraform/pgsecu
 |---|---|
 | Delete `google_pubsub_topic_iam_member.orders_app` | One `DriftMismatch` (`senders` of `PubsubTopicOrders`) |
 | Set `template.service_account` of `google_cloud_run_v2_service.worker` to `shop-pusher` | One `DriftMismatch` (`senders` of `PubsubTopicResults`) |
-| Delete `google_pubsub_topic_iam_member.open_all` | One `DriftMismatch` (`sendersAll` of `PubsubTopicOpen`) |
+| Delete `google_pubsub_topic_iam_member.open_all` | One `DriftMismatch` (`sendersAll` of `PubsubTopicOpen`, and since P54d its `sendersUnread`) |
 | Delete `google_pubsub_subscription.jobs_worker` | One `DriftMismatch` (`deliversTo` of `PubsubTopicJobs`) |
 | Delete `google_pubsub_subscription_iam_member.results_reports` | One `DriftMismatch` (`deliversTo` of `PubsubTopicResults`) |
 | Empty the `event_trigger` of `google_cloudfunctions2_function.notifier` | One `DriftMismatch` (`deliversTo` of `PubsubTopicOrders`) |
@@ -991,7 +992,7 @@ const PrincipalOpsExample: Component = { label: "user:ops@example.com", type: "e
 | `PubsubTopicAudit, 1` | not decided | Same | met {Notifier, App}, {App, Reports}, {Bastion, Reports}, {Worker, Reports, Ops} | Same | Same met as the column to the left | Same |
 | `PubsubTopicJobsDead, 1` | unmet {App}, {Ops} | Same | Same | Same | Same | unmet {App} |
 
-- **Since P54a** `Cloudfunctions2FunctionPartnerSync, 0` is `not decided`, with the same set: who else calls the function is not in the state ([callers.md](./callers.md#implemented-p54a)).
+- **Since P54a** `Cloudfunctions2FunctionPartnerSync, 0` is `not decided`, with the same set: who else calls the function is not in the state ([callers.md](./callers.md#implemented-p54a)). Since P54d `noUnseenCallers` does not settle that alone: `shop-ci`, an Editor as which nothing runs, may call it ([changed verdicts](./callers.md#changed-verdicts-of-p54d)).
 - **Taking over the ops person's account reaches the worker** ({Ops}). This is because the grants on `jobs` include a person. With the worker as a foothold, the attacker can publish to `results` and reach reports ({Worker, Ops}). Generation up to S2b writes neither Pub/Sub nor Cloud Run (`// not modeled:`), so neither path was visible.
 - **The dead letter topic is reached too, if the attacker can publish to `jobs`.** The only principal allowed to publish to `jobs-dead` is a service agent, but Pub/Sub forwards undeliverable messages.
 - **The reader of `open`, which anyone can publish to, is reachable without taking anything over** (`{}`).

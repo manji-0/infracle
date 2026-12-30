@@ -6,7 +6,7 @@
 <!-- constrained-by ./permission-questions.md#departures-from-decisions-9-and-10 -->
 <!-- constrained-by ./data-policies.md#decision-8-a-functions-resource-policy -->
 
-Status: **the user took every recommended Decision (2026-12-29). P54a, P54b and P54c are implemented ([P54a](#implemented-p54a), [P54b](#implemented-p54b), [P54c](#implemented-p54c)), and the user confirmed their departures.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
+Status: **the user took every recommended Decision (2026-12-29). P54a, P54b and P54c are implemented ([P54a](#implemented-p54a), [P54b](#implemented-p54b), [P54c](#implemented-p54c)), and the user confirmed their departures. P54d is implemented ([P54d](#implemented-p54d)); its [departures](#departures-of-p54d) wait for the user.** "Today" is the binary of `8a553fa`. [`prototype/callers/probe.py`](../prototype/callers/probe.py) reproduces every answer that this memo quotes.
 
 A function in a VPC with a function URL that is open to everybody counts as out of reach. `resistsCompromise` and `cannot(...).withFootholds(n)` are `met` where an attacker needs no takeover at all. The import does not read the URL, and the way to write it by hand that the documentation advised gives the same wrong `met`.
 
@@ -434,7 +434,7 @@ P54b left a wrong `met`: whoever may send to a queue or a topic was read by S3b,
 - **Whoever may redirect dead letters is no sender.** By `sqs:SetQueueAttributes` on some other queue of the account, he points its redrive policy at this one and lets his message fail there: a queue takes the dead letters of [all source queues by default](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html). No page says which rights that asks for (*inference*). This is a wrong `met` that is left.
 - A `Deny` of a role is not held against what the policy of the queue gives that role by name, as for a function.
 - `cannot(X, "write", <Queue>)` reads the permission sets, in which a policy that is not read gives no deed, as before, and a note says so.
-- Pub/Sub topics are read as S3c reads them, until P54d.
+- Pub/Sub topics are read so since P54d ([publishers of a topic](#publishers-of-a-topic)).
 
 ## Specification of P54c
 
@@ -764,6 +764,75 @@ No grant, no load balancer and no other service does.
 
 As for P54b and P54c: a table test for each part of this section; a sample from `terraform` with mock providers, one service for each form; a second reading, `prototype/callers/gcp.py`, written from this section without the code, on random states; the rule of the findings on random and tracked states; planted mistakes; every tracked state against the code before, with each difference explained; the rows through `sources.py`.
 
+## Implemented (P54d)
+
+<!-- derived-from #specification-of-p54d -->
+<!-- constrained-by #implemented-p54b -->
+
+`import terraform` writes who may call a Cloud Run service and a function of the 2nd generation, reads who publishes to a Pub/Sub topic as strictly, and reads a serverless network endpoint group behind a load balancer. The language and the checks did not change.
+
+### What is written for a service
+
+- **`<Service>Calls`** and its role, after every other declaration of the resources; the permission sets stay last. The names of an earlier import stay. A principal that only calls is declared after the channels.
+- **On a topic**, `sendersUnread: true` beside its `senders` where the state shows a trace. One note on the topic or the service lists every trace.
+- **A service behind an endpoint group** fulfils the backend service. The load balancer `requires` it, and `forwardsTo` it only where the service is open to anyone and nothing in front of it asks. Else a note says why: `it lets nobody in to ...`.
+- **Permission sets** get `write(<Service>Calls)` and `grant(<Service>Calls)`, and `grant(<Topic>)`.
+
+The code is `crates/infracle-core/src/terraform/iam_gcp/holders.rs` (who holds a permission: the reading of the permission sets, run once before the topics are declared), `iam_gcp/calls.rs` (the rows), and `pubsub/`: `who.rs` (the callers), `callees.rs` (services, their addresses and ingress), `named.rs` (what names them) and `groups.rs` (endpoint groups).
+
+### Departures of P54d
+
+Each is where the specification is silent, or where the code reads more as reachable than it. The user has not confirmed them.
+
+1. **`write` on the calls is proven only where the state shows `INGRESS_TRAFFIC_ALL` or `ALLOW_ALL`.** A null or an unknown word reads as open to a caller, and does not prove that he gets in.
+2. **The deeds on a function by the service below it come from every grant on that service**, one on its project included, and all are marked. The specification names them for a grant on the service itself.
+3. **An account that a part only may run as, and none surely does, is a trace as well.** The part is a sender beside it.
+4. **A Compute Engine default account that the import assumes to hold Editor, and as which no part runs, is a trace** on each service and topic of its project. The specification leaves out the agents of Google under such a grant, and this account is none.
+5. **The older service agents**, `service-<number>@<service>.iam.gserviceaccount.com` and `<number>@cloudbuild.gserviceaccount.com`, are accounts that Google manages.
+6. **A host that is of no known service is of every service only where an attribute is known to be called**: the endpoint of a push subscription, the target of a scheduler job, a task queue, an uptime check, a Dialogflow webhook, and the `http_endpoint` of an Eventarc trigger. In any other text such a host may be anything, and each text with a domain in it would be a trace on each service.
+7. **Anyone who may open the ingress of a service that is open to anyone but for that** (`allUsers` with `run.services.update`) gives `sendersAll`.
+8. **A name that surely is of one service is not of those that it only may be of.** An endpoint group that may be of one service alone gets it as a member, and there is a trace beside. `iap` without a value for `enabled` does not count as on.
+9. **An Eventarc trigger stays under `// not modeled:`** unless it delivers a topic of the state. One for other events is a trace on the topic of its `transport` too. A null `dead_letter_topic` is a trace on each topic, and so is one on each service where the state does not say whether an event triggers a function.
+10. **A topic whose project the state does not give is read as of any**, and a grant that may name several topics counts for each.
+
+### Limits of P54d
+
+- The [limits foreseen](#limits-foreseen-1) hold. How many checks change is under [Changed verdicts](#changed-verdicts-of-p54d).
+- **A backend service whose only backend is a group with a `url_mask` and no name has no member**, so `check` still rejects the model (`RoleUnderfilled`). The specification forbids `fulfils` there. The note names the services that it may be.
+- **`pubsub.topics.update` makes no sender.** Whoever has it may give the topic a source of messages (`ingestion_data_source_settings`). The specification does not name it. The roles that hold it and not `pubsub.topics.publish` are custom ones.
+- **A firewall that names a service account by its email is a trace on what that account may call or publish to**, as any resource beside `INERT`. It lets nobody act as the account. So `sendersUnread` comes from it on many topics of `pgsecure`, where another trace stands beside it each time.
+- **What anyone may call names no principal.** A user is a part of the model only by a channel that names him, so one more grant to `allUsers` can take him out of it, and with him what his own rights let him do in a check with permissions. The trace on what he may act as stays, so the check is `not decided` and not `met`. It is so on AWS too.
+
+### Changed verdicts of P54d
+
+**No check that the repository tracks changes its verdict:** 13 `// expect:` checks on models from these states (11 of `terraform-pubsub-secure`, 2 of `terraform-memorystore`) and the eight of `p45-checks`.
+
+As those ask little of who calls, both imports were asked who reaches each service and topic at 0 and 1 parts, and which permission set may write or delete it. Two states move:
+
+| State | As imported | With `noUnseenCallers: true` on the account |
+|---|---|---|
+| `pgsecure` | 9 `met` become `not decided`: five topics at 0 parts, four of them with permissions as well | 57: 9 on who reaches it, 8 of those with permissions, 40 `cannot(...).withFootholds(1)` |
+| `gcp-iam-escalation` | None. Two `cannot(...).withFootholds(1)` go from `not decided` to `unmet` | 8 `met` become `not decided`, and 2 `unmet` |
+
+- **In `pgsecure` one trace is on every service and topic:** the account `shop-ci`, an Editor of the project, as which no part of the state runs. It would do alone. Beside it are Editor's right to act as the accounts, two service agents of Google, and three firewalls that hold an email.
+- **In `gcp-iam-escalation`** it is the account `deployer`, without a part, on the service.
+- `override <Channel> { sendersUnread: false }` settles a channel, once somebody has looked these callers up.
+
+### Checked for P54d
+
+| Check | Result |
+|---|---|
+| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 10 tests |
+| [`terraform-run-calls`](../samples/terraform-run-calls/intent.infra): one service or function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/gcp-run-calls/main.tf)) | 24 checks of who reaches it and three of permissions. Eight are `met`: a private service behind a load balancer and one behind a push subscription among them |
+| `terraform_pgsecure.rs` | The 49 rewrites of a grant, a subscription or a service, each with the lines that it changes, written again and read by kind |
+| Every tracked state against the code before | @GATE@ |
+| [`tracked.py --google`](../prototype/callers/tracked.py): one more grant, key, trigger, name or push on each tracked state | @TRACKED@ |
+| [`mutants.py`](../prototype/callers/mutants.py) `run:` | @MUT@ |
+| [`sources.py`](../prototype/callers/sources.py): `--pages` and `--rows-google` | Each quote of Google Cloud stands on its page. 12 permissions that the import reads, 27 that change a service, a function or a topic, each with a row or a reason |
+| Import of a large state | @LARGE@ |
+
+A second reading from the specification alone, `prototype/callers/gcp.py`, is not part of this branch, and nothing here was compared with it.
+
 ## Stages
 
 <!-- derived-from #decision-2-between-calls-and-connections -->
@@ -779,7 +848,7 @@ As for P54b and P54c: a table test for each part of this section; a sample from 
 | P54b | AWS functions: URLs, permissions and direct calls (Decision 5). [Implemented](#implemented-p54b) |
 | After P54b | [Senders of queues and topics](#senders-of-queues-and-topics), and no price for a right to call |
 | P54c | API Gateway, VPC links, and load balancers with a function as the target (Decisions 2 and 6). [Implemented](#implemented-p54c) |
-| P54d | Cloud Run and Cloud Run functions (Decision 7) |
+| P54d | Cloud Run and Cloud Run functions, publishers of Pub/Sub topics, serverless endpoint groups (Decision 7). [Implemented](#implemented-p54d) |
 
 Ahead of these stages, on 2026-12-29: a function fulfils its target group (Decision 2), so `check` takes the model. Since P54a the way in through a balancer of the state is read (departure 11). That a balancer of another state may forward to the same group is said in a note.
 
@@ -788,6 +857,6 @@ Ahead of these stages, on 2026-12-29: a function fulfils its target group (Decis
 - **The rule of the findings, on random states:** add a URL, a permission or a route, and no verdict may move toward `met`.
 - **Against a second implementation:** `semantics.py` and `compromise_proto.py` get the rules of Decisions 2 and 3, written from this memo.
 - **`probe.py --strict`** has to pass after P54c, and does. The two hand-written forms of the old advice are shown there and not counted.
-- **A state from a real `plan`** with every form above, made as `qsecure` was. For an API it is [`aws-api-gateway`](../prototype/terraform/patterns/aws-api-gateway/main.tf), as `aws-serverless` has invented values: its `integration_uri` is `mdf3v9m4`.
+- **A state from a real `plan`** with every form above, made as `qsecure` was. For an API it is [`aws-api-gateway`](../prototype/terraform/patterns/aws-api-gateway/main.tf) and for Google Cloud [`gcp-run-calls`](../prototype/terraform/patterns/gcp-run-calls/main.tf), as `aws-serverless` has invented values: its `integration_uri` is `mdf3v9m4`.
 - **Mistakes planted in the code**, as in every stage since P49.
 - **Cost.** A state where many roles have `lambda:*` gets a channel per function with all of them as senders, and each check with a function is asked twice. P54a times 200 functions and 200 roles against the budgets of [P49](./sat-performance.md) before the import writes any of it. P54b: the import of such a state takes 2.4 s, and took 5.0 s before the stage. A plain check of one function takes 0.6 s with the import's channels.

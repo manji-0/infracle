@@ -1,0 +1,60 @@
+flowchart LR
+  %% infracle diagram --view architecture
+  %% single points of failure: none
+  %% single points of failure of required flows only: none
+  subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1"]
+    CloudRunV2JobNightly["CloudRunV2JobNightly<br/>google_cloud_run_v2_job.nightly"]
+    CloudRunV2ServiceSActing["CloudRunV2ServiceSActing<br/>google_cloud_run_v2_service.s[#quot;acting#quot;]"]
+    CloudRunV2ServiceSBehind["CloudRunV2ServiceSBehind<br/>google_cloud_run_v2_service.s[#quot;behind#quot;]"]
+    CloudRunV2ServiceSCalled["CloudRunV2ServiceSCalled<br/>google_cloud_run_v2_service.s[#quot;called#quot;]"]
+    CloudRunV2ServiceSCaller["CloudRunV2ServiceSCaller<br/>google_cloud_run_v2_service.s[#quot;caller#quot;]"]
+    CloudRunV2ServiceSEvented["CloudRunV2ServiceSEvented<br/>google_cloud_run_v2_service.s[#quot;evented#quot;]"]
+    CloudRunV2ServiceSGuarded["CloudRunV2ServiceSGuarded<br/>google_cloud_run_v2_service.s[#quot;guarded#quot;]"]
+    CloudRunV2ServiceSIap["CloudRunV2ServiceSIap<br/>google_cloud_run_v2_service.s[#quot;iap#quot;]"]
+    CloudRunV2ServiceSNetworks["CloudRunV2ServiceSNetworks<br/>google_cloud_run_v2_service.s[#quot;networks#quot;]"]
+    CloudRunV2ServiceSOlder["CloudRunV2ServiceSOlder<br/>google_cloud_run_v2_service.s[#quot;older#quot;]"]
+    CloudRunV2ServiceSOpen["CloudRunV2ServiceSOpen<br/>google_cloud_run_v2_service.s[#quot;open#quot;]"]
+    CloudRunV2ServiceSPartner["CloudRunV2ServiceSPartner<br/>google_cloud_run_v2_service.s[#quot;partner#quot;]"]
+    CloudRunV2ServiceSPrivate["CloudRunV2ServiceSPrivate<br/>google_cloud_run_v2_service.s[#quot;private#quot;]"]
+    CloudRunV2ServiceSPushed["CloudRunV2ServiceSPushed<br/>google_cloud_run_v2_service.s[#quot;pushed#quot;]"]
+    CloudRunV2ServiceSScheduled["CloudRunV2ServiceSScheduled<br/>google_cloud_run_v2_service.s[#quot;scheduled#quot;]"]
+    CloudRunV2ServiceSStored["CloudRunV2ServiceSStored<br/>google_cloud_run_v2_service.s[#quot;stored#quot;]"]
+    CloudRunV2ServiceSUnchecked["CloudRunV2ServiceSUnchecked<br/>google_cloud_run_v2_service.s[#quot;unchecked#quot;]"]
+    CloudRunV2ServiceSUnrun["CloudRunV2ServiceSUnrun<br/>google_cloud_run_v2_service.s[#quot;unrun#quot;]"]
+    Cloudfunctions2FunctionFFnIdle["Cloudfunctions2FunctionFFnIdle<br/>google_cloudfunctions2_function.f[#quot;fn_idle#quot;]"]
+    Cloudfunctions2FunctionFFnItself["Cloudfunctions2FunctionFFnItself<br/>google_cloudfunctions2_function.f[#quot;fn_itself#quot;]"]
+    Cloudfunctions2FunctionFFnLogged["Cloudfunctions2FunctionFFnLogged<br/>google_cloudfunctions2_function.f[#quot;fn_logged#quot;]"]
+    Cloudfunctions2FunctionFFnOpen["Cloudfunctions2FunctionFFnOpen<br/>google_cloudfunctions2_function.f[#quot;fn_open#quot;]"]
+    Cloudfunctions2FunctionFFnStored["Cloudfunctions2FunctionFFnStored<br/>google_cloudfunctions2_function.f[#quot;fn_stored#quot;]"]
+    CloudRunV2ServiceSActingCalls["CloudRunV2ServiceSActingCalls<br/>google_cloud_run_v2_service.s[#quot;acting#quot;] (calls)"]
+    CloudRunV2ServiceSBehindCalls["CloudRunV2ServiceSBehindCalls<br/>google_cloud_run_v2_service.s[#quot;behind#quot;] (calls)"]
+    CloudRunV2ServiceSCalledCalls["CloudRunV2ServiceSCalledCalls<br/>google_cloud_run_v2_service.s[#quot;called#quot;] (calls)"]
+    CloudRunV2ServiceSGuardedCalls["CloudRunV2ServiceSGuardedCalls<br/>google_cloud_run_v2_service.s[#quot;guarded#quot;] (calls)"]
+    CloudRunV2ServiceSIapCalls["CloudRunV2ServiceSIapCalls<br/>google_cloud_run_v2_service.s[#quot;iap#quot;] (calls)"]
+    CloudRunV2ServiceSNetworksCalls["CloudRunV2ServiceSNetworksCalls<br/>google_cloud_run_v2_service.s[#quot;networks#quot;] (calls)"]
+    CloudRunV2ServiceSOlderCalls["CloudRunV2ServiceSOlderCalls<br/>google_cloud_run_v2_service.s[#quot;older#quot;] (calls)"]
+    CloudRunV2ServiceSOpenCalls["CloudRunV2ServiceSOpenCalls<br/>google_cloud_run_v2_service.s[#quot;open#quot;] (calls)"]
+    CloudRunV2ServiceSPartnerCalls["CloudRunV2ServiceSPartnerCalls<br/>google_cloud_run_v2_service.s[#quot;partner#quot;] (calls)"]
+    CloudRunV2ServiceSScheduledCalls["CloudRunV2ServiceSScheduledCalls<br/>google_cloud_run_v2_service.s[#quot;scheduled#quot;] (calls)"]
+    CloudRunV2ServiceSStoredCalls["CloudRunV2ServiceSStoredCalls<br/>google_cloud_run_v2_service.s[#quot;stored#quot;] (calls)"]
+    CloudRunV2ServiceSUncheckedCalls["CloudRunV2ServiceSUncheckedCalls<br/>google_cloud_run_v2_service.s[#quot;unchecked#quot;] (calls)"]
+    CloudRunV2ServiceSUnrunCalls["CloudRunV2ServiceSUnrunCalls<br/>google_cloud_run_v2_service.s[#quot;unrun#quot;] (calls)"]
+    Cloudfunctions2FunctionFFnItselfCalls["Cloudfunctions2FunctionFFnItselfCalls<br/>google_cloudfunctions2_function.f[#quot;fn_itself#quot;] (calls)"]
+    Cloudfunctions2FunctionFFnOpenCalls["Cloudfunctions2FunctionFFnOpenCalls<br/>google_cloudfunctions2_function.f[#quot;fn_open#quot;] (calls)"]
+    Cloudfunctions2FunctionFFnStoredCalls["Cloudfunctions2FunctionFFnStoredCalls<br/>google_cloudfunctions2_function.f[#quot;fn_stored#quot;] (calls)"]
+  end
+  GlobalForwardingRuleLbBehind["GlobalForwardingRuleLbBehind<br/>google_compute_global_forwarding_rule.lb[#quot;behind#quot;]"]
+  GlobalForwardingRuleLbIap["GlobalForwardingRuleLbIap<br/>google_compute_global_forwarding_rule.lb[#quot;iap#quot;]"]
+  GlobalForwardingRuleLbPrivate["GlobalForwardingRuleLbPrivate<br/>google_compute_global_forwarding_rule.lb[#quot;private#quot;]"]
+  PubsubTopicTFeed["PubsubTopicTFeed<br/>google_pubsub_topic.t[#quot;feed#quot;]"]
+  PubsubTopicTNews["PubsubTopicTNews<br/>google_pubsub_topic.t[#quot;news#quot;]"]
+  PubsubTopicTSink["PubsubTopicTSink<br/>google_pubsub_topic.t[#quot;sink#quot;]"]
+  PrincipalOpsExample["PrincipalOpsExample<br/>user:ops@example.com"]
+  PrincipalSyncPartnerSynthetic["PrincipalSyncPartnerSynthetic<br/>serviceAccount:sync@partner-synthetic.iam.gserviceaccount.com"]
+  Edge["Edge<br/>edge"]
+  GlobalForwardingRuleLbBehind --> CloudRunV2ServiceSBehind
+  GlobalForwardingRuleLbIap --> CloudRunV2ServiceSIap
+  GlobalForwardingRuleLbPrivate --> CloudRunV2ServiceSPrivate
+  classDef service fill:#1f2328,stroke:#1f2328,color:#fff
+  classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
+  classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000

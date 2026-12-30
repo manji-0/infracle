@@ -4,6 +4,10 @@ usage: python3 -I sources.py --urls         the pages, one per line
        python3 -I sources.py --pages DIR    every quote against the downloaded pages
        python3 -I sources.py --rows DIR     the rows of P54c against apigateway.json and execute-api.json of the service
                                             reference (https://servicereference.us-east-1.amazonaws.com/v1/<s>/<s>.json)
+       python3 -I sources.py --rows-google  the rows of P54d against the predefined roles of ../permissions/templates/data
+
+Every permission that the import reads on a call or on a topic must be one that a predefined role holds. Every other one
+that changes a service, a function or a topic must have a reason in NO_ROW_GOOGLE.
 
 Every row on the channels of an API must name an action of the reference, with resource types that it takes there. Every
 writing action of the two services that acts on an API must have a row or a reason in NO_ROW.
@@ -31,6 +35,47 @@ NO_ROW = {
     "execute-api:InvalidateCache": "calls nothing",
     "execute-api:ManageConnections": "sends to the clients and calls nothing",
 }
+
+GOOGLE = os.path.join(HERE, "..", "..", "crates", "infracle-core", "src", "terraform")
+ROLES = os.path.join(HERE, "..", "permissions", "templates", "data", "gcp-predefined-roles.tsv")
+OF_GOOGLE = re.compile(r"(?:run\.(?:services|routes|configurations|revisions)|cloudfunctions\.functions|pubsub\.topics)\.\w+")
+READS = re.compile(r"\.(?:get|list)\w*$|\.sourceCodeGet$|\.sshRead$")
+NO_ROW_GOOGLE = {
+    "cloudfunctions.functions.create": "makes another function, and calls none that is there",
+    "cloudfunctions.functions.generationUpgrade": "makes a function of the 1st generation into one of the 2nd",
+    "cloudfunctions.functions.setIamPolicy": "a gap, as before (docs/compute-roles.md): of the function and not of its service",
+    "pubsub.topics.attachSubscription": "takes messages out, and publishes none",
+    "pubsub.topics.create": "makes another topic",
+    "pubsub.topics.createTagBinding": "a tag that a condition may ask for; a condition is not read",
+    "pubsub.topics.deleteTagBinding": "a tag that a condition may ask for; a condition is not read",
+    "pubsub.topics.detachSubscription": "takes a reader away",
+    "pubsub.topics.update": "publishes nothing; a source that a topic takes messages from is a trace where the state has one",
+    "pubsub.topics.updateTag": "of the older tags, which no condition asks for",
+    "run.revisions.delete": "takes a revision away, and calls nothing",
+    "run.services.create": "makes another service",
+    "run.services.createTagBinding": "a tag that a condition may ask for; a condition is not read",
+    "run.services.deleteTagBinding": "a tag that a condition may ask for; a condition is not read",
+    "run.services.sshRoot": "gets into the service and does not call it; Google asks for actAs on its account (../permissions/compute/data/no-row.tsv)",
+}
+
+
+def rows_google():
+    """The permissions of Google Cloud that the import reads on a call or on a topic, against the predefined roles."""
+    known = set()
+    for line in open(ROLES, encoding="utf-8"):
+        if not line.startswith("#"):
+            known.update(OF_GOOGLE.findall(line.split("\t")[4]))
+    have = set()
+    for path in ("iam_gcp.rs", "iam_gcp/calls.rs", "iam_gcp/holders.rs"):
+        text = open(os.path.join(GOOGLE, path), encoding="utf-8").read().split("#[cfg(test)]")[0]
+        have.update(x for x in re.findall(r'"([\w.]+)"', text) if OF_GOOGLE.fullmatch(x))
+    writes = {x for x in known if not READS.search(x)}
+    bad = [f"{x}: no predefined role holds it" for x in sorted(have - known)]
+    bad += [f"{x}: no row and no reason" for x in sorted(writes - have - set(NO_ROW_GOOGLE))]
+    bad += [f"{x}: a reason and nothing that needs it" for x in sorted(set(NO_ROW_GOOGLE) - (writes - have))]
+    print("\n".join(bad))
+    print(f"sources.py: {len(have)} permissions read, {len(writes)} that write, problems {len(bad)}")
+    return 1 if bad or not have else 0
 
 
 def rows(folder):
@@ -65,6 +110,8 @@ def name(url):
 
 
 def main():
+    if "--rows-google" in sys.argv:
+        return rows_google()
     if "--rows" in sys.argv:
         return rows(sys.argv[sys.argv.index("--rows") + 1])
     quotes, last = [], []

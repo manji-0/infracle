@@ -178,7 +178,7 @@ Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions an
 | `iam.serviceAccounts.create` | a created set `ServiceAccountCreated<Project>` | every project the grant reaches (P47) |
 | `iam.serviceAccounts.setIamPolicy` | `assume` (the caller grants itself a token role) | the account (*inference*, D-indirect) |
 | `resourcemanager.projects.setIamPolicy`, `folders.setIamPolicy`, `organizations.setIamPolicy` | `grant` of that `Account`; a folder or organization grant reaches the projects below by `partOf`, or by a direct `grant` where the state does not say what lies above them (P47, O1 and O2; P50e) | the project, folder or organization |
-| `pubsub.topics.publish` / `pubsub.subscriptions.consume` / `pubsub.topics.delete` | `write` / `read` / `delete` | the topic (subscriptions fold into it, as in S3c) |
+| `pubsub.topics.publish` / `pubsub.subscriptions.consume` / `pubsub.topics.delete` / `pubsub.topics.setIamPolicy` (P54d) | `write` / `read` / `delete` / `grant` | the topic (subscriptions fold into it, as in S3c) |
 | `storage.*` | the rows of [data-policies.md, Decision 11](./data-policies.md#decision-11-cloud-storage) (P50) | the bucket |
 | `secretmanager.*`, `cloudkms.*` | the rows of [data-policies.md, Decision 12](./data-policies.md#decision-12-which-other-stores) and [Implemented (P50e)](./data-policies.md#implemented-p50e) | the secret; the key, or every key of the ring |
 | `run.services.update` / `run.services.delete` | `write` (takeover, only with `actAs` on every account the service runs as, P47 Decision 9) / `delete` | the Cloud Run service |
@@ -189,6 +189,9 @@ Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions an
 | the three permissions that write an instance (P51c) | `write`, only with `actAs` on an account of the group | the group |
 | `run.jobs.runWithOverrides`, `.setIamPolicy`, `.update` (only with `actAs`) / `.delete`, `.setIamPolicy` (P51c) | `write` / `delete` | the Cloud Run job |
 | `run.services.setIamPolicy` (P51c) | `write` (only with `actAs`) and `delete` | the Cloud Run service |
+| `run.routes.invoke` / `run.services.setIamPolicy` (P54d) | `write` / `grant` | the calls of the Cloud Run service, or of the function above it ([callers.md](./callers.md#which-grants-call)) |
+| `run.services.update`, `cloudfunctions.functions.update` (P54d) | `grant`, marked, where anyone may call the service but for its ingress | the same |
+| `run.services.update`, `.setIamPolicy` / `run.services.delete`, `.setIamPolicy`, on the service below a function (P54d) | `write` / `delete`, marked | the function |
 | `composer.environments.executeAirflowCommand`, `.update` / `.delete` (P51c) | `write` / `delete` | the Composer environment |
 | the `container.*` permissions that run a pod or change who may, some only beside `bind`, `escalate` or `create` / those that delete a workload, a node or the cluster (P51d, [the rows](./compute-roles.md#the-rows-of-a-cluster)) | `write` / `delete` | the GKE cluster and its node pools |
 | the permissions that get or list compute, its templates, its revisions, the secrets, config maps and pods of a cluster, and the metadata of a project (P51e, [the rows](./compute-roles.md#who-may-read-the-settings-of-a-component)) | `read` | the compute |
@@ -467,7 +470,7 @@ The design is implemented as written, with the recommended option of every Decis
 
 Where the implementation reads the design differently:
 
-- **Groups and users are `folded`, not `// not modeled:`.** A user is a set with `terraform`, and a group is read into its members, so neither is left unread. The registry also folds the memberships, the user and group policies, `google_project_iam_policy`, `google_pubsub_subscription_iam_policy` and the `_iam_member`/`_iam_binding` types of service accounts, Cloud Run, functions and instances.
+- **Groups and users are `folded`, not `// not modeled:`.** A user is a set with `terraform`, and a group is read into its members, so neither is left unread. The registry also folds the memberships, the user and group policies, `google_project_iam_policy`, `google_pubsub_subscription_iam_policy` and the `_iam_member`/`_iam_binding` types of service accounts, Cloud Run, functions and instances. Since P54d also `google_cloud_run_service_iam_*`, which names the same services.
 - **A note S3b or S3c already writes is written once.** The GCP condition note of a set takes S3c's text (`the condition <title> is not read; read as granting <role> to <member>`), and a member S3c does not read (`principal://…`) is named once. S3b's note on a managed policy outside the table ("read as allowing every send") stays beside the D-managed note ("read as any("*")"): they say different things.
 - **Two identities with one base name** take it in label order, `group:` before `user:`, as S3c's principals do (`IdentityOpsExample`, `IdentityOpsExample2`).
 - **A service account value that is not an email** (`serviceAccount:x@…` in a Cloud Run template) is read literally: an identity labelled `serviceAccount:serviceAccount:x@…`, as S3c reads it as no account of the state.

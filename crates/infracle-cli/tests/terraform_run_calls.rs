@@ -340,6 +340,21 @@ fn whom_a_grant_names() {
         "google_service_account_key.k",
         json!({"service_account_id": format!("projects/p/serviceAccounts/{}", email("job"))}),
     ));
+    let mut unsaid = and(to(&member("job")), job());
+    unsaid.push(res(
+        "google_service_account_key.k",
+        json!({"service_account_id": null}),
+    ));
+    let theirs = "sync@other.iam.gserviceaccount.com";
+    let pushed_by_theirs = vec![
+        on_service(INVOKER, &format!("serviceAccount:{theirs}")),
+        topic("news"),
+        push(
+            json!(TOPIC),
+            json!(URI),
+            json!([{"service_account_email": theirs}]),
+        ),
+    ];
     let on_account = |role: &str, who: &str| {
         let id = format!("projects/p/serviceAccounts/{}", email("job"));
         grant(
@@ -436,10 +451,55 @@ fn whom_a_grant_names() {
             OPEN_QUESTION,
         ),
         (
+            "a key that does not say of whom it is",
+            json!({}),
+            unsaid,
+            JOB_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "an account of another project by which a topic calls too",
+            json!({}),
+            pushed_by_theirs,
+            "senders: [PrincipalSyncOther]",
+            TAKEN,
+        ),
+        (
             "a part as whose account a user may act",
             json!({}),
             acted(
                 "roles/iam.serviceAccountTokenCreator",
+                "user:ann@example.com",
+            ),
+            JOB_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "one who may make a key of the account",
+            json!({}),
+            acted("roles/iam.serviceAccountKeyAdmin", "user:ann@example.com"),
+            JOB_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "one who may run something as the account",
+            json!({}),
+            acted("roles/iam.serviceAccountUser", "user:ann@example.com"),
+            JOB_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "one who may change the policy of the account",
+            json!({}),
+            acted("roles/iam.securityAdmin", "user:ann@example.com"),
+            JOB_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "one who may sign a token as the account",
+            json!({}),
+            acted(
+                "roles/iam.serviceAccountOpenIdTokenCreator",
                 "user:ann@example.com",
             ),
             JOB_AND,
@@ -1112,6 +1172,17 @@ fn the_calls_of_a_function() {
             OPEN_QUESTION,
         ),
         (
+            "a workflow that names the service below it",
+            json!({}),
+            none(),
+            vec![res(
+                "google_workflows_workflow.w",
+                json!({"name": "w", "source_contents": format!("run projects/p/locations/{REGION}/services/send-mail")}),
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
             "networks, and anyone",
             json!({"ingress_settings": "ALLOW_INTERNAL_ONLY"}),
             none(),
@@ -1507,6 +1578,21 @@ fn a_load_balancer_lets_in_whom_the_service_lets_in() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// A backend service that has instances too forwards as before, though nobody may call the service beside them.
+#[test]
+fn a_load_balancer_still_leads_to_the_instances_beside_a_private_service() {
+    let mut all = balancer(json!("EXTERNAL_MANAGED"), json!([]));
+    all.push(group(json!({"service": "api", "tag": "", "url_mask": ""})));
+    let backends = &mut all[0]["values"]["backend"];
+    let of_instances =
+        json!({"group": "projects/p/zones/asia-northeast1-a/instanceGroups/machines"});
+    backends.as_array_mut().unwrap().push(of_instances);
+    let model = with(json!({}), &all);
+    let start = "const GlobalForwardingRuleWeb: ";
+    let lb = model.lines().find(|l| l.starts_with(start)).unwrap();
+    assert!(lb.contains("forwardsTo: [BackendServiceWeb]"), "{model}");
+}
+
 /// The deeds that the permission sets have on the calls, and those by the service below a function on the function.
 #[test]
 fn the_permission_sets_hold_the_calls() {
@@ -1568,4 +1654,16 @@ fn a_state_without_a_service_is_read_as_before() {
         model.contains("not modeled: google_compute_region_network_endpoint_group.neg"),
         "{model}"
     );
+}
+
+/// Every form in one state, made with `terraform` and mock providers. The answers are in the header of the intent, which
+/// every sample's test reads.
+#[test]
+fn the_sample_is_what_the_import_writes() {
+    let state = "prototype/terraform/patterns/gcp-run-calls/state.json";
+    let r = infracle(&["import", "terraform", state]);
+    assert_eq!(r.stdout, sample_text("terraform-run-calls/generated.infra"));
+    let model = sample("terraform-run-calls/intent.infra");
+    let r = infracle(&["drift", &model, state]);
+    assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
 }

@@ -1,0 +1,13 @@
+flowchart LR
+  %% infracle diagram --view network
+  %% single points of failure: none
+  subgraph Internet["Internet<br/>インターネット"]
+    GlobalForwardingRuleLbBehind["GlobalForwardingRuleLbBehind<br/>google_compute_global_forwarding_rule.lb[#quot;behind#quot;]"]
+    GlobalForwardingRuleLbIap["GlobalForwardingRuleLbIap<br/>google_compute_global_forwarding_rule.lb[#quot;iap#quot;]"]
+    GlobalForwardingRuleLbPrivate["GlobalForwardingRuleLbPrivate<br/>google_compute_global_forwarding_rule.lb[#quot;private#quot;]"]
+    CloudRunV2JobNightly["CloudRunV2JobNightly<br/>google_cloud_run_v2_job.nightly"]
+    PrincipalOpsExample["PrincipalOpsExample<br/>user:ops@example.com"]
+    PrincipalSyncPartnerSynthetic["PrincipalSyncPartnerSynthetic<br/>serviceAccount:sync@partner-synthetic.iam.gserviceaccount.com"]
+    Edge["Edge<br/>edge"]
+  end
+  classDef spof stroke:#c00,stroke-width:3px

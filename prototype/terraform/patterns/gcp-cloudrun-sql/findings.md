@@ -8,6 +8,10 @@
 > are unchanged; `drift` keeps the two `DriftMismatch` errors on Cloud Run's `attaches` and the
 > backend's zones. The rest of this file records the import as it was when the pattern was first
 > tried, so finding 1 (Memorystore) and the hand-added `requires` are closed.
+>
+> **Regenerated 2026-12-30 (P54d).** The import reads the serverless NEG: Cloud Run `fulfils`
+> `BackendServiceApi` by itself, so the generated model alone passes `check` and `drift` no longer
+> reports the backend. The override of the intent that says the same is left.
 
 Files: `main.tf`, `expected.md`, `state.json`, `generated.infra`, `intent.infra`. Outputs are in
 `out/`. `baseline/check.txt` is `check` on the generated model alone. `probe-generated-cloudrun/`
