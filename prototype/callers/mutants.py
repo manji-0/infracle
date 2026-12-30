@@ -281,6 +281,10 @@ MISTAKES = {
     "run: the proxy calls only what is open": (Q, "if groups::lets_in(callees::ingress(self.callees[i].of), scheme) {", "if opens(&self.who.holders, &self.callees[i]) {"),
     "run: the proxy calls past the ingress": (Q, "if groups::lets_in(callees::ingress(self.callees[i].of), scheme) {", "if groups::lets_in(callees::ingress(self.callees[i].of), scheme) || scheme.is_some() {"),
     "run: a group of another platform is of no service": (G, 'if let Some(of) = first(a, "serverless_deployment") {', 'if let Some(of) = first(a, "serverless_deployment").filter(|_| false) {'),
+    "run: a mask gives the backend service no member": (G, "(None, _) => (found.clone(), found)", "(None, _) => (Vec::new(), found)"),
+    "run: what a mask may reach has no trace": (G, "(None, _) => (found.clone(), found)", "(None, _) => (found, Vec::new())"),
+    "run: a named group needs all too": (G, "unnamed: name.is_none(),", "unnamed: true,"),
+    "run: one service behind a mask is enough": ("gcp.rs", "needs = members.len() as u32;", "needs = 1;"),
     "run: a group that may be of a service is of none": (Q, '            self.trace(&g.maybe, format!("{} may send to it", g.of.address));\n', ""),
     # What is written.
     # What gcp.py found.
