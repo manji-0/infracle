@@ -326,6 +326,13 @@ const ToIdp: Flow = { label: "from the branch to the databases", from: Branch, t
 const OpFlow: PermissionSet = { label: "signs in over the lines", allow: [delete(Stop)], trusts: [], requires: [ToIdp] }
 can(OpFlow, "delete", Stop).during(LoseWire) // met
 can(OpFlow, "delete", Stop).during(LoseWires) // unmet
+// And so is what the flow leads to.
+const Door: Component = { label: "a gateway to sign in at", type: "vm", in: R, attaches: [Core] }
+const ToDoor: Flow = { label: "from the branch to it", from: Branch, to: Door }
+const LoseDoor: Scenario = { label: "the gateway is down", fails: [Door] }
+const OpDoor: PermissionSet = { label: "signs in at the gateway", allow: [delete(Stop)], trusts: [], requires: [ToDoor] }
+can(OpDoor, "delete", Stop).during(LoseDoor) // unmet
+can(OpFlow, "delete", Stop).during(LoseDoor) // met
 // A link that is part of a network stops with the network alone. Whoever says that it fails means it.
 const Yard: Network = { label: "a site", routes: { Core: Dock } }
 const Dock: Link = { label: "its attachment to the network of the databases", between: [Yard, Core], partOf: Core }

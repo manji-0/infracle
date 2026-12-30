@@ -988,6 +988,31 @@ fn a_pool_that_needs_two_origins_beside_another_pool_leaves_the_first_pool() {
     );
 }
 
+/// Two of four origins will do, and `check` would ask what they hold: the import says it.
+#[test]
+fn a_pool_that_half_its_origins_can_serve_has_interchangeable_members() {
+    let import = |minimum: i64| {
+        let origins = ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"].map(|a| (a, true, 1));
+        let mut resources = four_instances();
+        resources.extend([
+            zone("business"),
+            pool("a", true, minimum, &origins),
+            load_balancer("www", "www.shop.example", &["a"], "a"),
+        ]);
+        import_of(&state_of(resources))
+    };
+    for (minimum, says) in [(1, false), (2, true), (3, false)] {
+        let out = import(minimum);
+        let (needs, line) = lb_role(&out);
+        assert_eq!(i64::from(needs), minimum, "{line}");
+        assert_eq!(line.contains("interchangeable: true"), says, "{line}");
+        let (_dir, path) = fixture(&out);
+        let run = infracle(&["check", &path]);
+        assert!(!run.stderr.contains("QuorumUnstated"), "{}", run.stderr);
+        assert!(!run.stdout.contains("QuorumUnstated"), "{}", run.stdout);
+    }
+}
+
 #[test]
 fn a_single_pool_needs_its_minimum_origins() {
     let mut resources = four_instances();

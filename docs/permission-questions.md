@@ -715,7 +715,7 @@ Each is a commit of its own, and the letter stays in `semantics.py` as a rejecte
 
 ### What is needed, and what is down
 
-**Down is the notion of the language.** `can` reads the circuit that `survives` reads, with the same stopped events: `fails` (one with `after` too), `destroys`, and each member of a role in `corrupts`. Zones, parents, `needs`, modes, `replicas`, shares, `requires` and flows follow from the gates. Only the leaves differ: they are literals of the check's formula, because some are not known. Three choices:
+**Down is the notion of the language.** `can` reads the circuit that `survives` reads, with the same stopped events: `fails` (one with `after` too), `destroys`, and each member of a role in `corrupts`. Zones, parents, `needs`, modes, `replicas`, shares, `requires` and flows follow from the gates. A set that requires a flow requires [its end](./network.md#what-requires-a-flow) too (P55). Only the leaves differ: they are literals of the check's formula, because some are not known. Three choices:
 
 - **The estimate basis, always.** Under `sla` a contract hides the zone of what it covers.
 - **The core reading.** What is degraded serves. It is the one reading that a further failure never raises. A role with `mode: "shards"` needs every member, since nobody says whose share the operator is in.

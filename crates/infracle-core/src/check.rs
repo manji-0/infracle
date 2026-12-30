@@ -150,7 +150,9 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
         }
         // A role reads `start(X)` on its takeover: one that does not switch has none.
         if !role.switching() {
-            for d in role.requires.iter().filter(|d| d.hold == Hold::Start) {
+            // The end of a flow stands at the same entry, which is one mistake.
+            let written = role.requires.iter().filter(|d| d.end_of.is_none());
+            for d in written.filter(|d| d.hold == Hold::Start) {
                 out.push(Diagnostic::new(
                     Code::InvalidClause,
                     d.span,

@@ -277,3 +277,15 @@ fn a_role_that_requires_the_flow_to_its_member_gets_no_warning() {
         "{out}"
     );
 }
+
+#[test]
+fn a_mistake_in_an_entry_that_names_a_flow_is_reported_once() {
+    let text = model("const S: Service = { label: \"s\", slo: 99, requires: [Web] }\n").edit(
+        "label: \"web\", needs: 1",
+        "label: \"web\", needs: 1, requires: [start(ToLb)]",
+    );
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["check", &path]);
+    let out = format!("{}{}", run.stdout, run.stderr);
+    assert_eq!(out.matches("error[InvalidClause]").count(), 1, "{out}");
+}

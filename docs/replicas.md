@@ -41,7 +41,7 @@ const Gateways: Role = { label: "store-gateway ring", replicas: 3, needs: 1, spr
 - `degradedBelow: D` means the role is `degraded` unless every piece of data has D replicas running. D is at least Q and at most R.
 - With `acks`, `needs` is the larger of what a read and a write need. Cassandra with write `ONE` and read `QUORUM` over 3 replicas is `replicas: 3, needs: 2, acks: 1`. An `acks` above `needs` is an error: the role would be up while it refuses writes.
 
-**A plain role that may be a ring gets a warning.** `needs: 2` over 6 members is right for workers, and stronger than reality for a store. The text does not say which it is, so the verdict stays and `check` warns `QuorumUnstated` when `needs` is at least 2 and at most half of the members. Two sets of `needs` members with nothing in common could then each serve, which no store that reads its own writes allows. Write `replicas`, or `interchangeable: true`. A role with `switchover` gets no warning, since moving load between members says that they are workers.
+**A plain role that may be a ring gets a warning.** `needs: 2` over 6 members is right for workers, and stronger than reality for a store. The text does not say which it is, so the verdict stays and `check` warns `QuorumUnstated` when `needs` is at least 2 and at most half of the members. Two sets of `needs` members with nothing in common could then each serve, which no store that reads its own writes allows. Write `replicas`, or `interchangeable: true`. A role with `switchover` gets no warning, since moving load between members says that they are workers. `import terraform` writes `interchangeable: true` for a Cloudflare pool of which half the origins or fewer have to be healthy.
 
 ## Up condition
 

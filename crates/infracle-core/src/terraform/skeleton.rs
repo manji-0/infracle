@@ -496,6 +496,8 @@ pub enum Field {
     Cidr(String),
     Fulfils(Vec<Fulfil>),
     Needs(u32),
+    /// Any `needs` of the members will do (docs/replicas.md).
+    Interchangeable,
     /// A figure the model must state for the type to check, not one the state holds.
     Switchover(&'static str),
     Replication(&'static str),

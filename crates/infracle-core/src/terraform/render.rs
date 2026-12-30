@@ -198,6 +198,7 @@ fn field(field: &Field, names: &Names) -> Option<String> {
                 .join(", ")
         ),
         Field::Needs(n) => format!("needs: {n}"),
+        Field::Interchangeable => "interchangeable: true".to_string(),
         Field::Switchover(time) => format!("switchover: {time}"),
         Field::Replication(mode) => format!("replication: \"{mode}\""),
         Field::Mode(mode) => format!("mode: \"{mode}\""),
