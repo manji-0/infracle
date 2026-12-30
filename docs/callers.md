@@ -644,16 +644,17 @@ Every grant that the permission sets read (`GRANTS` of `iam_gcp.rs`) counts here
 |---|---|---|
 | `run.routes.invoke` | `write` | Proven where the ingress lets anybody in and the grant is proven. Marked otherwise |
 | `run.services.setIamPolicy` | `grant`, beside its deeds on the service | Whoever has it lets himself in |
-| `run.services.update` | `grant`, marked, where the service is open to anyone and its ingress is restricted | He opens the ingress |
-| `cloudfunctions.functions.invoke`, `cloudfunctions.functions.setIamPolicy`, `cloudfunctions.functions.call` | none | For a function of the 2nd generation the pages ask for `run.routes.invoke` |
+| `run.services.update`, and `cloudfunctions.functions.update` for a function | `grant`, marked, where the service is open to anyone and its ingress is restricted | He opens the ingress |
+| `cloudfunctions.functions.call`, for a function | none, and whoever holds it without a row above is a trace | It runs a function of the 1st generation; no page says that it does not run one of the 2nd |
+| `cloudfunctions.functions.invoke`, `cloudfunctions.functions.setIamPolicy` | none, and no trace. A note where a grant on the function gives the first alone | The page says that the 2nd generation needs the Cloud Run Invoker role instead |
 
-Whoever holds one of these rows is a sender. A channel that is not written has no deeds.
+Whoever holds a row with a deed is a sender. A channel that is not written has no deeds.
 
 **Which resource a grant is on.**
 
 - `google_cloud_run_v2_service_iam_*`, and **`google_cloud_run_service_iam_*`**, which today the import does not read at all: both name a service of Cloud Run, and so the service below a function too, by `service_config.service`. Where the state does not give that, it is the name of the function, with `_` as `-` and in small letters; both are tried, and a difference that is not settled is read as `maybe`.
 - The second type is added to `GRANTS` as well. So its grants give every other deed on a service that their role holds, as those of the first do. On the service below a function they give the calls, and marked what `run.services.update`, `delete` and `setIamPolicy` give on a service (*inference*: to change it changes the function).
-- **On the function itself** (`google_cloudfunctions2_function_iam_*`): a role with `run.routes.invoke` gives whom it names a marked `write`, and he is a sender. `allUsers` and `allAuthenticatedUsers` there are a trace and do not open the service. A role that holds `cloudfunctions.functions.invoke` and not `run.routes.invoke` is a trace, for whomever it names.
+- **On the function itself** (`google_cloudfunctions2_function_iam_*`): a role with `run.routes.invoke` gives whom it names a marked `write`, and he is a sender. `allUsers` and `allAuthenticatedUsers` there are a trace and do not open the service.
 - A grant that does not say its role, its member or what it is on, or a `policy_data` that is null or no JSON, is a trace on every service that it may be on.
 
 A deny policy is not held against a caller: toward reachable, as a `Deny` of the function's policy on AWS. The permission sets read it as they read every other.
@@ -664,7 +665,8 @@ A deny policy is not held against a caller: toward reachable, as a `Deny` of the
 |---|---|
 | `allUsers`, `allAuthenticatedUsers` | Anyone, see above |
 | A service account that parts of the state run as, or may | Those parts, by the readers of P51 (`takers`), pods and logins included. And a trace where somebody else may act as it, see below |
-| A service account of a project of the state, that no part runs as | A trace |
+| A service account of a project of the state, that no part runs as, but by which a push subscription, an `event_trigger` or an Eventarc trigger of the state calls | Nobody by this grant: what fires that resource is read where it calls. The traces below stay |
+| Any other service account of a project of the state, that no part runs as | A trace |
 | A service account of another project; a user, a group, a domain, a federated identity | A part outside the state that may be taken over, as for a topic (S3c) |
 | An account that Google manages (a service agent) | A trace. Not by a grant that the import assumes and the state does not show |
 | `deleted:...` | Nobody |
@@ -674,7 +676,7 @@ A deny policy is not held against a caller: toward reachable, as a `Deny` of the
 
 - A grant on the account, or on its project, a folder or the organization, by which another member than the account itself holds `iam.serviceAccounts.getAccessToken`, `getOpenIdToken`, `signJwt`, `signBlob`, `implicitDelegation`, `actAs`, `setIamPolicy` or `iam.serviceAccountKeys.create`. Not where that member is only pods, which are senders themselves, nor for a grant that the import assumes.
 - A `google_service_account_key` of it. Whoever is given the key by the state is a sender besides.
-- Any other resource of the state, of whatever provider, whose attributes hold its email and which the import does not read as running as it: a v1 service, a function of the 1st generation, a workflow, a scheduler job, the configuration of an API gateway, a connection of BigQuery. Not those of a list by type (`INERT`): IAM, the account itself, its keys, and `google_pubsub_subscription`, whose push is read below.
+- Any other resource of the state, of whatever provider, whose attributes hold its email and which the import does not read as running as it: a v1 service, a function of the 1st generation, a workflow, a scheduler job, the configuration of an API gateway, a connection of BigQuery. Not those of a list by type (`INERT`): IAM, the account itself, its keys, and what is read below as calling by it: `google_pubsub_subscription` and `google_eventarc_trigger`.
 
 ### What calls a service without a grant in the state
 
@@ -688,8 +690,18 @@ A resource that names a service calls it, and the grant that it needs may lie in
 | `event_trigger` of a function with a `pubsub_topic` of the state | The topic delivers to it, as today |
 | Any other `event_trigger` | A trace: whoever writes the bucket, or the like |
 | `google_eventarc_trigger` whose destination is the service | With a topic of the state in `transport`, for messages published to it, the topic delivers to it. Else a trace. One that does not say its destination is a trace on each service |
-| Any other resource, of whatever provider, whose attributes hold a URL or the full name of the service: a scheduler job, a queue or a workflow, an uptime check, Firebase Hosting | A trace. Not those of `INERT`: IAM, monitoring dashboards, `google_cloud_run_domain_mapping`, network endpoint groups (below), `local_*`, outputs |
+| Any other resource, of whatever provider, whose attributes [name the service](#how-a-resource-names-a-service): a scheduler job, a queue, a workflow, an uptime check, Firebase Hosting | A trace. Not those of `INERT`: IAM, monitoring dashboards, `google_cloud_run_domain_mapping`, network endpoint groups (below), `google_clouddeploy_*`, `google_network_management_connectivity_test`, `local_*`, outputs |
 | `iap_enabled: true` on the service | A trace: whom IAP admits |
+
+#### How a resource names a service
+
+Every text of its attributes is searched, inside a longer text too, as the source of a workflow or a document, and one that is Base64 is decoded first. It names the service where it holds:
+
+- the host of one of its addresses, with a scheme and a path or without;
+- its full name, `projects/<project>/locations/<region>/services/<name>` or `.../functions/<name>`, by the id or the number of the project, or the form of the API of v1, `namespaces/<project>/services/<name>`;
+- its short name in an attribute that is known to hold one: `destination.cloud_run_service.service` of `google_eventarc_trigger`, `config.rewrites.run.service_id` of `google_firebase_hosting_version` (without a region: `us-central1`), a `service_name` among the labels of a `monitored_resource`, and `cloud_run.service` and `cloud_function.function` of an endpoint group. The region and the project beside it are compared where they are given. A null in such an attribute, where its block is there, may be any service.
+
+**A document that is not read is a trace on each service:** the `contents` of `google_api_gateway_api_config`, and `openapi_config` and `grpc_config` of `google_endpoints_service`, where one is null or, being Base64, does not decode to text.
 
 **Addresses of a service.** Its `uri`, each of `urls`, for a function `url`, `service_config.uri` and `service_config.gcf_uri`, and any path under one. In front of the host there may be a tag, `<tag>---`. `https://<service>-<number>.<region>.run.app` is of the service of that name and region, whose project number the state may not give. Any other address is of a service only where it may be: `*.run.app` and `*.cloudfunctions.net` of one whose addresses the state does not give in full; and a host that is of neither, of every service, since it may be a domain of its own. A `google_cloud_run_domain_mapping` of the state settles that: to `spec.route_name`.
 
@@ -727,8 +739,10 @@ Each says who calls, where something unknown stood before.
 2. A topic, a subscription or a domain mapping that something named before the state held it.
 3. A resource that a null named.
 4. A `google_project` that gives the number, or the folder, by which a grant is placed elsewhere.
+5. A push subscription or a trigger that calls by an account which nobody used.
+6. A service that a name, or an address, surely is of, where it might be of several before.
 
-No grant, no service, no load balancer, no trigger and no address does.
+No grant, no load balancer and no other service does.
 
 ### Limits foreseen
 
@@ -741,7 +755,12 @@ No grant, no service, no load balancer, no trigger and no address does.
 - Cloud Run jobs, worker pools and instances have no channel. `run.jobs.*` keeps its rows.
 - Who may point a push subscription or a trigger at the service with an account that may call acts as that account (`actAs`), which is a trace.
 
+- **An account that a person uses beside a part or a push subscription** is no trace, unless the state shows a right to act as it: as for a role of AWS that a part takes.
+- **Many services will stay unread.** An Editor of the project holds `run.routes.invoke` and `iam.serviceAccounts.actAs`. One that is an account without a part, as that of a CI, is a trace on each service and topic of the project; so it is with a role of AWS that has `lambda:*`. `override <Service>Calls { sendersUnread: false }` settles it. How many checks of the tracked models change by it is to be counted before the stage is merged, and the user decides.
+
 ### Checks for P54d
+
+**One reading of the grants.** S3c has its own list of grant types, which is why it misses folders and organizations. The reading of the permission sets is to be shared, not a second one extended. A permission that the projection of the role data (`gcp_predefined_roles.tsv`) lacks would read as held by no role, so the projection is made again and its test asks for each new permission. The second reading takes the roles from the whole map, `prototype/permissions/templates/data/gcp-predefined-roles.tsv`.
 
 As for P54b and P54c: a table test for each part of this section; a sample from `terraform` with mock providers, one service for each form; a second reading, `prototype/callers/gcp.py`, written from this section without the code, on random states; the rule of the findings on random and tracked states; planted mistakes; every tracked state against the code before, with each difference explained; the rows through `sources.py`.
 
