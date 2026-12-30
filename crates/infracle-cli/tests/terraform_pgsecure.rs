@@ -512,7 +512,7 @@ const PubsubTopicPartnerIn: Component = { label: "google_pubsub_topic.partner_in
 const PrincipalSyncPartnerProject: Component = { label: "serviceAccount:sync@partner-project.iam.gserviceaccount.com", type: "external", scope: "external", attaches: [Internet], compromisable: true, runsAs: [IdentitySyncPartnerProject], account: GcpProjectPartnerProject }
 const GcpProjectPartnerProject: Account = { label: "partner-project" }
 const GcpProjectShopSynthetic: Account = { label: "shop-synthetic" }
-const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@partner-project.iam.gserviceaccount.com", allow: [write(PubsubTopicPartnerIn)], trusts: [], account: GcpProjectPartnerProject }
+const IdentitySyncPartnerProject: PermissionSet = { label: "serviceAccount:sync@partner-project.iam.gserviceaccount.com", allow: [write(PubsubTopicPartnerIn)], account: GcpProjectPartnerProject }
 
 // note: google_pubsub_topic.partner_in: no subscription in the state delivers the topic
 // note: PrincipalSyncPartnerProject: serviceAccount:sync@partner-project.iam.gserviceaccount.com may publish to google_pubsub_topic.partner_in; read as a part an attacker may take over

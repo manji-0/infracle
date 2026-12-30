@@ -1858,7 +1858,7 @@ fn a_right_on_an_unsaid_account_reaches_those_that_a_grant_names() {
         ),
     ] {
         let calls = on_service(INVOKER, member);
-        assert_eq!(api(&with(json!({}), &[calls.clone()])), before);
+        assert_eq!(api(&with(json!({}), std::slice::from_ref(&calls))), before);
         let on = json!({"service_account_id": null});
         let unsaid = grant("service_account", on, maker, json!("user:ann@example.com"));
         let model = with(json!({}), &[calls, unsaid]);
