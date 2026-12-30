@@ -823,7 +823,7 @@ Each is where the specification is silent, or where the code reads more as reach
 1. **`write` on the calls is proven only where the state shows `INGRESS_TRAFFIC_ALL` or `ALLOW_ALL`.** A null or an unknown word reads as open to a caller, and does not prove that he gets in.
 2. **The deeds on a function by the service below it come from every grant on that service**, one on its project included, and all are marked. The specification names them for a grant on the service itself.
 3. **An account that a part only may run as, and none surely does, is a trace as well.** The part is a sender beside it.
-4. **A Compute Engine default account that the import assumes to hold Editor, and as which no part runs, is a trace** on each service and topic of its project. The specification leaves out the agents of Google under such a grant, and this account is none.
+4. **A Compute Engine default account that the import assumes to hold Editor, and as which no part runs, is a trace** on each service and topic of its project, where a grant names it or gives a right on the accounts of the project. The specification leaves out the agents of Google under such a grant, and this account is none.
 5. **The older service agents**, `service-<number>@<service>.iam.gserviceaccount.com`, are accounts that Google manages.
 6. **A scheduler job or a Dialogflow webhook that does not say what address it calls** is a trace on each service.
 7. **Anyone who may open the ingress of a service that is open to anyone but for that** (`allUsers` with `run.services.update`) gives `sendersAll`.
@@ -871,7 +871,7 @@ As those ask little of who calls, both imports were asked who reaches each servi
 
 | Check | Result |
 |---|---|
-| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 22 tests |
+| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 23 tests |
 | [`terraform-run-calls`](../samples/terraform-run-calls/intent.infra): one service or function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/gcp-run-calls/main.tf)) | 27 checks of who reaches it and three of permissions. Eight are `met`: a private service behind a load balancer and one behind a push subscription among them |
 | `terraform_pgsecure.rs` | The 49 rewrites of a grant, a subscription or a service, each with the lines that it changes, written again from the output. A script compared them with those before the stage: no topic lost a sender or `sendersAll` without getting `sendersUnread`. Read by hand in part |
 | Every tracked state against the code before | Of the 34 states tracked before, 30 are byte for byte the same, exit code and messages included. The other four: `pgsecure`, `gcp-iam-escalation` and its mock get the channels, traces and deeds; `gcp-cloudrun-sql` gets the member of its backend service, and its load balancer, in front of a service that asks IAM, forwards no more |
