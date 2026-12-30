@@ -732,7 +732,7 @@ const Shop: Service = { label: "shop", slo: 99.95, requires: [UserIn, GlobalForw
 - **Cloudflare zones:** Not covered. The `forwardsTo` of a zone holds the DNS records and the load balancer roles. Those roles already `requires` the zone's entry role ([cloudflare.md](./cloudflare.md#c2-generation-from-terraform)). AWS and GCP load balancers behind Cloudflare depend on their targets through this rule. The dependency of a Cloudflare role attaches through that component.
 - **Relation to `override`:** If you `override` a load balancer, copy the generated `requires` and `fulfils: [<name>Entry]` too. Without them, the entry role has no members, and `check` stops with `RoleUnderfilled`. I chose stopping over a verdict that silently comes out stronger.
 - **`drift`:** Unchanged. `requires` and `fulfils` are fields that the [drift check](#drift-check) does not compare. The entry role has no `terraform`, so it is not a declaration to compare.
-- **Remaining limit:** If the service depends only on a flow (`UserIn: Flow = { from: Internet, to: <load balancer> }`) and not on the entry role, the verdict still comes out stronger than reality. A flow's availability looks only at whether the components on the path stop, and does not look at their `requires`. This meaning affects the whole language, so this stage does not change it.
+- **A service that depends only on a flow** (`UserIn: Flow = { from: Internet, to: <load balancer> }`) and not on the entry role gives the same verdict since P55: [what requires a flow](./network.md#what-requires-a-flow) requires its end, here the entry role. Before, the verdict came out stronger than reality.
 
 ## T5 managed data stores
 

@@ -67,6 +67,125 @@ fn without_replicas_the_same_ring_reads_two_of_six_members() {
         out.contains("survives(Ingest, LoseIngA1C1): met  [up]"),
         "{out}"
     );
+    // The verdict is what the text says, so a warning says what else it may mean.
+    assert!(
+        out.contains("warning[QuorumUnstated]: role `Ingesters` is up with any 2 of its 6 members"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_role_that_half_its_members_can_serve_is_asked_what_they_hold() {
+    let warns = |role: &str| check_edited(ROW_STORE, role).contains("[QuorumUnstated]");
+    // `Nodes` has 5 members.
+    assert!(warns("needs: 2 }"));
+    for says in [
+        "needs: 1 }",                        // any one of them: nobody writes a store so
+        "needs: 3 }",                        // a majority
+        "needs: 2, interchangeable: true }", // workers
+        "needs: 2, switchover: 1m }",        // load moves between them
+        "replicas: 3, needs: 2 }",
+        "needs: 3, mode: \"consensus\", replication: \"sync\" }",
+    ] {
+        assert!(!warns(says), "{says}");
+    }
+    // Exactly half: two sets of two can each serve.
+    let four = |needs: u32| {
+        let text = sample_text("replicas/ring.infra")
+            .edit(ROW_STORE, &format!("needs: {needs} }}"))
+            .edit(
+                "const Node5: Pod = { label: \"node 5\", in: ZoneB, fulfils: [Nodes] }\n",
+                "",
+            );
+        let (_dir, path) = fixture(&text);
+        let run = infracle(&["check", &path]);
+        format!("{}{}", run.stdout, run.stderr).contains("[QuorumUnstated]")
+    };
+    assert!(four(2) && !four(3));
+}
+
+#[test]
+fn interchangeable_goes_with_nothing_that_says_what_a_member_holds() {
+    for (field, role) in [
+        ("replicas", "replicas: 3, needs: 2, interchangeable: true }"),
+        (
+            "mode",
+            "needs: 3, mode: \"consensus\", replication: \"sync\", interchangeable: true }",
+        ),
+    ] {
+        let out = check_edited(ROW_STORE, role);
+        assert!(
+            out.contains(&format!(
+                "error[InvalidClause]: `interchangeable` does not go with `{field}`"
+            )),
+            "{out}"
+        );
+    }
+}
+
+/// Cassandra with write `ONE` and read `QUORUM`: a read needs 2 of 3 copies, and a write is on 1.
+#[test]
+fn acks_says_where_a_write_is_and_needs_says_what_serves() {
+    let verdicts = |role: &str| {
+        let text = sample_text("replicas/ring.infra")
+            .edit(ROW_STORE, role)
+            .edit("label: \"query\", slo: 99.9,", "label: \"query\", slo: 99.9, rpo: 0s,")
+            + "\nconst Disk1: Scenario = { label: \"the disk of node 1\", destroys: [Node1] }\nmeetsRpo(Query, Disk1)\n";
+        let (_dir, path) = fixture(&text);
+        let out = infracle(&["verify", &path]).stdout;
+        let of = |check: &str| {
+            let line = out.lines().find(|l| l.starts_with(check)).expect(check);
+            line[check.len() + 2..]
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        (
+            of("meetsRpo(Query, Disk1)"),
+            of("survives(Query, LoseNodes12)"),
+            out,
+        )
+    };
+    let ring = |rest: &str| format!("replicas: 3, needs: {rest}, replication: \"sync\" }}");
+    let (loss, up, out) = verdicts(&ring("2, acks: 1"));
+    assert_eq!((loss.as_str(), up.as_str()), ("unmet", "unmet"), "{out}");
+    assert!(out.contains("all 1 copies of some write"), "{out}");
+    // Neither number alone gives both.
+    let (loss, up, _) = verdicts(&ring("2"));
+    assert_eq!((loss.as_str(), up.as_str()), ("met", "unmet"));
+    let (loss, up, _) = verdicts(&ring("1"));
+    assert_eq!((loss.as_str(), up.as_str()), ("unmet", "met"));
+}
+
+#[test]
+fn acks_is_refused_where_it_says_nothing_or_too_much() {
+    for (role, says) in [
+        (
+            "needs: 3, acks: 1 }",
+            "`acks` applies to a role with `replicas`",
+        ),
+        (
+            "replicas: 3, needs: 2, acks: 1 }",
+            "`acks` says where a write is",
+        ),
+        (
+            "replicas: 3, needs: 1, acks: 2, replication: \"sync\" }",
+            "`acks` is 2 but `needs` is 1",
+        ),
+        (
+            "replicas: 3, needs: 2, acks: 0, replication: \"sync\" }",
+            "acks",
+        ),
+    ] {
+        let out = check_edited(ROW_STORE, role);
+        assert_eq!(
+            out.matches("error[InvalidClause]").count(),
+            1,
+            "{role}: {out}"
+        );
+        assert!(out.contains(says), "{role}: {out}");
+    }
 }
 
 /// The diagnostics `check` prints for the sample with `from` replaced by `to`.

@@ -70,6 +70,14 @@ impl Target {
             Target::Component(c) => Node::Component(c),
         }
     }
+
+    /// The role, for the checks that follow roles only.
+    pub fn role(self) -> Option<RoleId> {
+        match self {
+            Target::Role(r) => Some(r),
+            Target::Flow(_) | Target::Component(_) => None,
+        }
+    }
 }
 
 /// How a dependency's outage reaches the node that requires it (docs/delayed.md).

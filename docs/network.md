@@ -101,9 +101,36 @@ A single path is up when all of the following are up.
 - The common ancestor `P` used by a local route.
 - Every hop on the path. A component hop is up under the existing rule for components: itself, its `in` domains, and the roles and flows it hard-depends on. A link is up when itself and its `in` domains are up. A link with `partOf` is up when that network is up.
 
-The endpoint components themselves are not included. A flow expresses the availability of the pipe, and each node expresses the availability of its endpoint. If `App1` writes `requires: [PayA]`, the availability of `App1` is its own availability AND the availability of the pipe.
+The endpoint components themselves are not included. A flow expresses the availability of the pipe, and each node expresses the availability of its endpoint. What requires a flow requires its end too ([What requires a flow](#what-requires-a-flow)). So if `App1` writes `requires: [PayA]`, the availability of `App1` is its own availability AND that of the pipe AND that of `PayGw`.
 
 A flow is up when any path is up (OR over all paths). Multiplying per-path availabilities would be wrong when paths share a zone or a link. This is the same error found with shared zones (a claimed 99.99978% against a correct 99.94990%). The flow is expressed with circuit AND and `AtLeast { k: 1 }`, and the BDD computes it exactly.
+
+### What requires a flow
+
+<!-- constrained-by #when-a-path-is-up -->
+
+A way to a stopped server is of no use. Until P55 a service that required only the flow to a load balancer was `met` with the load balancer down. So whatever writes a flow in `requires` (a component, a role, a service or a permission set) also requires what the flow leads to.
+
+| `to` of the flow | What is required besides |
+|---|---|
+| A component that fulfils no role | The component |
+| A component that fulfils roles | Each of those roles, not the component |
+| A component of a role that is one shard of a `mode: "shards"` role | The `mode: "shards"` role |
+| A network | Nothing. It is on every path |
+
+- **Held as the flow is.** `soft(F)` is soft on the end, and a grace or `start(F)` applies to it too.
+- **Why the role and not the member.** The way to a database is written to its primary, as `to` names no role. A standby takes over when the primary stops, so to count the primary alone gave a wrong `unmet` in three of the experiment models.
+- **An end that needs the dependant is left out,** since the two would form a cycle. All ends are added first, and those on a cycle are taken out, so the order of the declarations does not matter. It is silent where the dependant is the end or a role that the end fulfils: a load balancer that requires the way to itself. Elsewhere the warning `FlowEndNotCounted` says that only the flow is counted.
+- **A flow asked about by itself is still the pipe:** `survives(F, S)`, its cut sets and its availability leave both ends out.
+- **An end without a figure** leaves the availability `not decided`, as any part without one. Give the payment provider an `estimate`.
+- **The dependency is in the model once** (`crates/infracle-core/src/flow_ends.rs`), so every check reads it: availability, cut sets, recovery time, data loss, the temporal properties and `can(...).during(S)`. `drift` leaves it out, and so do the lines of the diagram, which draws the end with the flow.
+
+**Limits.**
+
+- **A flow to one member of a redundant role** does not say that this member is needed. With it down and the role up, the dependant is up.
+- **The start of a flow is not required.** A service that requires only the flow from a server to a database is up with the server down. Write the server's role in `requires` too.
+
+**What was checked.** [`prototype/flows/ends.py`](../prototype/flows/ends.py) reads the rule a second time, on random models with cycles, soft flows, and ends in no role, one or two. @@
 
 ### Example
 
@@ -156,7 +183,7 @@ If a component `requires` a flow and a hop of that flow `requires` that componen
 | `survives`, `tolerates` | A flow can be the first argument. `fails` and `destroys` in a scenario can name networks and links |
 | Outage count (`maxOutages`) | It reads the circuit, so link failures count toward the outage count |
 | `meetsRto` | A flow's `T` is the minimum over paths of the path's `T` (the maximum of `T` over the path's elements). A network's `T` is the maximum of itself (`maxRepair` if failed), its `in` domains, and its parent. A link's `T` is the maximum of itself and its `in` domains |
-| `meetsRpo` | Unchanged. A flow holds no data. The hard dependencies followed to decide `NoDataRole` do not enter flows |
+| `meetsRpo` | A flow holds no data. The hard dependencies followed to decide `NoDataRole` do not enter its paths, but they do reach [its end](#what-requires-a-flow) |
 | `sla` basis | A link or network with `sla` folds into one event, like a component. Its `in` domains leave the structure function and count as hidden events of `VacuousUnderSla`. The `partOf` parent does not leave (same as `requires`) |
 | Temporal explorer | Basic events of links and networks can also fail and be repaired. A flow is a circuit gate, so property evaluation reads it as is. A link failure does not imply a partition (`Isolate`). Partitions stay events per failover member, as before |
 

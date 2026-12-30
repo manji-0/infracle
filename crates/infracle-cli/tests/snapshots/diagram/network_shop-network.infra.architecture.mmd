@@ -1,6 +1,6 @@
 flowchart LR
   %% infracle diagram --view architecture
-  %% single points of failure: Az1 (LedgerA, PayA, Shop), Az2 (PayB), Igw (PayA, PayB, Shop, UserIn), Internet (PayA, PayB, Shop, UserIn), NatA (PayA, Shop), NatB (PayB), TY2 (LedgerA, Shop), Tokyo (LedgerA, PayA, PayB, Shop, UserIn)
+  %% single points of failure: Az1 (LedgerA, PayA, Shop), Az2 (PayB), Igw (PayA, PayB, Shop, UserIn), Internet (PayA, PayB, Shop, UserIn), Lb (Shop), Ledger (Shop), NatA (PayA, Shop), NatB (PayB), PayGw (Shop), TY2 (LedgerA, Shop), Tokyo (LedgerA, PayA, PayB, Shop, UserIn)
   %% single points of failure of required flows only: none
   subgraph Tokyo["Tokyo<br/>ap-northeast-1<br/>SPOF"]
     subgraph Az1["Az1<br/>ap-northeast-1a<br/>SPOF"]
@@ -12,15 +12,15 @@ flowchart LR
       App2["App2<br/>app (1c)"]
     end
     Igw["Igw<br/>internet gateway<br/>SPOF"]
-    Lb["Lb<br/>ALB"]
+    Lb["Lb<br/>ALB<br/>SPOF"]
   end
   subgraph TY2["TY2<br/>Direct Connect (TY2)<br/>SPOF"]
     Dx1[/"Dx1<br/>専用線 1 (TY2)"/]
     Dx2[/"Dx2<br/>専用線 2 (TY2)"/]
   end
   Internet{{"Internet<br/>インターネット<br/>SPOF"}}
-  PayGw["PayGw<br/>payment gateway"]
-  Ledger["Ledger<br/>台帳 (社内)"]
+  PayGw["PayGw<br/>payment gateway<br/>SPOF"]
+  Ledger["Ledger<br/>台帳 (社内)<br/>SPOF"]
   Shop[["Shop<br/>shop"]]
   Internet --> Igw
   Igw --> Lb
@@ -39,7 +39,7 @@ flowchart LR
   classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
   classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000
   class Shop service
-  class Internet,Igw,NatA,NatB spof
+  class Internet,Igw,NatA,NatB,Lb,PayGw,Ledger spof
   style Tokyo stroke:#d1242f,stroke-width:3px
   style Az1 stroke:#d1242f,stroke-width:3px
   style Az2 stroke:#d1242f,stroke-width:3px

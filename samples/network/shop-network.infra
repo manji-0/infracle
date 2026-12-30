@@ -37,12 +37,15 @@ const NatA: Component = { label: "NAT (1a)", type: "nat", mtbf: 4000h, mttr: 30m
   attaches: [PublicA] }
 const NatB: Component = { label: "NAT (1c)", type: "nat", mtbf: 4000h, mttr: 30m, in: Az2,
   attaches: [PublicB] }
-const Lb: Component = { label: "ALB", type: "lb", in: Tokyo, attaches: [PublicA, PublicB] }
+// Its own failures are left out, as those of the servers.
+const Lb: Component = { label: "ALB", type: "lb", estimate: 100, in: Tokyo, attaches: [PublicA, PublicB] }
 const App1: Component = { label: "app (1a)", type: "vm", in: Az1, attaches: [PrivateA] }
 const App2: Component = { label: "app (1c)", type: "vm", in: Az2, attaches: [PrivateB] }
-const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+// The providers at the far ends, taken as never down (`estimate: 100`): the figures are of our
+// side and the way there. What requires a flow requires its end too (docs/network.md).
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external", estimate: 100,
   attaches: [Internet] }
-const Ledger: Component = { label: "台帳 (社内)", type: "onprem", scope: "external",
+const Ledger: Component = { label: "台帳 (社内)", type: "onprem", scope: "external", estimate: 100,
   attaches: [OnPrem] }
 
 // ---- flows ------------------------------------------------------------------------------

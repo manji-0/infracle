@@ -54,9 +54,11 @@ const App1: Component = { label: "app (1a)", type: "vm", mtbf: 720h, mttr: 45m, 
   attaches: [PrivateA], fulfils: AppTier, requires: [PayA, LedgerA] }
 const App2: Component = { label: "app (1c)", type: "vm", mtbf: 720h, mttr: 45m, in: Az2,
   attaches: [PrivateB], fulfils: AppTier, requires: [PayB, LedgerB] }
-const PayGw: Component = { label: "payment gateway", type: "external", scope: "external",
+// The providers at the far ends, taken as never down (`estimate: 100`): the figures are of our
+// side and the way there. What requires a flow requires its end too (docs/network.md).
+const PayGw: Component = { label: "payment gateway", type: "external", scope: "external", estimate: 100,
   attaches: [Internet] }
-const Ledger: Component = { label: "台帳 (社内)", type: "onprem", scope: "external",
+const Ledger: Component = { label: "台帳 (社内)", type: "onprem", scope: "external", estimate: 100,
   attaches: [OnPrem] }
 
 // ---- flows ------------------------------------------------------------------------------

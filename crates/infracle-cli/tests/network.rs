@@ -1024,8 +1024,7 @@ const X: Network = { label: "x", routes: { Y: L } }
 const Y: Network = { label: "y" }
 const L: Link = { label: "l", estimate: 99, mtbf: 1000h, mttr: 10h, between: [X, Y] }
 const A: Component = { label: "a", type: "vm", scope: "external", attaches: [X] }
-const B: Component = { label: "b", type: "vm", scope: "external", attaches: [Y] }
-const F: Flow = { label: "f", from: A, to: B }
+const F: Flow = { label: "f", from: A, to: Y }
 const Svc: Service = { label: "svc", slo: 99, window: 30d, maxOutages: 5, requires: [F] }
 "#;
 

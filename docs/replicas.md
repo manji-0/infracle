@@ -21,12 +21,14 @@ To get it right, I needed three stages: a role per zone, a logical component for
 
 ## Language additions
 
-Two fields are added to a role.
+These fields are added to a role. `acks` and `interchangeable` came with P55.
 
 | Field | Value | Meaning |
 |---|---|---|
 | `replicas` | integer R, at least 1 | Replicate each piece of data (stream, series, block) to R members |
 | `spreadOver` | name of a domain level (`"zone"`) | Place the R replicas in different domains of this level (zone-aware replication) |
+| `acks` | integer W, from 1 to `needs`. The default is `needs` | A write is acknowledged once W replicas have it. Only [data loss](#data-loss) reads it |
+| `interchangeable` | `true` | On a role without `replicas` and `mode`: any `needs` of the members will do. It changes no verdict and settles the warning `QuorumUnstated` |
 
 In a role with `replicas`, `needs` and `degradedBelow` count replicas among the R replicas of one piece of data, not members.
 
@@ -37,6 +39,9 @@ const Gateways: Role = { label: "store-gateway ring", replicas: 3, needs: 1, spr
 
 - `needs: Q` means that every piece of data must have Q replicas running.
 - `degradedBelow: D` means the role is `degraded` unless every piece of data has D replicas running. D is at least Q and at most R.
+- With `acks`, `needs` is the larger of what a read and a write need. Cassandra with write `ONE` and read `QUORUM` over 3 replicas is `replicas: 3, needs: 2, acks: 1`. An `acks` above `needs` is an error: the role would be up while it refuses writes.
+
+**A plain role that may be a ring gets a warning.** `needs: 2` over 6 members is right for workers, and stronger than reality for a store. The text does not say which it is, so the verdict stays and `check` warns `QuorumUnstated` when `needs` is at least 2 and at most half of the members. Two sets of `needs` members with nothing in common could then each serve, which no store that reads its own writes allows. Write `replicas`, or `interchangeable: true`. A role with `switchover` gets no warning, since moving load between members says that they are workers.
 
 ## Up condition
 
@@ -53,7 +58,7 @@ With `u` units, the role is up when at most `R - Q` units are down. If `R - Q + 
 
 A role without `replicas` has one member per unit and `k = needs`. This is the same as before.
 
-The recovery time (`meetsRto`) is counted over the same units. A unit returns when its slowest member returns, and the role returns at the time of the k-th unit to return. With `replication` and a `destroys`, a unit with a member that lost its disk returns empty. While at least k units kept their data, only those count: a write acknowledged on an empty unit and a stopped one is only on the stopped one, and `meetsRpo` counts it as kept. With fewer, waiting for them alone could never end, so every unit counts again, as before P32: an empty unit rejoins the quorum. The ring has then lost writes when at least `needs` units lost data ([Data loss](#data-loss)); with fewer, as in `replicas: 3, needs: 3` with one unit lost, `meetsRpo` counts no loss and `meetsRto` still reads the empty unit as serving, which is optimistic. Until P32 an empty unit always counted, so `meetsRto` read the ring as up before some writes were back (audit D5).
+The recovery time (`meetsRto`) is counted over the same units. A unit returns when its slowest member returns, and the role returns at the time of the k-th unit to return. With `replication` and a `destroys`, a unit with a member that lost its disk returns empty. While at least k units kept their data, only those count: a write acknowledged on an empty unit and a stopped one is only on the stopped one, and `meetsRpo` counts it as kept. With fewer, waiting for them alone could never end, so every unit counts again, as before P32: an empty unit rejoins the quorum. The ring has then lost writes when at least `acks` units lost data ([Data loss](#data-loss)); with fewer, as in `replicas: 3, needs: 3` with one unit lost, `meetsRpo` counts no loss and `meetsRto` still reads the empty unit as serving, which is optimistic. Until P32 an empty unit always counted, so `meetsRto` read the ring as up before some writes were back (audit D5).
 
 ## Checks
 
@@ -64,7 +69,10 @@ The recovery time (`meetsRto`) is counted over the same units. A unit returns wh
 | `degradedBelow` exceeds `replicas` | `DegradedBelowUnreachable` |
 | Member placement does not give a single domain at the `spreadOver` level (`scope: "global"`, placement in different zones) | `SpreadUnplaced` |
 | No domain at the `spreadOver` level exists in the model (a typo in the level name). One per role, not per member | `SpreadUnplaced` |
-| `spreadOver` without `replicas` | `InvalidClause` |
+| `spreadOver` or `acks` without `replicas` | `InvalidClause` |
+| `acks` without `replication`, or above `needs` | `InvalidClause` |
+| `interchangeable` with `replicas` or `mode` | `InvalidClause` |
+| No `replicas`, `mode`, `switchover` or `interchangeable`, and `needs` is at least 2 and at most half of the members | `QuorumUnstated` (warning) |
 | `mode: "failover"` with `replicas` | `InvalidClause` |
 | `replicas` with a `replication` other than `"sync"` | `InvalidClause` |
 
@@ -73,7 +81,7 @@ The recovery time (`meetsRto`) is counted over the same units. A unit returns wh
 <!-- constrained-by #up-condition -->
 <!-- constrained-by ./rpo.md#computing-the-loss -->
 
-A ring with `replication: "sync"` holds data. It means: "a write that was acknowledged is in at least `needs` replicas". A Loki or Cortex write succeeds when Q of the R replicas accept it, so an acknowledged write may be in only Q replicas. This is a weaker promise than `sync` on a failover role (in all standbys). `async` and `none` cannot be written.
+A ring with `replication: "sync"` holds data. It means: "a write that was acknowledged is in at least `acks` replicas", which is `needs` when it is not written. A Loki or Cortex write succeeds when Q of the R replicas accept it, so an acknowledged write may be in only Q replicas. This is a weaker promise than `sync` on a failover role (in all standbys). `async` and `none` cannot be written.
 
 ```text
 const Ring: Role = { label: "ingester ring", replicas: 3, needs: 2, spreadOver: "zone", replication: "sync" }
@@ -84,9 +92,9 @@ When a scenario's `destroys` makes any member of a unit lose data, that unit cou
 
 | Condition | Loss |
 |---|---|
-| Fewer than `needs` units lost data | 0. Every write keeps a replica |
-| At least `needs` units lost data. A `backsUp` component has not lost its data | The smallest `backupInterval` among them |
-| At least `needs` units lost data. There is no backup | Unbounded |
+| Fewer than `acks` units lost data | 0. Every write keeps a replica |
+| At least `acks` units lost data. A `backsUp` component has not lost its data | The smallest `backupInterval` among them |
+| At least `acks` units lost data. There is no backup | Unbounded |
 
 - Write `backsUp` for a mechanism that moves data out of the ring, such as Loki's flush to S3 (chunk flush, `max_chunk_age`). `backupInterval` is the upper bound on the age of data not yet flushed.
 - Corruption (`corrupts`) follows the rules in [corruption.md](./corruption.md#computing-the-loss), as for other roles.
@@ -95,11 +103,11 @@ When a scenario's `destroys` makes any member of a unit lose data, that unit cou
 
 **The ring counts only writes before the flush.** Flushed data is the backup's data. If the backup is lost, the ring's loss stays 0, and the loss of flushed data appears nowhere. To see it, make the backup component fill a data role (`needs: 1, replication: "none"`), and write `rpo` on the service that reads that data (`Chunks` and `History` in `samples/replicas/ring-rpo.infra`).
 
-**What was checked.** I reproduced the expectations from the Loki and Cortex experiments with `prototype/distributed/*/probe-rpo-replicas.infra`. The 8 rows of the data-loss table in `expected.md` (4 for Loki, 4 for Cortex) are: losing one zone gives 0, losing two zones gives the flush interval, losing the region gives unbounded, and a stop that leaves the disks gives 0. For Loki I tried two more cases. Losing the disks of two machines in different zones gives the flush interval, an expectation derived from a quote in `expected.md` ("you cannot lose two machines"). Two machines in the same zone give 0, an expectation I added after the check. `samples/replicas/ring-rpo.infra` fixes the verdicts. `crates/infracle-core/tests/rpo.rs` compares the loss of random rings with the value from enumerating every combination of replica placement and acknowledgment.
+**What was checked.** I reproduced the expectations from the Loki and Cortex experiments with `prototype/distributed/*/probe-rpo-replicas.infra`. The 8 rows of the data-loss table in `expected.md` (4 for Loki, 4 for Cortex) are: losing one zone gives 0, losing two zones gives the flush interval, losing the region gives unbounded, and a stop that leaves the disks gives 0. For Loki I tried two more cases. Losing the disks of two machines in different zones gives the flush interval, an expectation derived from a quote in `expected.md` ("you cannot lose two machines"). Two machines in the same zone give 0, an expectation I added after the check. `samples/replicas/ring-rpo.infra` fixes the verdicts. `crates/infracle-core/tests/rpo.rs` compares the loss of random rings, with `acks` and without, with the value from enumerating every combination of replica placement and acknowledgment.
 
 ## Remaining limits
 
-- The plain `needs: 2` form still gives a strong verdict with no warning. What is fixed is that a correct form now exists.
+- The plain `needs: 2` form still gives a strong verdict, with the warning `QuorumUnstated` since P55. A `needs` above half of the members gets none: 4 of 6 is still too few for a ring with 3 replicas and quorum 2, which needs 5.
 - A ring serves again without the writes it lost. A store that commits on a majority and cannot serve once a majority's disks are gone (etcd, ZooKeeper) is `mode: "consensus"` ([consensus.md](./consensus.md)), not a ring.
 - Losing the backup leaves the ring's loss at 0. Write flushed data separately as a backup role ([Data loss](#data-loss)).
-- When a write is acknowledged by fewer replicas than the quorum (Cassandra with write `ONE` and read `QUORUM`), writing `needs` as the read quorum makes the loss come out smaller than reality. To see data loss, set `needs` to the number of write acknowledgments.
+- When a write is acknowledged by fewer replicas than `needs` (Cassandra with write `ONE` and read `QUORUM`) and `acks` is not written, the loss comes out smaller than reality. Nothing in the text shows it, so there is no warning. The reason of `meetsRpo` prints how many copies it counts (`a write is on 2`).

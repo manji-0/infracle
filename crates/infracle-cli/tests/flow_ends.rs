@@ -1,0 +1,207 @@
+//! What requires a flow requires what the flow leads to (docs/network.md). The rule on random
+//! models is `prototype/flows/ends.py`; here is each case once.
+
+mod common;
+use common::*;
+
+/// Two web servers behind a load balancer, on one public network. `more` is added at the end.
+fn model(more: &str) -> String {
+    format!(
+        r#"module t.ends
+const Z1: Zone = {{ label: "z1", mtbf: 8760h, mttr: 1h }}
+const Z2: Zone = {{ label: "z2", mtbf: 8760h, mttr: 1h }}
+const Net: Network = {{ label: "internet" }}
+const Lb: Component = {{ label: "lb", type: "lb", mtbf: 8000h, mttr: 1h, scope: "global",
+  attaches: [Net], requires: [Web] }}
+const W1: Component = {{ label: "w1", type: "vm", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], fulfils: [Web] }}
+const W2: Component = {{ label: "w2", type: "vm", mtbf: 800h, mttr: 1h, in: Z2, attaches: [Net], fulfils: [Web] }}
+const Web: Role = {{ label: "web", needs: 1 }}
+const ToLb: Flow = {{ label: "in", from: Net, to: Lb }}
+const ToW1: Flow = {{ label: "to one", from: Net, to: W1 }}
+const LoseLb: Scenario = {{ label: "lb", fails: [Lb] }}
+const LoseW1: Scenario = {{ label: "w1", fails: [W1] }}
+const LoseWeb: Scenario = {{ label: "web", fails: [W1, W2] }}
+{more}"#
+    )
+}
+
+fn verify(more: &str) -> String {
+    let (_dir, path) = fixture(&model(more));
+    let run = infracle(&["verify", &path]);
+    format!("{}{}", run.stdout, run.stderr)
+}
+
+/// The word after `check: ` in what `verify` prints.
+fn says<'a>(out: &'a str, check: &str) -> &'a str {
+    let lead = format!("{check}: ");
+    let line = out.lines().find_map(|l| l.strip_prefix(&lead));
+    line.unwrap_or_else(|| panic!("no {check} in {out}"))
+}
+
+#[test]
+fn a_service_that_requires_only_the_flow_stops_with_the_end_and_with_what_the_end_needs() {
+    let out = verify(
+        r#"const S: Service = { label: "s", slo: 99, requires: [ToLb] }
+survives(S, LoseLb)
+survives(S, LoseW1)
+survives(S, LoseWeb)
+survives(ToLb, LoseLb)
+"#,
+    );
+    assert!(says(&out, "survives(S, LoseLb)").starts_with("unmet"));
+    assert!(says(&out, "survives(S, LoseW1)").starts_with("met"));
+    assert!(says(&out, "survives(S, LoseWeb)").starts_with("unmet"));
+    // Asked about itself, a flow is the pipe.
+    assert!(says(&out, "survives(ToLb, LoseLb)").starts_with("met"));
+    // Every reading has it: the cut sets, and which events the service rests on.
+    for cut in ["{Lb}", "{W1, W2}"] {
+        assert!(out.contains(&format!("    {cut}\n")), "{cut}: {out}");
+    }
+    assert!(!out.contains("FlowEndNotCounted"), "{out}");
+}
+
+#[test]
+fn an_end_that_fulfils_a_role_stands_for_the_role() {
+    let out = verify(
+        r#"const S: Service = { label: "s", slo: 99, requires: [ToW1] }
+survives(S, LoseW1)
+survives(S, LoseWeb)
+"#,
+    );
+    assert!(says(&out, "survives(S, LoseW1)").starts_with("met"));
+    assert!(says(&out, "survives(S, LoseWeb)").starts_with("unmet"));
+}
+
+#[test]
+fn an_end_without_a_figure_leaves_the_service_without_one() {
+    let out = verify(
+        r#"const Pay: Component = { label: "payments", type: "external", scope: "external", attaches: [Net] }
+const ToPay: Flow = { label: "pay", from: Lb, to: Pay }
+const S: Service = { label: "s", slo: 99, requires: [ToPay] }
+"#,
+    );
+    assert!(out.contains("not decided (no figure for Pay)"), "{out}");
+}
+
+#[test]
+fn the_end_is_held_as_the_flow_is() {
+    let out = verify(
+        r#"const S: Service = { label: "s", slo: 99, requires: [Web, soft(ToLb)] }
+survives(S, LoseLb)
+survives(S, LoseLb).fullyUp()
+"#,
+    );
+    assert!(says(&out, "survives(S, LoseLb)").starts_with("met"));
+    assert!(says(&out, "survives(S, LoseLb).fullyUp()").starts_with("unmet"));
+}
+
+#[test]
+fn recovery_and_data_loss_follow_the_flow_to_its_end() {
+    let out = verify(
+        r#"const Db: Component = { label: "db", type: "db", mtbf: 800h, mttr: 1h, maxRepair: 2h, in: Z1, attaches: [Net],
+  fulfils: [Data] }
+const Data: Role = { label: "data", needs: 1, replication: "none" }
+const Api: Component = { label: "api", type: "vm", mtbf: 800h, mttr: 1h, in: Z2, attaches: [Net], requires: [Data] }
+const ToApi: Flow = { label: "api", from: Net, to: Api }
+const S: Service = { label: "s", slo: 99, rto: 1h, rpo: 0s, requires: [ToApi] }
+const Fail: Scenario = { label: "db down", fails: [Db] }
+const Destroy: Scenario = { label: "disk lost", destroys: [Db] }
+meetsRto(S, Fail)
+meetsRpo(S, Destroy)
+"#,
+    );
+    let rto = says(&out, "meetsRto(S, Fail)");
+    assert!(rto.starts_with("unmet") && rto.contains("2h"), "{rto}");
+    let rpo = says(&out, "meetsRpo(S, Destroy)");
+    assert!(rpo.starts_with("unmet") && rpo.contains("Data"), "{rpo}");
+}
+
+/// The dependant is the end: a load balancer that needs the way to itself. Nothing to add, and
+/// nothing to say.
+#[test]
+fn a_component_that_requires_the_flow_to_itself_is_no_cycle() {
+    let text = model(
+        "const S: Service = { label: \"s\", slo: 99, requires: [ToLb] }\nsurvives(S, LoseLb)\n",
+    )
+    .edit("requires: [Web] }", "requires: [Web, ToLb] }");
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["verify", &path]);
+    assert!(says(&run.stdout, "survives(S, LoseLb)").starts_with("unmet"));
+    assert!(!format!("{}{}", run.stdout, run.stderr).contains("FlowEndNotCounted"));
+}
+
+/// Two parts that need the way to each other: neither end is counted, in either order, and each
+/// says so.
+#[test]
+fn ends_that_need_each_other_are_left_out_with_a_warning() {
+    let a = r#"const A: Component = { label: "a", type: "vm", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], requires: [ToB] }
+const ToB: Flow = { label: "b", from: A, to: B }
+"#;
+    let b = r#"const B: Component = { label: "b", type: "vm", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], requires: [ToA] }
+const ToA: Flow = { label: "a", from: B, to: A }
+"#;
+    let rest = r#"const S: Service = { label: "s", slo: 99, requires: [ToA] }
+const LoseB: Scenario = { label: "b", fails: [B] }
+survives(S, LoseB)
+"#;
+    for text in [format!("{a}{b}{rest}"), format!("{b}{a}{rest}")] {
+        let out = verify(&text);
+        assert!(!out.contains("error["), "{out}");
+        assert!(says(&out, "survives(S, LoseB)").starts_with("met"));
+        for (x, f, y) in [("A", "ToB", "B"), ("B", "ToA", "A")] {
+            let warns = format!("warning[FlowEndNotCounted]: `{x}` requires flow `{f}`, whose end `{y}` needs `{x}` itself");
+            assert!(out.contains(&warns), "{warns}: {out}");
+        }
+    }
+}
+
+/// A node of one shard stands for the cache: a user is served by their own shard alone.
+#[test]
+fn an_end_in_a_shard_stands_for_the_whole_cache() {
+    let cache = r#"const N1: Component = { label: "n1", type: "cache", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], fulfils: [Shard1] }
+const N2: Component = { label: "n2", type: "cache", mtbf: 800h, mttr: 1h, in: Z2, attaches: [Net], fulfils: [Shard2] }
+const Shard1: Role = { label: "s1", needs: 1, fulfils: [Cache] }
+const Shard2: Role = { label: "s2", needs: 1, fulfils: [Cache] }
+const Cache: Role = { label: "cache", mode: "shards" }
+const ToN1: Flow = { label: "n1", from: Net, to: N1 }
+"#;
+    let figures = |needs: &str| {
+        let out = verify(&format!(
+            "{cache}const S: Service = {{ label: \"s\", slo: 99, requires: [{needs}] }}\n"
+        ));
+        let line = out.lines().find(|l| l.contains("availability (exact)"));
+        line.unwrap_or_else(|| panic!("{out}")).to_string()
+    };
+    assert_eq!(figures("ToN1"), figures("ToN1, Cache"));
+    assert_ne!(figures("ToN1"), figures("ToN1, Shard1, Shard2"));
+}
+
+/// A permission set that needs a flow (docs/permission-questions.md, Decision 5) needs its end.
+#[test]
+fn a_permission_set_is_of_no_use_while_the_end_of_its_flow_is_down() {
+    let out = verify(
+        r#"const Acc: Account = { label: "acc" }
+const Bucket: Component = { label: "bucket", type: "storage", in: Z2, account: Acc }
+const Ops: PermissionSet = { label: "ops", account: Acc, allow: [read(Bucket)], requires: [ToLb] }
+can(Ops, "read", Bucket)
+can(Ops, "read", Bucket).during(LoseLb)
+"#,
+    );
+    assert!(
+        says(&out, "can(Ops, \"read\", Bucket)").starts_with("met"),
+        "{out}"
+    );
+    let down = says(&out, "can(Ops, \"read\", Bucket) during LoseLb");
+    assert!(down.starts_with("unmet"), "{out}");
+}
+
+/// The end is drawn by the flow already: the picture has no second line that nobody wrote.
+#[test]
+fn the_diagram_draws_no_line_for_an_end() {
+    let (_dir, path) = fixture(&model(
+        "const S: Service = { label: \"s\", slo: 99, requires: [Web, soft(ToLb)] }\n",
+    ));
+    let out = infracle(&["diagram", "--view", "architecture", &path]).stdout;
+    let lines = out.lines().filter(|l| l.contains("S -.") && l.contains("Lb"));
+    assert_eq!(lines.count(), 1, "{out}");
+}

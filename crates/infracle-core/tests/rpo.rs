@@ -221,7 +221,7 @@ fn a_sync_role_never_loses_more_than_the_same_role_with_any_lag() {
 }
 
 /// A ring `Data` (docs/replicas.md): 3 to 6 members in 4 zones over 2 regions, `replicas` R and
-/// `needs` Q drawn to fit, spread over the zones or not, `replication: "sync"`, and up to 2
+/// `needs` Q drawn to fit, `acks` up to Q or not written, spread over the zones or not, `replication: "sync"`, and up to 2
 /// backups.
 fn random_ring(seed: u64) -> String {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x0BAD_CAFE);
@@ -258,8 +258,12 @@ fn random_ring(seed: u64) -> String {
         );
     }
     let spread = if spread { ", spreadOver: \"zone\"" } else { "" };
+    let acks = match rng.between(0, needs) {
+        0 => String::new(),
+        w => format!(", acks: {w}"),
+    };
     text += &format!(
-        "const Data: Role = {{ label: \"d\", replicas: {count}, needs: {needs}{spread}, replication: \"sync\" }}\n"
+        "const Data: Role = {{ label: \"d\", replicas: {count}, needs: {needs}{acks}{spread}, replication: \"sync\" }}\n"
     );
     text += "const S: Service = { label: \"s\", rpo: 5m, requires: [Data] }\n";
     text
@@ -274,9 +278,9 @@ fn subsets(n: usize, k: usize) -> Vec<Vec<usize>> {
 }
 
 /// The loss by brute force: a write is placed on any `replicas` members (one per zone when the
-/// ring spreads), acknowledged by any `needs` of them, and lost when every acknowledged copy is
+/// ring spreads), acknowledged by any `acks` of them (`needs` when it is not written), and lost when every acknowledged copy is
 /// on a destroyed member. Then the newest backup left bounds the loss.
-fn ring_loss_by_enumeration(model: &Model, destroys: &[Basic]) -> Loss {
+fn ring_loss_by_enumeration(model: &Model, acks: usize, destroys: &[Basic]) -> Loss {
     let r = model.role_ids().next().unwrap();
     let role = model.role(r);
     let replicas = role.replicas.as_ref().unwrap();
@@ -292,7 +296,7 @@ fn ring_loss_by_enumeration(model: &Model, destroys: &[Basic]) -> Loss {
         }
     });
     let lost = placements.into_iter().any(|p| {
-        subsets(p.len(), role.needs as usize).iter().any(|acked| {
+        subsets(p.len(), acks).iter().any(|acked| {
             acked
                 .iter()
                 .all(|&i| destroyed.contains(&role.members[p[i]]))
@@ -315,6 +319,12 @@ fn a_ring_loses_what_every_placement_of_its_copies_says() {
     for seed in 0..300u64 {
         let text = random_ring(seed);
         let model = load_model(seed, &text);
+        // Read off the text, so that how the model holds it is under test too.
+        let after = |field: &str| {
+            let (_, tail) = text.split_once(&format!("{field}: "))?;
+            tail.split([',', ' ']).next()?.parse::<usize>().ok()
+        };
+        let acks = after("acks").or(after("needs")).unwrap();
         let all = events(&model);
         let mut rng = Rng(seed ^ 0x5EED);
         for _ in 0..20 {
@@ -325,7 +335,7 @@ fn a_ring_loses_what_every_placement_of_its_copies_says() {
                 .chain(pick(&mut rng, &all, 2))
                 .collect();
             let got = loss(&model, &destroys, &[]);
-            let want = ring_loss_by_enumeration(&model, &destroys);
+            let want = ring_loss_by_enumeration(&model, acks, &destroys);
             assert_eq!(got.loss, want, "seed {seed}, destroys {destroys:?}\n{text}");
             assert!(
                 loss(&model, &more, &[]).loss >= got.loss,

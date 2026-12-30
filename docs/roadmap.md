@@ -64,6 +64,7 @@ On 2026-12-03 the operator decided the following.
 | P51 | Compute that runs as a role: ECS, EKS, Auto Scaling groups, CodeBuild, CloudFormation, Glue, Batch, Step Functions, managed instance groups, GKE, Cloud Run jobs, Composer; what it is given and the code it pulls (audit O4) | P48, P50 | `docs/compute-roles.md` (design first), `prototype/permissions/compute/`, `crates/infracle-core/src/permissions/`, `crates/infracle-core/src/terraform/` |
 | P52 | Questions about permissions that have no form: a positive requirement (`can`), a pattern as the subject and who can reach X, separation of duties, credentials joined with footholds (audit X3) | P44, P47, P49 | `docs/permission-questions.md` (design first), `prototype/permissions/language/`, `crates/infracle-core/src/permissions/`, `crates/infracle-core/src/compromise.rs`, `crates/infracle-core/src/terraform/` |
 | P54 | Who may call a function: function URLs, the right to invoke, API Gateway, load balancers with a function as the target, Cloud Run; a call as a message in the compromise checks | P52 | `docs/callers.md` (design first), `prototype/callers/`, `crates/infracle-core/src/compromise.rs`, `crates/infracle-core/src/terraform/` |
+| P55 | Three ways to write a model that gave a wrong `met`: a service on a flow alone, a ring as a plain `needs`, a write acknowledged by fewer copies than a read needs | P22, P23 | `docs/network.md`, `docs/replicas.md`, `crates/infracle-core/src/flow_ends.rs`, `prototype/flows/` |
 
 P1 and P2 are independent and proceed in parallel. P3 and P4 build on P1.
 
@@ -264,7 +265,7 @@ A generated load balancer only had its target roles in `forwardsTo` and did not 
 - [x] Design: [entry and targets in terraform.md](./terraform.md#entry-and-forwarding-targets)
 - [x] Change: the generator writes `requires`, the entry role, and `// note:`. I rewrote the generated files of the samples, the prototype's expected values (`prototype/terraform/*.expected.infra`), and the examples in `compromise.md` and `cloudflare.md`
 - [x] Verification: the output of the prototype and the generator is byte-identical on 10 samples and 12 configurations. `scripts/gen-oracle.sh` applies `entry_import.py` at the end of the prototype chain, and the test compares against that output. Two tests in `terraform.rs` check that a service depending on the entry stops when it loses its targets (they fail if `requires` is removed) and check entry name collisions
-- [ ] Remaining: if a service depends only on a flow, the verdict is still too strong (the "remaining limit" in [entry and targets](./terraform.md#entry-and-forwarding-targets))
+- [x] Remaining: if a service depends only on a flow, the verdict was too strong. Fixed in P55 ([what requires a flow](./network.md#what-requires-a-flow))
 
 ## P22 Replica rings
 
@@ -276,7 +277,7 @@ In the Loki and Cortex experiment ([prototype/distributed/README.md](../prototyp
 - [x] Design: [replicas.md](./replicas.md)
 - [x] Change: the role fields `replicas` and `spreadOver`. `Model::quorum` returns the unit and k, and the circuit (`circuit.rs`), recovery time (`recovery.rs`), checks (`check.rs`), and the sentences of the placement view read it. There is no new gate. The sample `samples/replicas/`
 - [x] Verification: I rewrote the two models of the experiment in the new syntax (`probe-ring-replicas.infra`), and the verdicts, cut sets, and availability match the hand-written shape. `crates/infracle-cli/tests/replicas.rs` checks that the two ways of writing the sample match and that 7 shapes are rejected. The time-step simulation in `cross_check.rs` counts stopped units independently and compares them with recovery time. Both tests fail under two mutations: putting the k formula back to `needs`, and making unit recovery the first member
-- [ ] Remaining: a plain `needs: 2` still gives a strong verdict with no warning. Drawing "Q of R" in the architecture view is not included. Ring data loss is P23
+- [ ] Remaining: a plain `needs: 2` still gives a strong verdict, with a warning since P55. Drawing "Q of R" in the architecture view is not included. Ring data loss is P23
 
 ## P23 Data loss in replica rings
 
@@ -288,7 +289,7 @@ In the Loki and Cortex experiment, loss of data before a flush could not be writ
 - [x] Design: [data loss in replicas.md](./replicas.md#data-loss). I rewrote "k-of-n is not included" in [rpo.md](./rpo.md)
 - [x] Change: allow `replication: "sync"` on a `replicas` role. `role_rule` in `loss.rs` gets 2 rows that count units that lost data (`QuorumKept`, `QuorumLost`). A ring that lost data does not wait for a restore (`lost` in `recovery.rs`). The sample `samples/replicas/ring-rpo.infra`
 - [x] Verification: `prototype/distributed/*/probe-rpo-replicas.infra` reproduced the 8 rows of `expected.md` and 2 added for Loki (disks of 2 members in different zones, and 2 members in the same zone). `rpo.rs` compares the loss of random rings with an enumeration of replica placements and acknowledgement sets, and checks that adding more broken items never lowers the loss. The simulation in `cross_check.rs` independently counts that a ring holding data does not wait for a restore. Replacing `needs` with `replicas`, and making a ring wait for a restore, each make a test fail
-- [ ] Remaining: for a setup where a write is acknowledged by fewer members than the quorum, the loss can come out small depending on how `needs` is written. Even if a backup is lost, the ring's loss is 0 (write flushed data as the backup role)
+- [ ] Remaining: a write acknowledged by fewer members than the quorum is written with `acks` since P55. Even if a backup is lost, the ring's loss is 0 (write flushed data as the backup role)
 
 ## P24 Dependencies that take effect after a delay
 
@@ -426,6 +427,7 @@ Under `--basis sla` a role with `sla` folded into one event whatever its members
 - [x] P54c (2026-12-29): `import terraform` writes who may call through Amazon API Gateway: a channel for each kind of authorization of an API, which delivers to functions, queues, topics, VPC links and load balancers, and a trace where something is not read ([Implemented (P54c)](./callers.md#implemented-p54c)). The user confirmed its departures from the specification on 2026-12-30.
 - [x] P54d (2026-12-30): `import terraform` writes who may call a Cloud Run service or function, reads the publishers of Pub/Sub topics as strictly, and reads serverless endpoint groups behind a load balancer ([Implemented (P54d)](./callers.md#implemented-p54d)). The user confirmed its departures and the [changed verdicts](./callers.md#changed-verdicts-of-p54d) on 2026-12-30. The second reading, `prototype/callers/gcp.py`, finds no wrong `met` on 40000 random states.
 - [x] P54: the design is in [callers.md](./callers.md), with `prototype/callers/probe.py`. The user took every recommended Decision (eight) on 2026-12-29. Stages: P54a (language and checks), P54b (AWS functions), P54c (API Gateway and load balancers), P54d (Google Cloud).
+- [ ] P55 (2026-12-30): what requires a flow requires its end ([network.md](./network.md#what-requires-a-flow)); the warning `QuorumUnstated` and the fields `interchangeable` and `acks` on a role ([replicas.md](./replicas.md#language-additions)). @@
 
 ## P6 Profiles and built-in presets
 
