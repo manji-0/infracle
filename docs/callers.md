@@ -812,7 +812,7 @@ As for P54b and P54c: a table test for each part of this section; a sample from 
 - **`<Service>Calls`** and its role, after every other declaration of the resources; the permission sets stay last. The names of an earlier import stay. A principal that only calls is declared after the channels.
 - **On a topic**, `sendersUnread: true` beside its `senders` where the state shows a trace. One note on the topic or the service lists every trace.
 - **A service behind an endpoint group** fulfils the backend service. The load balancer `requires` it, and `forwardsTo` it only where the service is open to anyone and nothing in front of it asks. Else a note says why: `it lets nobody in to ...`.
-- **Permission sets** get `write(<Service>Calls)` and `grant(<Service>Calls)`, and `grant(<Topic>)`.
+- **Permission sets** get `write(<Service>Calls)` and `grant(<Service>Calls)`, `write(<Topic>)` and `grant(<Topic>)`. The channels of the calls and the topics have `account` and `shareable: true`, so that a `grant` on them counts.
 
 The code is `crates/infracle-core/src/terraform/iam_gcp/holders.rs` (who holds a permission: the reading of the permission sets, run once before the topics are declared), `iam_gcp/calls.rs` (the rows), and `pubsub/`: `who.rs` (the callers), `callees.rs` (services, their addresses and ingress), `named.rs` (what names them) and `groups.rs` (endpoint groups).
 
@@ -824,48 +824,52 @@ Each is where the specification is silent, or where the code reads more as reach
 2. **The deeds on a function by the service below it come from every grant on that service**, one on its project included, and all are marked. The specification names them for a grant on the service itself.
 3. **An account that a part only may run as, and none surely does, is a trace as well.** The part is a sender beside it.
 4. **A Compute Engine default account that the import assumes to hold Editor, and as which no part runs, is a trace** on each service and topic of its project. The specification leaves out the agents of Google under such a grant, and this account is none.
-5. **The older service agents**, `service-<number>@<service>.iam.gserviceaccount.com` and `<number>@cloudbuild.gserviceaccount.com`, are accounts that Google manages.
-6. **A host that is of no known service is of every service only where an attribute is known to be called**: the endpoint of a push subscription, the target of a scheduler job, a task queue, an uptime check, a Dialogflow webhook, and the `http_endpoint` of an Eventarc trigger. In any other text such a host may be anything, and each text with a domain in it would be a trace on each service.
+5. **The older service agents**, `service-<number>@<service>.iam.gserviceaccount.com`, are accounts that Google manages.
+6. **A scheduler job or a Dialogflow webhook that does not say what address it calls** is a trace on each service.
 7. **Anyone who may open the ingress of a service that is open to anyone but for that** (`allUsers` with `run.services.update`) gives `sendersAll`.
 8. **A name that surely is of one service is not of those that it only may be of.** An endpoint group that may be of one service alone gets it as a member, and there is a trace beside. `iap` without a value for `enabled` does not count as on.
 9. **An Eventarc trigger stays under `// not modeled:`** unless it delivers a topic of the state. One for other events is a trace on the topic of its `transport` too. A null `dead_letter_topic` is a trace on each topic, and so is one on each service where the state does not say whether an event triggers a function.
 10. **A topic whose project the state does not give is read as of any**, and a grant that may name several topics counts for each.
+11. **One grant can move a check from `unmet` to `not decided`.** What anyone may call names no principal, and a user is a part of the model only by a channel that names him. So a grant to `allUsers` can take him out of it, and with him what his own rights let him do in a check with permissions. The specification says that no grant moves a check toward `met`. The trace on what he may act as stays, so it does not get to `met`. `tracked.py` found two such checks on an earlier form of `gcp-run-calls`, and finds none now.
+12. **Whoever may make ID tokens of an account is a sender, and the trace that somebody else may act as the account stays.** The specification says the first in one section and the second in another.
+13. **A folder or an organization that the state does not place may be above a project** also for an entitlement and for a grant that does not say to whom, as the permission sets read it for every other grant.
 
 ### Limits of P54d
 
 - The [limits foreseen](#limits-foreseen-1) hold. How many checks change is under [Changed verdicts](#changed-verdicts-of-p54d).
 - **A backend service whose only backend is a group with a `url_mask` and no name has no member**, so `check` still rejects the model (`RoleUnderfilled`). The specification forbids `fulfils` there. The note names the services that it may be.
-- **`pubsub.topics.update` makes no sender.** Whoever has it may give the topic a source of messages (`ingestion_data_source_settings`). The specification does not name it. The roles that hold it and not `pubsub.topics.publish` are custom ones.
+- **ID tokens are followed for one step.** Whoever makes those of an account that itself calls only by the ID tokens of another gets nothing by it but a trace on what that one calls.
 - **A firewall that names a service account by its email is a trace on what that account may call or publish to**, as any resource beside `INERT`. It lets nobody act as the account. So `sendersUnread` comes from it on many topics of `pgsecure`, where another trace stands beside it each time.
-- **What anyone may call names no principal.** A user is a part of the model only by a channel that names him, so one more grant to `allUsers` can take him out of it, and with him what his own rights let him do in a check with permissions. The trace on what he may act as stays, so the check is `not decided` and not `met`. It is so on AWS too.
 
 ### Changed verdicts of P54d
 
 **No check that the repository tracks changes its verdict:** 13 `// expect:` checks on models from these states (11 of `terraform-pubsub-secure`, 2 of `terraform-memorystore`) and the eight of `p45-checks`.
 
-As those ask little of who calls, both imports were asked who reaches each service and topic at 0 and 1 parts, and which permission set may write or delete it. Two states move:
+As those ask little of who calls, both imports were asked who reaches each service and topic at 0 and 1 parts, and which permission set may write or delete it, with one foothold and without. Two states move:
 
 | State | As imported | With `noUnseenCallers: true` on the account |
 |---|---|---|
-| `pgsecure` | 9 `met` become `not decided`: five topics at 0 parts, four of them with permissions as well | 57: 9 on who reaches it, 8 of those with permissions, 40 `cannot(...).withFootholds(1)` |
-| `gcp-iam-escalation` | None. Two `cannot(...).withFootholds(1)` go from `not decided` to `unmet` | 8 `met` become `not decided`, and 2 `unmet` |
+| `pgsecure`, 778 answers | 9 `met` become `not decided`: five topics at 0 parts, four of them with permissions as well | 57 `met` become `not decided`: 9 on who reaches it, 8 of those with permissions, 40 `cannot(...).withFootholds(1)` |
+| `gcp-iam-escalation`, 112 answers | 6 `met` and 9 `not decided` become `unmet` | 2 `met` become `not decided`, 14 `met` and one `not decided` become `unmet` |
 
-- **In `pgsecure` one trace is on every service and topic:** the account `shop-ci`, an Editor of the project, as which no part of the state runs. It would do alone. Beside it are Editor's right to act as the accounts, two service agents of Google, and three firewalls that hold an email.
-- **In `gcp-iam-escalation`** it is the account `deployer`, without a part, on the service.
+- **In `pgsecure` one trace is on every service and topic but `open`:** the account `shop-ci`, an Editor of the project, as which no part of the state runs. It would do alone. Beside it are Editor's right to act as the accounts, two service agents of Google, and three firewalls that hold an email.
+- **In `gcp-iam-escalation` the `unmet` are right.** `ops@example.com` may make ID tokens of every account of the project, and so call the service as `deployer`. He costs one part. The two `not decided` are the check at 0 parts, by the account `deployer`, without a part.
+- **`gcp-cloudrun-sql` cannot be compared.** The model that the import wrote before does not pass `check`.
 - `override <Channel> { sendersUnread: false }` settles a channel, once somebody has looked these callers up.
 
 ### Checked for P54d
 
 | Check | Result |
 |---|---|
-| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 11 tests |
-| [`terraform-run-calls`](../samples/terraform-run-calls/intent.infra): one service or function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/gcp-run-calls/main.tf)) | 24 checks of who reaches it and three of permissions. Eight are `met`: a private service behind a load balancer and one behind a push subscription among them |
-| `terraform_pgsecure.rs` | The 49 rewrites of a grant, a subscription or a service, each with the lines that it changes, written again and read by kind |
+| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 14 tests |
+| [`terraform-run-calls`](../samples/terraform-run-calls/intent.infra): one service or function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/gcp-run-calls/main.tf)) | 27 checks of who reaches it and three of permissions. Eight are `met`: a private service behind a load balancer and one behind a push subscription among them |
+| `terraform_pgsecure.rs` | The 49 rewrites of a grant, a subscription or a service, each with the lines that it changes, written again from the output. A script compared them with those before the stage: no topic lost a sender or `sendersAll` without getting `sendersUnread`. Read by hand in part |
 | Every tracked state against the code before | Of the 34 states tracked before, 30 are byte for byte the same, exit code and messages included. The other four: `pgsecure`, `gcp-iam-escalation` and its mock get the channels, traces and deeds; `gcp-cloudrun-sql` gets the member of its backend service, and its load balancer, in front of a service that asks IAM, forwards no more |
-| [`tracked.py --google`](../prototype/callers/tracked.py): one more grant, key, trigger, name or push on each tracked state | 4 states, 469 additions, 464956 verdicts, none toward `met`. Two go from `unmet` to `not decided`, by the last of the [limits](#limits-of-p54d). With `--aws`, 792 additions, none toward `met` |
+| [`tracked.py --google`](../prototype/callers/tracked.py): one more grant, key, trigger, name or push on each tracked state | 4 states, 592 additions, 709228 verdicts, none toward `met`. With `--aws`, 792 additions, none toward `met`. The rule was not asked on random states of Google Cloud |
 | [`mutants.py`](../prototype/callers/mutants.py) `run:` | 52 mistakes in the new code, asked of the tests alone, which see all. Seven were seen only after rows were added for them |
-| [`sources.py`](../prototype/callers/sources.py): `--pages` and `--rows-google` | Each quote of Google Cloud stands on its page. 12 permissions that the import reads, 27 that change a service, a function or a topic, each with a row or a reason |
-| Import of a large state | 300 services, each with an account, two grants, a topic and a push subscription: 1.5 s, and 1.1 s before the stage. The output grows from 1.8 MB to 10.7 MB, since each of the 100 accounts that may call every service is a sender of each |
+| [`sources.py`](../prototype/callers/sources.py): `--pages` and `--rows-google` | Each quote of Google Cloud stands on its page. 13 permissions that the import reads, 27 that change a service, a function or a topic, each with a row or a reason |
+| `probe.py --strict` | Passes |
+| Import of a large state | 300 services, each with an account, two grants, a topic and a push subscription: 2.0 s, and 1.3 s before the stage. With an endpoint group and a backend service for each: 3.0 s, and 1.8 s before. The output grows from 1.8 MB to 10.7 MB, since each of the 100 accounts that may call every service is a sender of each |
 
 A second reading from the specification alone, `prototype/callers/gcp.py`, is not part of this branch, and nothing here was compared with it.
 

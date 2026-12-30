@@ -704,6 +704,13 @@ impl<'a> Reading<'a> {
         fulfils: &HashMap<&Address, Vec<Fulfil>>,
         groups: &[Group<'a>],
     ) -> Result<(), BuildError> {
+        let backends = self.ids.of_types(&BACKEND_SERVICES).into_iter();
+        let backends: Vec<(&Address, BTreeSet<usize>)> = backends
+            .map(|b| {
+                let behind = groups::behind(self.ids, b, groups).0.into_iter();
+                (&b.address, behind.filter_map(|g| g.member).collect())
+            })
+            .collect();
         for (i, c) in self.callees.iter().enumerate() {
             let r = c.of;
             let preset = match c.is_function() {
@@ -712,10 +719,9 @@ impl<'a> Reading<'a> {
             };
             let region = p.region_named(require(r, "location")?);
             let mut roles = fulfils.get(&r.address).cloned().unwrap_or_default();
-            for b in self.ids.of_types(&BACKEND_SERVICES) {
-                let (behind, _) = groups::behind(self.ids, b, groups);
-                if behind.iter().any(|g| g.member == Some(i)) && p.is_declared(&b.address) {
-                    roles.push(plain(Identity::Resource(b.address.clone())));
+            for (b, behind) in &backends {
+                if behind.contains(&i) && p.is_declared(b) {
+                    roles.push(plain(Identity::Resource((*b).clone())));
                 }
             }
             if is_used(&self.calls[i]) {

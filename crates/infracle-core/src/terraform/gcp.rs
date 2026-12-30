@@ -58,6 +58,8 @@ pub(super) struct Gcp<'a> {
     /// The backend services, in the order of the state, with the instances of the unmanaged
     /// instance groups they send to.
     backends: Vec<(&'a Resource, Vec<&'a Resource>)>,
+    /// The services and the functions that a backend service sends to by an endpoint group.
+    serverless: HashMap<&'a Address, Vec<Address>>,
 }
 
 /// What the analysis cannot write into a declaration: the notes about routes whose network is
@@ -165,6 +167,7 @@ impl<'a> Gcp<'a> {
         let callees = Callee::all(ids);
         let groups = groups::of_state(ids, &callees);
         let mut backends = Vec::new();
+        let mut serverless = HashMap::new();
         for service in ids.of_types(&BACKEND_SERVICES) {
             let mut instances: Vec<&'a Resource> = Vec::new();
             let scales = scales_capacity(service);
@@ -223,12 +226,16 @@ impl<'a> Gcp<'a> {
                 }
             }
             backends.push((service, instances));
+            let behind = groups::behind(ids, service, &groups).0.into_iter();
+            let of = behind.filter_map(|g| Some(callees[g.member?].of.address.clone()));
+            serverless.insert(&service.address, of.collect());
         }
         (
             Gcp {
                 internet,
                 network_notes,
                 backends,
+                serverless,
             },
             notes,
         )
@@ -468,11 +475,14 @@ pub(super) fn router_nat(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
 pub(super) fn backend_service(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let instances = p.gcp.members(r).iter().map(|i| i.address.clone());
     let mut members: Vec<Address> = instances.collect();
-    let callees = Callee::all(p.ids);
-    let groups = groups::of_state(p.ids, &callees);
-    for g in groups::behind(p.ids, r, &groups).0 {
-        members.extend(g.member.map(|i| callees[i].of.address.clone()));
-    }
+    members.extend(
+        p.gcp
+            .serverless
+            .get(&r.address)
+            .into_iter()
+            .flatten()
+            .cloned(),
+    );
     p.declare(r, Ty::Role, vec![Field::Needs(1), Field::Members(members)]);
     Ok(())
 }

@@ -11,11 +11,13 @@ flowchart LR
     CloudRunV2ServiceSEvented["CloudRunV2ServiceSEvented<br/>google_cloud_run_v2_service.s[#quot;evented#quot;]"]
     CloudRunV2ServiceSGuarded["CloudRunV2ServiceSGuarded<br/>google_cloud_run_v2_service.s[#quot;guarded#quot;]"]
     CloudRunV2ServiceSIap["CloudRunV2ServiceSIap<br/>google_cloud_run_v2_service.s[#quot;iap#quot;]"]
+    CloudRunV2ServiceSMinted["CloudRunV2ServiceSMinted<br/>google_cloud_run_v2_service.s[#quot;minted#quot;]"]
     CloudRunV2ServiceSNetworks["CloudRunV2ServiceSNetworks<br/>google_cloud_run_v2_service.s[#quot;networks#quot;]"]
     CloudRunV2ServiceSOlder["CloudRunV2ServiceSOlder<br/>google_cloud_run_v2_service.s[#quot;older#quot;]"]
     CloudRunV2ServiceSOpen["CloudRunV2ServiceSOpen<br/>google_cloud_run_v2_service.s[#quot;open#quot;]"]
     CloudRunV2ServiceSPartner["CloudRunV2ServiceSPartner<br/>google_cloud_run_v2_service.s[#quot;partner#quot;]"]
     CloudRunV2ServiceSPrivate["CloudRunV2ServiceSPrivate<br/>google_cloud_run_v2_service.s[#quot;private#quot;]"]
+    CloudRunV2ServiceSProxied["CloudRunV2ServiceSProxied<br/>google_cloud_run_v2_service.s[#quot;proxied#quot;]"]
     CloudRunV2ServiceSPushed["CloudRunV2ServiceSPushed<br/>google_cloud_run_v2_service.s[#quot;pushed#quot;]"]
     CloudRunV2ServiceSScheduled["CloudRunV2ServiceSScheduled<br/>google_cloud_run_v2_service.s[#quot;scheduled#quot;]"]
     CloudRunV2ServiceSStored["CloudRunV2ServiceSStored<br/>google_cloud_run_v2_service.s[#quot;stored#quot;]"]
@@ -31,10 +33,12 @@ flowchart LR
     CloudRunV2ServiceSCalledCalls["CloudRunV2ServiceSCalledCalls<br/>google_cloud_run_v2_service.s[#quot;called#quot;] (calls)"]
     CloudRunV2ServiceSGuardedCalls["CloudRunV2ServiceSGuardedCalls<br/>google_cloud_run_v2_service.s[#quot;guarded#quot;] (calls)"]
     CloudRunV2ServiceSIapCalls["CloudRunV2ServiceSIapCalls<br/>google_cloud_run_v2_service.s[#quot;iap#quot;] (calls)"]
+    CloudRunV2ServiceSMintedCalls["CloudRunV2ServiceSMintedCalls<br/>google_cloud_run_v2_service.s[#quot;minted#quot;] (calls)"]
     CloudRunV2ServiceSNetworksCalls["CloudRunV2ServiceSNetworksCalls<br/>google_cloud_run_v2_service.s[#quot;networks#quot;] (calls)"]
     CloudRunV2ServiceSOlderCalls["CloudRunV2ServiceSOlderCalls<br/>google_cloud_run_v2_service.s[#quot;older#quot;] (calls)"]
     CloudRunV2ServiceSOpenCalls["CloudRunV2ServiceSOpenCalls<br/>google_cloud_run_v2_service.s[#quot;open#quot;] (calls)"]
     CloudRunV2ServiceSPartnerCalls["CloudRunV2ServiceSPartnerCalls<br/>google_cloud_run_v2_service.s[#quot;partner#quot;] (calls)"]
+    CloudRunV2ServiceSProxiedCalls["CloudRunV2ServiceSProxiedCalls<br/>google_cloud_run_v2_service.s[#quot;proxied#quot;] (calls)"]
     CloudRunV2ServiceSScheduledCalls["CloudRunV2ServiceSScheduledCalls<br/>google_cloud_run_v2_service.s[#quot;scheduled#quot;] (calls)"]
     CloudRunV2ServiceSStoredCalls["CloudRunV2ServiceSStoredCalls<br/>google_cloud_run_v2_service.s[#quot;stored#quot;] (calls)"]
     CloudRunV2ServiceSUncheckedCalls["CloudRunV2ServiceSUncheckedCalls<br/>google_cloud_run_v2_service.s[#quot;unchecked#quot;] (calls)"]
@@ -46,6 +50,7 @@ flowchart LR
   GlobalForwardingRuleLbBehind["GlobalForwardingRuleLbBehind<br/>google_compute_global_forwarding_rule.lb[#quot;behind#quot;]"]
   GlobalForwardingRuleLbIap["GlobalForwardingRuleLbIap<br/>google_compute_global_forwarding_rule.lb[#quot;iap#quot;]"]
   GlobalForwardingRuleLbPrivate["GlobalForwardingRuleLbPrivate<br/>google_compute_global_forwarding_rule.lb[#quot;private#quot;]"]
+  GlobalForwardingRuleLbProxied["GlobalForwardingRuleLbProxied<br/>google_compute_global_forwarding_rule.lb[#quot;proxied#quot;]"]
   PubsubTopicTFeed["PubsubTopicTFeed<br/>google_pubsub_topic.t[#quot;feed#quot;]"]
   PubsubTopicTNews["PubsubTopicTNews<br/>google_pubsub_topic.t[#quot;news#quot;]"]
   PubsubTopicTSink["PubsubTopicTSink<br/>google_pubsub_topic.t[#quot;sink#quot;]"]
@@ -55,6 +60,7 @@ flowchart LR
   GlobalForwardingRuleLbBehind --> CloudRunV2ServiceSBehind
   GlobalForwardingRuleLbIap --> CloudRunV2ServiceSIap
   GlobalForwardingRuleLbPrivate --> CloudRunV2ServiceSPrivate
+  GlobalForwardingRuleLbProxied --> CloudRunV2ServiceSProxied
   classDef service fill:#1f2328,stroke:#1f2328,color:#fff
   classDef spof fill:#ffe5e5,stroke:#d1242f,stroke-width:3px,color:#000
   classDef flowspof fill:#fff1db,stroke:#bc6c00,stroke-width:2px,stroke-dasharray:6 4,color:#000

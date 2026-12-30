@@ -480,6 +480,8 @@ The pages say a GCP update of compute needs `actAs` on its runtime account. This
 
 **Recommended: (a).** It changes only `roles/iam.serviceAccountOpenIdTokenCreator`, since every other role that holds `getOpenIdToken` also holds `getAccessToken`.
 
+Since P54d the import writes who may call a Cloud Run service. There the token counts: whoever makes ID tokens of an account gets a marked `write` on what that account may call ([callers.md](./callers.md#added-after-the-second-reading)).
+
 ### Decision 11: `iam:PassedToService`
 
 This changes the P45 [Conditions](./iam-import.md#conditions) line "read as not limiting, with no note".

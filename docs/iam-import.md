@@ -174,11 +174,12 @@ Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions an
 | Permission | Deed | Target |
 |---|---|---|
 | `iam.serviceAccounts.actAs` | `pass` | the account |
-| `iam.serviceAccounts.getAccessToken`, `implicitDelegation`, `signBlob`, `signJwt`; `iam.serviceAccountKeys.create` | `assume` | the account. `getOpenIdToken` gives nothing (P47 Decision 10) |
+| `iam.serviceAccounts.getAccessToken`, `implicitDelegation`, `signBlob`, `signJwt`; `iam.serviceAccountKeys.create` | `assume` | the account. `getOpenIdToken` gives nothing (P47 Decision 10) but, since P54d, a marked `write` on the calls of the Cloud Run services that the account may call |
 | `iam.serviceAccounts.create` | a created set `ServiceAccountCreated<Project>` | every project the grant reaches (P47) |
 | `iam.serviceAccounts.setIamPolicy` | `assume` (the caller grants itself a token role) | the account (*inference*, D-indirect) |
 | `resourcemanager.projects.setIamPolicy`, `folders.setIamPolicy`, `organizations.setIamPolicy` | `grant` of that `Account`; a folder or organization grant reaches the projects below by `partOf`, or by a direct `grant` where the state does not say what lies above them (P47, O1 and O2; P50e) | the project, folder or organization |
 | `pubsub.topics.publish` / `pubsub.subscriptions.consume` / `pubsub.topics.delete` / `pubsub.topics.setIamPolicy` (P54d) | `write` / `read` / `delete` / `grant` | the topic (subscriptions fold into it, as in S3c) |
+| `pubsub.topics.update`, `pubsub.subscriptions.update` (P54d) | `write`, marked | the topic, and that of the subscription: a transformation rewrites its messages |
 | `storage.*` | the rows of [data-policies.md, Decision 11](./data-policies.md#decision-11-cloud-storage) (P50) | the bucket |
 | `secretmanager.*`, `cloudkms.*` | the rows of [data-policies.md, Decision 12](./data-policies.md#decision-12-which-other-stores) and [Implemented (P50e)](./data-policies.md#implemented-p50e) | the secret; the key, or every key of the ring |
 | `run.services.update` / `run.services.delete` | `write` (takeover, only with `actAs` on every account the service runs as, P47 Decision 9) / `delete` | the Cloud Run service |
