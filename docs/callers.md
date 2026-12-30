@@ -731,6 +731,42 @@ A part that a relay forwards to is called by it (P54a, [departure 11](#departure
 - **Dead letters:** a subscription whose topic is not in the state and whose dead letters go to a topic that is, is a trace on that one. That Pub/Sub asks for a right of its service agent there is not read.
 - **Pull subscriptions** keep the reading of S3c for who receives, with the grant types above.
 
+### Added after the second reading
+
+The second reading was written from the sections above and the pages of Google. It found where they are narrower than the pages. What follows adds to them, and wins where it differs.
+
+**Rights.**
+
+| Permission | Read as |
+|---|---|
+| `resourcemanager.projects.setIamPolicy`, `.folders.`, `.organizations.`, that covers the project of the service or topic | Whoever holds it is a sender: it ["allows the user to grant all other permissions"](https://docs.cloud.google.com/resource-manager/docs/access-control-proj). No deed on the channel: the permission sets have its `grant` on the `Account`. It is a right to act as each account of the project too |
+| `iam.serviceAccounts.getOpenIdToken` on an account | Whoever holds it has a marked `write` on each `<Service>Calls` on which that account has one, and is a sender: a caller has to ["provide an ID token"](https://docs.cloud.google.com/functions/docs/securing/authenticating). It gives nothing else, as before |
+| `pubsub.topics.update` | A marked `write` on the topic: a [transformation](https://docs.cloud.google.com/pubsub/docs/smts/smts-overview) that a topic has rewrites each message |
+| `pubsub.subscriptions.update`, on a subscription or its project | The same on the topic of the subscription (*inference*) |
+
+Whoever holds a row with a deed is a sender, as above. The channels of the calls and the topics have their `account`, and `shareable: true`, without which a `grant` says nothing.
+
+**Traces.**
+
+- A `google_privileged_access_manager_entitlement` whose roles hold a permission that calls or publishes, or that lets one act as an account that may, on whatever its `parent` covers: whoever is eligible may ask to be ["granted the roles"](https://docs.cloud.google.com/iam/docs/pam-overview). One that does not say its roles or its parent is a trace on each service and topic.
+- IAP on a backend service in front of a service, open to anyone or not, where the ingress lets that load balancer in: IAP calls [by an account of its own](https://docs.cloud.google.com/iap/docs/enabling-cloud-run), whose grant may lie elsewhere.
+- `config.rewrites.function` of `google_firebase_hosting_version`, on each function of that name.
+- `serverless_deployment.resource` of an endpoint group, on each service of that name in its region and project, or on each of them where it is null. It gives no `fulfils`.
+- The `oidc_token.audience` of a push subscription that names a service, where the subscription pushes to an address that is not of that service: whoever receives it has a token for the service (*inference*).
+
+**Settled where the text left two readings.**
+
+- A custom role whose `permissions` are null holds every permission. The permission sets read it so too.
+- `<project>@appspot.gserviceaccount.com`, and each other account of a domain of Google that is of no project of the state, is a trace. `principalSet://cloudresourcemanager.googleapis.com/...` is a form that may cover any account of what it names: a trace.
+- `google_endpoints_service` is a trace on each service where neither of its documents is read.
+- An address of an unknown domain is a trace on every service in a push subscription alone.
+- A null member is a trace only where the role calls, publishes or is not known.
+- A `data` source is no caller.
+
+**Two more exceptions** to the rule of the findings beside the list below: an authoritative binding or policy of a project that leaves out its default account, which takes the assumed Editor away; and a resource that shows a project of the state, whose accounts are then no strangers but a trace (`unmet` becomes `not decided`).
+
+**A limit:** the legacy Cloud Build account may publish by a role that Google grants it. Whoever may start a build acts as it, which only the checks with permissions follow.
+
 ### What moves a check toward `met`, though it is one resource more
 
 Each says who calls, where something unknown stood before.
