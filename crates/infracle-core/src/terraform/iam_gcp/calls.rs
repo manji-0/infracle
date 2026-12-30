@@ -9,6 +9,14 @@ use Source::{Inference, Page};
 pub(super) const INVOKE: &str = "run.routes.invoke";
 const UPDATE: &str = "run.services.update";
 const UPDATE_FUNCTION: &str = "cloudfunctions.functions.update";
+pub(super) const UPDATE_TOPIC: &str = "pubsub.topics.update";
+pub(super) const UPDATE_SUBSCRIPTION: &str = "pubsub.subscriptions.update";
+/// What gives its holder every right on what the project, the folder or the organization holds.
+pub(super) const POLICIES: [&str; 3] = [
+    "resourcemanager.projects.setIamPolicy",
+    "resourcemanager.folders.setIamPolicy",
+    "resourcemanager.organizations.setIamPolicy",
+];
 /// "Invoke HTTP functions" of the 1st generation. No page says that it does not call one of the 2nd.
 pub(in super::super) const CALL: &str = "cloudfunctions.functions.call";
 /// "2nd gen functions need the Cloud Run Invoker role instead."
@@ -16,7 +24,7 @@ const INVOKE_1ST: &str = "cloudfunctions.functions.invoke";
 
 /// The rows. Those on a function by the service below it are of every grant on that service, on its project and above
 /// it: to change the service changes the function.
-pub(super) const ROWS: [(&str, Deed, Kind, Source, Proves); 9] = [
+pub(super) const ROWS: [(&str, Deed, Kind, Source, Proves); 11] = [
     (INVOKE, Deed::Write, Kind::Calls, Page, When(LetsAnybodyIn)),
     // Whoever has it lets himself in.
     (
@@ -36,6 +44,9 @@ pub(super) const ROWS: [(&str, Deed, Kind, Source, Proves); 9] = [
         Inference,
         NoStep,
     ),
+    // A transformation of the topic rewrites each message, and one of a subscription those that it delivers.
+    (UPDATE_TOPIC, Deed::Write, Kind::Topic, Inference, No),
+    (UPDATE_SUBSCRIPTION, Deed::Write, Kind::Topic, Inference, No),
     (UPDATE, Deed::Write, Kind::Function, Inference, No),
     (
         "run.services.setIamPolicy",
@@ -72,6 +83,10 @@ pub(super) fn is_opening(permission: &str, kind: Kind) -> bool {
     kind == Kind::Calls && [UPDATE, UPDATE_FUNCTION].contains(&permission)
 }
 
+fn member_is_account(m: &str) -> bool {
+    m.starts_with("serviceAccount:") || !m.contains(':') && !m.starts_with("all")
+}
+
 impl<'p, 'a> Reading<'p, 'a> {
     /// Whether the permission, which a role holds, does nothing in this state, so that a role that holds no other is
     /// said to give nothing.
@@ -79,7 +94,94 @@ impl<'p, 'a> Reading<'p, 'a> {
         let none = |types: &[&str]| types.iter().all(|t| self.ids.of_type(t).is_empty());
         BESIDE.contains(&permission)
             || (permission == INVOKE && none(&callees::CALLS))
-            || (permission == "pubsub.topics.setIamPolicy" && none(&["google_pubsub_topic"]))
+            || ([
+                "pubsub.topics.setIamPolicy",
+                UPDATE_TOPIC,
+                UPDATE_SUBSCRIPTION,
+            ]
+            .contains(&permission)
+                && none(&["google_pubsub_topic"]))
+    }
+
+    /// What a grant of one of [`POLICIES`] on `scope` covers: the calls, the topics and the accounts of its projects.
+    pub(super) fn covered_by_policy(
+        &mut self,
+        scope: &Scope<'a>,
+        permission: &str,
+    ) -> Vec<Identity> {
+        let is_there = match POLICIES.iter().position(|p| *p == permission) {
+            Some(0) => !scope.is_on_resource(),
+            Some(1) => matches!(scope, Scope::Folder(_) | Scope::Organization(_)),
+            _ => matches!(scope, Scope::Organization(_)),
+        };
+        if !is_there {
+            return Vec::new();
+        }
+        let mut out = self.under(scope, Kind::Calls, INVOKE);
+        out.extend(self.under(scope, Kind::Topic, holders::PUBLISH));
+        out.extend(self.under(scope, Kind::Account, OPEN_ID_TOKEN));
+        out
+    }
+
+    /// The topics whose subscriptions a grant on `scope` is on.
+    pub(super) fn topics_subscribed(&mut self, scope: &Scope<'a>) -> Vec<Identity> {
+        let subscriptions = self.subscriptions_under(scope);
+        let all = self.ids.of_type("google_pubsub_subscription").iter();
+        let mut out = Vec::new();
+        for s in all.filter(|s| subscriptions.contains(&&s.address)) {
+            let (name, project) = (s.attrs.text("topic"), s.attrs.text("project"));
+            let project = project.or_else(|| callees::project_in_id(s));
+            let mut found = callees::topics_named(self.ids, name, project);
+            let sure = found.iter().any(|(_, same)| *same == Same::Yes);
+            found.retain(|(_, same)| !sure || *same == Same::Yes);
+            out.extend(
+                found
+                    .iter()
+                    .map(|(t, _)| Identity::Resource(t.address.clone())),
+            );
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The calls on which each service account has a `write`. Whoever may make an ID token of it makes them as well.
+    pub(super) fn find_calls_of_accounts(&mut self, grants: &[Grant<'a>]) {
+        for g in grants {
+            if !member_is_account(&g.member)
+                || !self.permissions(&g.role, &g.owner).contains(&INVOKE)
+            {
+                continue;
+            }
+            let Some(account) = self.holder(&g.member, &g.owner) else {
+                continue;
+            };
+            let calls = self.under(&g.scope, Kind::Calls, INVOKE);
+            self.calls_of.entry(account).or_default().extend(calls);
+        }
+    }
+
+    /// What the grant gives by the ID tokens that its member may make.
+    pub(super) fn by_id_token(&mut self, g: &Grant<'a>, holder: &Identity) -> Vec<Gave> {
+        if self.calls_of.is_empty() || !self.permissions(&g.role, &g.owner).contains(&OPEN_ID_TOKEN)
+        {
+            return Vec::new();
+        }
+        let mut calls = BTreeSet::new();
+        for account in self.under(&g.scope, Kind::Account, OPEN_ID_TOKEN) {
+            if account != *holder {
+                calls.extend(self.calls_of.get(&account).cloned().unwrap_or_default());
+            }
+        }
+        let item = |target| Item {
+            deed: Deed::Write,
+            target: Grantee::Decl(target),
+            conditions: Vec::new(),
+            proof: Proof::Assumed,
+        };
+        let all = calls.into_iter();
+        all.map(|c| (item(c), OPEN_ID_TOKEN, Need::Nothing))
+            .collect()
     }
 
     /// The calls that a permission is on, under `scope`. A permission of Cloud Functions is on the function and not on

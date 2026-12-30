@@ -4,7 +4,7 @@
 
 use super::super::takers::Taker;
 use super::*;
-use calls::{is_opening, CALL, INVOKE};
+use calls::{is_opening, CALL, INVOKE, POLICIES, UPDATE_SUBSCRIPTION, UPDATE_TOPIC};
 
 pub(in super::super) const PUBLISH: &str = "pubsub.topics.publish";
 pub(in super::super) const CONSUME: &str = "pubsub.subscriptions.consume";
@@ -25,7 +25,7 @@ const ACTING: [&str; 8] = [
 const TOKEN: &str = ACTING[0];
 
 /// The permissions that are asked for, but those of accounts, each with the kind of what it is on.
-const ASKED: [(&str, Kind); 7] = [
+const ASKED: [(&str, Kind); 9] = [
     (INVOKE, Kind::Calls),
     ("run.services.setIamPolicy", Kind::Calls),
     ("run.services.update", Kind::Calls),
@@ -33,6 +33,8 @@ const ASKED: [(&str, Kind); 7] = [
     (CALL, Kind::Calls),
     (PUBLISH, Kind::Topic),
     ("pubsub.topics.setIamPolicy", Kind::Topic),
+    (UPDATE_TOPIC, Kind::Topic),
+    (UPDATE_SUBSCRIPTION, Kind::Topic),
 ];
 
 /// Somebody who holds a permission by one grant.
@@ -50,6 +52,8 @@ pub(in super::super) struct Held {
     pub unknown: bool,
     /// The import assumes the grant, and the state does not show it.
     pub assumed: bool,
+    /// It is not granted yet: whoever is eligible may ask for it.
+    pub on_request: bool,
     /// It is on the function itself, and the permission is one of the service below it.
     pub on_function: bool,
     /// It is on the thing itself, and not on its project or above that.
@@ -179,6 +183,7 @@ pub(in super::super) fn read<'a>(p: &Pass<'a>) -> Holders<'a> {
             condition: g.condition.clone(),
             unknown,
             assumed: matches!(g.owner, Cow::Owned(_)),
+            on_request: false,
             on_function: Reading::is_on_function(&g.scope, permission),
             direct: g.scope.is_on_resource(),
         };
@@ -209,6 +214,9 @@ pub(in super::super) fn read<'a>(p: &Pass<'a>) -> Holders<'a> {
             continue;
         }
         let (scope, _) = reading.scope_of_grant(r);
+        if let Some(scope) = &scope {
+            reading.assume_place(scope, &r.address);
+        }
         for role in roles {
             let held = match role.as_deref().map(|role| role_content(p.ids, role)) {
                 Some(RoleContent::Held(held)) => held,
@@ -230,6 +238,7 @@ pub(in super::super) fn read<'a>(p: &Pass<'a>) -> Holders<'a> {
                         condition: None,
                         unknown: false,
                         assumed: false,
+                        on_request: false,
                         on_function: false,
                         direct: true,
                     });
@@ -237,17 +246,42 @@ pub(in super::super) fn read<'a>(p: &Pass<'a>) -> Holders<'a> {
             }
         }
     }
+    reading.read_entitlements(&mut out);
+    out.add_makers_of_tokens();
     out
 }
 
 fn asked() -> impl Iterator<Item = &'static str> {
     let on_channels = ASKED.iter().map(|(p, _)| *p);
-    on_channels.chain(ACTING)
+    on_channels.chain(ACTING).chain(POLICIES)
+}
+
+/// "Privileged Access Manager": whoever is eligible may ask to be granted the roles of one.
+const ENTITLEMENT: &str = "google_privileged_access_manager_entitlement";
+
+/// The roles of an entitlement. `None`: one that the state does not say, or all of them.
+fn roles_on_request(r: &Resource) -> Vec<Option<String>> {
+    let mut out = Vec::new();
+    let access = r.attrs.blocks("privileged_access").into_iter();
+    for of in access.flat_map(|a| a.blocks("gcp_iam_access")) {
+        let roles = of.blocks("role_bindings").into_iter();
+        out.extend(roles.map(|b| b.text("role").map(str::to_string)));
+        if of.is_partial("role_bindings") {
+            out.push(None);
+        }
+    }
+    match out.is_empty() {
+        true => vec![None],
+        false => out,
+    }
 }
 
 impl<'p, 'a> Reading<'p, 'a> {
     /// What a permission of [`asked`] is on under `scope`.
     fn held_on(&mut self, scope: &Scope<'a>, permission: &'static str) -> Vec<Identity> {
+        if POLICIES.contains(&permission) {
+            return self.covered_by_policy(scope, permission);
+        }
         match ASKED.iter().find(|(p, _)| *p == permission) {
             Some((_, kind)) => self.under(scope, *kind, permission),
             None => self.under(scope, Kind::Account, permission),
@@ -264,7 +298,20 @@ impl<'p, 'a> Reading<'p, 'a> {
             all.map(|(a, ..)| Identity::Resource((*a).clone()))
                 .collect::<Vec<_>>()
         };
+        if POLICIES.contains(&permission) {
+            // On a folder or an organization, or on any project.
+            let at = ON_CHANNELS.iter().position(|t| ty.starts_with(t));
+            let place = POLICIES.iter().position(|p| *p == permission);
+            return match at <= Some(2) && place <= at {
+                true => self.everything(),
+                false => Vec::new(),
+            };
+        }
         match kind {
+            Some((UPDATE_SUBSCRIPTION, _)) => match is("google_pubsub_subscription_iam_") {
+                true => of(Kind::Topic),
+                false => Vec::new(),
+            },
             Some((_, Kind::Topic)) if is("google_pubsub_topic_iam_") => of(Kind::Topic),
             Some((_, Kind::Calls)) if is("google_cloud_run_") || is("google_cloudfunctions2_") => {
                 let mut all = of(Kind::Calls);
@@ -284,8 +331,68 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
+    /// The calls, the topics and the accounts of the state.
+    fn everything(&self) -> Vec<Identity> {
+        let kinds = [Kind::Calls, Kind::Topic, Kind::Account];
+        let all = self.declared.iter().filter(|(_, k, _)| kinds.contains(k));
+        let mut out: Vec<Identity> = all
+            .map(|(a, ..)| Identity::Resource((*a).clone()))
+            .collect();
+        let more = self.runtime.iter();
+        out.extend(more.map(|x| Identity::Credential(x.label.clone())));
+        out
+    }
+
+    /// The entitlements whose roles call, publish or act as an account, on what their parent covers.
+    fn read_entitlements(&mut self, out: &mut Holders<'a>) {
+        for r in self.ids.of_type(ENTITLEMENT) {
+            if r.is_data() {
+                continue;
+            }
+            let parent = r.attrs.text("parent").and_then(|p| p.split_once('/'));
+            let scope = match parent {
+                Some(("projects", id)) => Some(Scope::Projects(projects_named(self.ids, id).0)),
+                Some(("folders", id)) => Some(Scope::Folder(id.to_string())),
+                Some(("organizations", id)) => Some(Scope::Organization(id.to_string())),
+                _ => None,
+            };
+            if let Some(scope) = &scope {
+                self.assume_place(scope, &r.address);
+            }
+            for role in roles_on_request(r) {
+                let held = match role.as_deref().map(|role| role_content(self.ids, role)) {
+                    Some(RoleContent::Held(held)) => held,
+                    Some(RoleContent::Inactive(_)) => continue,
+                    Some(RoleContent::Unknown(_)) | None => read_permissions(),
+                };
+                // One that does not say its roles or its parent may be on anything.
+                let on = scope.as_ref().filter(|_| role.is_some());
+                for permission in asked().filter(|p| held.contains(p)) {
+                    let targets = match on {
+                        Some(scope) => self.held_on(scope, permission),
+                        None => self.everything(),
+                    };
+                    for t in targets {
+                        out.on.entry(t).or_default().push(Held {
+                            member: None,
+                            owner: r.address.clone(),
+                            role: role.clone().unwrap_or_default(),
+                            permission,
+                            condition: None,
+                            unknown: false,
+                            assumed: false,
+                            on_request: true,
+                            on_function: false,
+                            direct: true,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     /// The subscriptions that a grant on `scope` is on.
-    fn subscriptions_under(&mut self, scope: &Scope<'a>) -> Vec<&'a Address> {
+    pub(super) fn subscriptions_under(&mut self, scope: &Scope<'a>) -> Vec<&'a Address> {
         let all = self.ids.of_type("google_pubsub_subscription");
         if scope.is_on_resource() {
             return match scope {
@@ -334,6 +441,37 @@ impl<'p, 'a> Reading<'p, 'a> {
 }
 
 impl<'a> Holders<'a> {
+    /// Whoever makes ID tokens of an account calls what that may call.
+    fn add_makers_of_tokens(&mut self) {
+        let mut found: Vec<(Identity, Held)> = Vec::new();
+        for (target, held) in &self.on {
+            let by_account = held.iter().filter(|h| h.permission == INVOKE);
+            let mut seen: BTreeSet<(&str, bool)> = BTreeSet::new();
+            for h in by_account {
+                let Some(account) = h.member.as_deref() else {
+                    continue;
+                };
+                if !seen.insert((account, h.on_function)) {
+                    continue;
+                }
+                let makers = self
+                    .acting(account)
+                    .filter(|m| m.permission == OPEN_ID_TOKEN);
+                let mut makers: Vec<&Held> = makers.collect();
+                makers.dedup_by(|a, b| a.member == b.member && a.owner == b.owner);
+                found.extend(makers.into_iter().map(|m| {
+                    let mut m = m.clone();
+                    m.on_function = h.on_function;
+                    m.direct = false;
+                    (target.clone(), m)
+                }));
+            }
+        }
+        for (target, held) in found {
+            self.on.entry(target).or_default().push(held);
+        }
+    }
+
     pub(in super::super) fn on(&self, target: &Address) -> &[Held] {
         let of = self.on.get(&Identity::Resource(target.clone()));
         of.map_or(&[], Vec::as_slice)

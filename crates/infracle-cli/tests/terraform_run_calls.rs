@@ -372,6 +372,8 @@ fn whom_a_grant_names() {
     };
     const JOB: &str = "senders: [CloudRunV2ServiceJob]";
     const JOB_AND: &str = "senders: [CloudRunV2ServiceJob], sendersUnread: true";
+    const JOB_AND_ANN: &str =
+        "senders: [CloudRunV2ServiceJob, PrincipalAnnExample], sendersUnread: true";
     check_api(vec![
         (
             "a part",
@@ -471,7 +473,7 @@ fn whom_a_grant_names() {
                 "roles/iam.serviceAccountTokenCreator",
                 "user:ann@example.com",
             ),
-            JOB_AND,
+            JOB_AND_ANN,
             OPEN_QUESTION,
         ),
         (
@@ -502,7 +504,7 @@ fn whom_a_grant_names() {
                 "roles/iam.serviceAccountOpenIdTokenCreator",
                 "user:ann@example.com",
             ),
-            JOB_AND,
+            JOB_AND_ANN,
             OPEN_QUESTION,
         ),
         (
@@ -987,14 +989,24 @@ fn what_calls_without_a_grant() {
             OPEN_QUESTION,
         ),
         (
-            "a document that is not there",
+            "no document of two",
+            json!({}),
+            names(
+                "google_endpoints_service.e",
+                json!({"openapi_config": null, "grpc_config": null}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "one document of two",
             json!({}),
             names(
                 "google_endpoints_service.e",
                 json!({"openapi_config": null, "grpc_config": "x"}),
             ),
-            TRACE,
-            OPEN_QUESTION,
+            NONE,
+            MET,
         ),
         (
             "hosting",
@@ -1674,6 +1686,525 @@ fn a_state_without_a_service_is_read_as_before() {
         model.contains("not modeled: google_compute_region_network_endpoint_group.neg"),
         "{model}"
     );
+}
+
+/// The rights and the traces that the second reading added.
+#[test]
+fn what_the_second_reading_added() {
+    let ann = "user:ann@example.com";
+    const ANN: &str = "senders: [PrincipalAnnExample]";
+    const ANN_AND: &str = "senders: [PrincipalAnnExample], sendersUnread: true";
+    let own_role = |permissions: Value| {
+        res(
+            "google_project_iam_custom_role.r",
+            json!({"id": "projects/p/roles/r", "name": "projects/p/roles/r", "permissions": permissions, "stage": "GA",
+                   "deleted": false}),
+        )
+    };
+    let of_own_role = |ty: &str, on: Value, permission: &str| {
+        vec![
+            grant(ty, on, "projects/p/roles/r", json!(ann)),
+            own_role(json!([permission])),
+        ]
+    };
+    let policy = |of: &str| format!("resourcemanager.{of}.setIamPolicy");
+    let on_p = || json!({"project": "p"});
+    let place = res(
+        "google_project.p",
+        json!({"project_id": "p", "number": "1", "folder_id": "7", "org_id": null}),
+    );
+    let above = |ty: &str, on: Value, of: &str| {
+        let mut all = of_own_role(ty, on, &policy(of));
+        all.push(place.clone());
+        all
+    };
+    let on_ci = |role: &str, who: &str| {
+        let id = format!("projects/p/serviceAccounts/{}", email("ci"));
+        grant(
+            "service_account",
+            json!({"service_account_id": id}),
+            role,
+            json!(who),
+        )
+    };
+    let maker = "roles/iam.serviceAccountOpenIdTokenCreator";
+    let ci = |who: &str| {
+        vec![
+            account("ci"),
+            on_service(INVOKER, &member("ci")),
+            on_ci(maker, who),
+        ]
+    };
+    let entitled = |parent: Value, role: Value| {
+        res(
+            "google_privileged_access_manager_entitlement.e",
+            json!({"parent": parent, "location": "global", "entitlement_id": "e",
+                   "privileged_access": [{"gcp_iam_access": [{"resource": "//cloudresourcemanager.googleapis.com/projects/p",
+                       "resource_type": "cloudresourcemanager.googleapis.com/Project", "role_bindings": [{"role": role}]}]}]}),
+        )
+    };
+    let asked = |parent: &str, role: &str| vec![entitled(json!(parent), json!(role))];
+    let pushed = |to: &str, audience: &str| {
+        vec![
+            topic("news"),
+            push(
+                json!(TOPIC),
+                json!(to),
+                json!([{"service_account_email": email("api"), "audience": audience}]),
+            ),
+        ]
+    };
+    let names = |address: &str, values: Value| vec![res(address, values)];
+    let other = "https://other-xyz-an.a.run.app/in";
+    let data = |mut r: Value| {
+        r["mode"] = json!("data");
+        r["address"] = json!(format!("data.{}", r["address"].as_str().unwrap()));
+        r
+    };
+    let workflow = || {
+        res(
+            "google_workflows_workflow.w",
+            json!({"name": "w", "source_contents": URI}),
+        )
+    };
+    check_api(vec![
+        // Whoever sets the policy of the project gives himself the right.
+        (
+            "who sets the policy of the project",
+            json!({}),
+            of_own_role("project", on_p(), &policy("projects")),
+            ANN,
+            TAKEN,
+        ),
+        (
+            "anyone may set the policy of the project",
+            json!({}),
+            vec![
+                on_project("projects/p/roles/r", "allUsers"),
+                own_role(json!([policy("projects")])),
+            ],
+            OPEN,
+            UNMET,
+        ),
+        (
+            "anyone may set the policy of the service",
+            json!({}),
+            vec![
+                on_service("projects/p/roles/r", "allUsers"),
+                own_role(json!(["run.services.setIamPolicy"])),
+            ],
+            OPEN,
+            UNMET,
+        ),
+        (
+            "who sets the policy of its folder",
+            json!({}),
+            above("folder", json!({"folder": "folders/7"}), "folders"),
+            ANN,
+            TAKEN,
+        ),
+        (
+            "who sets the policy of its projects by its folder",
+            json!({}),
+            above("folder", json!({"folder": "folders/7"}), "projects"),
+            ANN,
+            TAKEN,
+        ),
+        (
+            "who sets the policy of folders, by the project",
+            json!({}),
+            of_own_role("project", on_p(), &policy("folders")),
+            NONE,
+            MET,
+        ),
+        (
+            "who sets the policy of the organization that may be above",
+            json!({}),
+            of_own_role(
+                "organization",
+                json!({"org_id": "9"}),
+                &policy("organizations"),
+            ),
+            ANN,
+            TAKEN,
+        ),
+        (
+            "who sets the policy of another project",
+            json!({}),
+            of_own_role("project", json!({"project": "q"}), &policy("projects")),
+            NONE,
+            MET,
+        ),
+        (
+            "the policy of its project lets one act as an account that calls",
+            json!({}),
+            {
+                let mut all = of_own_role("project", on_p(), &policy("projects"));
+                all.extend([
+                    account("job"),
+                    service("job", json!({})),
+                    named(on_service(INVOKER, &member("job")), "h"),
+                ]);
+                all
+            },
+            "senders: [CloudRunV2ServiceJob, PrincipalAnnExample], sendersUnread: true",
+            OPEN_QUESTION,
+        ),
+        // An ID token of an account that may call.
+        (
+            "who makes ID tokens",
+            json!({}),
+            ci(ann),
+            ANN_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "anyone makes ID tokens",
+            json!({}),
+            ci("allUsers"),
+            OPEN,
+            UNMET,
+        ),
+        (
+            "ID tokens of an account that calls nothing",
+            json!({}),
+            vec![account("ci"), on_ci(maker, ann)],
+            NONE,
+            MET,
+        ),
+        // What one may ask for.
+        (
+            "an entitlement to call",
+            json!({}),
+            asked("projects/p", INVOKER),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "an entitlement of an organization",
+            json!({}),
+            asked("organizations/9", "roles/owner"),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "an entitlement to act as an account that calls",
+            json!({}),
+            {
+                let mut all = asked("projects/p", "roles/iam.serviceAccountTokenCreator");
+                all.extend([
+                    account("job"),
+                    service("job", json!({})),
+                    on_service(INVOKER, &member("job")),
+                ]);
+                all
+            },
+            "senders: [CloudRunV2ServiceJob], sendersUnread: true",
+            OPEN_QUESTION,
+        ),
+        (
+            "an entitlement to read logs",
+            json!({}),
+            asked("projects/p", "roles/logging.viewer"),
+            NONE,
+            MET,
+        ),
+        (
+            "an entitlement of another project",
+            json!({}),
+            asked("projects/q", INVOKER),
+            NONE,
+            MET,
+        ),
+        (
+            "an entitlement that does not say to what",
+            json!({}),
+            vec![entitled(json!("projects/q"), json!(null))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "an entitlement that does not say where",
+            json!({}),
+            vec![entitled(json!(null), json!(INVOKER))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        // The token of a push subscription.
+        (
+            "a token for it that goes elsewhere",
+            json!({}),
+            pushed(other, URI),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a token for it that goes to it",
+            json!({}),
+            pushed(&format!("{URI}/in"), URI),
+            NONE,
+            MET,
+        ),
+        (
+            "a token for something else",
+            json!({}),
+            pushed(other, other),
+            NONE,
+            MET,
+        ),
+        // Accounts and forms.
+        (
+            "the account of App Engine of another project",
+            json!({}),
+            vec![on_service(
+                INVOKER,
+                "serviceAccount:q@appspot.gserviceaccount.com",
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "an account of another domain of Google",
+            json!({}),
+            vec![on_service(
+                INVOKER,
+                "serviceAccount:x@new.gserviceaccount.com",
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "every account of a project",
+            json!({}),
+            vec![on_service(
+                INVOKER,
+                "principalSet://cloudresourcemanager.googleapis.com/projects/1/type/ServiceAccount",
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a role of its own that does not say what it holds",
+            json!({}),
+            vec![on_project("projects/p/roles/r", ann), own_role(json!(null))],
+            // By the default account of its project too, which it may act as.
+            ANN_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "nobody said, on the organization that may be above",
+            json!({}),
+            vec![grant(
+                "organization",
+                json!({"org_id": "9"}),
+                INVOKER,
+                json!(null),
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "nobody said, in a role that calls nothing",
+            json!({}),
+            vec![grant(
+                "project",
+                on_p(),
+                "roles/logging.logWriter",
+                json!(null),
+            )],
+            NONE,
+            MET,
+        ),
+        // What only a push subscription is asked of: a domain that may be its own.
+        (
+            "a scheduler of some domain",
+            json!({}),
+            names(
+                "google_cloud_scheduler_job.j",
+                json!({"http_target": [{"uri": "https://shop.example.com/run"}]}),
+            ),
+            NONE,
+            MET,
+        ),
+        (
+            "a scheduler that does not say what it calls",
+            json!({}),
+            names(
+                "google_cloud_scheduler_job.j",
+                json!({"http_target": [{"uri": null}]}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a workflow",
+            json!({}),
+            vec![workflow()],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a workflow that is only looked up",
+            json!({}),
+            vec![data(workflow())],
+            NONE,
+            MET,
+        ),
+    ]);
+}
+
+/// Who may have a topic, or a subscription of it, rewrite its messages publishes to it, and so does whoever may ask for that.
+#[test]
+fn what_the_second_reading_added_to_a_topic() {
+    let ann = "user:ann@example.com";
+    let role = |permission: &str| {
+        res(
+            "google_project_iam_custom_role.r",
+            json!({"id": "projects/p/roles/r", "name": "projects/p/roles/r", "permissions": [permission], "stage": "GA",
+                   "deleted": false}),
+        )
+    };
+    let own = "projects/p/roles/r";
+    let sub = || pull("s", json!(TOPIC), json!([]));
+    let on_sub = grant(
+        "pubsub_subscription",
+        json!({"subscription": "s", "project": "p"}),
+        own,
+        json!(ann),
+    );
+    let asked = res(
+        "google_privileged_access_manager_entitlement.e",
+        json!({"parent": "projects/p", "privileged_access": [{"gcp_iam_access": [{"role_bindings": [
+            {"role": "roles/pubsub.publisher"}]}]}]}),
+    );
+    const ANN: &str = "senders: [PrincipalAnnExample]";
+    let policy = "resourcemanager.projects.setIamPolicy";
+    let cases: Vec<(&str, Vec<Value>, &str)> = vec![
+        ("nobody", vec![sub()], "senders: []"),
+        (
+            "who changes the topic",
+            vec![sub(), on_topic(own, ann), role("pubsub.topics.update")],
+            ANN,
+        ),
+        (
+            "who changes a subscription",
+            vec![sub(), on_sub.clone(), role("pubsub.subscriptions.update")],
+            ANN,
+        ),
+        (
+            "who changes the subscriptions of the project",
+            vec![
+                sub(),
+                on_project(own, ann),
+                role("pubsub.subscriptions.update"),
+            ],
+            ANN,
+        ),
+        (
+            "the same without a subscription",
+            vec![on_project(own, ann), role("pubsub.subscriptions.update")],
+            "senders: []",
+        ),
+        (
+            "who changes the topic, by a grant on a subscription",
+            vec![sub(), on_sub, role("pubsub.topics.update")],
+            "senders: []",
+        ),
+        (
+            "who sets the policy of the project",
+            vec![sub(), on_project(own, ann), role(policy)],
+            ANN,
+        ),
+        ("who may ask to publish", vec![sub(), asked], TRACE),
+    ];
+    let mut bad = Vec::new();
+    for (what, more, want) in cases {
+        let mut all = vec![topic("news")];
+        all.extend(more);
+        let model = imported(&all);
+        let got = senders(&model, "PubsubTopicNews");
+        if got != want {
+            bad.push(format!("{what}: {got}, not {want}"));
+        }
+        let line = model
+            .lines()
+            .find(|l| l.starts_with("const PubsubTopicNews: "))
+            .unwrap();
+        assert!(
+            line.contains("account: GcpProjectP, shareable: true"),
+            "{line}"
+        );
+        // A mark comes with a deed that is no step of a page.
+        if want == ANN && what != "who sets the policy of the project" {
+            assert!(
+                model.contains("allow: [write(PubsubTopicNews).uncertain()]"),
+                "{what}: {model}"
+            );
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The names that a rewrite of Firebase Hosting and an endpoint group of another platform give, and the proxy in front of
+/// a private service.
+#[test]
+fn what_the_second_reading_added_to_names_and_load_balancers() {
+    let hosting = |name: &str| {
+        res(
+            "google_firebase_hosting_version.v",
+            json!({"site_id": "s", "config": [{"rewrites": [{"glob": "**", "function": name}]}]}),
+        )
+    };
+    let f = || vec![account("mail"), function("mail", json!({}), json!([]))];
+    for (name, want) in [("mail", TRACE), ("other", NONE)] {
+        let mut all = f();
+        all.push(hosting(name));
+        let model = imported(&all);
+        assert_eq!(
+            senders(&model, "Cloudfunctions2FunctionMailCalls"),
+            want,
+            "{name}"
+        );
+    }
+    let of_platform = |resource: Value| {
+        let mut g = group(json!({"service": "api"}));
+        g["values"]["cloud_run"] = json!([]);
+        g["values"]["serverless_deployment"] = json!([{"platform": "apigateway.googleapis.com", "resource": resource, "url_mask": "", "version": ""}]);
+        g
+    };
+    for (resource, want) in [
+        (json!("api"), TRACE),
+        (json!(null), TRACE),
+        (json!("other"), NONE),
+    ] {
+        let mut all = balancer(json!("EXTERNAL_MANAGED"), json!([]));
+        all.push(of_platform(resource.clone()));
+        let model = with(json!({}), &all);
+        assert_eq!(api(&model), want, "{resource}");
+        let run = model
+            .lines()
+            .find(|l| l.starts_with("const CloudRunV2ServiceApi: "))
+            .unwrap();
+        assert!(!run.contains("BackendServiceWeb"), "{run}");
+    }
+    let networks = "INGRESS_TRAFFIC_INTERNAL_ONLY";
+    for (ingress, scheme, want) in [
+        ("INGRESS_TRAFFIC_ALL", "EXTERNAL_MANAGED", TRACE),
+        (networks, "EXTERNAL_MANAGED", NONE),
+        (networks, "INTERNAL_MANAGED", TRACE),
+    ] {
+        let mut all = balancer(json!(scheme), json!([{"enabled": true}]));
+        all[0]["values"]["load_balancing_scheme"] = json!(scheme);
+        all.push(group(json!({"service": "api", "tag": "", "url_mask": ""})));
+        let model = with(json!({"ingress": ingress}), &all);
+        assert_eq!(api(&model), want, "{ingress} {scheme}");
+        let says = if want == NONE { MET } else { OPEN_QUESTION };
+        assert_eq!(
+            verdict(&model, "CloudRunV2ServiceApi"),
+            says,
+            "{ingress} {scheme}"
+        );
+    }
 }
 
 /// Every form in one state, made with `terraform` and mock providers. The answers are in the header of the intent, which

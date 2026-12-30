@@ -174,7 +174,8 @@ const EMPTY_BUCKET: [&str; 2] = ["storage.objects.delete", "storage.buckets.upda
 /// is an action the seven do not name, written as the deed with its effect, with a note (Decision
 /// D-indirect). A `setIamPolicy` on a project, folder or organization is `grant` of that
 /// `Account` (docs/grant-scope.md, O1, O2). `iam.serviceAccounts.getOpenIdToken` gives nothing
-/// (Decision 10): an ID token is "not directly accepted by most Google APIs". Each row says
+/// (Decision 10) but the calls of the services that the account may call ([`Reading::by_id_token`]): an ID token is
+/// "not directly accepted by most Google APIs". Each row says
 /// whether a page states it or it is a reading (docs/managed-templates.md, Decision 10, the GCP
 /// rows table); every permission is in the generated role data.
 const ROWS: [(&str, Deed, Kind, bool, Source, Proves); 69] = [
@@ -1179,6 +1180,8 @@ pub(super) struct Reading<'p, 'a> {
     declared: Vec<(&'a Address, Kind, Option<&'a str>)>,
     /// The projects in which each member may create a service account (Decision 8).
     creates: BTreeMap<Identity, BTreeSet<String>>,
+    /// The calls that each service account may make.
+    calls_of: BTreeMap<Identity, BTreeSet<Identity>>,
     /// Each custom role a grant names, by id, and the sets it is granted to
     /// (docs/managed-templates.md, Decisions 8 and 12).
     role_members: Vec<(String, Identity)>,
@@ -1342,6 +1345,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             runtime: Vec::new(),
             declared,
             creates: BTreeMap::new(),
+            calls_of: BTreeMap::new(),
             role_members: Vec::new(),
             agents: Vec::new(),
             signing: None,
@@ -1438,31 +1442,35 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// elsewhere.
     fn assume_places(&mut self, grants: &[Grant<'a>]) {
         for g in grants {
-            let (above, word) = match &g.scope {
-                Scope::Folder(id) => (self.folder(id), format!("folders/{id}")),
-                Scope::Organization(id) => (self.organization(id), format!("organizations/{id}")),
+            self.assume_place(&g.scope, &g.owner);
+        }
+    }
+
+    fn assume_place(&mut self, scope: &Scope<'a>, owner: &Address) {
+        let (above, word) = match scope {
+            Scope::Folder(id) => (self.folder(id), format!("folders/{id}")),
+            Scope::Organization(id) => (self.organization(id), format!("organizations/{id}")),
+            _ => return,
+        };
+        for p in self.unplaced(&above) {
+            let project = self.project(&p);
+            let top = self.outside.accounts.top(&project);
+            let what = match &top {
+                _ if top == project => {
+                    format!("no google_project of the state gives where the project {p} lies")
+                }
+                Identity::Scope(k) => {
+                    let Some(folder) = k.strip_prefix("gcp-folder:") else {
+                        continue;
+                    };
+                    format!("no google_folder of the state gives where folders/{folder} lies")
+                }
                 _ => continue,
             };
-            for p in self.unplaced(&above) {
-                let project = self.project(&p);
-                let top = self.outside.accounts.top(&project);
-                let what = match &top {
-                    _ if top == project => {
-                        format!("no google_project of the state gives where the project {p} lies")
-                    }
-                    Identity::Scope(k) => {
-                        let Some(folder) = k.strip_prefix("gcp-folder:") else {
-                            continue;
-                        };
-                        format!("no google_folder of the state gives where folders/{folder} lies")
-                    }
-                    _ => continue,
-                };
-                if self.assumed.insert((top, above.clone())) {
-                    let note = format!("{what}; {word} is read as above it");
-                    // What such a grant reaches is marked ([`Self::proof`]).
-                    self.notes.gave(&g.owner, note);
-                }
+            if self.assumed.insert((top, above.clone())) {
+                let note = format!("{what}; {word} is read as above it");
+                // What such a grant reaches is marked ([`Self::proof`]).
+                self.notes.gave(owner, note);
             }
         }
     }
@@ -1530,6 +1538,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             self.creates.entry(holder).or_default().extend(projects);
         }
         self.note_compute_actions(&grants);
+        if self.declared.iter().any(|(_, k, _)| *k == Kind::Calls) {
+            self.find_calls_of_accounts(&grants);
+        }
         // The roles that hold no permission of the table, by the set they are granted to: the
         // set's address, or an identity's label (P46, the GCP twin of O3).
         let mut silent: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -2184,6 +2195,12 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// Cloud SQL instance) by the role's resource. A declared target that is a role is placed
     /// too, for the scope of its name; its parts carry the `account`.
     fn place_components(&mut self) {
+        // A policy says who calls and who publishes.
+        let channels = self.declared.iter();
+        for (a, ..) in channels.filter(|(_, k, _)| matches!(k, Kind::Topic | Kind::Calls)) {
+            let channel = Identity::Resource((*a).clone());
+            self.outside.shareable.push(channel);
+        }
         let resources = self.ids.resources();
         let find = |a: &Address| resources.iter().find(|r| &r.address == a);
         let mut placed: Vec<(Identity, String)> = self
@@ -2500,6 +2517,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
+        items.extend(self.by_id_token(g, holder));
         (items, active && held.iter().all(|p| self.is_idle(p)))
     }
 
@@ -2557,6 +2575,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .collect();
             }
             Kind::Calls => return self.calls_under(scope, permission),
+            Kind::Topic if permission == calls::UPDATE_SUBSCRIPTION => {
+                return self.topics_subscribed(scope);
+            }
             Kind::Signing => {
                 let projects = self.projects_under(scope);
                 return self
@@ -3510,6 +3531,12 @@ fn role_holds(ids: &Ids<'_>, role: &str, wanted: &[&'static str]) -> RoleContent
         }
         if c.attrs.text("stage") == Some("DISABLED") {
             return RoleContent::Inactive("disabled");
+        }
+        if c.attrs.is_null("permissions") || c.attrs.is_partial("permissions") {
+            return RoleContent::Unknown(format!(
+                "the state does not give the permissions of {role}; read as holding every permission of the \
+                 action table"
+            ));
         }
         return RoleContent::Held(read(c.attrs.texts("permissions")));
     }

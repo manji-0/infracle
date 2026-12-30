@@ -20,16 +20,16 @@
 const GcpProjectPatternsSynthetic: Account = { label: "patterns-synthetic" } // G4
 const GcpDomainExampleCom: Account = { label: "example.com" } // G4 G7
 
-const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs), assume(ServiceAccountDeployer)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.app" } // D-table G4
+const ServiceAccountApp: PermissionSet = { label: "google_service_account.app", allow: [write(PubsubTopicJobs, CloudRunV2ServiceWorkerCalls), assume(ServiceAccountDeployer)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.app" } // D-table G4
 // run.developer without actAs on worker's account (Cloud Run runs as worker): no write (Decision 9);
 // the delete stays. It reads the settings of the service (docs/compute-roles.md, Decision 6, P51e) and may
-// call it (docs/callers.md, Specification of P54d), as may each Editor.
+// call it (docs/callers.md, Specification of P54d), as may each Editor and whoever makes ID tokens of one that may.
 const ServiceAccountDeployer: PermissionSet = { label: "google_service_account.deployer", allow: [read(CloudRunV2ServiceWorker), write(CloudRunV2ServiceWorkerCalls), delete(CloudRunV2ServiceWorker), pass(ServiceAccountAdmin)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.deployer" } // D-table D-targets D-pass G9 G4
 // compute.instanceAdmin without actAs on app's account (the instance runs as app): no write.
 const ServiceAccountWorker: PermissionSet = { label: "google_service_account.worker", allow: [read(InstanceApp), delete(InstanceApp)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.worker" } // D-table D-targets D-pass G9 G4
 const ServiceAccountAdmin: PermissionSet = { label: "google_service_account.admin", allow: [read(SqlDatabaseInstanceOrders), write(SqlDatabaseInstanceOrders), delete(SqlDatabaseInstanceOrders)], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.admin" } // D-table D-targets G4
 const ServiceAccountReports: PermissionSet = { label: "google_service_account.reports", allow: [], account: GcpProjectPatternsSynthetic, terraform: "google_service_account.reports" } // D-table D-unmapped G4
-const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [assume(IdentityComputePatternsSynthetic, ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker)], trusts: [], account: GcpDomainExampleCom } // D-principals D-names D-targets D-conditions G4 G7 P51c
+const IdentityOpsExample: PermissionSet = { label: "user:ops@example.com", allow: [write(CloudRunV2ServiceWorkerCalls), assume(IdentityComputePatternsSynthetic, ServiceAccountAdmin, ServiceAccountApp, ServiceAccountDeployer, ServiceAccountReports, ServiceAccountWorker)], trusts: [], account: GcpDomainExampleCom } // D-principals D-names D-targets D-conditions G4 G7 P51c
 
 // P51c (docs/compute-roles.md, Decision 11): the token creator of the project also reaches its Compute
 // Engine default service account, which Google may have granted roles/editor. An Editor in turn creates

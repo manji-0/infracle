@@ -30,6 +30,27 @@ fn read<'a>(ids: &'a Ids<'a>, all: &[Callee<'a>], g: &'a Resource) -> Option<Gro
     {
         return None;
     }
+    // One of another platform, as API Gateway, by the name of what it is on.
+    if let Some(of) = first(a, "serverless_deployment") {
+        let is = |c: &Callee<'a>| {
+            let of = |thing| Short {
+                thing,
+                name: of.text("resource"),
+                region: a.text("region"),
+                project: a.text("project"),
+            };
+            let same = [Thing::Service, Thing::Function].map(|t| of(t).is(ids, c));
+            same.into_iter().max().unwrap_or(Same::No)
+        };
+        let maybe: Vec<usize> = (0..all.len())
+            .filter(|i| is(&all[*i]) != Same::No)
+            .collect();
+        return (!maybe.is_empty()).then_some(Group {
+            of: g,
+            member: None,
+            maybe,
+        });
+    }
     let blocks = [
         (Thing::Service, "cloud_run", "service"),
         (Thing::Function, "cloud_function", "function"),
@@ -91,7 +112,7 @@ pub(in super::super) fn has_iap(backend: &Resource) -> bool {
 
 /// Whether the ingress lets in what comes by a load balancer of the scheme. One that the state does not give may be
 /// any.
-fn lets_in(ingress: Ingress, scheme: Option<&str>) -> bool {
+pub(in super::super) fn lets_in(ingress: Ingress, scheme: Option<&str>) -> bool {
     ingress != Ingress::Internal || scheme.is_none_or(|s| s.starts_with("INTERNAL"))
 }
 

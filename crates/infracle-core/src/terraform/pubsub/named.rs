@@ -42,6 +42,11 @@ fn is_inert(ty: &str) -> bool {
         })
 }
 
+/// Whether the resource calls and fills nothing, whatever it names. What the state only looks up does neither.
+fn is_no_caller(r: &Resource) -> bool {
+    r.address.is_made() || r.is_data() || is_inert(&r.tf_type)
+}
+
 /// A text as it may be read: itself, with its `%2F` as `/`, or what it encodes in Base64.
 fn forms(text: &str) -> Vec<Cow<'_, str>> {
     let mut out = vec![Cow::Borrowed(text)];
@@ -165,7 +170,7 @@ fn full_names(text: &str) -> Vec<(Thing, gcp_names::Name<'_>)> {
 }
 
 /// The services and the functions that a text names, by their full names and their addresses.
-fn found_in<'a>(ids: &'a Ids<'a>, all: &[Callee<'a>], text: &'a str) -> BTreeSet<usize> {
+pub(super) fn found_in<'a>(ids: &'a Ids<'a>, all: &[Callee<'a>], text: &'a str) -> BTreeSet<usize> {
     let mut out = BTreeSet::new();
     for (thing, name) in full_names(text) {
         let names = [name];
@@ -244,29 +249,19 @@ fn shorts(r: &Resource) -> Vec<Short<'_>> {
     out
 }
 
-/// The attributes of the resources that call an address, whose host may be a domain of the service.
-fn calls_at(r: &Resource) -> Vec<Option<&str>> {
+/// Whether the resource calls an address that the state does not give. One that it gives is searched as every text.
+fn hides_an_address(r: &Resource) -> bool {
     let a = &r.attrs;
     match r.tf_type.as_str() {
         "google_cloud_scheduler_job" => {
-            let all = a.blocks("http_target").into_iter();
-            all.map(|b| b.text("uri")).collect()
-        }
-        "google_cloud_tasks_queue" => {
-            let all = a.blocks("http_target").into_iter();
-            let all = all.flat_map(|b| b.blocks("uri_override"));
-            all.filter_map(|u| u.text("host")).map(Some).collect()
-        }
-        "google_monitoring_uptime_check_config" => {
-            let all = a.blocks("monitored_resource").into_iter();
-            let labels = all.filter_map(|m| m.block("labels"));
-            labels.filter_map(|l| l.text("host")).map(Some).collect()
+            let mut all = a.blocks("http_target").into_iter();
+            all.any(|b| b.text("uri").is_none())
         }
         "google_dialogflow_cx_webhook" => {
-            let all = a.blocks("generic_web_service").into_iter();
-            all.map(|b| b.text("uri")).collect()
+            let mut all = a.blocks("generic_web_service").into_iter();
+            all.any(|b| b.text("uri").is_none())
         }
-        _ => Vec::new(),
+        _ => false,
     }
 }
 
@@ -297,7 +292,7 @@ fn hides_a_document(r: &Resource) -> bool {
         }
         "google_endpoints_service" => ["openapi_config", "grpc_config"]
             .iter()
-            .any(|k| !is_read(a.text(k))),
+            .all(|k| !is_read(a.text(k))),
         _ => false,
     }
 }
@@ -315,10 +310,8 @@ pub(super) fn callers<'a>(ids: &'a Ids<'a>, all: &[Callee<'a>]) -> Vec<BTreeSet<
         for s in shorts(r) {
             found.extend(callees::which(all, |c| s.is(ids, c)));
         }
-        for at in calls_at(r) {
-            found.extend(callees::which(all, |c| {
-                at.map_or(Same::Maybe, |a| c.is_at(ids, a))
-            }));
+        if hides_an_address(r) {
+            found.extend(0..all.len());
         }
         for (i, c) in all.iter().enumerate() {
             // Its own names, and those that another resource of the same service gives itself.
@@ -377,13 +370,13 @@ impl<'a> Searched<'a> {
         let mut out = Vec::new();
         for r in ids.resources() {
             let ty = r.tf_type.as_str();
-            if r.address.is_made() || is_inert(ty) || [SUBSCRIPTION, EVENTARC].contains(&ty) {
+            if is_no_caller(r) || [SUBSCRIPTION, EVENTARC].contains(&ty) {
                 continue;
             }
             let all = texts_of(r).into_iter().flat_map(|(_, t)| forms(t));
             let texts: Vec<Cow<'a, str>> = all.filter(|t| has_sign(t)).collect();
             let hidden = hides_a_document(r);
-            if hidden || !texts.is_empty() || !shorts(r).is_empty() || !calls_at(r).is_empty() {
+            if hidden || !texts.is_empty() || !shorts(r).is_empty() || hides_an_address(r) {
                 out.push(Suspect { r, texts, hidden });
             }
         }
@@ -427,10 +420,7 @@ pub(super) fn fill<'a>(ids: &'a Ids<'a>, t: &'a Resource) -> Vec<String> {
     }
     for r in ids.resources() {
         let ty = r.tf_type.as_str();
-        if r.address.is_made()
-            || is_inert(ty)
-            || [SUBSCRIPTION, EVENTARC, "google_pubsub_topic"].contains(&ty)
-        {
+        if is_no_caller(r) || [SUBSCRIPTION, EVENTARC, "google_pubsub_topic"].contains(&ty) {
             continue;
         }
         let project = r.attrs.text("project");
@@ -503,7 +493,7 @@ pub(super) fn destinations<'a>(
     }
     if let Some(http) = first(to, "http_endpoint") {
         let same = |c: &Callee<'a>| match http.text("uri") {
-            Some(uri) => c.is_at(ids, uri),
+            Some(uri) => c.has(ids, uri),
             None => Same::Maybe,
         };
         let found = callees::which(all, same);
@@ -537,7 +527,7 @@ impl<'a> Emails<'a> {
         for r in ids.resources() {
             let ty = r.tf_type.as_str();
             let by_itself = [SUBSCRIPTION, EVENTARC, KEY].contains(&ty);
-            if r.address.is_made() || is_inert(ty) || by_itself {
+            if is_no_caller(r) || by_itself {
                 continue;
             }
             let texts = texts_of(r).into_iter().map(|(_, t)| t);

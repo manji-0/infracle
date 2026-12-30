@@ -49,7 +49,6 @@ NO_ROW_GOOGLE = {
     "pubsub.topics.createTagBinding": "a tag that a condition may ask for; a condition is not read",
     "pubsub.topics.deleteTagBinding": "a tag that a condition may ask for; a condition is not read",
     "pubsub.topics.detachSubscription": "takes a reader away",
-    "pubsub.topics.update": "publishes nothing; a source that a topic takes messages from is a trace where the state has one",
     "pubsub.topics.updateTag": "of the older tags, which no condition asks for",
     "run.revisions.delete": "takes a revision away, and calls nothing",
     "run.services.create": "makes another service",

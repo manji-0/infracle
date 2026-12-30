@@ -13,7 +13,7 @@ provider "google" {
 locals {
   project = "patterns-synthetic"
   region  = "asia-northeast1"
-  sa      = { for n in ["runner", "caller", "deploy", "nightly", "pusher"] : n => "${n}@patterns-synthetic.iam.gserviceaccount.com" }
+  sa      = { for n in ["runner", "caller", "deploy", "nightly", "pusher", "minter"] : n => "${n}@patterns-synthetic.iam.gserviceaccount.com" }
   uri     = { for n in keys(local.services) : n => "https://${replace(n, "_", "-")}-7f3kq2-an.a.run.app" }
   all     = "INGRESS_TRAFFIC_ALL"
   lb      = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
@@ -25,11 +25,13 @@ locals {
     iap       = local.lb  # the same, with Identity-Aware Proxy on the backend service
     networks  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
     private   = local.all # nobody, behind a load balancer
+    proxied   = local.all # the same, with Identity-Aware Proxy on the backend service
     pushed    = local.all # by a push subscription, with an account
     evented   = local.all # by an Eventarc trigger for a topic
     stored    = local.all # by an Eventarc trigger for a bucket
     called    = local.all # by another service of the state
     acting    = local.all # by an account as which somebody else may act
+    minted    = local.all # by an account of which somebody else makes ID tokens
     unrun     = local.all # by an account that nothing of the state runs as
     partner   = local.all # by an account of another project
     older     = local.all # by the older resource of a grant
@@ -71,6 +73,7 @@ resource "google_cloud_run_v2_service_iam_member" "s" {
     pushed   = "serviceAccount:${local.sa.pusher}"
     called   = "serviceAccount:${local.sa.caller}"
     acting   = "serviceAccount:${local.sa.nightly}"
+    minted   = "serviceAccount:${local.sa.minter}"
     unrun    = "serviceAccount:${local.sa.deploy}"
     partner  = "serviceAccount:sync@partner-synthetic.iam.gserviceaccount.com"
   }
@@ -99,6 +102,11 @@ resource "google_cloud_run_v2_job" "nightly" {
 resource "google_service_account_iam_member" "acted" {
   service_account_id = "projects/${local.project}/serviceAccounts/${local.sa.nightly}"
   role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "user:ops@example.com"
+}
+resource "google_service_account_iam_member" "minted" {
+  service_account_id = "projects/${local.project}/serviceAccounts/${local.sa.minter}"
+  role               = "roles/iam.serviceAccountOpenIdTokenCreator"
   member             = "user:ops@example.com"
 }
 
@@ -169,7 +177,7 @@ resource "google_logging_project_sink" "audit" {
 
 # ---- behind a load balancer -----------------------------------------------------------------------------------------
 resource "google_compute_region_network_endpoint_group" "lb" {
-  for_each              = toset(["behind", "iap", "private"])
+  for_each              = toset(["behind", "iap", "private", "proxied"])
   name                  = each.key
   region                = local.region
   network_endpoint_type = "SERVERLESS"
@@ -182,7 +190,7 @@ resource "google_compute_backend_service" "lb" {
   protocol              = "HTTPS"
   backend { group = each.value.id }
   dynamic "iap" {
-    for_each = each.key == "iap" ? [1] : []
+    for_each = contains(["iap", "proxied"], each.key) ? [1] : []
     content { enabled = true }
   }
 }

@@ -83,6 +83,10 @@ def google_additions(resources):
     def member(kind, role="roles/run.invoker", by="allUsers", name="added", **on):
         return res(kind, name, role=role, member=by, condition=[], **on)
 
+    def own_role(permission):
+        return res("google_project_iam_custom_role", "added", id="projects/x/roles/added", name="projects/x/roles/added",
+                   permissions=[permission], stage="GA", deleted=False)
+
     for r in resources:
         v, project = r["values"], r["values"].get("project")
         if r["type"] == "google_pubsub_topic":
@@ -91,6 +95,12 @@ def google_additions(resources):
                 yield f"publisher {kind}", member("google_pubsub_topic_iam_member", "roles/pubsub.publisher", by, **on)
             yield "right to change the policy of a topic", member("google_pubsub_topic_iam_member", "roles/pubsub.admin", "user:added@example.com", **on)
             yield "right to publish in the project", member("google_project_iam_member", "roles/pubsub.publisher", "user:added@example.com", project=project)
+            sub = [r["values"] for r in resources if r["type"] == "google_pubsub_subscription" and v["name"] in (r["values"].get("topic") or "")]
+            for s in sub[:1]:
+                yield "right to change a subscription", [own_role("pubsub.subscriptions.update"), member(
+                    "google_pubsub_subscription_iam_member", "projects/x/roles/added", "user:added@example.com", subscription=s["name"], project=project)]
+            yield "right to change a topic", [own_role("pubsub.topics.update"), member(
+                "google_pubsub_topic_iam_member", "projects/x/roles/added", "user:added@example.com", **on)]
             yield "log sink", res("google_logging_project_sink", "added", name="added", project=project,
                                   destination=f"pubsub.googleapis.com/projects/{project}/topics/{v['name']}")
         if r["type"] not in CALLED:
@@ -105,6 +115,9 @@ def google_additions(resources):
             yield "grant on the function", member("google_cloudfunctions2_function_iam_member", cloud_function=v["name"], **at)
         for role in ("run.invoker", "run.admin", "editor"):
             yield f"grant of {role} in the project", member("google_project_iam_member", "roles/" + role, "user:added@example.com", project=project)
+        yield "right to set the policy of the project", member("google_project_iam_member", "roles/resourcemanager.projectIamAdmin", "user:added@example.com", project=project)
+        yield "entitlement", res("google_privileged_access_manager_entitlement", "added", parent=f"projects/{project}", privileged_access=[
+            {"gcp_iam_access": [{"role_bindings": [{"role": "roles/run.invoker"}]}]}])
         yield "event", res("google_eventarc_trigger", "added", name="added", service_account=own, matching_criteria=[
             {"attribute": "type", "value": "google.cloud.storage.object.v1.finalized"}], transport=[], destination=[
                 {"cloud_run_service": [{"service": v["name"], "region": v["location"], "path": None}]}], **at)
@@ -121,6 +134,8 @@ def google_additions(resources):
         name = f"projects/{v['project']}/serviceAccounts/{v['email']}"
         # An account that may call or publish, as which somebody else may act.
         yield "key of an account", res("google_service_account_key", "added", service_account_id=name)
+        yield "right to make ID tokens of an account", member("google_service_account_iam_member", "roles/iam.serviceAccountOpenIdTokenCreator",
+                                                               "user:added@example.com", service_account_id=name)
         yield "right to act as an account", member("google_service_account_iam_member", "roles/iam.serviceAccountTokenCreator",
                                                    "user:added@example.com", service_account_id=name)
 
@@ -150,11 +165,7 @@ def asked(binary, state, intent, folder):
             assert "error[" not in got + err, got + err
             for check, verdict in re.findall(r"^((?:resistsCompromise|cannot|can)\(.*?): (met|unmet|not decided)", got, re.M):
                 out[which, check] = verdict
-    return out, principals(model)
-
-
-def principals(model):
-    return set(re.findall(r"^const (Principal\w+): ", model, re.M))
+    return out
 
 
 def one(job):
@@ -162,7 +173,7 @@ def one(job):
     with tempfile.TemporaryDirectory() as folder:
         state = copy.deepcopy(state)
         state["values"]["root_module"]["resources"] += more
-        return path, kind, more, *asked(binary, state, intent, folder)
+        return path, kind, more, asked(binary, state, intent, folder)
 
 
 def main():
@@ -192,31 +203,24 @@ def main():
     before, wrong, moves, count = {}, [], collections.Counter(), collections.Counter()
     with cf.ThreadPoolExecutor(jobs) as pool:
         done = list(pool.map(one, work))
-    for path, kind, _, got, those in done:
+    for path, kind, _, got in done:
         if kind == "as it is":
-            before[path] = got, those
-    lost = 0
-    for path, kind, more, got, those in done:
+            before[path] = got
+    for path, kind, more, got in done:
         if kind == "as it is":
             continue
-        first, had = before[path]
-        for check, was in first.items():
+        for check, was in before[path].items():
             assert check in got, (path, kind, check)
             now = got[check]
             count[kind] += 1
             moves[kind] += RANK[now] < RANK[was]
-            # What anyone may call names no one principal, and one that no channel names is no part of the model. Its rights
-            # are asked of only where it is one, on a function of AWS as well.
-            if RANK[now] > RANK[was] and had - those and "with permissions" in check[1] and now != "met":
-                lost += 1
-            elif RANK[now] > RANK[was]:
+            if RANK[now] > RANK[was]:
                 wrong.append(f"{os.path.relpath(path, ROOT)}: {kind}: {check}: {was} -> {now}\n    {json.dumps([m['values'] for m in more])[:300]}")
     print("\n".join(wrong[:10]))
     for kind in sorted(count):
         print(f"  {kind:32} asked {count[kind]:6} moved away from met {moves[kind]:5}")
     still = [k for k in count if not moves[k] and k not in QUIET]
-    print(f"tracked.py: {states} states, {len(work) - states} additions, {sum(count.values())} verdicts, toward met {len(wrong)}, "
-          f"unmet to not decided with a principal that is written no more {lost}"
+    print(f"tracked.py: {states} states, {len(work) - states} additions, {sum(count.values())} verdicts, toward met {len(wrong)}"
           + (f"; no move at all: {', '.join(still)}" if still else ""))
     return 1 if wrong or still or not count else 0
 

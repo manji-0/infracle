@@ -327,6 +327,14 @@ impl<'a> Reading<'a> {
             );
             self.trace(&pushed, what);
         }
+        let token = first(a, "push_config").and_then(|c| first(c, "oidc_token"));
+        if let Some(audience) = token.and_then(|t| t.text("audience")) {
+            let mut named = named::found_in(self.ids, &self.callees, audience);
+            named.retain(|i| !pushed.contains(i));
+            let named: Vec<usize> = named.into_iter().collect();
+            let what = format!("{} sends a token for it to another address", sub.address);
+            self.trace(&named, what);
+        }
         let policy = first(a, "dead_letter_policy");
         let mut dead = Vec::new();
         if let Some(policy) = policy {
@@ -580,8 +588,10 @@ impl<'a> Reading<'a> {
             }
             let (behind, _) = groups::behind(self.ids, b, groups);
             let members: Vec<usize> = behind.iter().filter_map(|g| g.member).collect();
+            let scheme = b.attrs.text("load_balancing_scheme");
             for i in members {
-                if opens(&self.who.holders, &self.callees[i]) {
+                // It calls by an account of its own, whose grant may lie elsewhere.
+                if groups::lets_in(callees::ingress(self.callees[i].of), scheme) {
                     let what = format!(
                         "Identity-Aware Proxy calls it by {} for whom it admits",
                         b.address

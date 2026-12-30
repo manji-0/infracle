@@ -53,13 +53,16 @@ fn accounts_that_call<'a>(ids: &'a Ids<'a>) -> BTreeSet<&'a str> {
 }
 
 /// An account that Google makes for one of its services, beside those that S3c knows by their domain:
-/// `service-<number>@<service>.iam.gserviceaccount.com`, and that of Cloud Build.
+/// `service-<number>@<service>.iam.gserviceaccount.com`, and one of a domain of Google that is of no project.
 fn is_agent(email: &str) -> bool {
     let (local, domain) = email.rsplit_once('@').unwrap_or_default();
+    // Any other domain of Google is of accounts that Google makes, as that of App Engine.
+    if domain.ends_with("gserviceaccount.com") && !domain.ends_with(".iam.gserviceaccount.com") {
+        return true;
+    }
     let is_number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
     let of_service = local.strip_prefix("service-").is_some_and(is_number);
-    (of_service && domain.ends_with(".iam.gserviceaccount.com"))
-        || (is_number(local) && domain == "cloudbuild.gserviceaccount.com")
+    of_service
 }
 
 impl<'a> Who<'a> {
@@ -78,13 +81,23 @@ impl<'a> Who<'a> {
     /// Adds whom a grant lets `verb` ("call", "publish to") to `way`. Whether that is anyone.
     pub(super) fn add(&mut self, p: &Pass<'a>, h: &Held, verb: &str, way: &mut Way<'a>) -> bool {
         let Some(name) = h.member.as_deref() else {
-            way.traces.insert(format!(
-                "{} does not say whom it lets do what on what",
-                h.owner
-            ));
+            way.traces.insert(match h.on_request {
+                true => format!(
+                    "{} lets whom it names ask for a role by which he may",
+                    h.owner
+                ),
+                false => format!("{} does not say whom it lets do what on what", h.owner),
+            });
             return false;
         };
         if name.starts_with("deleted:") {
+            return false;
+        }
+        if name.starts_with("principalSet://cloudresourcemanager.googleapis.com/") {
+            way.traces.insert(format!(
+                "{} lets {name} {verb} it, which may be any account there",
+                h.owner
+            ));
             return false;
         }
         let outside = || Identity::Principal(name.to_string());
@@ -102,7 +115,8 @@ impl<'a> Who<'a> {
                 self.take(p, name, verb, way);
                 way.senders.outside.insert(outside());
             }
-            Member::ServiceAccount(email) if h.assumed && is_agent(email) => {}
+            Member::ServiceAccount(email)
+                if h.assumed && is_agent(email) && !self.holders.is_own(email) => {}
             Member::ServiceAccount(email) => {
                 let runs = self.take(p, name, verb, way);
                 let is_own = self.holders.is_own(email);
@@ -246,12 +260,13 @@ mod tests {
         for email in [
             "service-123@serverless-robot-prod.iam.gserviceaccount.com",
             "123@cloudbuild.gserviceaccount.com",
+            "shop@appspot.gserviceaccount.com",
         ] {
             assert!(is_agent(email), "{email}");
         }
         for email in [
             "service-api@shop.iam.gserviceaccount.com",
-            "123-compute@developer.gserviceaccount.com",
+            "123@shop.iam.gserviceaccount.com",
         ] {
             assert!(!is_agent(email), "{email}");
         }
