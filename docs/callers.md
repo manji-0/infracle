@@ -763,7 +763,7 @@ Whoever holds a row with a deed is a sender, as above. The channels of the calls
 - A null member is a trace only where the role calls, publishes or is not known.
 - A `data` source is no caller.
 
-**Two more exceptions** to the rule of the findings beside the list below: an authoritative binding or policy of a project that leaves out its default account, which takes the assumed Editor away; and a resource that shows a project of the state, whose accounts are then no strangers but a trace (`unmet` becomes `not decided`).
+**Two more exceptions** to the rule of the findings beside the list below: an authoritative binding or policy of a project that leaves out its default account, which takes the assumed Editor away, and that of the Google APIs Service Agent; and a resource that shows a project of the state, whose accounts are then no strangers but a trace (`unmet` becomes `not decided`).
 
 **A limit:** the legacy Cloud Build account may publish by a role that Google grants it. Whoever may start a build acts as it, which only the checks with permissions follow.
 
@@ -834,8 +834,10 @@ Each is where the specification is silent, or where the code reads more as reach
 12. **Whoever may make ID tokens of an account is a sender, and the trace that somebody else may act as the account stays.** The specification says the first in one section and the second in another.
 13. **A folder or an organization that the state does not place may be above a project** also for an entitlement and for a grant that does not say to whom, as the permission sets read it for every other grant.
 14. **A grant that does not say to whom, of a role that only lets one act as an account, is a trace** on what that account calls or publishes. The specification asks for a trace where the role calls, publishes or is not known.
-15. **A right on the accounts of a project, or on an account that the state does not say, reaches each account that a grant of the state names,** also one that no `google_service_account` declares and as which nothing runs: `<project>@appspot.gserviceaccount.com` too. Before, it reached the accounts of the state and those that its compute runs as, so `cannot` was `met` for whoever held the token creator role on the project. Such an account's set has no `trusts: []` any more, as one of the state: the grant says who acts as it.
-16. **A key that does not say of which account may be one of the default account** whose email the state does not give.
+15. **A right on the accounts of a project, or on an account that the state does not say, reaches each account that a grant of the state names,** also one that no `google_service_account` declares and as which nothing runs: `<project>@appspot.gserviceaccount.com` too. [P51c](./compute-roles.md#what-it-still-gets-wrong-1) listed it as a known wrong `met`, and it is not of services alone: whoever held the token creator role on the project could not take on such an account, so a `cannot` on a bucket that the account may write was `met`. The set of such an account has no `trusts: []` any more, as one of the state: the grant says who acts as it.
+16. **A project that the state shows only by the email of an account may lie below a folder or an organization,** and may have a number that no project of the state has. So a grant there reaches that account, marked, as it reaches one of a project whose place the state does not give (departure 13). A deny policy does not. No default account and no agent is made up for such a project, and an agent of Google lies in a project of Google.
+17. **A key that does not say of which account may be one of the default account** whose email the state does not give.
+18. **A credentials file, or a key, is of an account that only the `policy_data` of a whole policy names,** too. Before, a part that is given one was not read as holding it, services or not.
 
 **A mistake of P47 that the stage found.** `folders.setIamPolicy` and `organizations.setIamPolicy` gave no direct `grant` on a project that only may lie below, against [iam-import.md](./iam-import.md), so a `cannot` on it was `met`. They do now, and the senders read these rights the same way. `folders.setIamPolicy` on an organization still does not cover a project that the state proves to be right below it. No tracked state changes by it.
 
@@ -846,8 +848,7 @@ Each is where the specification is silent, or where the code reads more as reach
 - **ID tokens are followed for one step.** Whoever makes those of an account that itself calls only by the ID tokens of another gets nothing by it but a trace on what that one calls.
 - **A firewall that names a service account by its email is a trace on what that account may call or publish to**, as any resource beside `INERT`. It lets nobody act as the account. So `sendersUnread` comes from it on many topics of `pgsecure`, where another trace stands beside it each time.
 
-- **An account of a project that the state does not show** is not read as lying in a folder, an organization or a project with an unknown number that a grant is on. Whoever holds that grant may act as it, and the account is a sender by itself. The state names it only by its email.
-- **A default account that nothing runs as and that no part of the state shows** gets no permission set of its own. No `cannot` can name it.
+- **A default account that nothing of the state runs as** is a trace only where a grant gives a right on it or on the accounts of its project (departure 4). Where it is reached by a right to set a policy alone, whoever holds that is a sender already. Where nothing reaches it, it gets no permission set, so no `cannot` can name it. That a machine of another state runs as it says `noUnseenCallers`.
 - **A grant on a service whose name is null counts for every service,** also one of another region than the grant's. This reads more as reachable: a wrong `unmet` is possible there, and no wrong `met`.
 
 ### Changed verdicts of P54d
@@ -870,7 +871,7 @@ As those ask little of who calls, both imports were asked who reaches each servi
 
 | Check | Result |
 |---|---|
-| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 19 tests |
+| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 22 tests |
 | [`terraform-run-calls`](../samples/terraform-run-calls/intent.infra): one service or function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/gcp-run-calls/main.tf)) | 27 checks of who reaches it and three of permissions. Eight are `met`: a private service behind a load balancer and one behind a push subscription among them |
 | `terraform_pgsecure.rs` | The 49 rewrites of a grant, a subscription or a service, each with the lines that it changes, written again from the output. A script compared them with those before the stage: no topic lost a sender or `sendersAll` without getting `sendersUnread`. Read by hand in part |
 | Every tracked state against the code before | Of the 34 states tracked before, 30 are byte for byte the same, exit code and messages included. The other four: `pgsecure`, `gcp-iam-escalation` and its mock get the channels, traces and deeds; `gcp-cloudrun-sql` gets the member of its backend service, and its load balancer, in front of a service that asks IAM, forwards no more |
@@ -880,9 +881,13 @@ As those ask little of who calls, both imports were asked who reaches each servi
 | `probe.py --strict` | Passes |
 | Import of a large state | 300 services, each with an account, two grants, a topic and a push subscription: 2.0 s, and 1.3 s before the stage. With an endpoint group and a backend service for each: 3.0 s, and 1.8 s before. The output grows from 1.8 MB to 10.7 MB, since each of the 100 accounts that may call every service is a sender of each |
 
-| [`gcp.py`](../prototype/callers/gcp.py): a second reading, written from the specification and the pages of Google by an agent that did not see the code | 242 states by hand with 384 answers, none wrong. 30000 random states, 377789 decisions: none where the import is nearer `met` than the reading, 1904 where it reads more as reachable. In each state one thing more is added, and no verdict moves toward `met` but by the exceptions above |
+| [`gcp.py`](../prototype/callers/gcp.py): a second reading, written from the specification and the pages of Google by an agent that did not see the code | 242 states by hand with 384 answers, none wrong. 40000 random states, 510115 decisions, 20000 of them drawn after the last correction: none where the import is nearer `met` than the reading, 2526 where it reads more as reachable. In each state one thing more is added, and no verdict moves toward `met` but by the exceptions above |
 
-**What the second reading found.** The comparison corrected both sides. In the import: departures 15 and 16; a function whose address by the number of the project is known had its other address read as somebody else's; a key that names its account by the short name was not seen; an ID token of a default account was not followed; and a part that runs as the default account by default did not count as a receiver of a pull subscription. In the reading: a permission of Cloud Functions, granted on the service below a function, gives nothing on the function. The limits above that concern accounts of other projects and default accounts are where the reading was then narrowed (`--narrow`), and so is an address on a host that several services share.
+**What the second reading found.** The comparison corrected both sides.
+
+- **In the import:** departures 15 to 18. A function known by its address with the number of the project had its other address read as somebody else's. A key that names its account by the short name was not seen. An ID token of a default account was not followed. A part that runs as the default account did not count as a receiver of a pull subscription. The Editor that the Google APIs Service Agent is assumed to hold hid the trace of what the state gives it.
+- **In the reading:** a permission of Cloud Functions, granted on the service below a function, gives nothing on the function. An entitlement whose roles are known to call nothing is no trace, whatever its parent.
+- **Two choices of the reading are turned to the import's** in this comparison (`--narrow`). `shared-host`: `<region>-<project>.cloudfunctions.net` with the path of another function names that one alone, and not each function of the region. `idle-default`: the limit above on a default account that nothing runs as.
 
 ## Stages
 

@@ -786,7 +786,7 @@ A false `met`:
 
 - **A template that is not in the state and names an account of another project.** `pass` is given within the project of the group.
 - **An older template.** A group that is not `PROACTIVE` keeps machines with the account of the template before. A note says so.
-- **An account that is not in the state and that nothing here runs as.** A right on every account of its project does not reach it, as before P51c. Its own grants are written, so its rights are in the output.
+- **An account that is not in the state and that no grant names.** Nothing of the output shows it. A right on every account of its project reaches one that a grant names since P54d ([departure 15](./callers.md#departures-of-p54d)).
 - **One half of a pair in each of two sets**, as in P51b.
 - **A `google_project` with both `folder_id` and `org_id` null.** The provider writes that only for a project without a parent. A grant on a folder or the organization does not reach it.
 - **`storage.hmacKeys.create`** gives a key of an account that is in the state, and not of the default account.
@@ -949,7 +949,7 @@ A false `met`, each with a note unless the line says otherwise:
 - **A cluster that neither it nor a node group shows.** Its access entries and associations alone make no component. No note.
 - **A node group, a node pool, an entry or an association that the state does not hold**, where it holds another of the cluster. A state that shows a node group, a node or a Fargate profile is read as showing what the pods run on. The note on the cluster names the nodes, and not the entries.
 - **Hybrid nodes** through Systems Manager, whose ARN is one of a managed instance and not of an instance, and jobs of AWS Batch on EKS. No note.
-- **`actAs` that is granted only on an account outside the state.** The grant is dropped, with a note.
+- **`actAs` that is granted only on an account outside the state** that no other grant names. The grant is dropped, with a note.
 - **One half of a pair in each of two sets**, as in P51b.
 - P51e has read the `read` rows and the environment, P51f the network, and P51g the images.
 
