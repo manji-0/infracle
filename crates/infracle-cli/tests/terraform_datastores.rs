@@ -170,16 +170,9 @@ fn import_writes_the_generated_half_of_each_sample() {
 fn each_sample_matches_the_state_it_was_generated_from() {
     let run = drift(AWS_SAMPLE, &state(AWS));
     assert_eq!((run.code, findings(&run)), (0, vec![]), "{}", run.stdout);
-    // The serverless endpoint group is not read, so Cloud Run, the hand-written member of the
-    // backend service, is a difference of that role (prototype/terraform/patterns/README.md).
-    // Nothing else is.
+    // Cloud Run is the member of the backend service, by its serverless endpoint group.
     let run = drift(GCP_SAMPLE, &state(GCP));
-    let found = findings(&run);
-    assert!(
-        found.len() == 1 && found[0].contains("`BackendServiceApi` differs"),
-        "{}",
-        run.stdout
-    );
+    assert_eq!((run.code, findings(&run)), (0, vec![]), "{}", run.stdout);
 }
 
 // ---- Aurora -----------------------------------------------------------------------------------

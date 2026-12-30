@@ -11,7 +11,7 @@ use super::channels::who::Way;
 use super::gcp_names::{Same, FUNCTION as FUNCTIONS};
 use super::gcp_roles;
 use super::iam_gcp;
-use super::iam_gcp::holders::Held;
+use super::iam_gcp::holders::{Held, CONSUME, PUBLISH};
 use super::messaging::{self, Notes};
 use super::skeleton::{Field, Fulfil, Identity, Preset, Ty, Wrap};
 use super::state::{Address, Attrs, Resource};
@@ -793,7 +793,8 @@ fn note_grant(h: &Held, notes: &mut Notes) {
     let Some(member) = &h.member else {
         return;
     };
-    if h.unknown && !h.role.is_empty() {
+    // Such a role holds every permission, so that one note says it.
+    if h.unknown && !h.role.is_empty() && [PUBLISH, CONSUME].contains(&h.permission) {
         let source = if h.role.starts_with("roles/") {
             format!(
                 "{} is not in the data of predefined roles (fetched {})",

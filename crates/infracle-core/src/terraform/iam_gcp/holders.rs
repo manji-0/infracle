@@ -7,7 +7,7 @@ use super::*;
 use calls::{is_opening, CALL, INVOKE};
 
 pub(in super::super) const PUBLISH: &str = "pubsub.topics.publish";
-const CONSUME: &str = "pubsub.subscriptions.consume";
+pub(in super::super) const CONSUME: &str = "pubsub.subscriptions.consume";
 
 /// What lets somebody else act as a service account, or give that right away.
 const ACTING: [&str; 8] = [

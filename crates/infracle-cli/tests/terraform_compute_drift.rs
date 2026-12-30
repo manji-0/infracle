@@ -609,8 +609,13 @@ fn may(set: &str, action: &str) -> Value {
     res(&format!("aws_iam_{kind}_policy.send"), values)
 }
 
+/// The member publishes, and no default account has Editor, by which it would as well.
 fn publishes(member: &str) -> Vec<Value> {
     vec![
+        res(
+            "google_project_iam_binding.editors",
+            json!({"project": P, "role": "roles/editor", "members": [], "condition": []}),
+        ),
         res(
             "google_pubsub_topic.news",
             json!({"name": "news", "project": P}),

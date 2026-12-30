@@ -1347,7 +1347,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             signing: None,
             pools: Vec::new(),
             assumed: BTreeSet::new(),
-            opens: p.opens().clone(),
+            opens: match early {
+                true => {
+                    let all = ids.of_types(&callees::CALLS).into_iter();
+                    all.map(|r| r.address.clone()).collect()
+                }
+                false => p.opens().clone(),
+            },
         }
     }
 

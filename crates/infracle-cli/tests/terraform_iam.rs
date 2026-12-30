@@ -3331,12 +3331,14 @@ fn the_iam_policy_of_a_service_and_an_instance_is_read() {
     );
     let out = import_of(&state);
     // The writes take the service and the instance over, which needs actAs on the accounts they
-    // run as; reports holds none, so only the reads and the deletes stay (docs/grant-scope.md, Decision 9).
+    // run as; reports holds none, so only the reads and the deletes stay (docs/grant-scope.md, Decision 9),
+    // and the call of the service.
     assert_eq!(
         set_of(&out, "ServiceAccountReports").allow,
         set_text(&[
             "read(CloudRunV2ServiceWorker)",
             "read(InstanceApp)",
+            "write(CloudRunV2ServiceWorkerCalls)",
             "delete(CloudRunV2ServiceWorker)",
             "delete(InstanceApp)"
         ]),

@@ -466,7 +466,13 @@ pub(super) fn router_nat(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
 /// A backend service is the role of the instances it sends to; an instance fulfils it
 /// ([`instance`]). `GceMultiZone` is not used: it states an SLA and checks no configuration.
 pub(super) fn backend_service(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
-    let members = p.gcp.members(r).iter().map(|i| i.address.clone()).collect();
+    let instances = p.gcp.members(r).iter().map(|i| i.address.clone());
+    let mut members: Vec<Address> = instances.collect();
+    let callees = Callee::all(p.ids);
+    let groups = groups::of_state(p.ids, &callees);
+    for g in groups::behind(p.ids, r, &groups).0 {
+        members.extend(g.member.map(|i| callees[i].of.address.clone()));
+    }
     p.declare(r, Ty::Role, vec![Field::Needs(1), Field::Members(members)]);
     Ok(())
 }

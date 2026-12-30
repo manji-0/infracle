@@ -134,7 +134,8 @@ fn addresses(text: &str) -> Vec<&str> {
 /// A segment of a name as a text gives it. `None`: it is of whatever the text puts there.
 fn segment(text: &str) -> Option<&str> {
     let end = text.find(|c: char| !(c.is_ascii_alphanumeric() || "-_.:".contains(c)));
-    let part = &text[..end.unwrap_or(text.len())];
+    // The end of a sentence is no part of it.
+    let part = text[..end.unwrap_or(text.len())].trim_end_matches(['.', ':']);
     (!part.is_empty() && part != "-").then_some(part)
 }
 

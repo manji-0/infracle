@@ -1,0 +1,1571 @@
+//! Who calls a Cloud Run service or a function of the 2nd generation, who publishes to a Pub/Sub topic, and what a load
+//! balancer does before a service (docs/callers.md, Specification of P54d): a row of the memo each, and with it what the
+//! check says once the user knows of every caller that the state does not show.
+
+mod common;
+use common::*;
+use serde_json::{json, Value};
+
+const REGION: &str = "asia-northeast1";
+const URI: &str = "https://api-abc123-an.a.run.app";
+const NUMBERED: &str = "https://api-1234.asia-northeast1.run.app";
+const OPEN: &str = "sendersAll: true";
+const TRACE: &str = "senders: [], sendersUnread: true";
+/// The channel is not written.
+const NONE: &str = "no channel";
+const INVOKER: &str = "roles/run.invoker";
+const TOPIC: &str = "projects/p/topics/news";
+
+fn res(address: &str, mut values: Value) -> Value {
+    let (tf_type, name) = address.split_once('.').unwrap();
+    let v = values.as_object_mut().unwrap();
+    v.entry("id").or_insert(json!(name));
+    json!({"address": address, "mode": "managed", "type": tf_type, "name": name, "schema_version": 0, "values": values})
+}
+
+fn email(name: &str) -> String {
+    format!("{name}@p.iam.gserviceaccount.com")
+}
+
+fn member(name: &str) -> String {
+    format!("serviceAccount:{}", email(name))
+}
+
+fn account(name: &str) -> Value {
+    res(
+        &format!("google_service_account.{name}"),
+        json!({"account_id": name, "email": email(name), "project": "p", "unique_id": format!("9{name}"),
+               "name": format!("projects/p/serviceAccounts/{}", email(name))}),
+    )
+}
+
+/// A service of Cloud Run that runs as an account of its own. `more` replaces what it has.
+fn service(name: &str, more: Value) -> Value {
+    let uri = URI.replace("api", name);
+    let mut values = json!({"id": format!("projects/p/locations/{REGION}/services/{name}"), "name": name, "project": "p",
+        "location": REGION, "ingress": "INGRESS_TRAFFIC_ALL", "invoker_iam_disabled": false, "iap_enabled": false,
+        "uri": uri, "urls": [NUMBERED.replace("api", name), uri],
+        "template": [{"service_account": email(name), "volumes": [], "containers": [{"image": "nginx", "env": [], "args": [], "command": [],
+                      "source_code": [], "volume_mounts": []}]}], "build_config": []});
+    let more = more.as_object().unwrap().clone();
+    values.as_object_mut().unwrap().extend(more);
+    res(&format!("google_cloud_run_v2_service.{name}"), values)
+}
+
+/// A function of the 2nd generation. `config` replaces what its `service_config` has.
+fn function(name: &str, config: Value, triggers: Value) -> Value {
+    let mut c = json!({"service": format!("projects/p/locations/{REGION}/services/{}", name.replace('_', "-")),
+        "uri": format!("https://{name}-xyz-an.a.run.app"), "gcf_uri": "", "ingress_settings": "ALLOW_ALL",
+        "service_account_email": email(name)});
+    let config = config.as_object().unwrap().clone();
+    c.as_object_mut().unwrap().extend(config);
+    res(
+        &format!("google_cloudfunctions2_function.{name}"),
+        json!({"id": format!("projects/p/locations/{REGION}/functions/{name}"), "name": name, "project": "p",
+               "location": REGION, "url": format!("https://{REGION}-p.cloudfunctions.net/{name}"),
+               "service_config": [c], "event_trigger": triggers}),
+    )
+}
+
+fn grant(ty: &str, on: Value, role: &str, who: Value) -> Value {
+    let mut values = on;
+    let v = values.as_object_mut().unwrap();
+    v.insert("role".into(), json!(role));
+    v.insert("condition".into(), json!([]));
+    v.insert("member".into(), who);
+    res(&format!("google_{ty}_iam_member.g"), values)
+}
+
+fn named(mut r: Value, name: &str) -> Value {
+    let ty = r["type"].as_str().unwrap().to_string();
+    r["address"] = json!(format!("{ty}.{name}"));
+    r["name"] = json!(name);
+    r
+}
+
+fn on_service(role: &str, who: &str) -> Value {
+    let on = json!({"name": "api", "location": REGION, "project": "p"});
+    grant("cloud_run_v2_service", on, role, json!(who))
+}
+
+fn on_project(role: &str, who: &str) -> Value {
+    grant("project", json!({"project": "p"}), role, json!(who))
+}
+
+fn on_topic(role: &str, who: &str) -> Value {
+    grant(
+        "pubsub_topic",
+        json!({"topic": TOPIC, "project": "p"}),
+        role,
+        json!(who),
+    )
+}
+
+fn topic(name: &str) -> Value {
+    res(
+        &format!("google_pubsub_topic.{name}"),
+        json!({"id": format!("projects/p/topics/{name}"), "name": name, "project": "p",
+               "ingestion_data_source_settings": []}),
+    )
+}
+
+fn push(topic: Value, endpoint: Value, token: Value) -> Value {
+    res(
+        "google_pubsub_subscription.s",
+        json!({"id": "projects/p/subscriptions/s", "name": "s", "project": "p", "topic": topic,
+               "push_config": [{"push_endpoint": endpoint, "oidc_token": token}], "dead_letter_policy": [],
+               "bigquery_config": [], "cloud_storage_config": []}),
+    )
+}
+
+fn pull(name: &str, topic: Value, dead: Value) -> Value {
+    res(
+        &format!("google_pubsub_subscription.{name}"),
+        json!({"id": format!("projects/p/subscriptions/{name}"), "name": name, "project": "p", "topic": topic,
+               "push_config": [], "dead_letter_policy": dead, "bigquery_config": [], "cloud_storage_config": []}),
+    )
+}
+
+fn imported(resources: &[Value]) -> String {
+    let state = json!({"format_version": "1.0", "terraform_version": "1.17.0",
+                       "values": {"root_module": {"resources": resources}}});
+    let (_dir, path) = fixture(&state.to_string());
+    let r = infracle(&["import", "terraform", &path]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    r.stdout
+}
+
+/// The import of the service `api`, which runs as an account of its own, and `more`.
+fn with(api: Value, more: &[Value]) -> String {
+    let mut all = vec![account("api"), service("api", api)];
+    all.extend(more.iter().cloned());
+    imported(&all)
+}
+
+/// Who may send to the channel `name`, as the import writes it.
+fn senders<'m>(model: &'m str, name: &str) -> &'m str {
+    let start = format!("const {name}: ");
+    let Some(l) = model.lines().find(|l| l.starts_with(&start)) else {
+        return NONE;
+    };
+    &l[l.find("senders").unwrap()..l.find(", deliversTo").unwrap()]
+}
+
+fn api(model: &str) -> &str {
+    senders(model, "CloudRunV2ServiceApiCalls")
+}
+
+/// What `resistsCompromise` says of the part once the user knows of every other caller: with no part in the hands of an
+/// attacker, and where that is met with one, which may be a principal outside the state.
+fn verdict(model: &str, part: &str) -> &'static str {
+    let account = "const GcpProjectP: Account = { ";
+    assert!(model.contains(account), "{model}");
+    let mut model = model.replace(account, &format!("{account}noUnseenCallers: true, "));
+    if !model.contains("const Internet: ") {
+        model.push_str("\nconst Internet: Network = { label: \"internet\" }\n");
+    }
+    model.push_str(&format!(
+        "const Edge: Component = {{ label: \"edge\", type: \"vm\", attaches: [Internet], compromisable: false }}\n\
+         resistsCompromise({part}, 0)\nresistsCompromise({part}, 1)\n"
+    ));
+    let (_dir, path) = fixture(&model);
+    let run = infracle(&["compromise", &path]);
+    let says = |n: u8| {
+        let head = format!("resistsCompromise({part}, {n}) from Internet: ");
+        let found = run.stdout.lines().find_map(|l| l.strip_prefix(&head));
+        let found = found.unwrap_or_else(|| panic!("{}{}", run.stdout, run.stderr));
+        let mut all = [MET, UNMET, OPEN_QUESTION].into_iter();
+        all.find(|v| found.starts_with(v)).unwrap()
+    };
+    match says(0) {
+        MET if model.contains("compromisable: true") && says(1) == UNMET => TAKEN,
+        other => other,
+    }
+}
+
+type Case = (&'static str, Value, Vec<Value>, &'static str, &'static str);
+
+fn check_api(cases: Vec<Case>) {
+    let mut bad = Vec::new();
+    for (what, own, more, want, says) in cases {
+        let model = with(own, &more);
+        let got = (
+            api(&model).to_string(),
+            verdict(&model, "CloudRunV2ServiceApi"),
+        );
+        if got != (want.to_string(), says) {
+            bad.push(format!("{what}: {got:?}, not {:?}", (want, says)));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+const MET: &str = "met";
+const UNMET: &str = "unmet";
+const OPEN_QUESTION: &str = "not decided";
+/// It falls with a principal outside the state.
+const TAKEN: &str = "met, and unmet with one part taken over";
+
+#[test]
+fn the_ingress_and_an_open_iam() {
+    let anyone = || on_service(INVOKER, "allUsers");
+    let ingress = |i: &str| json!({"ingress": i});
+    check_api(vec![
+        ("nobody", json!({}), vec![], NONE, MET),
+        ("anyone", json!({}), vec![anyone()], OPEN, UNMET),
+        (
+            "anyone with an account of Google",
+            json!({}),
+            vec![on_service(INVOKER, "allAuthenticatedUsers")],
+            OPEN,
+            UNMET,
+        ),
+        (
+            "no check of IAM",
+            json!({"invoker_iam_disabled": true}),
+            vec![],
+            OPEN,
+            UNMET,
+        ),
+        (
+            "not said whether",
+            json!({"invoker_iam_disabled": null}),
+            vec![],
+            NONE,
+            MET,
+        ),
+        (
+            "no ingress given",
+            json!({"ingress": null}),
+            vec![anyone()],
+            OPEN,
+            UNMET,
+        ),
+        (
+            "a word that is not known",
+            ingress("INGRESS_TRAFFIC_NEW"),
+            vec![anyone()],
+            OPEN,
+            UNMET,
+        ),
+        (
+            "load balancers and networks",
+            ingress("INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"),
+            vec![anyone()],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "networks",
+            ingress("INGRESS_TRAFFIC_INTERNAL_ONLY"),
+            vec![anyone()],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "networks, and nobody",
+            ingress("INGRESS_TRAFFIC_INTERNAL_ONLY"),
+            vec![],
+            NONE,
+            MET,
+        ),
+        // Whoever may change the ingress of what is open to anyone lets everybody in.
+        (
+            "networks, and one who may open it",
+            ingress("INGRESS_TRAFFIC_INTERNAL_ONLY"),
+            vec![
+                anyone(),
+                named(
+                    grant(
+                        "project",
+                        json!({"project": "p"}),
+                        "projects/p/roles/up",
+                        json!(member("job")),
+                    ),
+                    "h",
+                ),
+                res(
+                    "google_project_iam_custom_role.up",
+                    json!({"id": "projects/p/roles/up", "name": "projects/p/roles/up",
+                    "permissions": ["run.services.update"], "stage": "GA", "deleted": false}),
+                ),
+                account("job"),
+                service("job", json!({})),
+            ],
+            "senders: [CloudRunV2ServiceJob], sendersUnread: true",
+            OPEN_QUESTION,
+        ),
+        (
+            "one who may open it, where IAM asks",
+            ingress("INGRESS_TRAFFIC_INTERNAL_ONLY"),
+            vec![
+                grant(
+                    "project",
+                    json!({"project": "p"}),
+                    "projects/p/roles/up",
+                    json!(member("job")),
+                ),
+                res(
+                    "google_project_iam_custom_role.up",
+                    json!({"id": "projects/p/roles/up", "name": "projects/p/roles/up",
+                    "permissions": ["run.services.update"], "stage": "GA", "deleted": false}),
+                ),
+                account("job"),
+                service("job", json!({})),
+            ],
+            NONE,
+            MET,
+        ),
+        (
+            "IAP on the service",
+            json!({"iap_enabled": true}),
+            vec![],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+    ]);
+}
+
+#[test]
+fn whom_a_grant_names() {
+    let job = || vec![account("job"), service("job", json!({}))];
+    let and = |mut a: Vec<Value>, b: Vec<Value>| {
+        a.extend(b);
+        a
+    };
+    let to = |who: &str| vec![on_service(INVOKER, who)];
+    let ci = || and(to(&member("ci")), vec![account("ci")]);
+    let mut keyed = and(to(&member("job")), job());
+    keyed.push(res(
+        "google_service_account_key.k",
+        json!({"service_account_id": format!("projects/p/serviceAccounts/{}", email("job"))}),
+    ));
+    let on_account = |role: &str, who: &str| {
+        let id = format!("projects/p/serviceAccounts/{}", email("job"));
+        grant(
+            "service_account",
+            json!({"service_account_id": id}),
+            role,
+            json!(who),
+        )
+    };
+    let acted =
+        |role: &str, who: &str| and(and(to(&member("job")), job()), vec![on_account(role, who)]);
+    let naming = |ty: &str| {
+        let r = res(&format!("{ty}.x"), json!({"service_account": email("job")}));
+        and(and(to(&member("job")), job()), vec![r])
+    };
+    const JOB: &str = "senders: [CloudRunV2ServiceJob]";
+    const JOB_AND: &str = "senders: [CloudRunV2ServiceJob], sendersUnread: true";
+    check_api(vec![
+        (
+            "a part",
+            json!({}),
+            and(to(&member("job")), job()),
+            JOB,
+            MET,
+        ),
+        (
+            "an account that no part runs as",
+            json!({}),
+            ci(),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a user",
+            json!({}),
+            to("user:ann@example.com"),
+            "senders: [PrincipalAnnExample]",
+            TAKEN,
+        ),
+        (
+            "a group",
+            json!({}),
+            to("group:ops@example.com"),
+            "senders: [PrincipalOpsExample]",
+            TAKEN,
+        ),
+        (
+            "an account of another project",
+            json!({}),
+            to("serviceAccount:sync@partner.iam.gserviceaccount.com"),
+            "senders: [PrincipalSyncPartner]",
+            TAKEN,
+        ),
+        (
+            "an agent of Google",
+            json!({}),
+            to("serviceAccount:service-1234@gcp-sa-pubsub.iam.gserviceaccount.com"),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "an agent by its older domain",
+            json!({}),
+            to("serviceAccount:service-1234@serverless-robot-prod.iam.gserviceaccount.com"),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "Cloud Build",
+            json!({}),
+            to("serviceAccount:1234@cloudbuild.gserviceaccount.com"),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "one that is deleted",
+            json!({}),
+            to("deleted:serviceAccount:x@p.iam.gserviceaccount.com?uid=1"),
+            NONE,
+            MET,
+        ),
+        (
+            "the editors of the project",
+            json!({}),
+            to("projectEditor:p"),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a part whose account has a key",
+            json!({}),
+            keyed,
+            JOB_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "a part as whose account a user may act",
+            json!({}),
+            acted(
+                "roles/iam.serviceAccountTokenCreator",
+                "user:ann@example.com",
+            ),
+            JOB_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "the account itself may",
+            json!({}),
+            acted("roles/iam.serviceAccountTokenCreator", &member("job")),
+            JOB,
+            MET,
+        ),
+        (
+            "one who may only look at it",
+            json!({}),
+            acted("roles/iam.serviceAccountViewer", "user:ann@example.com"),
+            JOB,
+            MET,
+        ),
+        (
+            "a workflow has the account",
+            json!({}),
+            naming("google_workflows_workflow"),
+            JOB_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "another provider has it",
+            json!({}),
+            naming("github_actions_variable"),
+            JOB_AND,
+            OPEN_QUESTION,
+        ),
+        (
+            "a dashboard names it",
+            json!({}),
+            naming("google_monitoring_dashboard"),
+            JOB,
+            MET,
+        ),
+        (
+            "a role that calls nothing",
+            json!({}),
+            vec![on_service("roles/run.viewer", "user:ann@example.com")],
+            NONE,
+            MET,
+        ),
+        (
+            "one who writes the policy",
+            json!({}),
+            and(vec![on_service("roles/run.admin", &member("job"))], job()),
+            JOB,
+            MET,
+        ),
+    ]);
+}
+
+#[test]
+fn on_what_a_grant_is() {
+    let ann = "user:ann@example.com";
+    const ANN: &str = "senders: [PrincipalAnnExample]";
+    let v1 = |on: Value| grant("cloud_run_service", on, INVOKER, json!(ann));
+    let policy = |data: Value| {
+        res(
+            "google_cloud_run_v2_service_iam_policy.g",
+            json!({"name": "api", "location": REGION, "project": "p", "policy_data": data}),
+        )
+    };
+    let text = |members: Value| {
+        json!(json!({"bindings": [{"role": INVOKER, "members": members}]}).to_string())
+    };
+    let conditioned = {
+        let mut g = on_service(INVOKER, ann);
+        g["values"]["condition"] = json!([{"title": "later", "expression": "x"}]);
+        g
+    };
+    let of_project = res(
+        "google_project.p",
+        json!({"project_id": "p", "number": "1234", "folder_id": "77", "org_id": ""}),
+    );
+    let folder = || {
+        grant(
+            "folder",
+            json!({"folder": "folders/77"}),
+            INVOKER,
+            json!(ann),
+        )
+    };
+    check_api(vec![
+        (
+            "the project",
+            json!({}),
+            vec![on_project(INVOKER, ann)],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "another project",
+            json!({}),
+            vec![grant(
+                "project",
+                json!({"project": "q"}),
+                INVOKER,
+                json!(ann),
+            )],
+            NONE,
+            MET,
+        ),
+        (
+            "its folder",
+            json!({}),
+            vec![of_project.clone(), folder()],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "a folder that may be above",
+            json!({}),
+            vec![folder()],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "the project by its number",
+            json!({}),
+            vec![grant(
+                "project",
+                json!({"project": "1234"}),
+                INVOKER,
+                json!(ann),
+            )],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "the number of another",
+            json!({}),
+            vec![
+                of_project,
+                grant("project", json!({"project": "999"}), INVOKER, json!(ann)),
+            ],
+            NONE,
+            MET,
+        ),
+        (
+            "by the older resource",
+            json!({}),
+            vec![v1(
+                json!({"service": "api", "location": REGION, "project": "p"}),
+            )],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "the same of another region",
+            json!({}),
+            vec![v1(
+                json!({"service": "api", "location": "us-central1", "project": "p"}),
+            )],
+            NONE,
+            MET,
+        ),
+        ("a condition", json!({}), vec![conditioned], ANN, TAKEN),
+        (
+            "a role that is not known",
+            json!({}),
+            vec![on_service("roles/run.new", ann)],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "a policy",
+            json!({}),
+            vec![policy(text(json!([ann])))],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "a policy that is not there",
+            json!({}),
+            vec![policy(json!(null))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a policy that is no JSON",
+            json!({}),
+            vec![policy(json!("{not"))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a policy of nobody",
+            json!({}),
+            vec![policy(json!("{}"))],
+            NONE,
+            MET,
+        ),
+        (
+            "a policy that hides a member",
+            json!({}),
+            vec![policy(text(json!([null])))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a grant to somebody",
+            json!({}),
+            vec![grant(
+                "cloud_run_v2_service",
+                json!({"name": "api", "location": REGION, "project": "p"}),
+                INVOKER,
+                json!(null),
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a grant to somebody, of no call",
+            json!({}),
+            vec![grant(
+                "cloud_run_v2_service",
+                json!({"name": "api", "location": REGION, "project": "p"}),
+                "roles/run.viewer",
+                json!(null),
+            )],
+            NONE,
+            MET,
+        ),
+        (
+            "a grant on some project",
+            json!({}),
+            vec![grant(
+                "project",
+                json!({"project": null}),
+                INVOKER,
+                json!(member("x")),
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a grant on another service",
+            json!({}),
+            vec![grant(
+                "cloud_run_v2_service",
+                json!({"name": "web", "location": REGION, "project": "p"}),
+                INVOKER,
+                json!(null),
+            )],
+            NONE,
+            MET,
+        ),
+    ]);
+}
+
+#[test]
+fn what_calls_without_a_grant() {
+    let token = || json!([{"service_account_email": email("push")}]);
+    let ty = "google.cloud.pubsub.topic.v1.messagePublished";
+    let eventarc = |to: Value, event: &str, topic: Value| {
+        res(
+            "google_eventarc_trigger.t",
+            json!({"project": "p", "location": REGION, "destination": to, "service_account": email("push"),
+                   "matching_criteria": [{"attribute": "type", "value": event}],
+                   "transport": [{"pubsub": [{"topic": topic}]}]}),
+        )
+    };
+    let run = |name: Value| json!([{"cloud_run_service": [{"service": name, "region": REGION}]}]);
+    let names = |address: &str, values: Value| vec![res(address, values)];
+    let news = || topic("news");
+    let mapping = res(
+        "google_cloud_run_domain_mapping.m",
+        json!({"name": "shop.example.com", "location": REGION, "project": "p", "spec": [{"route_name": "web"}]}),
+    );
+    let bearer = vec![account("push"), on_service(INVOKER, &member("push"))];
+    let and = |mut a: Vec<Value>, b: Vec<Value>| {
+        a.extend(b);
+        a
+    };
+    check_api(vec![
+        // A private service behind a topic to which nobody publishes, by an account that nothing else has.
+        (
+            "a push subscription with an account",
+            json!({}),
+            and(
+                bearer.clone(),
+                vec![
+                    news(),
+                    push(json!(TOPIC), json!(format!("{URI}/in")), token()),
+                ],
+            ),
+            NONE,
+            MET,
+        ),
+        (
+            "the account without the subscription",
+            json!({}),
+            and(bearer, vec![news()]),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a push subscription of a topic elsewhere",
+            json!({}),
+            vec![push(json!("projects/q/topics/x"), json!(URI), json!([]))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "one to an address that the state does not give",
+            json!({}),
+            vec![news(), push(json!(TOPIC), json!(null), json!([]))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "one to a domain that may be its own",
+            json!({}),
+            vec![
+                news(),
+                push(
+                    json!(TOPIC),
+                    json!("https://shop.example.com/in"),
+                    json!([]),
+                ),
+            ],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "one to a domain that the state maps elsewhere",
+            json!({}),
+            vec![
+                news(),
+                push(
+                    json!(TOPIC),
+                    json!("https://shop.example.com/in"),
+                    json!([]),
+                ),
+                mapping,
+            ],
+            NONE,
+            MET,
+        ),
+        (
+            "one to another service of Cloud Run",
+            json!({}),
+            vec![
+                news(),
+                push(
+                    json!(TOPIC),
+                    json!("https://web-xyz-an.a.run.app"),
+                    json!([]),
+                ),
+            ],
+            NONE,
+            MET,
+        ),
+        (
+            "the address by the number of the project",
+            json!({"urls": null}),
+            vec![push(
+                json!("projects/q/topics/x"),
+                json!(NUMBERED),
+                json!([]),
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "an address behind a tag",
+            json!({}),
+            vec![push(
+                json!("projects/q/topics/x"),
+                json!(URI.replace("https://", "https://blue---")),
+                json!([]),
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "Eventarc for a topic of the state",
+            json!({}),
+            vec![news(), eventarc(run(json!("api")), ty, json!(TOPIC))],
+            NONE,
+            MET,
+        ),
+        (
+            "Eventarc for a topic elsewhere",
+            json!({}),
+            vec![eventarc(
+                run(json!("api")),
+                ty,
+                json!("projects/q/topics/x"),
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "Eventarc for a bucket",
+            json!({}),
+            vec![eventarc(
+                run(json!("api")),
+                "google.cloud.storage.object.v1.finalized",
+                json!(null),
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "Eventarc for another service",
+            json!({}),
+            vec![eventarc(run(json!("web")), ty, json!(null))],
+            NONE,
+            MET,
+        ),
+        (
+            "Eventarc for some service",
+            json!({}),
+            vec![eventarc(run(json!(null)), ty, json!(null))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a scheduler",
+            json!({}),
+            names(
+                "google_cloud_scheduler_job.j",
+                json!({"http_target": [{"uri": format!("{URI}/run")}]}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a scheduler that calls something else",
+            json!({}),
+            names(
+                "google_cloud_scheduler_job.j",
+                json!({"http_target": [{"uri": "https://web-xyz-an.a.run.app"}]}),
+            ),
+            NONE,
+            MET,
+        ),
+        (
+            "the source of a workflow",
+            json!({}),
+            names(
+                "google_workflows_workflow.w",
+                json!({"source_contents": format!("- call: http.get\n  args: {{url: \"{URI}/x\"}}")}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "its full name in a text of another provider",
+            json!({}),
+            names(
+                "datadog_synthetics_test.t",
+                json!({"message": "see projects/p/locations/asia-northeast1/services/api."}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "the name of a longer one",
+            json!({}),
+            names(
+                "datadog_synthetics_test.t",
+                json!({"message": "projects/p/locations/asia-northeast1/services/api-two"}),
+            ),
+            NONE,
+            MET,
+        ),
+        (
+            "Base64",
+            json!({}),
+            // {"url": "https://api-abc123-an.a.run.app/x"}
+            names(
+                "google_api_gateway_api_config.c",
+                json!({"openapi_documents": [{"document": [{"contents":
+                "eyJ1cmwiOiAiaHR0cHM6Ly9hcGktYWJjMTIzLWFuLmEucnVuLmFwcC94In0="}]}]}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a document that is not there",
+            json!({}),
+            names(
+                "google_endpoints_service.e",
+                json!({"openapi_config": null, "grpc_config": "x"}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "hosting",
+            json!({}),
+            names(
+                "google_firebase_hosting_version.v",
+                json!({"config": [{"rewrites": [{"run": [{"service_id": "api", "region": REGION}]}]}]}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "hosting, of the region that it takes by default",
+            json!({}),
+            names(
+                "google_firebase_hosting_version.v",
+                json!({"config": [{"rewrites": [{"run": [{"service_id": "api", "region": null}]}]}]}),
+            ),
+            NONE,
+            MET,
+        ),
+        (
+            "a dashboard",
+            json!({}),
+            names(
+                "google_monitoring_dashboard.d",
+                json!({"dashboard_json": URI}),
+            ),
+            NONE,
+            MET,
+        ),
+    ]);
+}
+
+/// What a grant on a function, on the service below it or by a permission of the 1st generation does.
+#[test]
+fn the_calls_of_a_function() {
+    let ann = "user:ann@example.com";
+    const ANN: &str = "senders: [PrincipalAnnExample]";
+    let on_f = |role: &str, who: &str| {
+        let on = json!({"cloud_function": "send_mail", "location": REGION, "project": "p"});
+        grant("cloudfunctions2_function", on, role, json!(who))
+    };
+    let below = |name: &str, who: &str| {
+        let on = json!({"service": name, "location": REGION, "project": "p"});
+        grant("cloud_run_service", on, INVOKER, json!(who))
+    };
+    let unnamed = json!({"service": null});
+    let own_role = |permission: &str| {
+        vec![
+            on_project("projects/p/roles/r", ann),
+            res(
+                "google_project_iam_custom_role.r",
+                json!({"id": "projects/p/roles/r", "name": "projects/p/roles/r", "permissions": [permission],
+                       "stage": "GA", "deleted": false}),
+            ),
+        ]
+    };
+    let bucket = json!([{"event_type": "google.cloud.storage.object.v1.finalized", "pubsub_topic": "",
+                         "service_account_email": ""}]);
+    let of_topic = json!([{"event_type": "x", "pubsub_topic": TOPIC, "service_account_email": ""}]);
+    let none = || json!([]);
+    type Case = (
+        &'static str,
+        Value,
+        Value,
+        Vec<Value>,
+        &'static str,
+        &'static str,
+    );
+    let cases: Vec<Case> = vec![
+        ("nobody", json!({}), none(), vec![], NONE, MET),
+        (
+            "anyone, on the service below",
+            json!({}),
+            none(),
+            vec![below("send-mail", "allUsers")],
+            OPEN,
+            UNMET,
+        ),
+        (
+            "a user, on the service below",
+            json!({}),
+            none(),
+            vec![below("send-mail", ann)],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "another service",
+            json!({}),
+            none(),
+            vec![below("other", ann)],
+            NONE,
+            MET,
+        ),
+        (
+            "a name that it may have",
+            unnamed.clone(),
+            none(),
+            vec![below("send-mail", ann)],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "the other that it may have",
+            unnamed,
+            none(),
+            vec![below("send_mail", ann)],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "a user, on the function",
+            json!({}),
+            none(),
+            vec![on_f(INVOKER, ann)],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "anyone, on the function",
+            json!({}),
+            none(),
+            vec![on_f(INVOKER, "allUsers")],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "the invoker of the 1st generation",
+            json!({}),
+            none(),
+            vec![on_f("roles/cloudfunctions.invoker", "allUsers")],
+            NONE,
+            MET,
+        ),
+        (
+            "the call of the 1st",
+            json!({}),
+            none(),
+            own_role("cloudfunctions.functions.call"),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "the policy of the function",
+            json!({}),
+            none(),
+            own_role("cloudfunctions.functions.setIamPolicy"),
+            NONE,
+            MET,
+        ),
+        (
+            "an event of a bucket",
+            json!({}),
+            bucket,
+            vec![],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "an event of a topic",
+            json!({}),
+            of_topic.clone(),
+            vec![topic("news")],
+            NONE,
+            MET,
+        ),
+        (
+            "an event of a topic elsewhere",
+            json!({}),
+            of_topic,
+            vec![],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "networks, and anyone",
+            json!({"ingress_settings": "ALLOW_INTERNAL_ONLY"}),
+            none(),
+            vec![below("send-mail", "allUsers")],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (what, config, triggers, more, want, says) in cases {
+        let mut all = vec![
+            account("send_mail"),
+            function("send_mail", config, triggers),
+        ];
+        all.extend(more);
+        let model = imported(&all);
+        let name = "Cloudfunctions2FunctionSendMail";
+        let got = (
+            senders(&model, &format!("{name}Calls")),
+            verdict(&model, name),
+        );
+        if got != (want, says) {
+            bad.push(format!("{what}: {got:?}, not {:?}", (want, says)));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The topic `news` pushes to the service, which nobody calls.
+#[test]
+fn who_publishes_to_a_topic() {
+    let publisher = "roles/pubsub.publisher";
+    let ann = "user:ann@example.com";
+    const ANN: &str = "senders: [PrincipalAnnExample]";
+    const NOBODY: &str = "senders: []";
+    let fills = |address: &str, values: Value| vec![res(address, values)];
+    let ingests = {
+        let mut t = topic("news");
+        t["values"]["ingestion_data_source_settings"] = json!([{"aws_kinesis": []}]);
+        t
+    };
+    let dead = |to: Value| json!([{"dead_letter_topic": to, "max_delivery_attempts": 5}]);
+    let policy = |data: Value| {
+        vec![res(
+            "google_pubsub_topic_iam_policy.g",
+            json!({"topic": TOPIC, "project": "p", "policy_data": data}),
+        )]
+    };
+    type Case = (&'static str, Vec<Value>, &'static str, &'static str);
+    let cases: Vec<Case> = vec![
+        ("nobody", vec![], NOBODY, MET),
+        ("anyone", vec![on_topic(publisher, "allUsers")], OPEN, UNMET),
+        ("a user", vec![on_topic(publisher, ann)], ANN, TAKEN),
+        (
+            "a user, on the project",
+            vec![on_project(publisher, ann)],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "a user, on the organization",
+            vec![grant(
+                "organization",
+                json!({"org_id": "9"}),
+                publisher,
+                json!(ann),
+            )],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "one who writes its policy",
+            vec![on_topic("roles/iam.securityAdmin", ann)],
+            ANN,
+            TAKEN,
+        ),
+        (
+            "one who reads it",
+            vec![on_topic("roles/pubsub.subscriber", ann)],
+            NOBODY,
+            MET,
+        ),
+        (
+            "an account without a part",
+            vec![on_topic(publisher, &member("ci"))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "the writer of a log sink",
+            vec![on_topic(
+                publisher,
+                "serviceAccount:service-1@gcp-sa-logging.iam.gserviceaccount.com",
+            )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a policy that is not there",
+            policy(json!(null)),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        ("a source of its own", vec![ingests], TRACE, OPEN_QUESTION),
+        (
+            "a bucket that notifies",
+            fills(
+                "google_storage_notification.n",
+                json!({"topic": format!("//pubsub.googleapis.com/{TOPIC}")}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a bucket that notifies some topic",
+            fills("google_storage_notification.n", json!({"topic": null})),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a log sink",
+            fills(
+                "google_logging_project_sink.k",
+                json!({"destination": format!("pubsub.googleapis.com/{TOPIC}")}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a log sink to a bucket",
+            fills(
+                "google_logging_project_sink.k",
+                json!({"destination": "storage.googleapis.com/x"}),
+            ),
+            NOBODY,
+            MET,
+        ),
+        (
+            "a short name where one names a topic",
+            fills(
+                "google_cloudbuild_trigger.b",
+                json!({"pubsub_config": [{"topic": "news"}], "project": "p"}),
+            ),
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a short name elsewhere",
+            fills(
+                "google_cloudbuild_trigger.b",
+                json!({"name": "news", "project": "p"}),
+            ),
+            NOBODY,
+            MET,
+        ),
+        (
+            "the dead letters of a topic elsewhere",
+            vec![pull("d", json!("projects/q/topics/x"), dead(json!(TOPIC)))],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "the dead letters of a topic of the state",
+            vec![
+                topic("other"),
+                pull("d", json!("projects/p/topics/other"), dead(json!(TOPIC))),
+            ],
+            NOBODY,
+            MET,
+        ),
+        (
+            "dead letters to some topic",
+            vec![
+                topic("other"),
+                pull("d", json!("projects/p/topics/other"), dead(json!(null))),
+            ],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (what, more, want, says) in cases {
+        let mut more = more;
+        if !more
+            .iter()
+            .any(|r| r["address"] == "google_pubsub_topic.news")
+        {
+            more.push(topic("news"));
+        }
+        more.push(push(json!(TOPIC), json!(URI), json!([])));
+        let model = with(json!({}), &more);
+        let got = (
+            senders(&model, "PubsubTopicNews"),
+            verdict(&model, "CloudRunV2ServiceApi"),
+        );
+        assert_eq!(api(&model), NONE, "{what}");
+        if got != (want, says) {
+            bad.push(format!("{what}: {got:?}, not {:?}", (want, says)));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+fn group(cloud_run: Value) -> Value {
+    res(
+        "google_compute_region_network_endpoint_group.neg",
+        json!({"id": format!("projects/p/regions/{REGION}/networkEndpointGroups/neg"), "project": "p", "region": REGION,
+               "name": "neg", "network_endpoint_type": "SERVERLESS", "cloud_run": [cloud_run], "cloud_function": []}),
+    )
+}
+
+fn balancer(scheme: Value, iap: Value) -> Vec<Value> {
+    let link =
+        |kind: &str| format!("https://www.googleapis.com/compute/v1/projects/p/global/{kind}/web");
+    let all = [
+        (
+            "google_compute_backend_service.web",
+            "backendServices",
+            json!({"backend": [{"group": format!("projects/p/regions/{REGION}/networkEndpointGroups/neg")}], "iap": iap}),
+        ),
+        (
+            "google_compute_url_map.web",
+            "urlMaps",
+            json!({"default_service": link("backendServices")}),
+        ),
+        (
+            "google_compute_target_https_proxy.web",
+            "targetHttpsProxies",
+            json!({"url_map": link("urlMaps")}),
+        ),
+        (
+            "google_compute_global_forwarding_rule.web",
+            "forwardingRules",
+            json!({"target": link("targetHttpsProxies"), "load_balancing_scheme": scheme, "ip_address": "1.2.3.4"}),
+        ),
+    ];
+    all.into_iter()
+        .map(|(address, kind, mut values)| {
+            let v = values.as_object_mut().unwrap();
+            v.insert("name".into(), json!("web"));
+            v.insert("project".into(), json!("p"));
+            v.insert("self_link".into(), json!(link(kind)));
+            v.insert("id".into(), json!(format!("projects/p/global/{kind}/web")));
+            res(address, values)
+        })
+        .collect()
+}
+
+#[test]
+fn a_load_balancer_lets_in_whom_the_service_lets_in() {
+    let external = || json!("EXTERNAL_MANAGED");
+    let of_api = || json!({"service": "api", "tag": "", "url_mask": ""});
+    let anyone = || on_service(INVOKER, "allUsers");
+    let iap = |on: bool| json!([{"enabled": on}]);
+    let via = |i: &str| json!({"ingress": i});
+    let both = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER";
+    let networks = "INGRESS_TRAFFIC_INTERNAL_ONLY";
+    // (what, the service, the group, the scheme, iap, more), then whether it forwards, the calls and the verdict.
+    type Case = (
+        &'static str,
+        Value,
+        Value,
+        Value,
+        Value,
+        Vec<Value>,
+        bool,
+        &'static str,
+        &'static str,
+    );
+    let cases: Vec<Case> = vec![
+        (
+            "a private service",
+            json!({}),
+            of_api(),
+            external(),
+            json!([]),
+            vec![],
+            false,
+            NONE,
+            MET,
+        ),
+        (
+            "an open one",
+            json!({}),
+            of_api(),
+            external(),
+            json!([]),
+            vec![anyone()],
+            true,
+            OPEN,
+            UNMET,
+        ),
+        (
+            "an open one by it alone",
+            via(both),
+            of_api(),
+            external(),
+            json!([]),
+            vec![anyone()],
+            true,
+            TRACE,
+            UNMET,
+        ),
+        (
+            "IAP before it",
+            via(both),
+            of_api(),
+            external(),
+            iap(true),
+            vec![anyone()],
+            false,
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "IAP turned off",
+            via(both),
+            of_api(),
+            external(),
+            iap(false),
+            vec![anyone()],
+            true,
+            TRACE,
+            UNMET,
+        ),
+        (
+            "only networks",
+            via(networks),
+            of_api(),
+            external(),
+            json!([]),
+            vec![anyone()],
+            false,
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "a scheme that is not given",
+            via(networks),
+            of_api(),
+            json!(null),
+            json!([]),
+            vec![anyone()],
+            true,
+            TRACE,
+            UNMET,
+        ),
+        (
+            "a mask of an address",
+            json!({}),
+            json!({"service": "", "tag": "", "url_mask": "<service>.example.com"}),
+            external(),
+            json!([]),
+            vec![],
+            false,
+            TRACE,
+            "",
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (what, own, neg, scheme, iap, more, forwards, want, says) in cases {
+        let mut all = balancer(scheme, iap);
+        all.push(group(neg));
+        all.extend(more);
+        let model = with(own, &all);
+        let start = "const GlobalForwardingRuleWeb: ";
+        let lb = model.lines().find(|l| l.starts_with(start)).unwrap();
+        assert!(lb.contains("requires: [BackendServiceWeb]"), "{what}: {lb}");
+        assert!(
+            !model.contains("not modeled: google_compute_region_network_endpoint_group"),
+            "{what}: {model}"
+        );
+        let run = "const CloudRunV2ServiceApi: ";
+        let run = model.lines().find(|l| l.starts_with(run)).unwrap();
+        assert_eq!(
+            run.contains("BackendServiceWeb"),
+            !says.is_empty(),
+            "{what}: {run}"
+        );
+        let got = (lb.contains("forwardsTo: [BackendServiceWeb]"), api(&model));
+        // `check` refuses a role without a member, as before.
+        let verdict = match says {
+            "" => "",
+            _ => verdict(&model, "CloudRunV2ServiceApi"),
+        };
+        if (got.0, got.1, verdict) != (forwards, want, says) {
+            bad.push(format!(
+                "{what}: {got:?} {verdict}, not {:?}",
+                (forwards, want, says)
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The deeds that the permission sets have on the calls, and those by the service below a function on the function.
+#[test]
+fn the_permission_sets_hold_the_calls() {
+    let mut all = vec![
+        account("api"),
+        service("api", json!({})),
+        account("send"),
+        function("send", json!({}), json!([])),
+        account("job"),
+        service("job", json!({})),
+        on_service("roles/run.admin", &member("job")),
+        named(
+            grant(
+                "cloud_run_service",
+                json!({"service": "send", "location": REGION, "project": "p"}),
+                "roles/run.admin",
+                json!(member("job")),
+            ),
+            "below",
+        ),
+    ];
+    let set = |all: &[Value]| {
+        let model = imported(all);
+        let start = "const ServiceAccountJob: ";
+        let found = model.lines().find(|l| l.starts_with(start));
+        found.unwrap_or_else(|| panic!("{model}")).to_string()
+    };
+    let job = set(&all);
+    for part in [
+        "write(CloudRunV2ServiceApiCalls, Cloudfunctions2FunctionSendCalls)",
+        "grant(CloudRunV2ServiceApiCalls, Cloudfunctions2FunctionSendCalls)",
+        "delete(CloudRunV2ServiceApi)",
+        "delete(Cloudfunctions2FunctionSend).uncertain()",
+    ] {
+        assert!(job.contains(part), "no {part} in {job}");
+    }
+    // What the state does not show to let anybody in marks the right.
+    all[1] = service("api", json!({"ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY"}));
+    let job = set(&all);
+    assert!(
+        job.contains("write(Cloudfunctions2FunctionSendCalls)"),
+        "{job}"
+    );
+}
+
+/// A state without a service, a function or a topic says of a role that only calls what it said before.
+#[test]
+fn a_state_without_a_service_is_read_as_before() {
+    let model = imported(&[
+        account("ci"),
+        on_project(INVOKER, &member("ci")),
+        group(json!({"service": "api"})),
+    ]);
+    assert!(
+        model.contains("roles/run.invoker"),
+        "no note on the role: {model}"
+    );
+    assert!(
+        model.contains("not modeled: google_compute_region_network_endpoint_group.neg"),
+        "{model}"
+    );
+}
