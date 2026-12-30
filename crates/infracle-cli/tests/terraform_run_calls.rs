@@ -1183,6 +1183,26 @@ fn the_calls_of_a_function() {
             OPEN_QUESTION,
         ),
         (
+            "whoever may change the policy of the service below it",
+            json!({}),
+            none(),
+            own_role("run.services.setIamPolicy"),
+            ANN,
+            TAKEN,
+        ),
+        (
+            "networks, anyone, and one who may open it by the function",
+            json!({"ingress_settings": "ALLOW_INTERNAL_ONLY"}),
+            none(),
+            {
+                let mut all = own_role("cloudfunctions.functions.update");
+                all.push(below("send-mail", "allUsers"));
+                all
+            },
+            "senders: [PrincipalAnnExample], sendersUnread: true",
+            OPEN_QUESTION,
+        ),
+        (
             "networks, and anyone",
             json!({"ingress_settings": "ALLOW_INTERNAL_ONLY"}),
             none(),
