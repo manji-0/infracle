@@ -257,6 +257,7 @@ MISTAKES = {
     "run: a tag in front of the host is of another service": (K, "    host.split_once(\"---\").map_or(host, |(_, host)| host)", "    host"),
     "run: an address by the number of the project is of nobody": (K, "            return self.is_by_number(ids, service, number, region);", "            let _ = self.is_by_number(ids, service, number, region);\n            return Same::No;"),
     "run: a domain that is not known is of nobody": (K, "            Same::No => Same::Maybe,\n            is => is,", "            Same::No => Same::No,\n            is => is,"),
+    "run: a trigger that sends to some domain calls every service": (E, "            Some(uri) => c.has(ids, uri),\n", "            Some(uri) => c.is_at(ids, uri),\n"),
     "run: a data source calls": (E, "r.address.is_made() || r.is_data() ||", "r.address.is_made() ||"),
     "run: one document that is read is not enough": (E, '["openapi_config", "grpc_config"]\n            .iter()\n            .all(', '["openapi_config", "grpc_config"]\n            .iter()\n            .any('),
     "run: a token that goes elsewhere calls nothing": (Q, "            self.trace(&named, what);\n", "            let _ = (named, what);\n"),

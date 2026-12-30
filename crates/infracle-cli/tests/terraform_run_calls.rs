@@ -1755,6 +1755,11 @@ fn what_the_second_reading_added() {
         ]
     };
     let names = |address: &str, values: Value| vec![res(address, values)];
+    let sends_to = |uri: &str| {
+        json!({"project": "p", "location": REGION, "destination": [{"http_endpoint": [{"uri": uri}]}],
+               "matching_criteria": [{"attribute": "type", "value": "google.cloud.storage.object.v1.finalized"}],
+               "transport": []})
+    };
     let other = "https://other-xyz-an.a.run.app/in";
     let data = |mut r: Value| {
         r["mode"] = json!("data");
@@ -2022,6 +2027,40 @@ fn what_the_second_reading_added() {
                 INVOKER,
                 json!(null),
             )],
+            TRACE,
+            OPEN_QUESTION,
+        ),
+        (
+            "nobody said, in a role that acts as an account that calls",
+            json!({}),
+            vec![
+                grant(
+                    "project",
+                    on_p(),
+                    "roles/iam.serviceAccountUser",
+                    json!(null),
+                ),
+                account("job"),
+                service("job", json!({})),
+                on_service(INVOKER, &member("job")),
+            ],
+            "senders: [CloudRunV2ServiceJob], sendersUnread: true",
+            OPEN_QUESTION,
+        ),
+        (
+            "a trigger that sends to some domain",
+            json!({}),
+            names(
+                "google_eventarc_trigger.t",
+                sends_to("https://shop.example.com/in"),
+            ),
+            NONE,
+            MET,
+        ),
+        (
+            "a trigger that sends to its address",
+            json!({}),
+            names("google_eventarc_trigger.t", sends_to(URI)),
             TRACE,
             OPEN_QUESTION,
         ),
