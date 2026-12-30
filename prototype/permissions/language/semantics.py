@@ -105,6 +105,7 @@ MUTANTS = {
     "key-stands-alone": "a key whose own key is down is used",
     # `requires` of a set
     "requires-ignored": "a set is usable whatever is down",
+    "a-flow-is-the-pipe-alone": "what requires a flow does not need its end",
     "subject-needs-nothing": "the set that the subject starts with is usable",
     "login-needs-nothing": "the set that a secret unlocks is usable",
     "held-is-enough": "for `hold`, the set itself need not be usable",
@@ -432,7 +433,7 @@ class Language:
             if self.x == "unwritten-is-nothing" or not generated(st) and self.x != "unwritten-is-in-doubt":
                 return True
             return self.known(("requires", s), strict)
-        return all([out.up(r) for r in st["requires"]])
+        return all([out.up(e) for r in st["requires"] for e in out.with_end(r)])
 
     def keys_up(self, c, out, strict):
         """The data of `c` can be decrypted, as far as its keys go, and the keys of these."""

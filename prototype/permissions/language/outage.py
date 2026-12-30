@@ -86,6 +86,21 @@ class Outage:
                 out.append(n)
         return out
 
+    def with_end(self, x):
+        """What a `requires` that names `x` needs: a flow needs its end too, the roles that the part at the end
+        fulfils or, when it fulfils none, the part (docs/network.md, "What requires a flow"). No model here has an
+        end that needs what requires the flow, nor one in a shard."""
+        if self.kind(x) != "flow" or self.x == "a-flow-is-the-pipe-alone":
+            return [x]
+        end = self.get(x, "to")
+        if self.kind(end) != "component":
+            return [x]
+        return [x] + ([wrapped(r)[1] for r in listed(self.get(end, "fulfils"))] or [end])
+
+    def required(self, n):
+        return [(word, e, grace) for word, x, grace in map(wrapped, listed(self.get(n, "requires")))
+                for e in self.with_end(x)]
+
     def level(self, n, level):
         """The domains of a level that a component is in."""
         todo, out = listed(self.get(n, "in")), set()
@@ -125,7 +140,7 @@ class Outage:
     def needs(self, n, t):
         """The hard entries of `requires`, and those with a grace, read when it is over."""
         ok = True
-        for word, x, grace in map(wrapped, listed(self.get(n, "requires"))):
+        for word, x, grace in self.required(n):
             if self.x == "only-what-is-named":
                 continue
             if word is None or (word == "soft" and self.x == "degraded-is-down"):
@@ -139,7 +154,7 @@ class Outage:
 
     def up_component(self, n, t):
         ok = self.stands(n, t) and self.placed(n, t)
-        starts = [x for word, x, _ in map(wrapped, listed(self.get(n, "requires"))) if word == "start"]
+        starts = [x for word, x, _ in self.required(n) if word == "start"]
         if t is not None and starts and not (self.stands(n, None) and self.placed(n, None)):
             ok &= all([self.up(x, t) for x in starts])
         ok = ok and self.needs(n, t)
@@ -182,7 +197,7 @@ class Outage:
             holders = marked if text("mode") == "failover" and text("replication") == "none" else members
             ok = sum([self.up(m, t) for m in holders]) >= need
         moves = text("mode") == "failover" or (self.get(r, "switchover") and len(members) > 1)
-        starts = [x for word, x, _ in map(wrapped, listed(self.get(r, "requires"))) if word == "start"]
+        starts = [x for word, x, _ in self.required(r) if word == "start"]
         if moves and starts and not all([self.up(x, t) for x in starts]):
             ok = ok and all([self.up(m, t) for m in marked or members])
         return ok and self.needs(r, t)
