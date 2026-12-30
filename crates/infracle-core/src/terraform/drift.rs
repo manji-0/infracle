@@ -2018,6 +2018,7 @@ impl ModelView<'_> {
             requires: Some(
                 c.requires
                     .iter()
+                    // Nobody wrote the end of a flow there.
                     .filter(|d| d.end_of.is_none())
                     .filter_map(|d| match d.target {
                         Required::Role(r) => self.address_of_role(r),
@@ -2094,7 +2095,8 @@ impl ModelView<'_> {
         let edges = role
             .requires
             .iter()
-            .filter(|d| !d.soft() && d.end_of.is_none())
+            // The end of a flow counts: the role stops with it (docs/network.md).
+            .filter(|d| !d.soft())
             .filter_map(|d| match d.target {
                 Required::Role(r) => Some(r),
                 Required::Flow(_) | Required::Component(_) => None,

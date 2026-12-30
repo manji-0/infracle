@@ -441,6 +441,15 @@ fn only_the_generated_edge_among_the_requires_is_compared() {
         line.contains("requires: model has no edge of `cloudflare_zone.shop`"),
         "{line}"
     );
+    // The flow to the zone brings the edge with it, so a zone failure stops the role.
+    let (_dir, model) = edge_model_with(|text| {
+        text.edit(
+            "requires: [CfZoneShopEdge], terraform: \"cloudflare_load_balancer.www\"",
+            "requires: [ToZone], terraform: \"cloudflare_load_balancer.www\"",
+        ) + "\nconst ToZone: Flow = { label: \"to the zone\", from: Internet, to: CfZoneShop }\n"
+    });
+    let run = drift_with(&model, &edge_state());
+    assert!(!run.stdout.contains("CfLoadBalancerWww"), "{}", run.stdout);
     // A soft dependency on the edge does not stop the role either.
     let (_dir, model) = edge_model_with(|text| {
         text.edit(

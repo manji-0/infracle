@@ -61,6 +61,20 @@ survives(ToLb, LoseLb)
 }
 
 #[test]
+fn a_role_that_requires_a_flow_stops_with_its_end() {
+    let out = verify(
+        r#"const Job: Component = { label: "job", type: "vm", mtbf: 800h, mttr: 1h, in: Z2, attaches: [Net], fulfils: [Jobs] }
+const Jobs: Role = { label: "jobs", needs: 1, requires: [ToLb] }
+const S: Service = { label: "s", slo: 99, requires: [Jobs] }
+survives(S, LoseLb)
+survives(S, LoseWeb)
+"#,
+    );
+    assert!(says(&out, "survives(S, LoseLb)").starts_with("unmet"));
+    assert!(says(&out, "survives(S, LoseWeb)").starts_with("unmet"));
+}
+
+#[test]
 fn an_end_that_fulfils_a_role_stands_for_the_role() {
     let out = verify(
         r#"const S: Service = { label: "s", slo: 99, requires: [ToW1] }
@@ -195,13 +209,71 @@ can(Ops, "read", Bucket).during(LoseLb)
     assert!(down.starts_with("unmet"), "{out}");
 }
 
-/// The end is drawn by the flow already: the picture has no second line that nobody wrote.
+/// The end is drawn by the flow already: the picture has no line that nobody wrote. `W1` is in
+/// two roles, so its roles are drawn as their members.
 #[test]
 fn the_diagram_draws_no_line_for_an_end() {
-    let (_dir, path) = fixture(&model(
-        "const S: Service = { label: \"s\", slo: 99, requires: [Web, soft(ToLb)] }\n",
-    ));
+    let text = model("const Also: Role = { label: \"also\", needs: 1 }\nconst S: Service = { label: \"s\", slo: 99, requires: [ToW1] }\n")
+        .edit("in: Z1, attaches: [Net], fulfils: [Web]", "in: Z1, attaches: [Net], fulfils: [Web, Also]");
+    let (_dir, path) = fixture(&text);
     let out = infracle(&["diagram", "--view", "architecture", &path]).stdout;
-    let lines = out.lines().filter(|l| l.contains("S -.") && l.contains("Lb"));
-    assert_eq!(lines.count(), 1, "{out}");
+    assert!(out.contains("S --> W1"), "{out}");
+    assert!(!out.contains("S --> W2"), "{out}");
+}
+
+/// A way that only the end of a required flow needs is served too, so what stops it alone is a
+/// weak single point of failure (docs/diagram.md).
+#[test]
+fn a_flow_behind_the_end_of_a_flow_is_served() {
+    let text = model("const Far: Network = { label: \"far\", estimate: 99 }\nconst Out: Flow = { label: \"out\", from: Lb, to: Far }\nconst S: Service = { label: \"s\", slo: 99, requires: [ToLb] }\n")
+        .edit("const Net: Network = { label: \"internet\" }", "const Net: Network = { label: \"internet\", routes: { Far: Gw } }\nconst Gw: Component = { label: \"gw\", type: \"router\", estimate: 99, in: Z1, attaches: [Net, Far] }")
+        .edit("requires: [Web] }", "requires: [Web, soft(Out)] }");
+    let (_dir, path) = fixture(&text);
+    let out = infracle(&["diagram", "--view", "architecture", &path]).stdout;
+    let weak = out.lines().find(|l| l.contains("of required flows only"));
+    assert!(weak.is_some_and(|l| l.contains("Far (Out)")), "{out}");
+}
+
+/// Only what closes the cycle is left out: another end counts, and so does what is written.
+#[test]
+fn a_cycle_takes_out_nothing_else() {
+    let out = verify(
+        r#"const A: Component = { label: "a", type: "vm", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], fulfils: [Ra],
+  requires: [ToB, ToLb, Rb] }
+const B: Component = { label: "b", type: "vm", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], fulfils: [Rb],
+  requires: [ToA] }
+const Ra: Role = { label: "ra", needs: 1 }
+const Rb: Role = { label: "rb", needs: 1 }
+const ToA: Flow = { label: "a", from: Net, to: A }
+const ToB: Flow = { label: "b", from: Net, to: B }
+const S: Service = { label: "s", slo: 99, requires: [Ra] }
+const LoseB: Scenario = { label: "b", fails: [B] }
+survives(S, LoseLb)
+survives(S, LoseB)
+"#,
+    );
+    assert!(
+        says(&out, "survives(S, LoseLb)").starts_with("unmet"),
+        "{out}"
+    );
+    assert!(
+        says(&out, "survives(S, LoseB)").starts_with("unmet"),
+        "{out}"
+    );
+}
+
+/// A role that requires the way to its own member says nothing new, and nothing is said.
+#[test]
+fn a_role_that_requires_the_flow_to_its_member_gets_no_warning() {
+    let text = model("const S: Service = { label: \"s\", slo: 99, requires: [Web] }\n").edit(
+        "label: \"web\", needs: 1",
+        "label: \"web\", needs: 1, requires: [ToW1]",
+    );
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["check", &path]);
+    let out = format!("{}{}", run.stdout, run.stderr);
+    assert!(
+        !out.contains("error[") && !out.contains("FlowEndNotCounted"),
+        "{out}"
+    );
 }

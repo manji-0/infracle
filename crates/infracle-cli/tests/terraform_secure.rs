@@ -1320,6 +1320,18 @@ fn a_pinned_requires_the_listener_no_longer_forwards_to_is_found_at_the_override
     );
 }
 
+/// A flow in `requires` brings its end into the model (docs/network.md), which nobody wrote there
+/// and the state need not have.
+#[test]
+fn the_end_of_a_flow_a_load_balancer_requires_is_no_difference() {
+    let (_dir, path) = variant(
+        &secure_state(),
+        "const ToBatch: Flow = { label: \"batch\", from: LbAlb, to: InstanceBatch }\n\
+         override LbAlb { requires: [LbTargetGroupApp, ToBatch] }\n",
+    );
+    no_drift(&drift_with(&path, &secure_state()));
+}
+
 /// A load balancer whose listener is gone forwards to nothing: the model that still requires the
 /// target group differs from the state (review of P31).
 #[test]

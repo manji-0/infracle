@@ -123,7 +123,7 @@ A way to a stopped server is of no use. Until P55 a service that required only t
 - **An end that needs the dependant is left out,** since the two would form a cycle. All ends are added first, and those on a cycle are taken out, so the order of the declarations does not matter. It is silent where the dependant is the end or a role that the end fulfils: a load balancer that requires the way to itself. Elsewhere the warning `FlowEndNotCounted` says that only the flow is counted.
 - **A flow asked about by itself is still the pipe:** `survives(F, S)`, its cut sets and its availability leave both ends out.
 - **An end without a figure** leaves the availability `not decided`, as any part without one. Give the payment provider an `estimate`.
-- **The dependency is in the model once** (`crates/infracle-core/src/flow_ends.rs`), so every check reads it: availability, cut sets, recovery time, data loss, the temporal properties and `can(...).during(S)`. `drift` leaves it out, and so do the lines of the diagram, which draws the end with the flow.
+- **The dependency is in the model once** (`crates/infracle-core/src/flow_ends.rs`), so every check reads it: availability, cut sets, recovery time, data loss, the temporal properties and `can(...).during(S)`. The diagram has no line for it, since it draws the end with the flow. `drift` does not report it as a `requires` that the state lacks.
 
 **Limits.**
 
