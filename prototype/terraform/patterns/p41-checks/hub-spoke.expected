@@ -11,8 +11,10 @@ NatAToApp1C
 {ApNortheast1}
 {ApNortheast1a}
 {Ec2TransitGatewayHub}
+{InstanceAppApp1A}
 {InternetGatewayEgress}
 {NatGatewayEgressA}
+{SaaS}
 ## verdicts
 survives(App1COut, LoseAz1a): met
 survives(App1COut, LoseNatA): met
