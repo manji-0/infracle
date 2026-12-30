@@ -51,11 +51,14 @@ impl Node {
     }
 }
 
-/// What a `requires` names: a role, or a flow (docs/network.md).
+/// What a `requires` names, a role or a flow, or the component at the end of a flow it names
+/// (docs/network.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
     Role(RoleId),
     Flow(FlowId),
+    /// Only as the end of a flow: no `requires` names a component.
+    Component(ComponentId),
 }
 
 impl Target {
@@ -64,14 +67,7 @@ impl Target {
         match self {
             Target::Role(r) => Node::Role(r),
             Target::Flow(f) => Node::Flow(f),
-        }
-    }
-
-    /// The role, for the checks that follow roles only: a flow holds no data.
-    pub fn role(self) -> Option<RoleId> {
-        match self {
-            Target::Role(r) => Some(r),
-            Target::Flow(_) => None,
+            Target::Component(c) => Node::Component(c),
         }
     }
 }
@@ -97,6 +93,9 @@ pub struct Dep {
     pub target: Target,
     pub hold: Hold,
     pub span: Span,
+    /// The flow whose end `target` is, for a dependency that nobody wrote: the dependant
+    /// requires the flow (docs/network.md).
+    pub end_of: Option<FlowId>,
 }
 
 impl Dep {
@@ -949,6 +948,8 @@ pub struct DegradedBelow {
 #[derive(Clone, Debug)]
 pub struct Replicas {
     pub count: u32,
+    /// How many copies acknowledge a write: `acks`, or `needs`.
+    pub acks: u32,
     pub spread: Option<String>,
     pub span: Span,
 }
@@ -974,6 +975,9 @@ pub struct Role {
     /// `mode: "consensus"`: the members vote, and a write is committed on a majority
     /// (docs/consensus.md).
     pub consensus: bool,
+    /// `interchangeable`: any `needs` of the members will do, since none holds a copy of data
+    /// that the others lack (docs/replicas.md).
+    pub interchangeable: bool,
     /// `mode: "shards"`: each member serves its own share of the users, and only that share
     /// (docs/shares.md).
     pub shards: bool,

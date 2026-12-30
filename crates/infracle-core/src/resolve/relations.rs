@@ -619,6 +619,7 @@ impl Resolver {
                         target: Target::Role(sub),
                         hold: Hold::Hard,
                         span: item.span,
+                        end_of: None,
                     });
                 }
             }
@@ -653,6 +654,7 @@ impl Resolver {
                         target,
                         hold,
                         span: item.span,
+                        end_of: None,
                     };
                     match subject {
                         Node::Component(c) => self.model.components[c.index()].requires.push(dep),

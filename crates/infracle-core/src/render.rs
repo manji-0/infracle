@@ -570,12 +570,14 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
         }
         Rule::QuorumKept { lost } => format!(
             "{} keeps a copy of every write it holds: data lost on {lost} of its units, a write is on {}",
-            role.name, role.needs
+            role.name,
+            acks(role)
         ),
         Rule::QuorumLost { lost, backup } => {
             let copies = format!(
                 "{} lost data on {lost} of its units, all {} copies of some write",
-                role.name, role.needs
+                role.name,
+                acks(role)
             );
             match backup {
                 Some(b) => {
@@ -1619,4 +1621,9 @@ pub fn cost_compare(rows: &[(String, Option<CostSummary>)]) -> String {
 fn share_text(share: &Ratio) -> String {
     let text = fixed(&(share * Ratio::from_integer(100.into())), 1);
     format!("{}%", text.strip_suffix(".0").unwrap_or(&text))
+}
+
+/// How many copies acknowledge a write to a ring.
+fn acks(role: &crate::model::Role) -> u32 {
+    role.replicas.as_ref().map_or(role.needs, |r| r.acks)
 }

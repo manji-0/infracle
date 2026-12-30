@@ -7,6 +7,7 @@ pub mod check;
 pub mod circuit;
 pub mod compromise;
 pub mod diag;
+mod flow_ends;
 pub mod ids;
 pub mod loss;
 pub mod minimal;

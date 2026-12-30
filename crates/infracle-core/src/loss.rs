@@ -5,7 +5,7 @@
 //! hard `requires`. "Destroyed" follows placement and `within` only.
 
 use crate::ids::*;
-use crate::model::{Corruption, Model, Node, Replication, Role, Scenario};
+use crate::model::{Corruption, Model, Node, Replication, Role, Scenario, Target};
 use crate::num::Ratio;
 use crate::recovery::{recover_node, Time};
 use num_traits::Zero;
@@ -44,10 +44,10 @@ pub enum Rule {
     },
     /// The role is corrupted and no backup outlives detection.
     NoUsableBackup,
-    /// A role with `replicas` lost data on `lost` units, fewer than the `needs` copies a write
+    /// A role with `replicas` lost data on `lost` units, fewer than the `acks` copies a write
     /// is acknowledged on: every write keeps a copy (docs/replicas.md).
     QuorumKept { lost: usize },
-    /// A role with `replicas` lost data on `lost` units, at least `needs`: some write had all its
+    /// A role with `replicas` lost data on `lost` units, at least `acks`: some write had all its
     /// acknowledged copies there. A backup keeps what is older than its interval; `None` when
     /// none remains.
     QuorumLost {
@@ -115,8 +115,20 @@ pub fn destroyed_components(model: &Model, destroys: &[Basic]) -> HashSet<Compon
 /// reaches, and those of their members. A soft dependency is outside the service's promise.
 fn reachable_roles(model: &Model, service: ServiceId) -> BTreeSet<RoleId> {
     let mut seen = BTreeSet::new();
-    let mut todo: Vec<RoleId> = hard(&model.service(service).requires);
-    while let Some(r) = todo.pop() {
+    let mut parts = HashSet::new();
+    let mut todo: Vec<Target> = hard(&model.service(service).requires);
+    while let Some(t) = todo.pop() {
+        let r = match t {
+            Target::Role(r) => r,
+            // A component is one only at the end of a flow, and then it fulfils no role.
+            Target::Component(c) => {
+                if parts.insert(c) {
+                    todo.extend(hard(&model.component(c).requires));
+                }
+                continue;
+            }
+            Target::Flow(_) => continue,
+        };
         if !seen.insert(r) {
             continue;
         }
@@ -129,10 +141,10 @@ fn reachable_roles(model: &Model, service: ServiceId) -> BTreeSet<RoleId> {
     seen
 }
 
-fn hard(deps: &[crate::model::Dep]) -> Vec<RoleId> {
+fn hard(deps: &[crate::model::Dep]) -> Vec<Target> {
     deps.iter()
         .filter(|d| !d.soft())
-        .filter_map(|d| d.target.role())
+        .map(|d| d.target)
         .collect()
 }
 
@@ -343,9 +355,9 @@ fn role_rule(
         };
     }
     // A ring has no primary: it loses a write when every copy acknowledged went.
-    if role.replicas.is_some() {
+    if let Some(replicas) = &role.replicas {
         let lost = lost_units(model, r, destroyed);
-        return if lost < role.needs as usize {
+        return if lost < replicas.acks as usize {
             Rule::QuorumKept { lost }
         } else {
             Rule::QuorumLost {

@@ -92,6 +92,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             }
             Some(replicas) => out.extend(replicas_fit(model, r, replicas)),
         }
+        out.extend(quorum_unstated(role));
         out.extend(degraded_below(role));
         out.extend(sla_condition(model, r));
         out.extend(replication(role));
@@ -620,6 +621,29 @@ fn degraded_below(role: &Role) -> Option<Diagnostic> {
     }
 }
 
+/// A plain role that needs two or more members, and no more than half of them. Two sets of
+/// members with nothing in common can each serve then, so no majority is behind the number. It
+/// is right for workers, and stronger than reality for a store that keeps each piece of data on
+/// some of the members (docs/replicas.md). A role with `switchover` moves load between its
+/// members, which says that they are workers.
+fn quorum_unstated(role: &Role) -> Option<Diagnostic> {
+    let plain = role.replicas.is_none() && !role.failover && !role.consensus && !role.shards;
+    let says = role.interchangeable || role.switchover_hours.is_some();
+    if !plain || says || role.needs < 2 || role.needs as usize * 2 > role.members.len() {
+        return None;
+    }
+    Some(Diagnostic::new(
+        Code::QuorumUnstated,
+        role.span,
+        format!(
+            "role `{}` is up with any {} of its {} members: if each piece of its data is on some of them only, write `replicas`; if any of them can do the work, write `interchangeable: true`",
+            role.name,
+            role.needs,
+            role.members.len()
+        ),
+    ))
+}
+
 fn replication(role: &Role) -> Option<Diagnostic> {
     let clause = role.replication.as_ref()?;
     let single = role.members.len() == 1;
@@ -740,7 +764,7 @@ fn vacuous_scenarios(model: &Model) -> Vec<Diagnostic> {
 
 /// The nodes a node's stopping depends on: parents, placement, membership, `requires`, and for
 /// a flow what its paths cross.
-fn edges(model: &Model, n: Node) -> Vec<Node> {
+pub(crate) fn edges(model: &Model, n: Node) -> Vec<Node> {
     match n {
         Node::Domain(d) => model
             .domain(d)

@@ -2018,9 +2018,10 @@ impl ModelView<'_> {
             requires: Some(
                 c.requires
                     .iter()
+                    .filter(|d| d.end_of.is_none())
                     .filter_map(|d| match d.target {
                         Required::Role(r) => self.address_of_role(r),
-                        Required::Flow(_) => None,
+                        Required::Flow(_) | Required::Component(_) => None,
                     })
                     .collect(),
             ),
@@ -2093,10 +2094,10 @@ impl ModelView<'_> {
         let edges = role
             .requires
             .iter()
-            .filter(|d| !d.soft())
+            .filter(|d| !d.soft() && d.end_of.is_none())
             .filter_map(|d| match d.target {
                 Required::Role(r) => Some(r),
-                Required::Flow(_) => None,
+                Required::Flow(_) | Required::Component(_) => None,
             })
             .flat_map(|r| self.model.role(r).members.iter())
             .filter_map(|m| self.address_of_component(*m))
@@ -2823,6 +2824,8 @@ mod tests {
                 "degradedBelow",
                 "replicas",
                 "spreadOver",
+                "acks",
+                "interchangeable",
                 "slaAcross",
                 "mode",
                 "switchover",

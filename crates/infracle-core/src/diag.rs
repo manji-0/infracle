@@ -44,6 +44,12 @@ pub enum Code {
     RoleUnderfilled,
     /// A member of a role with `spreadOver` is not in exactly one domain of that level.
     SpreadUnplaced,
+    /// A role with no `replicas` or `mode` needs two or more of its members, and at most half: any
+    /// `needs` of them serve, which a store that keeps copies does not do (docs/replicas.md).
+    QuorumUnstated,
+    /// The end of a flow needs what requires the flow, so only the flow is counted
+    /// (docs/network.md).
+    FlowEndNotCounted,
     PrimaryMissing,
     PrimaryAmbiguous,
     /// A role with `switchover` and no `mode` marks some members `primary`, but not as many as
@@ -169,6 +175,8 @@ impl Code {
             | Code::DegradedBelowUnreachable
             | Code::DegradedBelowUnderSla
             | Code::VacuousScenario
+            | Code::QuorumUnstated
+            | Code::FlowEndNotCounted
             | Code::UnusedInterface
             | Code::PerfectSla
             | Code::DriftUnmodeled

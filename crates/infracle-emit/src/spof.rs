@@ -127,6 +127,11 @@ fn served_flows(model: &Model) -> BTreeSet<FlowId> {
             Target::Flow(f) => {
                 flows.insert(f);
             }
+            Target::Component(c) => {
+                if components.insert(c) {
+                    todo.extend(&model.component(c).requires);
+                }
+            }
             Target::Role(r) => {
                 if !roles.insert(r) {
                     continue;

@@ -752,6 +752,7 @@ pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: boo
             model.flows[f].paths = found.paths;
         }
     }
+    crate::flow_ends::add(model, diags);
 }
 
 /// `partOf` cycles are errors, reported at the member declared first as `A -> B -> A`. The

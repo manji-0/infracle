@@ -248,6 +248,7 @@ fn dep_edges(model: &Model, from: &[String], dep: &Dep, out: &mut Vec<Edge>) {
                     out.push(arrow(f, &t, kind, label));
                 }
             }
+            Target::Component(c) => out.push(arrow(f, &model.component(c).name, kind, label)),
             Target::Flow(flow) => {
                 for chain in chains(model, flow) {
                     // the dependent is the source of its own flow: start after it
@@ -413,7 +414,8 @@ pub(crate) fn build(model: &Model, strong: Spofs, weak: Spofs) -> Diagram {
     }
     dependents.sort_by_key(|(span, ..)| model.declared_at(*span));
     for (_, from, deps) in &dependents {
-        for dep in deps.iter() {
+        // The end of a flow is drawn with the flow.
+        for dep in deps.iter().filter(|d| d.end_of.is_none()) {
             dep_edges(model, from, dep, &mut edges);
         }
     }

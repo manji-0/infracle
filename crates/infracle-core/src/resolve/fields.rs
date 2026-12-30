@@ -154,9 +154,9 @@ impl Resolver {
         })
     }
 
-    /// `replicas` and `spreadOver` (docs/replicas.md). A `spreadOver` without `replicas`, and
-    /// `replicas` on a failover role, are `InvalidClause`.
-    pub(super) fn replicas(&mut self, c: &Fields) -> Option<Replicas> {
+    /// `replicas`, `spreadOver` and `acks` (docs/replicas.md). The last two without `replicas`,
+    /// and `replicas` on a failover role, are `InvalidClause`.
+    pub(super) fn replicas(&mut self, c: &Fields, needs: u32) -> Option<Replicas> {
         let spread = self.word(c, "spreadOver", None);
         let Some(slot) = c.get("replicas") else {
             if let Some(slot) = c.get("spreadOver") {
@@ -164,6 +164,13 @@ impl Resolver {
                     Code::InvalidClause,
                     slot.name_span,
                     "`spreadOver` applies to a role with `replicas`",
+                );
+            }
+            if let Some(slot) = c.get("acks") {
+                self.err(
+                    Code::InvalidClause,
+                    slot.name_span,
+                    "`acks` applies to a role with `replicas`",
                 );
             }
             return None;
@@ -177,12 +184,63 @@ impl Resolver {
                 "`replicas` does not go with `mode`: a failover role has one copy active",
             );
         }
+        let acks = self.acks(c, needs);
         let count = self.whole(c, "replicas")?;
         Some(Replicas {
             count,
+            acks,
             spread,
             span,
         })
+    }
+
+    /// `acks`: how many copies acknowledge a write, `needs` when it is not written. Only data has
+    /// writes, and a role that is up with fewer copies than a write needs would refuse writes.
+    fn acks(&mut self, c: &Fields, needs: u32) -> u32 {
+        let Some(slot) = c.get("acks") else {
+            return needs;
+        };
+        let Some(acks) = self.whole(c, "acks") else {
+            return needs;
+        };
+        if c.get("replication").is_none() {
+            self.err(
+                Code::InvalidClause,
+                slot.name_span,
+                "`acks` says where a write is, so it applies to a role with `replication: \"sync\"`",
+            );
+        }
+        if acks > needs {
+            self.err(
+                Code::InvalidClause,
+                slot.name_span,
+                format!("`acks` is {acks} but `needs` is {needs}: the role would be up while it cannot take a write; `needs` is the larger of what a read and a write need"),
+            );
+        }
+        acks
+    }
+
+    /// `interchangeable` (docs/replicas.md): only where nothing else says how the members
+    /// share the work.
+    pub(super) fn interchangeable(&mut self, c: &Fields) -> bool {
+        let flag = self.flag(c, "interchangeable") == Some(true);
+        if flag {
+            if let Some(other) = ["mode", "replicas"]
+                .into_iter()
+                .find(|f| c.get(f).is_some())
+            {
+                let span = c
+                    .get("interchangeable")
+                    .expect("the flag is written")
+                    .name_span;
+                self.err(
+                    Code::InvalidClause,
+                    span,
+                    format!("`interchangeable` does not go with `{other}`, which says what each member holds"),
+                );
+            }
+        }
+        flag
     }
 
     /// A whole number of at least 1, such as `needs` and `degradedBelow` take.

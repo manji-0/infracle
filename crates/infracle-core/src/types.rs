@@ -297,6 +297,8 @@ const ROLE: &[FieldSpec] = &[
     field("degradedBelow", Shape::Number),
     field("replicas", Shape::Number),
     field("spreadOver", Shape::Text),
+    field("acks", Shape::Number),
+    field("interchangeable", Shape::Flag),
     field("slaAcross", Shape::Text),
     field("mode", Shape::Words(&["failover", "consensus", "shards"])),
     field("switchover", Shape::Duration),
