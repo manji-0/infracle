@@ -181,6 +181,7 @@ A machine whose role has `lambda:InvokeFunction` can call the function without a
 - **What it delivers to:** the function of `integration_uri`, `uri` or the quick-create `target`; the VPC link (Decision 2); a queue or a topic by `integration_subtype`. An HTTP integration to a public address and a Cloud Map service get a note.
 - **An OpenAPI `body`** is read where it is JSON. Otherwise the permission of the function names the API, and the channel is `sendersUnread`.
 - **A resource policy** of a REST API may narrow the callers. It is not read, with a note. That errs toward reachable.
+- **Corrected in P54c, and confirmed by the user on 2026-12-30:** such a policy may also add callers, so the import reads whom it allows for `AWS_IAM`. The `AWS_IAM` channel of a REST or WebSocket API is `sendersUnread` besides, as what runs may be an older deployment than the state shows. An `override` with `sendersUnread: false` settles it.
 - **A missing permission** for the API does not close the way, as it may lie in another state. A stage that is missing and a default endpoint that is switched off do not either.
 
 ## Decision 7: Google Cloud
@@ -217,7 +218,7 @@ Branch `p54a-impl`, 2026-12-29: `sendersUnread`, `noUnseenCallers`, and Decision
 
 ### Departures from this memo
 
-Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra) or [`calls.rs`](../crates/infracle-cli/tests/calls.rs). The user is to confirm them. Without 1 to 5, 8 and 11 a check says `met` wrongly.
+Each has a case in [`calls.infra`](../prototype/permissions/language/calls.infra) or [`calls.rs`](../crates/infracle-cli/tests/calls.rs). The user confirmed them on 2026-12-29. Without 1 to 5, 8 and 11 a check says `met` wrongly.
 
 1. **A relay that keeps the source, entered by a message.** Decision 2 says "as if he had connected to it", but a message has no address in the model. With `passthrough` nothing behind the relay would then admit him. The source is read as one that the model does not name: a firewall with `allowsAll` or a non-empty `allows` admits it, one with `allows: []` does not.
 2. **An open channel no longer ends `the origin reaches no component` in an import** (S3a). One queue that anybody may send to, with no bearing on the target, turned `not decided` into `met`. That is against the rule of the [findings](#findings). It changes a sixth tracked check, which the memo did not count: `resistsCompromise(DbInstanceOrders, 1).from(Cidr192_168_0_0_16)` of `qsecure`, from `met` to `not decided`. A model with no imported function and no `sendersUnread` keeps its answer.
@@ -360,7 +361,7 @@ What the second reading does not cover: compute other than instances, functions 
 
 ### Departures of P54b
 
-The user is to confirm them. Without 1 to 9 and 11 a check says `met` wrongly.
+The user confirmed them on 2026-12-29. Without 1 to 9 and 11 a check says `met` wrongly.
 
 1. **A role that somebody else takes is a trace**, and so is every user. The table of Decision 5 reads "roles of the state" as those of a queue, where such a role gets a note alone.
 2. **A `grant` makes a sender**: `lambda:AddPermission`, the actions on URLs and those on event source mappings. For a queue only the resource policy counts a `grant` in `senders`, and the right of a role counts by the permission to send.
@@ -545,7 +546,7 @@ The code that reads an integration, an authorizer, a quick create or a document 
 
 ### Departures of P54c
 
-The user is to confirm them. Each reads more as reachable than the specification.
+The user confirmed them on 2026-12-30, and with them the correction of [Decision 6](#decision-6-api-gateway) and the six ways [toward `met`](#what-it-settles). Each reads more as reachable than the specification, but for 9, which leaves out a role that nothing uses, and 4, which says what an unread part does not make unread.
 
 1. **The `security` of a whole document is not read, and such an operation is open.** The specification takes it where an operation has none. AWS: ["API Gateway doesn't use root level security defined in the OpenAPI specification"](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-known-issues.html). A note says so.
 2. **A stage variable in a URI is a trace on each function that the rest of the URI allows**, and one for a queue on each such queue. The specification leaves that to the permission, which may lie in another state. A version or an alias by a stage variable names the function.
