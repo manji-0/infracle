@@ -294,6 +294,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             ("backupInterval", c.backup_interval_hours.is_some()),
             ("maxRestore", c.max_restore_hours.is_some()),
             ("retention", c.retention_hours.is_some()),
+            ("flushes", c.flushes.is_some()),
         ];
         if !backups.contains(&ComponentId(i as u32)) {
             for (clause, _) in backup_clauses.iter().filter(|(_, set)| *set) {
@@ -315,6 +316,7 @@ pub fn check(model: &Model) -> Vec<Diagnostic> {
             ));
         }
     }
+    out.extend(flush_unstated(model));
     out.extend(corruption(model));
     out.extend(relay_hops(model));
     out.extend(crate::permissions::unmatched(model));
@@ -644,6 +646,30 @@ fn quorum_unstated(role: &Role) -> Option<Diagnostic> {
             role.members.len()
         ),
     ))
+}
+
+/// The backups of rings that do not say whether the data moves into them. A ring's `backsUp` is
+/// written both for a flush, after which the backup has the only copy, and for a snapshot; the
+/// loss of a backup reads as nothing lost until the text says which (docs/replicas.md).
+fn flush_unstated(model: &Model) -> Vec<Diagnostic> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for role in model.roles.iter().filter(|r| r.replicas.is_some()) {
+        for &b in &role.backups {
+            let backup = model.component(b);
+            if backup.flushes.is_none() && seen.insert(b) {
+                out.push(Diagnostic::new(
+                    Code::FlushUnstated,
+                    backup.span,
+                    format!(
+                        "component `{}` backs up role `{}`, and nothing says whether the data moves there: if what is older is there only, as after a flush, write `flushes: true`; if it is a copy, write `flushes: false`",
+                        backup.name, role.name
+                    ),
+                ));
+            }
+        }
+    }
+    out
 }
 
 fn replication(role: &Role) -> Option<Diagnostic> {

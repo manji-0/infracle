@@ -255,6 +255,7 @@ const COMPONENT: &[FieldSpec] = &[
     field("backupInterval", Shape::Duration),
     field("maxRestore", Shape::Duration),
     field("retention", Shape::Duration),
+    field("flushes", Shape::Flag),
     field("monthlyCost", Shape::Amount),
     relation("in", &[Root::Domain], &[]),
     relation("fulfils", &[Root::Role], &["primary", "share"]),

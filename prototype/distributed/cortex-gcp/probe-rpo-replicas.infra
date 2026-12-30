@@ -8,7 +8,7 @@ override const IngQuorum: Role = { label: "ingester ring (RF 3, quorum 2, zone-a
   degradedBelow: 3, spreadOver: "zone", replication: "sync" }
 override const StorageBucketBlocks: GcsStandardRegional = { account: GcpProjectPatternsSynthetic, label: "GCS cortex-blocks (regional)", in: AsiaNortheast1, estimate: 99.9,
   shareable: true,
-  terraform: "google_storage_bucket.blocks", fulfils: [BlocksStore], backupInterval: 2h, backsUp: [IngQuorum] }
+  terraform: "google_storage_bucket.blocks", fulfils: [BlocksStore], backupInterval: 2h, backsUp: [IngQuorum], flushes: true }
 const FailAB: Scenario = { label: "zones a and b down, disks kept", fails: [ZoneA, ZoneB] }
 const DestroyA: Scenario = { label: "destroy zone a (pods and PDs)", destroys: [ZoneA] }
 const DestroyAB: Scenario = { label: "destroy zones a and b", destroys: [ZoneA, ZoneB] }

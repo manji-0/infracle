@@ -1,4 +1,4 @@
-// expect: meetsRpo(Ingest, FailZonesAC) met; meetsRpo(Ingest, DestroyZoneA) met; meetsRpo(Ingest, DestroyIngA1A2) met; meetsRpo(Ingest, DestroyIngA1C1) unmet; meetsRpo(Ingest, DestroyZonesAC) unmet; meetsRpo(Ingest, DestroyRegion) unmet; meetsRto(Ingest, DestroyIngA1C1) met; survives(Ingest, BadWrite) unmet; meetsRpo(Ingest, BadWrite) unmet; meetsRto(Ingest, BadWrite) unmet; meetsRpo(Ingest, LoseBucket) met; meetsRpo(History, LoseBucket) unmet
+// expect: meetsRpo(Ingest, FailZonesAC) met; meetsRpo(Ingest, DestroyZoneA) met; meetsRpo(Ingest, DestroyIngA1A2) met; meetsRpo(Ingest, DestroyIngA1C1) unmet; meetsRpo(Ingest, DestroyZonesAC) unmet; meetsRpo(Ingest, DestroyRegion) unmet; meetsRto(Ingest, DestroyIngA1C1) met; survives(Ingest, BadWrite) unmet; meetsRpo(Ingest, BadWrite) unmet; meetsRto(Ingest, BadWrite) unmet; meetsRpo(Ingest, LoseBucket) unmet; meetsRpo(History, LoseBucket) unmet
 // The data the ingester ring of ring.infra holds (docs/replicas.md). A push is acknowledged on 2 of
 // its 3 copies (`replication: "sync"`) and flushed to the bucket within 2h. The figures are
 // illustrative.
@@ -8,15 +8,16 @@
 //   up to the 2h since the last flush.
 // - The ring does not wait for the bucket after such a loss: it serves again when its pods are
 //   back, without the lost pushes. A corrupted ring does wait: it stops and restores.
-// - The ring's loss counts only what it holds, the pushes not yet flushed. What was flushed is the
-//   bucket's own data, `Chunks`: losing the bucket costs `History`, not `Ingest`.
+// - A push moves to the bucket and leaves the ring (`flushes: true`). Losing the bucket loses the
+//   pushes flushed before, which the ring no longer has: `Ingest` acknowledged them, `History` reads
+//   them, and both lose without bound.
 module demo.replicas_rpo
 extends "./ring.infra"
 
 override const Ingesters: Role = { label: "ingester ring", replicas: 3, needs: 2, degradedBelow: 3,
   spreadOver: "zone", replication: "sync" }
 const Bucket: Component = { label: "chunk bucket", type: "s3", in: Region1, backupInterval: 2h,
-  retention: 720h, maxRestore: 30m, backsUp: Ingesters, fulfils: Chunks }
+  retention: 720h, maxRestore: 30m, backsUp: Ingesters, flushes: true, fulfils: Chunks }
 const Chunks: Role = { label: "flushed chunks", needs: 1, replication: "none" }
 override const Ingest: Service = { label: "ingest", slo: 99.9, rto: 15m, rpo: 0s, requires: [Ingesters] }
 const History: Service = { label: "history", slo: 99.9, rpo: 0s, requires: [Chunks] }

@@ -2815,6 +2815,7 @@ mod tests {
                 "backupInterval",
                 "maxRestore",
                 "retention",
+                "flushes",
                 "backsUp",
                 "compromisable",
                 "address",

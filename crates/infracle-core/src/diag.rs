@@ -47,6 +47,9 @@ pub enum Code {
     /// A role with no `replicas` or `mode` needs two or more of its members, and at most half: any
     /// `needs` of them serve, which a store that keeps copies does not do (docs/replicas.md).
     QuorumUnstated,
+    /// A backup of a role with `replicas` does not say whether the data moves into it or is
+    /// copied (`flushes`, docs/replicas.md).
+    FlushUnstated,
     /// The end of a flow needs what requires the flow, so only the flow is counted
     /// (docs/network.md).
     FlowEndNotCounted,
@@ -176,6 +179,7 @@ impl Code {
             | Code::DegradedBelowUnderSla
             | Code::VacuousScenario
             | Code::QuorumUnstated
+            | Code::FlushUnstated
             | Code::FlowEndNotCounted
             | Code::UnusedInterface
             | Code::PerfectSla

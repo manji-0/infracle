@@ -253,8 +253,9 @@ fn random_ring(seed: u64) -> String {
     for b in 0..rng.between(0, 2) {
         let interval = INTERVALS[rng.between(0, INTERVALS.len() - 1)];
         let place = format!("Reg{}", rng.between(0, 1));
+        let flushes = ["", ", flushes: false", ", flushes: true"][rng.between(0, 2)];
         text += &format!(
-            "const B{b}: Component = {{ label: \"b\", type: \"s3\", backupInterval: {interval}, in: {place}, backsUp: Data }}\n"
+            "const B{b}: Component = {{ label: \"b\", type: \"s3\", backupInterval: {interval}, in: {place}, backsUp: Data{flushes} }}\n"
         );
     }
     let spread = if spread { ", spreadOver: \"zone\"" } else { "" };
@@ -279,8 +280,11 @@ fn subsets(n: usize, k: usize) -> Vec<Vec<usize>> {
 
 /// The loss by brute force: a write is placed on any `replicas` members (one per zone when the
 /// ring spreads), acknowledged by any `acks` of them (`needs` when it is not written), and lost when every acknowledged copy is
-/// on a destroyed member. Then the newest backup left bounds the loss.
-fn ring_loss_by_enumeration(model: &Model, acks: usize, destroys: &[Basic]) -> Loss {
+/// on a destroyed member. A write of any age above 0 may have moved to a backup that `flushes`,
+/// and is then on no member. A backup surely has a write once it is as old as the interval. The
+/// loss is the age of the oldest write that may be on nothing that is left. Every interval is a
+/// multiple of 15 minutes, so the middle of each 15 minutes stands for all of them.
+fn ring_loss_by_enumeration(model: &Model, text: &str, acks: usize, destroys: &[Basic]) -> Loss {
     let r = model.role_ids().next().unwrap();
     let role = model.role(r);
     let replicas = role.replicas.as_ref().unwrap();
@@ -302,20 +306,37 @@ fn ring_loss_by_enumeration(model: &Model, acks: usize, destroys: &[Basic]) -> L
                 .all(|&i| destroyed.contains(&role.members[p[i]]))
         })
     });
-    if !lost {
-        return Loss::Bounded(num_traits::Zero::zero());
+    let hours = |eighths: i64| infracle_core::num::Ratio::new(eighths.into(), 8.into());
+    let line = |name: &str| {
+        text.lines()
+            .find(|l| l.starts_with(&format!("const {name}:")))
+            .unwrap()
+    };
+    // Ages up to 25h, past the longest interval of 24h.
+    let gone = |quarters: i64| {
+        let age = hours(2 * quarters + 1);
+        let on_no_member = lost
+            || role.backups.iter().any(|&b| {
+                destroyed.contains(&b) && line(&model.component(b).name).contains("flushes: true")
+            });
+        let in_a_backup = role.backups.iter().any(|&b| {
+            !destroyed.contains(&b)
+                && age >= *model.component(b).backup_interval_hours.as_ref().unwrap()
+        });
+        on_no_member && !in_a_backup
+    };
+    match (0..=100).rev().find(|&q| gone(q)) {
+        None => Loss::Bounded(num_traits::Zero::zero()),
+        Some(100) => Loss::Unbounded,
+        // The end of the last 15 minutes in which a write may be lost.
+        Some(q) => Loss::Bounded(hours(2 * (q + 1))),
     }
-    role.backups
-        .iter()
-        .filter(|b| !destroyed.contains(b))
-        .filter_map(|&b| model.component(b).backup_interval_hours.clone())
-        .min()
-        .map_or(Loss::Unbounded, Loss::Bounded)
 }
 
 #[test]
 fn a_ring_loses_what_every_placement_of_its_copies_says() {
     let (mut kept, mut restored, mut unbounded) = (0, 0, 0);
+    let mut flushed = 0;
     for seed in 0..300u64 {
         let text = random_ring(seed);
         let model = load_model(seed, &text);
@@ -335,12 +356,16 @@ fn a_ring_loses_what_every_placement_of_its_copies_says() {
                 .chain(pick(&mut rng, &all, 2))
                 .collect();
             let got = loss(&model, &destroys, &[]);
-            let want = ring_loss_by_enumeration(&model, acks, &destroys);
+            let want = ring_loss_by_enumeration(&model, &text, acks, &destroys);
             assert_eq!(got.loss, want, "seed {seed}, destroys {destroys:?}\n{text}");
             assert!(
                 loss(&model, &more, &[]).loss >= got.loss,
                 "seed {seed}: destroying {more:?} lowers the loss of {destroys:?}\n{text}"
             );
+            flushed += usize::from(matches!(
+                got.cause.as_ref().map(|c| &c.rule),
+                Some(Rule::FlushedLost { .. })
+            ));
             match &got.loss {
                 Loss::Bounded(h) if num_traits::Zero::is_zero(h) => kept += 1,
                 Loss::Bounded(_) => restored += 1,
@@ -352,4 +377,5 @@ fn a_ring_loses_what_every_placement_of_its_copies_says() {
         kept >= 500 && restored >= 200 && unbounded >= 200,
         "{kept} {restored} {unbounded}"
     );
+    assert!(flushed >= 100, "{flushed}");
 }

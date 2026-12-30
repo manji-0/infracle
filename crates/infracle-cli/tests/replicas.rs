@@ -360,3 +360,123 @@ meetsRto(Svc, Gone)
         assert!(out.contains(line), "{line}\n{out}");
     }
 }
+
+/// Three copies, a write on 2, and the bucket they are flushed to or copied to.
+fn ring_with_bucket(role: &str, bucket: &str, more: &str) -> String {
+    format!(
+        r#"module t.flush
+const Reg: Region = {{ label: "r", estimate: 100 }}
+const P1: Component = {{ label: "p1", estimate: 99, in: Reg, fulfils: {first} }}
+const P2: Component = {{ label: "p2", estimate: 99, in: Reg, fulfils: Data }}
+const P3: Component = {{ label: "p3", estimate: 99, in: Reg, fulfils: Data }}
+const Data: Role = {{ label: "data", {role} }}
+const Bucket: Component = {{ label: "bucket", type: "s3", estimate: 99, in: Reg, backupInterval: 2h, backsUp: Data{bucket} }}
+const Logs: Service = {{ label: "logs", rpo: 2h, requires: [Data] }}
+const LoseBucket: Scenario = {{ label: "the bucket's data", destroys: [Bucket] }}
+const StopBucket: Scenario = {{ label: "the bucket stops", fails: [Bucket] }}
+const LoseTwo: Scenario = {{ label: "two disks", destroys: [P1, P2] }}
+const LoseBoth: Scenario = {{ label: "a disk and the bucket", destroys: [P1, Bucket] }}
+meetsRpo(Logs, LoseBucket)
+meetsRpo(Logs, StopBucket)
+meetsRpo(Logs, LoseTwo)
+meetsRpo(Logs, LoseBoth)
+{more}"#,
+        first = if role.contains("failover") {
+            "primary(Data)"
+        } else {
+            "Data"
+        },
+    )
+}
+
+const RING: &str = r#"replicas: 3, needs: 2, replication: "sync""#;
+
+fn losses(text: &str) -> (Vec<String>, String) {
+    let (_dir, path) = fixture(text);
+    let run = infracle(&["verify", &path]);
+    let out = format!("{}{}", run.stdout, run.stderr);
+    let lines = run
+        .stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("meetsRpo(Logs, "))
+        .map(String::from)
+        .collect();
+    (lines, out)
+}
+
+#[test]
+fn what_was_flushed_is_lost_with_the_bucket() {
+    let (got, out) = losses(&ring_with_bucket(RING, ", flushes: true", ""));
+    assert_eq!(
+        got,
+        [
+            "LoseBucket): unmet  (loss unbounded: Bucket lost its data, and what Data flushed there is on no member, and no other backup remains)",
+            "StopBucket): met  (loss 0s: Data keeps a copy of every write it holds: data lost on 0 of its units, a write is on 2; objective 2h)",
+            "LoseTwo): met  (loss 2h: Data lost data on 2 of its units, all 2 copies of some write; Bucket keeps the rest, backupInterval 2h; objective 2h)",
+            "LoseBoth): unmet  (loss unbounded: Bucket lost its data, and what Data flushed there is on no member, and no other backup remains)",
+        ],
+        "{out}"
+    );
+    assert!(!out.contains("FlushUnstated"), "{out}");
+}
+
+#[test]
+fn a_copy_costs_nothing_while_the_ring_has_the_data() {
+    let (copy, out) = losses(&ring_with_bucket(RING, ", flushes: false", ""));
+    assert!(copy[0].starts_with("LoseBucket): met  (loss 0s"), "{out}");
+    assert!(!out.contains("FlushUnstated"), "{out}");
+    // Not written: the same verdicts, and a warning that says what they rest on.
+    let (unstated, out) = losses(&ring_with_bucket(RING, "", ""));
+    assert_eq!(unstated, copy);
+    assert_eq!(
+        out.matches("warning[FlushUnstated]: component `Bucket` backs up role `Data`")
+            .count(),
+        1,
+        "{out}"
+    );
+}
+
+#[test]
+fn another_backup_keeps_what_is_older_than_its_interval() {
+    let copy = "const Copy: Component = { label: \"copy\", type: \"s3\", estimate: 99, in: Reg, backupInterval: 6h, backsUp: Data, flushes: false }\n";
+    let (got, out) = losses(&ring_with_bucket(RING, ", flushes: true", copy));
+    assert_eq!(
+        got[0],
+        "LoseBucket): unmet  (loss 6h: Bucket lost its data, and what Data flushed there is on no member; Copy keeps the rest, backupInterval 6h; objective 2h)",
+        "{out}"
+    );
+}
+
+/// Only a ring is asked: what `backsUp` means on another role is a copy, unless it says otherwise.
+#[test]
+fn a_role_without_replicas_is_not_asked_and_may_flush() {
+    for role in [
+        r#"needs: 1, mode: "failover", switchover: 1m, replication: "sync""#,
+        r#"needs: 2, mode: "consensus", replication: "sync""#,
+        // The lag of the standby is not known, and the loss of the bucket is.
+        r#"needs: 1, mode: "failover", switchover: 1m, replication: "async""#,
+    ] {
+        let (plain, out) = losses(&ring_with_bucket(role, "", ""));
+        assert!(plain[0].starts_with("LoseBucket): met"), "{out}");
+        assert!(!out.contains("FlushUnstated"), "{out}");
+        let (flushed, out) = losses(&ring_with_bucket(role, ", flushes: true", ""));
+        for lost in [&flushed[0], &flushed[3]] {
+            assert!(
+                lost.contains("unmet  (loss unbounded: Bucket lost"),
+                "{out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn flushes_on_a_component_that_backs_up_nothing_is_read_by_no_check() {
+    let text = ring_with_bucket(RING, ", flushes: false", "").edit(", backsUp: Data", "");
+    let (_, out) = losses(&text);
+    assert!(
+        out.contains(
+            "warning[UnusedBackupClause]: component `Bucket` has `flushes` but backs up no role"
+        ),
+        "{out}"
+    );
+}

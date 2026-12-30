@@ -404,6 +404,7 @@ impl Resolver {
                     backup_interval_hours: self.hours(c, "backupInterval", false),
                     max_restore_hours: self.hours(c, "maxRestore", false),
                     retention_hours: self.hours(c, "retention", false),
+                    flushes: self.flag(c, "flushes"),
                     monthly_cost: self.amount(c, "monthlyCost"),
                     address: self.word(c, "address", None),
                     terraform: self.terraform(c, &name),

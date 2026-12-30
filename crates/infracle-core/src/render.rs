@@ -591,6 +591,24 @@ fn loss_text(model: &Model, r: &LossReport) -> String {
                 None => return format!("{loss}: {copies}, and no backup remains"),
             }
         }
+        Rule::FlushedLost { flushed, backup } => {
+            let moved = format!(
+                "{} lost its data, and what {} flushed there is on no member",
+                name(*flushed),
+                role.name
+            );
+            match backup {
+                Some(b) => {
+                    let interval = model.component(*b).backup_interval_hours.as_ref();
+                    format!(
+                        "{moved}; {} keeps the rest, backupInterval {}",
+                        name(*b),
+                        interval.map_or(String::new(), duration)
+                    )
+                }
+                None => return format!("{loss}: {moved}, and no other backup remains"),
+            }
+        }
         Rule::MajorityKept { kept } => format!(
             "{} keeps its majority: {kept} of {} members kept their data, it needs {}",
             role.name,

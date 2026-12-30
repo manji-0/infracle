@@ -176,6 +176,10 @@ pub struct Component {
     /// How long a backup this component stores is kept at least (`retention`,
     /// docs/corruption.md).
     pub retention_hours: Option<Ratio>,
+    /// `flushes`: whether the data moves out of the role into this backup, so that what is
+    /// older is here only, or the backup is a copy. `None` when it is not written
+    /// (docs/replicas.md).
+    pub flushes: Option<bool>,
     /// The price per month (`monthlyCost`, docs/cost.md).
     pub monthly_cost: Option<Ratio>,
     /// The host name or IP address the component stands for (`address`, docs/cloudflare.md):

@@ -73,6 +73,7 @@ The recovery time (`meetsRto`) is counted over the same units. A unit returns wh
 | `acks` without `replication`, or above `needs` | `InvalidClause` |
 | `interchangeable` with `replicas` or `mode` | `InvalidClause` |
 | No `replicas`, `mode`, `switchover` or `interchangeable`, and `needs` is at least 2 and at most half of the members | `QuorumUnstated` (warning) |
+| A `backsUp` component of a role with `replicas` has no `flushes` | `FlushUnstated` (warning) |
 | `mode: "failover"` with `replicas` | `InvalidClause` |
 | `replicas` with a `replication` other than `"sync"` | `InvalidClause` |
 
@@ -85,7 +86,7 @@ A ring with `replication: "sync"` holds data. It means: "a write that was acknow
 
 ```text
 const Ring: Role = { label: "ingester ring", replicas: 3, needs: 2, spreadOver: "zone", replication: "sync" }
-const Bucket: S3Standard = { label: "chunks", in: Tokyo, backupInterval: 2h, backsUp: Ring }
+const Bucket: S3Standard = { label: "chunks", in: Tokyo, backupInterval: 2h, backsUp: Ring, flushes: true }
 ```
 
 When a scenario's `destroys` makes any member of a unit lose data, that unit counts as having lost data. Assume there is a lot of data, and for every set of units there is an acknowledged write whose replicas are exactly there (the same assumption as in [Up condition](#up-condition)).
@@ -96,18 +97,29 @@ When a scenario's `destroys` makes any member of a unit lose data, that unit cou
 | At least `acks` units lost data. A `backsUp` component has not lost its data | The smallest `backupInterval` among them |
 | At least `acks` units lost data. There is no backup | Unbounded |
 
-- Write `backsUp` for a mechanism that moves data out of the ring, such as Loki's flush to S3 (chunk flush, `max_chunk_age`). `backupInterval` is the upper bound on the age of data not yet flushed.
+- Write `backsUp` for a mechanism that moves data out of the ring, such as Loki's flush to S3 (chunk flush, `max_chunk_age`). `backupInterval` is the upper bound on the age of data not yet flushed. Add `flushes: true` ([Losing the backup](#data-loss)).
 - Corruption (`corrupts`) follows the rules in [corruption.md](./corruption.md#computing-the-loss), as for other roles.
 
 **Recovery time.** A ring that lost data does not wait for restore from backup. Flushed data is read from the backup location, and the ring runs without the lost writes once its members return. `meetsRto` counts only member repair. A corrupted ring stops and waits for restore, as other roles do.
 
-**The ring counts only writes before the flush.** Flushed data is the backup's data. If the backup is lost, the ring's loss stays 0, and the loss of flushed data appears nowhere. To see it, make the backup component fill a data role (`needs: 1, replication: "none"`), and write `rpo` on the service that reads that data (`Chunks` and `History` in `samples/replicas/ring-rpo.infra`).
+**Losing the backup.** `backsUp` is written for two things that lose differently, so the component says which with `flushes`.
 
-**What was checked.** I reproduced the expectations from the Loki and Cortex experiments with `prototype/distributed/*/probe-rpo-replicas.infra`. The 8 rows of the data-loss table in `expected.md` (4 for Loki, 4 for Cortex) are: losing one zone gives 0, losing two zones gives the flush interval, losing the region gives unbounded, and a stop that leaves the disks gives 0. For Loki I tried two more cases. Losing the disks of two machines in different zones gives the flush interval, an expectation derived from a quote in `expected.md` ("you cannot lose two machines"). Two machines in the same zone give 0, an expectation I added after the check. `samples/replicas/ring-rpo.infra` fixes the verdicts. `crates/infracle-core/tests/rpo.rs` compares the loss of random rings, with `acks` and without, with the value from enumerating every combination of replica placement and acknowledgment.
+| `flushes` | What the component is | Loss when its data is destroyed |
+|---|---|---|
+| `true` | The data moves there and leaves the ring, as in a flush of Loki or Cortex | What had moved is on no member: the smallest `backupInterval` among the other backups left, unbounded when none is |
+| `false` | A copy, such as a snapshot of etcd or Cassandra | None: the ring still has the data |
+| not written | On a ring, the warning `FlushUnstated`. On another role, a copy | As `false` |
+
+- This loss stands beside the loss of the table above, and the larger counts. It applies to a role without `replicas` too.
+- Stopping the backup (`fails`) loses nothing.
+- Every service that needs the ring loses, the one that writes to it included: it acknowledged the writes. In `samples/replicas/ring-rpo.infra` both `Ingest` and `History` lose without bound with the bucket.
+- `flushes` is of the component. One that takes the flush of one role and snapshots of another needs two components.
+
+**What was checked.** I reproduced the expectations from the Loki and Cortex experiments with `prototype/distributed/*/probe-rpo-replicas.infra`. The 8 rows of the data-loss table in `expected.md` (4 for Loki, 4 for Cortex) are: losing one zone gives 0, losing two zones gives the flush interval, losing the region gives unbounded, and a stop that leaves the disks gives 0. For Loki I tried two more cases. Losing the disks of two machines in different zones gives the flush interval, an expectation derived from a quote in `expected.md` ("you cannot lose two machines"). Two machines in the same zone give 0, an expectation I added after the check. `samples/replicas/ring-rpo.infra` fixes the verdicts. `crates/infracle-core/tests/rpo.rs` compares the loss of random rings, with `acks` and without, with the value from enumerating every combination of replica placement and acknowledgment. It also draws `flushes` for each backup and asks, for a write of every age, whether anything left surely has it.
 
 ## Remaining limits
 
 - The plain `needs: 2` form still gives a strong verdict, with the warning `QuorumUnstated` since P55. A `needs` above half of the members gets none: 4 of 6 is still too few for a ring with 3 replicas and quorum 2, which needs 5.
 - A ring serves again without the writes it lost. A store that commits on a majority and cannot serve once a majority's disks are gone (etcd, ZooKeeper) is `mode: "consensus"` ([consensus.md](./consensus.md)), not a ring.
-- Losing the backup leaves the ring's loss at 0. Write flushed data separately as a backup role ([Data loss](#data-loss)).
+- A backup of a ring without `flushes` still gives the strong verdict, a loss of 0 when it is lost, with the warning `FlushUnstated`.
 - When a write is acknowledged by fewer replicas than `needs` (Cassandra with write `ONE` and read `QUORUM`) and `acks` is not written, the loss comes out smaller than reality. Nothing in the text shows it, so there is no warning. The reason of `meetsRpo` prints how many copies it counts (`a write is on 2`).

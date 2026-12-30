@@ -64,6 +64,13 @@ pub enum Rule {
         kept: usize,
         backup: Option<ComponentId>,
     },
+    /// The data of `flushed` is gone, a backup the role's data moves into (`flushes`): what had
+    /// moved is on no member. Another backup keeps what is older than its interval; `None` when
+    /// none remains (docs/replicas.md).
+    FlushedLost {
+        flushed: ComponentId,
+        backup: Option<ComponentId>,
+    },
 }
 
 /// The loss of one role, and the row that set it.
@@ -400,6 +407,21 @@ fn role_rule(
     }
 }
 
+/// What role `r` loses with a backup its data moves into, beside what its members lose: the
+/// members no longer have what moved. `None` when every such backup kept its data.
+fn flush_rule(model: &Model, r: RoleId, destroyed: &HashSet<ComponentId>) -> Option<Rule> {
+    let flushed = model
+        .role(r)
+        .backups
+        .iter()
+        .copied()
+        .find(|b| destroyed.contains(b) && model.component(*b).flushes == Some(true))?;
+    Some(Rule::FlushedLost {
+        flushed,
+        backup: newest_backup(model, r, destroyed, None).map(|(_, b)| b),
+    })
+}
+
 impl Rule {
     /// The loss the row gives, or `None` for a failover to an `async` standby whose role states
     /// no `maxLag`.
@@ -424,8 +446,14 @@ impl Rule {
             Rule::QuorumLost {
                 backup: Some(backup),
                 ..
+            }
+            | Rule::FlushedLost {
+                backup: Some(backup),
+                ..
             } => Loss::Bounded(interval(backup)),
-            Rule::QuorumLost { backup: None, .. } => Loss::Unbounded,
+            Rule::QuorumLost { backup: None, .. } | Rule::FlushedLost { backup: None, .. } => {
+                Loss::Unbounded
+            }
             Rule::Promote {
                 replication, stale, ..
             } => match replication {
@@ -458,20 +486,24 @@ pub fn service_loss(
         let Some(clause) = &model.role(r).replication else {
             continue;
         };
-        let rule = role_rule(model, r, &clause.mode, &timeline, &destroyed, corruption);
-        let Some(loss) = rule.loss(model) else {
-            if let Rule::Promote { standby, .. } = rule {
-                lag_unknown.push((r, standby));
+        let members = role_rule(model, r, &clause.mode, &timeline, &destroyed, corruption);
+        for rule in [Some(members), flush_rule(model, r, &destroyed)]
+            .into_iter()
+            .flatten()
+        {
+            let Some(loss) = rule.loss(model) else {
+                if let Rule::Promote { standby, .. } = rule {
+                    lag_unknown.push((r, standby));
+                }
+                continue;
+            };
+            if worst.as_ref().is_none_or(|w| loss > w.loss) {
+                worst = Some(RoleLoss {
+                    role: r,
+                    loss,
+                    rule,
+                });
             }
-            continue;
-        };
-        let candidate = RoleLoss {
-            role: r,
-            loss,
-            rule,
-        };
-        if worst.as_ref().is_none_or(|w| candidate.loss > w.loss) {
-            worst = Some(candidate);
         }
     }
     ServiceLoss {
