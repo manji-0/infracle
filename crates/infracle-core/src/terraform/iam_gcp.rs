@@ -2537,7 +2537,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 return out;
             }
             Kind::FolderPolicy => {
-                return match scope {
+                let mut out: Vec<Identity> = match scope {
                     Scope::Folder(id) => vec![self.folder(id)],
                     Scope::Organization(id) => {
                         let org = self.organization(id);
@@ -2553,14 +2553,24 @@ impl<'p, 'a> Reading<'p, 'a> {
                             })
                             .collect()
                     }
-                    _ => Vec::new(),
+                    _ => return Vec::new(),
                 };
+                // A project that may lie there may lie in a folder. One that the state proves to be right below the
+                // organization does not.
+                for p in self.projects_assumed(scope) {
+                    out.push(self.project(&p));
+                }
+                return out;
             }
             Kind::OrganizationPolicy => {
-                return match scope {
-                    Scope::Organization(id) => vec![self.organization(id)],
-                    _ => Vec::new(),
+                let Scope::Organization(id) = scope else {
+                    return Vec::new();
                 };
+                let mut out = vec![self.organization(id)];
+                for p in self.projects_assumed(scope) {
+                    out.push(self.project(&p));
+                }
+                return out;
             }
             Kind::RoleMembers | Kind::DeletedRoleMembers => {
                 return self.role_members_under(scope, kind == Kind::DeletedRoleMembers);

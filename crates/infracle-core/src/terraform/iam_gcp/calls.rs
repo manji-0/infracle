@@ -109,14 +109,19 @@ impl<'p, 'a> Reading<'p, 'a> {
         scope: &Scope<'a>,
         permission: &str,
     ) -> Vec<Identity> {
-        let is_there = match POLICIES.iter().position(|p| *p == permission) {
-            Some(0) => !scope.is_on_resource(),
-            Some(1) => matches!(scope, Scope::Folder(_) | Scope::Organization(_)),
-            _ => matches!(scope, Scope::Organization(_)),
+        let kind = match POLICIES.iter().position(|p| *p == permission) {
+            Some(0) => Kind::Policy,
+            Some(1) => Kind::FolderPolicy,
+            _ => Kind::OrganizationPolicy,
         };
-        if !is_there {
+        // The projects, and those below the folders and the organizations, whose policy it sets.
+        let set = self.under(scope, kind, permission);
+        if set.is_empty() {
             return Vec::new();
         }
+        let accounts = &self.outside.accounts;
+        let projects = self.projects_where(|p| set.iter().any(|a| accounts.within(p, a)));
+        let scope = &Scope::Projects(projects);
         let mut out = self.under(scope, Kind::Calls, INVOKE);
         out.extend(self.under(scope, Kind::Topic, holders::PUBLISH));
         out.extend(self.under(scope, Kind::Account, OPEN_ID_TOKEN));

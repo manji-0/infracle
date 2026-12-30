@@ -1829,6 +1829,28 @@ fn what_the_second_reading_added() {
             TAKEN,
         ),
         (
+            "who sets the policy of the folders of the organization right above",
+            json!({}),
+            {
+                let on = json!({"org_id": "9"});
+                let mut all = of_own_role("organization", on, &policy("folders"));
+                all.push(res(
+                    "google_project.p",
+                    json!({"project_id": "p", "number": "1", "folder_id": null, "org_id": "9"}),
+                ));
+                all
+            },
+            NONE,
+            MET,
+        ),
+        (
+            "who sets the policy of the folders of an organization that may be above",
+            json!({}),
+            of_own_role("organization", json!({"org_id": "9"}), &policy("folders")),
+            ANN,
+            TAKEN,
+        ),
+        (
             "who sets the policy of another project",
             json!({}),
             of_own_role("project", json!({"project": "q"}), &policy("projects")),

@@ -3624,6 +3624,130 @@ fn a_folder_grant_reaches_the_projects_under_the_folder() {
     );
 }
 
+/// Whoever sets the policy of a folder or an organization sets it for each project that may lie there. The table of where
+/// the project of a bucket lies, the right, on what, and whether the right reaches the bucket.
+#[test]
+fn a_right_on_the_policy_of_a_folder_or_an_organization_reaches_what_may_lie_there() {
+    let folder = |id: &str, parent: &str| {
+        json!({"address": format!("google_folder.f{id}"), "mode": "managed", "type": "google_folder", "name": format!("f{id}"),
+               "schema_version": 0, "values": {"id": format!("folders/{id}"), "name": format!("folders/{id}"),
+               "folder_id": id, "parent": parent}})
+    };
+    let project = |folder: Value, org: Value| {
+        json!({"address": "google_project.shop", "mode": "managed", "type": "google_project", "name": "shop",
+               "schema_version": 0, "values": {"id": "projects/shop", "project_id": "shop", "number": "1",
+               "folder_id": folder, "org_id": org}})
+    };
+    let of = |what: &str| format!("resourcemanager.{what}.setIamPolicy");
+    let (on_folder, on_org) = (("folder", "30"), ("organization", "9"));
+    let cases = [
+        ("a folder", vec![], of("folders"), on_folder, true),
+        ("an organization", vec![], of("organizations"), on_org, true),
+        (
+            "the folders of an organization",
+            vec![],
+            of("folders"),
+            on_org,
+            true,
+        ),
+        (
+            "a folder, with the project in one whose parent is not given",
+            vec![project(json!("31"), json!(null))],
+            of("folders"),
+            on_folder,
+            true,
+        ),
+        (
+            "the folders of an organization, with the project in one whose parent is not given",
+            vec![project(json!("31"), json!(null))],
+            of("folders"),
+            on_org,
+            true,
+        ),
+        (
+            "a folder, with the project in one of an organization",
+            vec![
+                project(json!("31"), json!(null)),
+                folder("31", "organizations/9"),
+            ],
+            of("folders"),
+            on_folder,
+            false,
+        ),
+        (
+            "the folders of an organization, with the project in one",
+            vec![
+                project(json!("31"), json!(null)),
+                folder("31", "organizations/9"),
+            ],
+            of("folders"),
+            on_org,
+            true,
+        ),
+        // It is in no folder.
+        (
+            "the folders of an organization, with the project right below it",
+            vec![project(json!(null), json!("9"))],
+            of("folders"),
+            on_org,
+            false,
+        ),
+        (
+            "an organization, by a grant on a folder",
+            vec![],
+            of("organizations"),
+            on_folder,
+            false,
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (what, places, permission, (on, id), reaches) in cases {
+        let email = "x@shop.iam.gserviceaccount.com";
+        let res = |ty: &str, values: Value| {
+            json!({"address": format!("{ty}.x"), "mode": "managed", "type": ty, "name": "x", "schema_version": 0,
+                   "values": values})
+        };
+        let grant = match on {
+            "folder" => json!({"folder": format!("folders/{id}")}),
+            _ => json!({"org_id": id}),
+        };
+        let mut grant = grant;
+        grant["role"] = json!("organizations/9/roles/setter");
+        grant["member"] = json!(format!("serviceAccount:{email}"));
+        let mut all = vec![
+            res(
+                "google_service_account",
+                json!({"account_id": "x", "email": email, "project": "shop",
+                       "name": format!("projects/shop/serviceAccounts/{email}")}),
+            ),
+            res(
+                "google_storage_bucket",
+                json!({"name": "shop-data", "project": "shop", "location": "ASIA-NORTHEAST1",
+                       "uniform_bucket_level_access": true}),
+            ),
+            res(
+                "google_organization_iam_custom_role",
+                json!({"id": "organizations/9/roles/setter", "name": "organizations/9/roles/setter",
+                       "permissions": [permission], "stage": "GA", "deleted": false}),
+            ),
+            res(&format!("google_{on}_iam_member"), grant),
+        ];
+        all.extend(places);
+        let state = json!({"format_version": "1.0", "terraform_version": "1.17.0",
+                           "values": {"root_module": {"resources": all}}});
+        let model = import_of(&state);
+        let ask = "cannot(ServiceAccountX, \"read\", StorageBucketX)";
+        let (_dir, path) = fixture(&format!("{model}\n{ask}\n"));
+        let run = infracle(&["verify", &path]);
+        let says = |v: &str| run.stdout.contains(&format!("{ask}: {v}"));
+        if !says(if reaches { "unmet" } else { "met" }) {
+            let line = run.stdout.lines().find(|l| l.starts_with(ask));
+            bad.push(format!("{what}: {line:?} {}", run.stderr));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 #[test]
 fn a_folder_grant_with_no_google_project_reaches_the_project_with_a_note() {
     let mut state = state_at(GCP);
