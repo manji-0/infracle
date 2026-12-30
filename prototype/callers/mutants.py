@@ -4,8 +4,8 @@ Each of MISTAKES is put into a copy of the crates, one at a time, and asked of c
 and of the tests of the import. It says which of them saw it: what the tests alone see, no draw reaches. Fails when none
 does, and when the code without a mistake is seen by one.
 
-Run from the repository root:  python3 prototype/callers/mutants.py [--jobs N] [--list] [--tests] [PART OF A NAME...]
---tests: the tests alone, which is quicker.
+Run from the repository root:  python3 prototype/callers/mutants.py [--jobs N] [--list] [--tests | --draws] [PART OF A NAME...]
+--tests: the tests alone, which is quicker. --draws: the second readings alone.
 """
 import os
 import re
@@ -239,7 +239,7 @@ MISTAKES = {
     "run: every account of a project costs a part": (L, 'if name.starts_with("principalSet://cloudresourcemanager.googleapis.com/") {', 'if false && name.starts_with("principalSet://cloudresourcemanager.googleapis.com/") {'),
     "run: a user is nobody": (L, "            Member::Outside => {\n                way.senders.outside.insert(outside());", "            Member::Outside => {\n                let _ = outside();"),
     "run: whoever may act as the account is not seen": (L, "        if !account.others.is_empty() {\n", "        if false && !account.others.is_empty() {\n"),
-    "run: a key of an account is not seen": (L, "            for k in self.ids.of_type(KEY) {\n", "            for k in self.ids.of_type(KEY).iter().take(0) {\n"),
+    "run: a key of an account is not seen": (L, "            for k in self.ids.of_type(KEY) {\n                let of = k.attrs.text(\"service_account_id\");\n                let is", "            for k in self.ids.of_type(KEY).iter().take(0) {\n                let of = k.attrs.text(\"service_account_id\");\n                let is"),
     "run: a key that does not say of whom is of nobody": (L, "if of.is_none_or(is) {", "if of.is_some_and(is) {"),
     "run: what holds the email is not seen": (L, "            others.extend(self.emails.holding(email, is_read));\n", "            let _ = self.emails.holding(email, is_read);\n"),
     # What gets to the service.
@@ -283,6 +283,15 @@ MISTAKES = {
     "run: a group of another platform is of no service": (G, 'if let Some(of) = first(a, "serverless_deployment") {', 'if let Some(of) = first(a, "serverless_deployment").filter(|_| false) {'),
     "run: a group that may be of a service is of none": (Q, '            self.trace(&g.maybe, format!("{} may send to it", g.of.address));\n', ""),
     # What is written.
+    # What gcp.py found.
+    "run: a right on a project reaches no account that only a grant names": ("iam_gcp.rs", "found.extend(others.map(", "found.extend(others.filter(|l| l.ends_with(DEFAULT_ACCOUNT)).map("),
+    "run: an agent of Google has two sets": ("iam_gcp.rs", "filter(|label| !agents.contains(*label))", "filter(|label| agents.len() < 99 || !agents.contains(*label))"),
+    "run: the account of App Engine is of no project": ("iam_gcp.rs", 'if domain == "appspot.gserviceaccount.com" {', 'if false && domain == "appspot.gserviceaccount.com" {'),
+    "run: whoever makes ID tokens in a project reaches no default account": ("iam_gcp.rs", "if makes_tokens || rows()", "if makes_tokens && false || rows()"),
+    "run: a key by the short name is of nobody": (L, "                        || last == email.split('@').next()\n", ""),
+    "run: a key that does not say of whom is not of the default account": (L, "of.is_none_or(|id| id.ends_with(DEFAULT_ACCOUNT))", "of.is_some_and(|id| id.ends_with(DEFAULT_ACCOUNT))"),
+    "run: what runs as the default account does not pull": (Q, "                found.extend(sure.map(|t| t.part));\n", "                let _ = sure.count();\n"),
+    "run: a function by its number is known by both addresses": (K, "is_run(h) && by_number(h).is_none()", "is_run(h)"),
     "run: a call of the service is a write of it": (S, "(INVOKE, Deed::Write, Kind::Calls, Page, When(LetsAnybodyIn))", "(INVOKE, Deed::Write, Kind::Function, Page, No)"),
 }
 
@@ -342,8 +351,14 @@ def seen(site, dst):
     if draws and M.run(sys.executable, os.path.join(HERE, "apis.py"), b, "--seeds", "4000", "--jobs", "4").returncode:
         by.append("apis.py")
     google = bool(site) and site[0].startswith(("pubsub", "iam_gcp", "gcp_names"))
+    if google and "--tests" not in sys.argv:
+        draw = [os.path.join(HERE, "gcp.py"), b, "--first", "1", "--seeds", "3000", "--jobs", "4", "--narrow", "shared-host,idle-default,over-strangers"]
+        if M.run(sys.executable, *draw).returncode:
+            by.append("gcp.py")
+    if "--draws" in sys.argv:
+        return by
     # Those of the APIs first, as they see most mistakes in the code of the APIs. A mistake in the reading of Google Cloud
-    # is asked of its own tests alone.
+    # is asked of its own second reading and its own tests.
     others = ["terraform_calls", "terraform_function_policy", "terraform_qsecure", "terraform_iam", "terraform_senders"]
     of_google = ["terraform_run_calls"], ["terraform_pgsecure", "terraform_iam"]
     for tests in of_google if google else (["terraform_api"], ["terraform_run_calls"], others):

@@ -748,7 +748,7 @@ Whoever holds a row with a deed is a sender, as above. The channels of the calls
 
 **Traces.**
 
-- A `google_privileged_access_manager_entitlement` whose roles hold a permission that calls or publishes, or that lets one act as an account that may, on whatever its `parent` covers: whoever is eligible may ask to be ["granted the roles"](https://docs.cloud.google.com/iam/docs/pam-overview). One that does not say its roles or its parent is a trace on each service and topic.
+- A `google_privileged_access_manager_entitlement` whose roles hold a permission that calls or publishes, or that lets one act as an account that may, on whatever its `parent` covers: whoever is eligible may ask to be ["granted the roles"](https://docs.cloud.google.com/iam/docs/pam-overview). One that does not say its roles is a trace on each service and topic, and so is one that does not say its parent, where its roles hold such a permission.
 - IAP on a backend service in front of a service, open to anyone or not, where the ingress lets that load balancer in: IAP calls [by an account of its own](https://docs.cloud.google.com/iap/docs/enabling-cloud-run), whose grant may lie elsewhere.
 - `config.rewrites.function` of `google_firebase_hosting_version`, on each function of that name.
 - `serverless_deployment.resource` of an endpoint group, on each service of that name in its region and project, or on each of them where it is null. It gives no `fulfils`.
@@ -834,6 +834,8 @@ Each is where the specification is silent, or where the code reads more as reach
 12. **Whoever may make ID tokens of an account is a sender, and the trace that somebody else may act as the account stays.** The specification says the first in one section and the second in another.
 13. **A folder or an organization that the state does not place may be above a project** also for an entitlement and for a grant that does not say to whom, as the permission sets read it for every other grant.
 14. **A grant that does not say to whom, of a role that only lets one act as an account, is a trace** on what that account calls or publishes. The specification asks for a trace where the role calls, publishes or is not known.
+15. **A right on the accounts of a project, or on an account that the state does not say, reaches each account that a grant of the state names,** also one that no `google_service_account` declares and as which nothing runs: `<project>@appspot.gserviceaccount.com` too. Before, it reached the accounts of the state and those that its compute runs as, so `cannot` was `met` for whoever held the token creator role on the project. Such an account's set has no `trusts: []` any more, as one of the state: the grant says who acts as it.
+16. **A key that does not say of which account may be one of the default account** whose email the state does not give.
 
 **A mistake of P47 that the stage found.** `folders.setIamPolicy` and `organizations.setIamPolicy` gave no direct `grant` on a project that only may lie below, against [iam-import.md](./iam-import.md), so a `cannot` on it was `met`. They do now, and the senders read these rights the same way. `folders.setIamPolicy` on an organization still does not cover a project that the state proves to be right below it. No tracked state changes by it.
 
@@ -843,6 +845,10 @@ Each is where the specification is silent, or where the code reads more as reach
 - **A backend service whose only backend is a group with a `url_mask` and no name has no member**, so `check` still rejects the model (`RoleUnderfilled`). The specification forbids `fulfils` there. The note names the services that it may be.
 - **ID tokens are followed for one step.** Whoever makes those of an account that itself calls only by the ID tokens of another gets nothing by it but a trace on what that one calls.
 - **A firewall that names a service account by its email is a trace on what that account may call or publish to**, as any resource beside `INERT`. It lets nobody act as the account. So `sendersUnread` comes from it on many topics of `pgsecure`, where another trace stands beside it each time.
+
+- **An account of a project that the state does not show** is not read as lying in a folder, an organization or a project with an unknown number that a grant is on. Whoever holds that grant may act as it, and the account is a sender by itself. The state names it only by its email.
+- **A default account that nothing runs as and that no part of the state shows** gets no permission set of its own. No `cannot` can name it.
+- **A grant on a service whose name is null counts for every service,** also one of another region than the grant's. This reads more as reachable: a wrong `unmet` is possible there, and no wrong `met`.
 
 ### Changed verdicts of P54d
 
@@ -864,7 +870,7 @@ As those ask little of who calls, both imports were asked who reaches each servi
 
 | Check | Result |
 |---|---|
-| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 14 tests |
+| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 19 tests |
 | [`terraform-run-calls`](../samples/terraform-run-calls/intent.infra): one service or function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/gcp-run-calls/main.tf)) | 27 checks of who reaches it and three of permissions. Eight are `met`: a private service behind a load balancer and one behind a push subscription among them |
 | `terraform_pgsecure.rs` | The 49 rewrites of a grant, a subscription or a service, each with the lines that it changes, written again from the output. A script compared them with those before the stage: no topic lost a sender or `sendersAll` without getting `sendersUnread`. Read by hand in part |
 | Every tracked state against the code before | Of the 34 states tracked before, 30 are byte for byte the same, exit code and messages included. The other four: `pgsecure`, `gcp-iam-escalation` and its mock get the channels, traces and deeds; `gcp-cloudrun-sql` gets the member of its backend service, and its load balancer, in front of a service that asks IAM, forwards no more |
@@ -874,7 +880,9 @@ As those ask little of who calls, both imports were asked who reaches each servi
 | `probe.py --strict` | Passes |
 | Import of a large state | 300 services, each with an account, two grants, a topic and a push subscription: 2.0 s, and 1.3 s before the stage. With an endpoint group and a backend service for each: 3.0 s, and 1.8 s before. The output grows from 1.8 MB to 10.7 MB, since each of the 100 accounts that may call every service is a sender of each |
 
-A second reading from the specification alone, `prototype/callers/gcp.py`, is not part of this branch, and nothing here was compared with it.
+| [`gcp.py`](../prototype/callers/gcp.py): a second reading, written from the specification and the pages of Google by an agent that did not see the code | 242 states by hand with 384 answers, none wrong. 30000 random states, 377789 decisions: none where the import is nearer `met` than the reading, 1904 where it reads more as reachable. In each state one thing more is added, and no verdict moves toward `met` but by the exceptions above |
+
+**What the second reading found.** The comparison corrected both sides. In the import: departures 15 and 16; a function whose address by the number of the project is known had its other address read as somebody else's; a key that names its account by the short name was not seen; an ID token of a default account was not followed; and a part that runs as the default account by default did not count as a receiver of a pull subscription. In the reading: a permission of Cloud Functions, granted on the service below a function, gives nothing on the function. The limits above that concern accounts of other projects and default accounts are where the reading was then narrowed (`--narrow`), and so is an address on a host that several services share.
 
 ## Stages
 
