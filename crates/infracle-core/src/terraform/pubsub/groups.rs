@@ -11,8 +11,12 @@ use super::named::{Short, GROUP};
 /// What a group of the state sends to.
 pub(in super::super) struct Group<'a> {
     pub of: &'a Resource,
-    /// The one that it is of, by its place among the callees. It fulfils the backend service.
-    pub member: Option<usize>,
+    /// Those that fulfil the backend service, by their place among the callees: the one that it is of, or, where it
+    /// names none, each that it may be of.
+    pub members: Vec<usize>,
+    /// Whether it names none: the URL of a request does (`url_mask`), or the state does not give the name. None of the
+    /// members then stands in for another.
+    pub unnamed: bool,
     /// Each that it may be of, where the state does not settle that.
     pub maybe: Vec<usize>,
 }
@@ -47,7 +51,8 @@ fn read<'a>(ids: &'a Ids<'a>, all: &[Callee<'a>], g: &'a Resource) -> Option<Gro
             .collect();
         return (!maybe.is_empty()).then_some(Group {
             of: g,
-            member: None,
+            members: Vec::new(),
+            unnamed: false,
             maybe,
         });
     }
@@ -66,17 +71,20 @@ fn read<'a>(ids: &'a Ids<'a>, all: &[Callee<'a>], g: &'a Resource) -> Option<Gro
     };
     let found = callees::which(all, |c| short.is(ids, c));
     let sure = |i: &usize| short.is(ids, &all[*i]) == Same::Yes;
-    let (member, maybe) = match (block.text(key), &found[..]) {
+    let name = block.text(key);
+    let (members, maybe) = match (name, &found[..]) {
         (_, []) => return None,
-        (Some(_), [one]) if sure(one) => (Some(*one), Vec::new()),
-        (Some(_), [one]) => (Some(*one), found),
+        (Some(_), [one]) if sure(one) => (vec![*one], Vec::new()),
+        (Some(_), [one]) => (vec![*one], found),
         // Two of one name: the last.
-        (Some(_), [.., last]) if sure(last) => (Some(*last), Vec::new()),
-        _ => (None, found),
+        (Some(_), [.., last]) if sure(last) => (vec![*last], Vec::new()),
+        (Some(_), _) => (Vec::new(), found),
+        (None, _) => (found.clone(), found),
     };
     Some(Group {
         of: g,
-        member,
+        members,
+        unnamed: name.is_none(),
         maybe,
     })
 }
@@ -133,7 +141,8 @@ pub(in super::super) fn shuts<'a>(
     if has_iap(backend) {
         return Some("Identity-Aware Proxy asks who calls");
     }
-    let members: Vec<&Callee<'a>> = mine.iter().filter_map(|g| Some(&all[g.member?])).collect();
+    let members = mine.iter().flat_map(|g| &g.members);
+    let members: Vec<&Callee<'a>> = members.map(|i| &all[*i]).collect();
     if members.is_empty() {
         return Some("the state does not say which service is behind it");
     }

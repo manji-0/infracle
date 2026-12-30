@@ -1571,7 +1571,18 @@ fn a_load_balancer_lets_in_whom_the_service_lets_in() {
             vec![],
             false,
             TRACE,
-            "",
+            OPEN_QUESTION,
+        ),
+        (
+            "a mask of an address, and an open service",
+            json!({}),
+            json!({"service": "", "tag": "", "url_mask": "<service>.example.com"}),
+            external(),
+            json!([]),
+            vec![anyone()],
+            true,
+            OPEN,
+            UNMET,
         ),
     ];
     let mut bad = Vec::new();
@@ -1589,17 +1600,9 @@ fn a_load_balancer_lets_in_whom_the_service_lets_in() {
         );
         let run = "const CloudRunV2ServiceApi: ";
         let run = model.lines().find(|l| l.starts_with(run)).unwrap();
-        assert_eq!(
-            run.contains("BackendServiceWeb"),
-            !says.is_empty(),
-            "{what}: {run}"
-        );
+        assert!(run.contains("BackendServiceWeb"), "{what}: {run}");
         let got = (lb.contains("forwardsTo: [BackendServiceWeb]"), api(&model));
-        // `check` refuses a role without a member, as before.
-        let verdict = match says {
-            "" => "",
-            _ => verdict(&model, "CloudRunV2ServiceApi"),
-        };
+        let verdict = verdict(&model, "CloudRunV2ServiceApi");
         if (got.0, got.1, verdict) != (forwards, want, says) {
             bad.push(format!(
                 "{what}: {got:?} {verdict}, not {:?}",
@@ -2667,4 +2670,150 @@ fn the_sample_is_what_the_import_writes() {
     let model = sample("terraform-run-calls/intent.infra");
     let r = infracle(&["drift", &model, state]);
     assert_eq!(r.code, 0, "{}{}", r.stdout, r.stderr);
+}
+
+/// The verdicts of `survives` on what comes by the balancer, for each service that stops. `intent` is what the user
+/// writes over the import.
+fn survives(model: &str, intent: &str, stops: &[&str]) -> Vec<String> {
+    let mut text = format!(
+        "extends \"./generated.infra\"\n{intent}\nconst Web: Service = {{ label: \"web\", requires: [GlobalForwardingRuleWebEntry] }}\n"
+    );
+    for (i, s) in stops.iter().enumerate() {
+        text += &format!(
+            "const Lose{i}: Scenario = {{ label: \"l\", fails: [{s}] }}\nsurvives(Web, Lose{i})\n"
+        );
+    }
+    let (dir, path) = fixture(&text);
+    std::fs::write(dir.path().join("generated.infra"), model).unwrap();
+    let run = infracle(&["verify", &path]);
+    let out = format!("{}{}", run.stdout, run.stderr);
+    assert!(!out.contains("error["), "{out}");
+    let lines = run.stdout.lines().filter(|l| l.starts_with("survives("));
+    lines
+        .map(|l| l.split(": ").nth(1).unwrap().split(' ').next().unwrap())
+        .map(String::from)
+        .collect()
+}
+
+/// A service of the region.
+fn another(name: &str, region: &str) -> Value {
+    let id = format!("projects/p/locations/{region}/services/{name}");
+    service(name, json!({"id": id, "location": region}))
+}
+
+/// The URL of a request names the service (`url_mask`), and no other answers for one that is down.
+#[test]
+fn a_group_that_names_no_service_needs_each_that_it_may_be_of() {
+    let masked = || group(json!({"service": "", "tag": "", "url_mask": "example.com/<service>"}));
+    let null = || group(json!({"service": null, "tag": null, "url_mask": null}));
+    let role = |model: &str| {
+        let line = model
+            .lines()
+            .find(|l| l.starts_with("const BackendServiceWeb: "));
+        line.unwrap().to_string()
+    };
+    for neg in [masked, null] {
+        let mut all = balancer(json!("EXTERNAL_MANAGED"), json!([]));
+        all.push(neg());
+        // One: it is the member.
+        let model = with(json!({}), &all);
+        assert!(role(&model).contains("needs: 1,"), "{model}");
+        assert!(!model.contains("names no service"), "{model}");
+        assert_eq!(survives(&model, "", &["CloudRunV2ServiceApi"]), ["unmet"]);
+        // Two of its region, and one of another, which no request to the group reaches.
+        all.extend([another("admin", REGION), another("far", "us-central1")]);
+        let model = with(json!({}), &all);
+        assert!(role(&model).contains("needs: 2,"), "{model}");
+        let note = "google_compute_region_network_endpoint_group.neg names no service, so the role needs each that may be behind it: google_cloud_run_v2_service.api, google_cloud_run_v2_service.admin;";
+        assert!(model.contains(note), "{model}");
+        let stops = [
+            "CloudRunV2ServiceApi",
+            "CloudRunV2ServiceAdmin",
+            "CloudRunV2ServiceFar",
+        ];
+        assert_eq!(survives(&model, "", &stops), ["unmet", "unmet", "met"]);
+        // What the note says to do for one that is not behind it.
+        let admin = model
+            .lines()
+            .find(|l| l.starts_with("const CloudRunV2ServiceAdmin: "))
+            .unwrap();
+        let fulfils = admin
+            .split("fulfils: [")
+            .nth(1)
+            .unwrap()
+            .split(']')
+            .next()
+            .unwrap();
+        let rest: Vec<&str> = fulfils
+            .split(", ")
+            .filter(|r| *r != "BackendServiceWeb")
+            .collect();
+        let narrowed = format!(
+            "override BackendServiceWeb {{ needs: 1 }}\noverride CloudRunV2ServiceAdmin {{ fulfils: [{}] }}",
+            rest.join(", ")
+        );
+        assert_eq!(survives(&model, &narrowed, &stops), ["unmet", "met", "met"]);
+        // None in the state: `check` stops, as at a group of machines that the state does not have.
+        let mut far = balancer(json!("EXTERNAL_MANAGED"), json!([]));
+        let mut neg = neg();
+        neg["values"]["region"] = json!("europe-west1");
+        neg["values"]["id"] = json!("projects/p/regions/europe-west1/networkEndpointGroups/neg");
+        far[0]["values"]["backend"] =
+            json!([{"group": "projects/p/regions/europe-west1/networkEndpointGroups/neg"}]);
+        far.push(neg);
+        let (_dir, path) = fixture(&with(json!({}), &far));
+        let run = infracle(&["check", &path]);
+        let out = format!("{}{}", run.stdout, run.stderr);
+        assert!(
+            out.contains("error[RoleUnderfilled]: role `BackendServiceWeb`"),
+            "{out}"
+        );
+    }
+}
+
+/// Two groups that each name one service are two backends of one role, as before: one of them serves.
+#[test]
+fn two_groups_that_name_a_service_need_one_of_them() {
+    let mut all = balancer(json!("EXTERNAL_MANAGED"), json!([]));
+    let mut second = group(json!({"service": "api", "tag": "", "url_mask": ""}));
+    second["address"] = json!("google_compute_region_network_endpoint_group.two");
+    second["name"] = json!("two");
+    second["values"]["name"] = json!("two");
+    second["values"]["region"] = json!("us-central1");
+    let id = "projects/p/regions/us-central1/networkEndpointGroups/two";
+    second["values"]["id"] = json!(id);
+    all[0]["values"]["backend"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"group": id}));
+    all.push(group(json!({"service": "api", "tag": "", "url_mask": ""})));
+    let mut far = another("api", "us-central1");
+    far["address"] = json!("google_cloud_run_v2_service.far");
+    far["name"] = json!("far");
+    all.push(far);
+    all.push(second.clone());
+    let named = with(json!({}), &all);
+    assert_eq!(
+        survives(
+            &named,
+            "",
+            &["CloudRunV2ServiceApi", "CloudRunV2ServiceFar"]
+        ),
+        ["met", "met"],
+        "{named}"
+    );
+    // With a mask on either, a request may be for what only one region has.
+    *all.last_mut().unwrap() = second;
+    all.last_mut().unwrap()["values"]["cloud_run"] =
+        json!([{"service": "", "tag": "", "url_mask": "<service>.example.com"}]);
+    let masked = with(json!({}), &all);
+    assert_eq!(
+        survives(
+            &masked,
+            "",
+            &["CloudRunV2ServiceApi", "CloudRunV2ServiceFar"]
+        ),
+        ["unmet", "unmet"],
+        "{masked}"
+    );
 }

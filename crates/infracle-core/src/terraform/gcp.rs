@@ -48,6 +48,13 @@ const EXTERNAL: [&str; 2] = ["EXTERNAL", "EXTERNAL_MANAGED"];
 /// gives a route that does not set its own.
 const DEFAULT_PRIORITY: i64 = 1000;
 
+/// The services and the functions behind a backend service.
+struct Serverless {
+    members: Vec<Address>,
+    /// The endpoint groups that name none, and may lead to several of them.
+    unnamed: Vec<Address>,
+}
+
 /// What the rules share, read once from the state.
 pub(super) struct Gcp<'a> {
     /// The networks whose best untagged route to `0.0.0.0/0` goes to the default internet
@@ -59,7 +66,7 @@ pub(super) struct Gcp<'a> {
     /// instance groups they send to.
     backends: Vec<(&'a Resource, Vec<&'a Resource>)>,
     /// The services and the functions that a backend service sends to by an endpoint group.
-    serverless: HashMap<&'a Address, Vec<Address>>,
+    serverless: HashMap<&'a Address, Serverless>,
 }
 
 /// What the analysis cannot write into a declaration: the notes about routes whose network is
@@ -226,9 +233,22 @@ impl<'a> Gcp<'a> {
                 }
             }
             backends.push((service, instances));
-            let behind = groups::behind(ids, service, &groups).0.into_iter();
-            let of = behind.filter_map(|g| Some(callees[g.member?].of.address.clone()));
-            serverless.insert(&service.address, of.collect());
+            let behind = groups::behind(ids, service, &groups).0;
+            let mut members: Vec<Address> = Vec::new();
+            for i in behind.iter().flat_map(|g| &g.members) {
+                let address = &callees[*i].of.address;
+                if !members.contains(address) {
+                    members.push(address.clone());
+                }
+            }
+            let unnamed = behind.iter().filter(|g| g.unnamed);
+            serverless.insert(
+                &service.address,
+                Serverless {
+                    members,
+                    unnamed: unnamed.map(|g| g.of.address.clone()).collect(),
+                },
+            );
         }
         (
             Gcp {
@@ -475,15 +495,30 @@ pub(super) fn router_nat(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
 pub(super) fn backend_service(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let instances = p.gcp.members(r).iter().map(|i| i.address.clone());
     let mut members: Vec<Address> = instances.collect();
-    members.extend(
-        p.gcp
-            .serverless
-            .get(&r.address)
-            .into_iter()
-            .flatten()
-            .cloned(),
+    let mut needs = 1;
+    if let Some(serverless) = p.gcp.serverless.get(&r.address) {
+        members.extend(serverless.members.iter().cloned());
+        // A request goes to the one service that its URL names, and to no other when that one is down.
+        if !serverless.unnamed.is_empty() && members.len() > 1 {
+            needs = members.len() as u32;
+            let list = |all: &[Address]| {
+                let all: Vec<&str> = all.iter().map(|a| a.as_str()).collect();
+                all.join(", ")
+            };
+            let note = format!(
+                "{}: {} names no service, so the role needs each that may be behind it: {}; for one that is not, take the role off its `fulfils` and one off the `needs`, each in an `override`",
+                r.address,
+                list(&serverless.unnamed),
+                list(&members)
+            );
+            p.note(note);
+        }
+    }
+    p.declare(
+        r,
+        Ty::Role,
+        vec![Field::Needs(needs), Field::Members(members)],
     );
-    p.declare(r, Ty::Role, vec![Field::Needs(1), Field::Members(members)]);
     Ok(())
 }
 

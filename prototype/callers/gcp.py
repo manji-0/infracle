@@ -1054,6 +1054,7 @@ class Reading:
             return bool(text) and cut(text) in {cut(x) for x in (v.get("id"), v.get("self_link")) if x}
 
         behind = {}  # the address of an endpoint group -> its services
+        unnamed = set()  # the groups that name none: each service that a URL may name is needed, as no other answers for it
         for r in self.by[NEG]:
             v = r["values"]
             behind[r["address"]] = []
@@ -1073,14 +1074,20 @@ class Reading:
                     self.hit(f"endpoint group: {key}" + (" of a function" if not functions and any(s.fn for s in found) else ""))
                     behind[r["address"]] += found
                 else:
+                    behind[r["address"]] += found
+                    unnamed.add(r["address"])
                     for s in found:
                         self.tell(s, UNREAD, why=f"{r['address']} may lead to it", row="endpoint group: " + ("a url_mask" if block.get("url_mask") else "a name that is null"))
         self.backends = {}  # the address of a backend service -> its services
+        self.all_needed = set()  # the backend services with an unnamed group
         self.iap = set()
         for kind in BACKENDS:
             for r in self.by[kind]:
                 v = r["values"]
-                self.backends[r["address"]] = [s for b in v.get("backend") or [] for n in self.by[NEG] if is_it(b.get("group"), n) for s in behind[n["address"]]]
+                mine = [n["address"] for b in v.get("backend") or [] for n in self.by[NEG] if is_it(b.get("group"), n)]
+                self.backends[r["address"]] = [s for n in mine for s in behind[n]]
+                if unnamed & set(mine):
+                    self.all_needed.add(r["address"])
                 if first(v.get("iap")).get("enabled") is True:
                     self.iap.add(r["address"])
                     # Choice: the scheme of the backend service says which load balancer it is, with a rule in the state or without.
@@ -2044,6 +2051,11 @@ def compare(reading, model):
         missing = {s.address for s in services} - {model.who(n) for n in model.members.get(role, ())}
         if missing:
             out.append((DANGEROUS, "a service does not fulfil its backend service", f"{sorted(missing)} of {b}"))
+        members = {model.who(n) for n in model.members.get(role, ())}
+        needs = int(model.names[role].get("needs", 1)) if role else 0
+        want = len(members) if b in reading.all_needed and members else 1
+        if role and needs != want:
+            out.append((DANGEROUS if needs < want else HARMLESS, "the needs of a backend service", f"{b}: {needs}, not {want}"))
     return out
 
 

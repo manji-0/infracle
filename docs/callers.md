@@ -710,7 +710,11 @@ Every text of its attributes is searched, inside a longer text too, as the sourc
 Today a backend service with a serverless network endpoint group is a role without a member, and `check` rejects the model (`RoleUnderfilled`).
 
 - **A `google_compute_region_network_endpoint_group`** of the type `SERVERLESS` names a service by `cloud_run.service`, or a function by `cloud_function.function`, in its region and project. `cloud_run.service` names the service below a function too. That service fulfils the backend service (`google_compute_backend_service`, `google_compute_region_backend_service`) whose `backend.group` is the group.
-- **With a `url_mask` and no name** it may be each service of its region and project: a trace on each, no `fulfils`, and a note. So it is with a name that is null.
+- **With a `url_mask` and no name** it may be each service of its region and project: a trace on each, and a note. So it is with a name that is null.
+  - Each of them fulfils the backend service, whose `needs` is their number (since 2026-12-31; before, none did, and `check` rejected the model). A request goes to the one service that its URL names, so no other stands in for one that is down, and `needs: 1` would give a wrong `met`.
+  - A service that is not behind the load balancer is needed too then, which errs towards `unmet`. A note names those counted and says how to take one off.
+  - With another group beside it, all the members of the backend service are needed.
+  - **Not checked against the pages of Google:** that the mask takes the name of a service from the URL and that no other service answers for one that is down. This is from memory; the page on serverless network endpoint groups could not be read when it was written.
 - **The load balancer `requires` the backend service** as it does today. It `forwardsTo` it only where it lets somebody in whom nothing else lets in, since IAM is asked behind a load balancer as well: for some service that fulfils it, all of these hold.
   1. The service is open to anyone.
   2. Its ingress lets the load balancer in: any ingress but the `internal only` ones, which let in one of an internal scheme alone.
@@ -844,7 +848,7 @@ Each is where the specification is silent, or where the code reads more as reach
 ### Limits of P54d
 
 - The [limits foreseen](#limits-foreseen-1) hold. How many checks change is under [Changed verdicts](#changed-verdicts-of-p54d).
-- **A backend service whose only backend is a group with a `url_mask` and no name has no member**, so `check` still rejects the model (`RoleUnderfilled`). The specification forbids `fulfils` there. The note names the services that it may be.
+- **A backend service whose only backend is a group with a `url_mask` and no name, where the state has no service of its region and project,** has no member, and `check` rejects the model (`RoleUnderfilled`), as for a group of machines that the state does not have. A service of another state behind such a group is not counted, and no note says so.
 - **ID tokens are followed for one step.** Whoever makes those of an account that itself calls only by the ID tokens of another gets nothing by it but a trace on what that one calls.
 - **A firewall that names a service account by its email is a trace on what that account may call or publish to**, as any resource beside `INERT`. It lets nobody act as the account. So `sendersUnread` comes from it on many topics of `pgsecure`, where another trace stands beside it each time.
 

@@ -589,7 +589,7 @@ impl<'a> Reading<'a> {
                 continue;
             }
             let (behind, _) = groups::behind(self.ids, b, groups);
-            let members: Vec<usize> = behind.iter().filter_map(|g| g.member).collect();
+            let members: Vec<usize> = behind.iter().flat_map(|g| g.members.clone()).collect();
             let scheme = b.attrs.text("load_balancing_scheme");
             for i in members {
                 // It calls by an account of its own, whose grant may lie elsewhere.
@@ -711,7 +711,7 @@ impl<'a> Reading<'a> {
         let backends: Vec<(&Address, BTreeSet<usize>)> = backends
             .map(|b| {
                 let behind = groups::behind(self.ids, b, groups).0.into_iter();
-                (&b.address, behind.filter_map(|g| g.member).collect())
+                (&b.address, behind.flat_map(|g| g.members.clone()).collect())
             })
             .collect();
         for (i, c) in self.callees.iter().enumerate() {
