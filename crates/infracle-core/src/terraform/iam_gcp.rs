@@ -1028,6 +1028,20 @@ pub(super) fn member(member: &str) -> Member<'_> {
     }
 }
 
+/// The members that the grants of the state name, in the order found.
+fn members_named(ids: &Ids<'_>) -> Vec<String> {
+    let of = |r: &Resource| {
+        let a = &r.attrs;
+        let mut m: Vec<String> = a.texts("members").into_iter().map(String::from).collect();
+        m.extend(a.text("member").map(String::from));
+        for (_, members, _) in policy_bindings(a.text("policy_data")) {
+            m.extend(members);
+        }
+        m
+    };
+    ids.of_types(&GRANTS).into_iter().flat_map(of).collect()
+}
+
 /// The projects of the state, in the order found: the `project` of every resource, and the
 /// project a service account's email names.
 pub(super) fn state_projects<'a>(ids: &Ids<'a>) -> Vec<&'a str> {
@@ -1194,6 +1208,8 @@ pub(super) struct Reading<'p, 'a> {
     /// The projects and folders the state does not place, each with a folder or an organization that a
     /// grant is on and that may be above it.
     assumed: BTreeSet<(Identity, Identity)>,
+    /// The members that the grants name.
+    named: BTreeSet<String>,
     /// The calls of what anyone may call but for its ingress, which some permissions open.
     opens: BTreeSet<Address>,
 }
@@ -1351,6 +1367,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             signing: None,
             pools: Vec::new(),
             assumed: BTreeSet::new(),
+            named: members_named(ids).into_iter().collect(),
             opens: match early {
                 true => {
                     let all = ids.of_types(&callees::CALLS).into_iter();
@@ -2340,6 +2357,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         if let Some(p) = domain.strip_suffix(".iam.gserviceaccount.com") {
             return (vec![p.to_string()], true);
         }
+        // "PROJECT_ID@appspot.gserviceaccount.com", the default account of App Engine.
+        if domain == "appspot.gserviceaccount.com" {
+            return (vec![local.to_string()], true);
+        }
         match local.strip_suffix("-compute") {
             Some(number) if domain == "developer.gserviceaccount.com" => {
                 let (projects, note) = projects_named(self.ids, number);
@@ -2360,20 +2381,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// The external components of S3c that stand for a member outside the state run as that
     /// member's set and live in its account (docs/grant-scope.md, Outsiders: joined with S3c).
     pub(super) fn join_principals(&mut self) {
-        let members: Vec<String> = self
-            .ids
-            .of_types(&GRANTS)
-            .into_iter()
-            .flat_map(|r| {
-                let a = &r.attrs;
-                let mut m: Vec<String> = a.texts("members").into_iter().map(String::from).collect();
-                m.extend(a.text("member").map(String::from));
-                for (_, members, _) in policy_bindings(a.text("policy_data")) {
-                    m.extend(members);
-                }
-                m
-            })
-            .collect();
+        let members = members_named(self.ids);
         let mut seen = BTreeSet::new();
         for m in members {
             if !seen.insert(m.clone()) {
@@ -2786,7 +2794,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             match found {
                 Some(s) => Some(Scope::Resource(&s.address)),
                 None if email.ends_with(DEFAULT_ACCOUNT)
-                    || self.runs.iter().any(|(_, x)| x.contains(&Runs::As(email))) =>
+                    || self.runs.iter().any(|(_, x)| x.contains(&Runs::As(email)))
+                    // One of another project, to which the state gives something.
+                    || self.named.contains(&format!("serviceAccount:{email}")) =>
                 {
                     Some(Scope::Outside(format!("serviceAccount:{email}")))
                 }
@@ -3045,17 +3055,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
         }
         let mut found: BTreeMap<String, bool> = BTreeMap::new();
-        // Where the state does not settle what something runs as, or another template may come onto a group,
-        // an account that only a grant names may be the one, of whatever project it is.
-        let open = self.runs.iter().any(|(r, runs)| {
-            compute_gcp::GROUPS.contains(&r.tf_type.as_str())
-                || runs.iter().any(|x| matches!(x, Runs::Unknown { .. }))
-        });
-        for label in &named {
-            if open || label.ends_with(DEFAULT_ACCOUNT) {
-                found.insert(label.clone(), true);
-            }
+        // A part may run as one, and a right on the accounts of a project, or on one that the state does not say,
+        // reaches it.
+        // An agent of Google gets a set of its own ([`Self::find_agents`]).
+        let mut agents: BTreeSet<String> = BTreeSet::new();
+        for p in state_projects(self.ids) {
+            let emails = AGENT_KINDS.iter().filter_map(|k| self.agent_email(k.0, p));
+            agents.extend(emails.map(|e| format!("serviceAccount:{e}")));
         }
+        let others = named.iter().filter(|label| !agents.contains(*label));
+        found.extend(others.map(|label| (label.clone(), true)));
         let mut defaults: Vec<RuntimeAccount> = Vec::new();
         for (r, runs) in self.runs.clone() {
             let of_p51 = compute_gcp::KINDS.contains(&r.tf_type.as_str());
@@ -3151,11 +3160,15 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// such a right reaches whether something of the state runs as it or not.
     fn accounts_reached(&mut self, grants: &[Grant<'a>]) -> BTreeSet<String> {
         let mut projects = BTreeSet::new();
+        let has_calls = self.declared.iter().any(|(_, k, _)| *k == Kind::Calls);
         for g in grants.iter().filter(|g| !g.scope.is_on_resource()) {
             let held = self.permissions(&g.role, &g.owner);
-            if rows().any(|(p, _, k, _, _)| {
+            let is_on_accounts = |(p, _, k, _, _): RowOf| {
                 matches!(k, Kind::Account | Kind::Attached) && held.contains(&p)
-            }) {
+            };
+            // An ID token says something to a service alone.
+            let makes_tokens = has_calls && held.contains(&OPEN_ID_TOKEN);
+            if makes_tokens || rows().any(is_on_accounts) {
                 projects.extend(self.projects_under(&g.scope));
             }
         }

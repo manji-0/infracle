@@ -437,7 +437,9 @@ impl<'a> Reading<'a> {
         for h in holders.consumers(&sub.address).iter().filter(|h| h.direct) {
             note_grant(h, &mut self.notes);
             if let Some(member) = &h.member {
+                let sure = holders.runs(member).into_iter().filter(|t| t.sure);
                 found.extend(holders.named_runs(member));
+                found.extend(sure.map(|t| t.part));
             }
         }
         if found.is_empty() {

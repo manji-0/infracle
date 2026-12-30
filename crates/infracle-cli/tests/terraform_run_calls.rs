@@ -1670,6 +1670,240 @@ fn the_permission_sets_hold_the_calls() {
     );
 }
 
+/// What random states showed against the second reading (`prototype/callers/gcp.py`).
+#[test]
+fn what_random_states_showed() {
+    let maker = "roles/iam.serviceAccountTokenCreator";
+    let partner = "sync@partner.iam.gserviceaccount.com";
+    let on_partner = |who: &str| {
+        let id = format!("projects/partner/serviceAccounts/{partner}");
+        let on = json!({"service_account_id": id});
+        grant("service_account", on, maker, json!(who))
+    };
+    // Whoever may act as an account of another project calls as that account.
+    let model = with(
+        json!({}),
+        &[
+            on_service(INVOKER, &format!("serviceAccount:{partner}")),
+            on_partner("user:ann@example.com"),
+        ],
+    );
+    assert_eq!(
+        api(&model),
+        "senders: [PrincipalAnnExample, PrincipalSyncPartner], sendersUnread: true"
+    );
+    assert_eq!(verdict(&model, "CloudRunV2ServiceApi"), OPEN_QUESTION);
+    // The permission sets say so of a part of the state that may.
+    let model = with(
+        json!({}),
+        &[
+            account("job"),
+            service("job", json!({})),
+            on_service(INVOKER, &format!("serviceAccount:{partner}")),
+            on_partner(&member("job")),
+        ],
+    );
+    let job = model
+        .lines()
+        .find(|l| l.starts_with("const ServiceAccountJob: "))
+        .unwrap();
+    assert!(job.contains("assume(IdentitySyncPartner)"), "{job}");
+
+    // A key names its account by the short name too.
+    let key = json!({"service_account_id": "job", "name": "projects/p/serviceAccounts/x/keys/1"});
+    let model = with(
+        json!({}),
+        &[
+            account("job"),
+            service("job", json!({})),
+            on_service(INVOKER, &member("job")),
+            res("google_service_account_key.k", key),
+        ],
+    );
+    assert_eq!(
+        api(&model),
+        "senders: [CloudRunV2ServiceJob], sendersUnread: true"
+    );
+
+    // The state gives one address of the two that a function has on run.app.
+    let numbered = "https://send-1234.asia-northeast1.run.app";
+    for (uri, to) in [
+        (numbered, "https://send-xyz-an.a.run.app/x"),
+        ("https://send-xyz-an.a.run.app", numbered),
+    ] {
+        let model = imported(&[
+            account("send"),
+            function("send", json!({"uri": uri}), json!([])),
+            topic("news"),
+            push(json!(TOPIC), json!(to), json!([])),
+        ]);
+        let calls = senders(&model, "Cloudfunctions2FunctionSendCalls");
+        let news = model
+            .lines()
+            .find(|l| l.starts_with("const PubsubTopicNews: "))
+            .unwrap();
+        assert!(
+            calls == TRACE || news.contains("deliversTo: [PubsubTopicNewsReaders]"),
+            "{to}: {model}"
+        );
+    }
+
+    // The default account of a project may hold Editor, and so may who makes an ID token for each account of it.
+    let on = json!({"project": "p"});
+    let model = with(
+        json!({}),
+        &[
+            account("job"),
+            service("job", json!({})),
+            grant(
+                "project",
+                on,
+                "roles/iam.serviceAccountOpenIdTokenCreator",
+                json!(member("job")),
+            ),
+        ],
+    );
+    let job = model
+        .lines()
+        .find(|l| l.starts_with("const ServiceAccountJob: "))
+        .unwrap();
+    assert!(
+        job.contains("write(CloudRunV2ServiceApiCalls")
+            && job.contains("CloudRunV2ServiceJobCalls"),
+        "{job}"
+    );
+
+    // A function without an account of its own runs as the default one, which may pull.
+    let project = res(
+        "google_project.p",
+        json!({"project_id": "p", "number": "1234", "folder_id": null, "org_id": null}),
+    );
+    let reader = grant(
+        "pubsub_subscription",
+        json!({"subscription": "s", "project": "p"}),
+        "roles/pubsub.subscriber",
+        json!("serviceAccount:1234-compute@developer.gserviceaccount.com"),
+    );
+    let model = imported(&[
+        project,
+        function("send", json!({"service_account_email": null}), json!([])),
+        topic("news"),
+        pull("s", json!(TOPIC), json!([])),
+        reader,
+    ]);
+    let send = model
+        .lines()
+        .find(|l| l.starts_with("const Cloudfunctions2FunctionSend: "))
+        .unwrap();
+    assert!(send.contains("fulfils: [PubsubTopicNewsReaders"), "{send}");
+}
+
+/// A right on every account of a project reaches the accounts that only a grant names, too.
+#[test]
+fn a_right_on_a_project_reaches_the_accounts_that_a_grant_names() {
+    let line = |model: &str, front: &str| {
+        let found = model.lines().find(|l| l.starts_with(front));
+        found
+            .unwrap_or_else(|| panic!("{front}: {model}"))
+            .to_string()
+    };
+    for (email, name) in [
+        ("worker@p.iam.gserviceaccount.com", "IdentityWorkerP"),
+        ("p@appspot.gserviceaccount.com", "IdentityPAppspot"),
+    ] {
+        let calls = on_service(INVOKER, &format!("serviceAccount:{email}"));
+        let on =
+            |role: &str, who: &str| grant("project", json!({"project": "p"}), role, json!(who));
+        // Whoever acts as each account of the project.
+        let acts = on(
+            "roles/iam.serviceAccountTokenCreator",
+            "user:ann@example.com",
+        );
+        let model = with(json!({}), &[calls.clone(), acts]);
+        let ann = line(&model, "const IdentityAnnExample: ");
+        assert!(ann.contains("assume(") && ann.contains(name), "{ann}");
+        assert!(ann.contains("write(CloudRunV2ServiceApiCalls)"), "{ann}");
+        // Anyone, by ID tokens alone.
+        let tokens = on("roles/iam.serviceAccountOpenIdTokenCreator", "allUsers");
+        let model = with(json!({}), &[calls.clone(), tokens]);
+        assert_eq!(api(&model), "sendersAll: true", "{email}");
+        let all = line(&model, "const IdentityAllUsers: ");
+        assert!(all.contains("write(CloudRunV2ServiceApiCalls)"), "{all}");
+        // An account of another project is not reached.
+        let other = grant(
+            "project",
+            json!({"project": "q"}),
+            "roles/iam.serviceAccountTokenCreator",
+            json!("user:ann@example.com"),
+        );
+        let model = with(json!({}), &[calls, other]);
+        let ann = line(&model, "const IdentityAnnExample: ");
+        assert!(!ann.contains(name), "{ann}");
+        assert!(!api(&model).contains("PrincipalAnnExample"), "{model}");
+    }
+}
+
+/// So does a right on an account that the state does not say, and one that somebody may ask for.
+#[test]
+fn a_right_on_an_unsaid_account_reaches_those_that_a_grant_names() {
+    let maker = "roles/iam.serviceAccountTokenCreator";
+    for (member, before) in [
+        (
+            "serviceAccount:ci@p.iam.gserviceaccount.com",
+            "senders: [], sendersUnread: true",
+        ),
+        (
+            "serviceAccount:sync@partner.iam.gserviceaccount.com",
+            "senders: [PrincipalSyncPartner]",
+        ),
+    ] {
+        let calls = on_service(INVOKER, member);
+        assert_eq!(api(&with(json!({}), &[calls.clone()])), before);
+        let on = json!({"service_account_id": null});
+        let unsaid = grant("service_account", on, maker, json!("user:ann@example.com"));
+        let model = with(json!({}), &[calls, unsaid]);
+        assert!(api(&model).ends_with("sendersUnread: true"), "{model}");
+    }
+}
+
+/// The agent of Cloud Build has one set, which holds what the state gives it.
+#[test]
+fn an_agent_that_a_grant_names_has_one_set() {
+    let number = json!({"project_id": "p", "number": "77", "folder_id": null, "org_id": null});
+    let agent = "serviceAccount:77@cloudbuild.gserviceaccount.com";
+    let model = with(
+        json!({}),
+        &[res("google_project.p", number), on_service(INVOKER, agent)],
+    );
+    let sets: Vec<&str> = model
+        .lines()
+        .filter(|l| l.contains(": PermissionSet = ") && l.contains("Cloud") && l.contains("uild"))
+        .collect();
+    let [set] = sets[..] else { panic!("{sets:?}") };
+    assert!(set.contains("write(CloudRunV2ServiceApiCalls)"), "{set}");
+}
+
+/// A key that does not say of which account may be one of the default account, whose email the state may not give.
+#[test]
+fn a_key_of_no_account_may_be_one_of_the_default_account() {
+    let editor = |key: Value| {
+        let mut all = vec![service(
+            "job",
+            json!({"template": [{"service_account": null}]}),
+        )];
+        all.push(res("google_service_account_key.k", key));
+        with(json!({}), &all)
+    };
+    let of = |id: Value| api(&editor(json!({"service_account_id": id}))).to_string();
+    assert!(of(Value::Null).contains("sendersUnread: true"));
+    let default = "projects/p/serviceAccounts/77-compute@developer.gserviceaccount.com";
+    assert!(of(json!(default)).contains("sendersUnread: true"));
+    assert!(!of(json!(
+        "projects/p/serviceAccounts/x@p.iam.gserviceaccount.com"
+    ))
+    .contains("sendersUnread"));
+}
+
 /// A state without a service, a function or a topic says of a role that only calls what it said before.
 #[test]
 fn a_state_without_a_service_is_read_as_before() {

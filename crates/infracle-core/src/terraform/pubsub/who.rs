@@ -3,7 +3,7 @@
 
 use super::super::build::{Ids, Pass};
 use super::super::channels::who::Way;
-use super::super::compute_gcp::gke::pool_of;
+use super::super::compute_gcp::{gke::pool_of, DEFAULT_ACCOUNT};
 use super::super::iam_gcp::holders::{Held, Holders};
 use super::super::iam_gcp::{self, Member};
 use super::super::secrets::Login;
@@ -208,7 +208,11 @@ impl<'a> Who<'a> {
                         let last = id.rsplit('/').next();
                         names.contains(&Some(id)) || r.attrs.text("unique_id") == last
                     };
-                    id.rsplit('/').next() == Some(email) || account.as_ref().is_some_and(same)
+                    // "either the full email address of the service account or its name".
+                    let last = id.rsplit('/').next();
+                    last == Some(email)
+                        || last == email.split('@').next()
+                        || account.as_ref().is_some_and(same)
                 };
                 if of.is_none_or(is) {
                     others.insert(k.address.to_string());
@@ -222,6 +226,14 @@ impl<'a> Who<'a> {
             let is_read =
                 |r: &Resource| runs.contains(&r.address) || p.compute_gcp.folds(&r.address);
             others.extend(self.emails.holding(email, is_read));
+        } else if self.is_default(name) {
+            // The state does not give its email. A key of a default account may be one of it.
+            for k in self.ids.of_type(KEY) {
+                let of = k.attrs.text("service_account_id");
+                if of.is_none_or(|id| id.ends_with(DEFAULT_ACCOUNT)) {
+                    others.insert(k.address.to_string());
+                }
+            }
         }
         Account {
             takers,

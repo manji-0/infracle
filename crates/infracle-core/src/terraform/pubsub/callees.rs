@@ -269,7 +269,13 @@ impl<'a> Callee<'a> {
             .collect();
         let some = |is: fn(&str) -> bool| addresses.iter().any(|(h, _)| is(h));
         let known = match r.tf_type.as_str() {
-            FUNCTION => [some(is_run), some(is_functions)],
+            // `service_config.uri` is one of the two that it has on `run.app`. That by the number is read as such.
+            FUNCTION => [
+                addresses
+                    .iter()
+                    .any(|(h, _)| is_run(h) && by_number(h).is_none()),
+                some(is_functions),
+            ],
             _ => [
                 a.text("uri").is_some() && !urls.is_empty() && !a.is_partial("urls"),
                 true,
