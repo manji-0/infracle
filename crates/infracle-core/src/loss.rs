@@ -65,12 +65,9 @@ pub enum Rule {
         backup: Option<ComponentId>,
     },
     /// The data of `flushed` is gone, a backup the role's data moves into (`flushes`): what had
-    /// moved is on no member. Another backup keeps what is older than its interval; `None` when
-    /// none remains (docs/replicas.md).
-    FlushedLost {
-        flushed: ComponentId,
-        backup: Option<ComponentId>,
-    },
+    /// moved is on no member, and in no copy of the members taken after it moved
+    /// (docs/replicas.md).
+    FlushedLost { flushed: ComponentId },
 }
 
 /// The loss of one role, and the row that set it.
@@ -416,10 +413,7 @@ fn flush_rule(model: &Model, r: RoleId, destroyed: &HashSet<ComponentId>) -> Opt
         .iter()
         .copied()
         .find(|b| destroyed.contains(b) && model.component(*b).flushes == Some(true))?;
-    Some(Rule::FlushedLost {
-        flushed,
-        backup: newest_backup(model, r, destroyed, None).map(|(_, b)| b),
-    })
+    Some(Rule::FlushedLost { flushed })
 }
 
 impl Rule {
@@ -446,14 +440,8 @@ impl Rule {
             Rule::QuorumLost {
                 backup: Some(backup),
                 ..
-            }
-            | Rule::FlushedLost {
-                backup: Some(backup),
-                ..
             } => Loss::Bounded(interval(backup)),
-            Rule::QuorumLost { backup: None, .. } | Rule::FlushedLost { backup: None, .. } => {
-                Loss::Unbounded
-            }
+            Rule::QuorumLost { backup: None, .. } | Rule::FlushedLost { .. } => Loss::Unbounded,
             Rule::Promote {
                 replication, stale, ..
             } => match replication {

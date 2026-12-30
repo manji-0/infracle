@@ -106,16 +106,17 @@ When a scenario's `destroys` makes any member of a unit lose data, that unit cou
 
 | `flushes` | What the component is | Loss when its data is destroyed |
 |---|---|---|
-| `true` | The data moves there and leaves the ring, as in a flush of Loki or Cortex | What had moved is on no member: the smallest `backupInterval` among the other backups left, unbounded when none is |
+| `true` | The data moves there and leaves the ring, as in a flush of Loki or Cortex | Unbounded: what had moved is on no member |
 | `false` | A copy, such as a snapshot of etcd or Cassandra | None: the ring still has the data |
 | not written | On a ring, the warning `FlushUnstated`. On another role, a copy | As `false` |
 
-- This loss stands beside the loss of the table above, and the larger counts. It applies to a role without `replicas` too.
+- Another backup does not bound this loss. A snapshot has what the ring held when it was taken, not what had moved before. A second flush target may have another part of the data. A bucket that is itself replicated has no form: destroying one of the two copies reads as unbounded, which is pessimistic.
+- It applies to a role without `replicas` too.
 - Stopping the backup (`fails`) loses nothing.
 - Every service that needs the ring loses, the one that writes to it included: it acknowledged the writes. In `samples/replicas/ring-rpo.infra` both `Ingest` and `History` lose without bound with the bucket.
 - `flushes` is of the component. One that takes the flush of one role and snapshots of another needs two components.
 
-**What was checked.** I reproduced the expectations from the Loki and Cortex experiments with `prototype/distributed/*/probe-rpo-replicas.infra`. The 8 rows of the data-loss table in `expected.md` (4 for Loki, 4 for Cortex) are: losing one zone gives 0, losing two zones gives the flush interval, losing the region gives unbounded, and a stop that leaves the disks gives 0. For Loki I tried two more cases. Losing the disks of two machines in different zones gives the flush interval, an expectation derived from a quote in `expected.md` ("you cannot lose two machines"). Two machines in the same zone give 0, an expectation I added after the check. `samples/replicas/ring-rpo.infra` fixes the verdicts. `crates/infracle-core/tests/rpo.rs` compares the loss of random rings, with `acks` and without, with the value from enumerating every combination of replica placement and acknowledgment. It also draws `flushes` for each backup and asks, for a write of every age, whether anything left surely has it.
+**What was checked.** I reproduced the expectations from the Loki and Cortex experiments with `prototype/distributed/*/probe-rpo-replicas.infra`. The 8 rows of the data-loss table in `expected.md` (4 for Loki, 4 for Cortex) are: losing one zone gives 0, losing two zones gives the flush interval, losing the region gives unbounded, and a stop that leaves the disks gives 0. For Loki I tried two more cases. Losing the disks of two machines in different zones gives the flush interval, an expectation derived from a quote in `expected.md` ("you cannot lose two machines"). Two machines in the same zone give 0, an expectation I added after the check. `samples/replicas/ring-rpo.infra` fixes the verdicts. `crates/infracle-core/tests/rpo.rs` compares the loss of random rings, with `acks` and without, with the value from enumerating every combination of replica placement and acknowledgment. It also draws `flushes` for each backup and follows a write to where it may have moved.
 
 ## Remaining limits
 

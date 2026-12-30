@@ -410,10 +410,10 @@ fn what_was_flushed_is_lost_with_the_bucket() {
     assert_eq!(
         got,
         [
-            "LoseBucket): unmet  (loss unbounded: Bucket lost its data, and what Data flushed there is on no member, and no other backup remains)",
+            "LoseBucket): unmet  (loss unbounded: Bucket lost its data, and what Data flushed there is on no member)",
             "StopBucket): met  (loss 0s: Data keeps a copy of every write it holds: data lost on 0 of its units, a write is on 2; objective 2h)",
             "LoseTwo): met  (loss 2h: Data lost data on 2 of its units, all 2 copies of some write; Bucket keeps the rest, backupInterval 2h; objective 2h)",
-            "LoseBoth): unmet  (loss unbounded: Bucket lost its data, and what Data flushed there is on no member, and no other backup remains)",
+            "LoseBoth): unmet  (loss unbounded: Bucket lost its data, and what Data flushed there is on no member)",
         ],
         "{out}"
     );
@@ -436,15 +436,21 @@ fn a_copy_costs_nothing_while_the_ring_has_the_data() {
     );
 }
 
+/// A snapshot has what the ring held when it was taken, not what had left for the bucket. A second
+/// bucket may have the other half of the flushes.
 #[test]
-fn another_backup_keeps_what_is_older_than_its_interval() {
-    let copy = "const Copy: Component = { label: \"copy\", type: \"s3\", estimate: 99, in: Reg, backupInterval: 6h, backsUp: Data, flushes: false }\n";
-    let (got, out) = losses(&ring_with_bucket(RING, ", flushes: true", copy));
-    assert_eq!(
-        got[0],
-        "LoseBucket): unmet  (loss 6h: Bucket lost its data, and what Data flushed there is on no member; Copy keeps the rest, backupInterval 6h; objective 2h)",
-        "{out}"
-    );
+fn no_other_backup_is_known_to_have_what_was_flushed() {
+    for flushes in ["false", "true"] {
+        let other = format!("const Other: Component = {{ label: \"other\", type: \"s3\", estimate: 99, in: Reg, backupInterval: 1h, backsUp: Data, flushes: {flushes} }}\n");
+        let (got, out) = losses(&ring_with_bucket(RING, ", flushes: true", &other));
+        assert_eq!(
+            got[0],
+            "LoseBucket): unmet  (loss unbounded: Bucket lost its data, and what Data flushed there is on no member)",
+            "{out}"
+        );
+        // With the bucket there, the newest of the two bounds what the disks take.
+        assert!(got[2].starts_with("LoseTwo): met  (loss 60m"), "{out}");
+    }
 }
 
 /// Only a ring is asked: what `backsUp` means on another role is a copy, unless it says otherwise.

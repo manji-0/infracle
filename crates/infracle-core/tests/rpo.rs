@@ -312,18 +312,20 @@ fn ring_loss_by_enumeration(model: &Model, text: &str, acks: usize, destroys: &[
             .find(|l| l.starts_with(&format!("const {name}:")))
             .unwrap()
     };
+    // Where a write may be once it is acknowledged: on its members, and then lost with them unless
+    // a backup has it, or moved to any one of the backups that `flushes`. A copy of the members
+    // may have been taken after it moved, so it is no help then.
+    let moved_and_lost = role.backups.iter().any(|&b| {
+        destroyed.contains(&b) && line(&model.component(b).name).contains("flushes: true")
+    });
     // Ages up to 25h, past the longest interval of 24h.
     let gone = |quarters: i64| {
         let age = hours(2 * quarters + 1);
-        let on_no_member = lost
-            || role.backups.iter().any(|&b| {
-                destroyed.contains(&b) && line(&model.component(b).name).contains("flushes: true")
-            });
         let in_a_backup = role.backups.iter().any(|&b| {
             !destroyed.contains(&b)
                 && age >= *model.component(b).backup_interval_hours.as_ref().unwrap()
         });
-        on_no_member && !in_a_backup
+        moved_and_lost || lost && !in_a_backup
     };
     match (0..=100).rev().find(|&q| gone(q)) {
         None => Loss::Bounded(num_traits::Zero::zero()),
