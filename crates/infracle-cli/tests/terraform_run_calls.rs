@@ -2753,6 +2753,17 @@ fn a_group_that_names_no_service_needs_each_that_it_may_be_of() {
             rest.join(", ")
         );
         assert_eq!(survives(&model, &narrowed, &stops), ["unmet", "met", "met"]);
+        // The state does not prove that member, so `drift` does not ask for it.
+        let (dir, path) = fixture(&format!("extends \"./generated.infra\"\n{narrowed}\n"));
+        std::fs::write(dir.path().join("generated.infra"), &model).unwrap();
+        let mut state = vec![account("api"), service("api", json!({}))];
+        state.extend(all.iter().cloned());
+        let json =
+            json!({"format_version": "1.0", "values": {"root_module": {"resources": state}}});
+        let file = dir.path().join("state.json");
+        std::fs::write(&file, json.to_string()).unwrap();
+        let run = infracle(&["drift", &path, &file.display().to_string()]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         // None in the state: `check` stops, as at a group of machines that the state does not have.
         let mut far = balancer(json!("EXTERNAL_MANAGED"), json!([]));
         let mut neg = neg();

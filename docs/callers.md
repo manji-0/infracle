@@ -713,8 +713,9 @@ Today a backend service with a serverless network endpoint group is a role witho
 - **With a `url_mask` and no name** it may be each service of its region and project: a trace on each, and a note. So it is with a name that is null.
   - Each of them fulfils the backend service, whose `needs` is their number (since 2026-12-31; before, none did, and `check` rejected the model). A request goes to the one service that its URL names, so no other stands in for one that is down, and `needs: 1` would give a wrong `met`.
   - A service that is not behind the load balancer is needed too then, which errs towards `unmet`. A note names those counted and says how to take one off.
-  - With another group beside it, all the members of the backend service are needed.
-  - **Not checked against the pages of Google:** that the mask takes the name of a service from the URL and that no other service answers for one that is down. This is from memory; the page on serverless network endpoint groups could not be read when it was written.
+  - With another group beside it, or instances, all the members of the backend service are needed.
+  - One service alone is the member with `needs: 1`, and the backend service gets no note.
+  - **Not checked against the pages of Google:** that the mask takes the name of a service from the URL, that it reaches services of the group's own region and project alone, and that no other service answers for one that is down. The second is what a wrong `met` could come from: a service elsewhere is not counted. All three are from memory; the page on serverless network endpoint groups could not be read when it was written.
 - **The load balancer `requires` the backend service** as it does today. It `forwardsTo` it only where it lets somebody in whom nothing else lets in, since IAM is asked behind a load balancer as well: for some service that fulfils it, all of these hold.
   1. The service is open to anyone.
   2. Its ingress lets the load balancer in: any ingress but the `internal only` ones, which let in one of an internal scheme alone.
@@ -875,12 +876,12 @@ As those ask little of who calls, both imports were asked who reaches each servi
 
 | Check | Result |
 |---|---|
-| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 23 tests |
+| `crates/infracle-cli/tests/terraform_run_calls.rs`: a table for each part of the specification, each row with the channel, and with the verdict where a wrong `met` is near | 23 tests, 25 with P58 |
 | [`terraform-run-calls`](../samples/terraform-run-calls/intent.infra): one service or function for each form, from `terraform` with mock providers ([source](../prototype/terraform/patterns/gcp-run-calls/main.tf)) | 27 checks of who reaches it and three of permissions. Eight are `met`: a private service behind a load balancer and one behind a push subscription among them |
 | `terraform_pgsecure.rs` | The 49 rewrites of a grant, a subscription or a service, each with the lines that it changes, written again from the output. A script compared them with those before the stage: no topic lost a sender or `sendersAll` without getting `sendersUnread`. Read by hand in part |
 | Every tracked state against the code before | Of the 34 states tracked before, 30 are byte for byte the same, exit code and messages included. The other four: `pgsecure`, `gcp-iam-escalation` and its mock get the channels, traces and deeds; `gcp-cloudrun-sql` gets the member of its backend service, and its load balancer, in front of a service that asks IAM, forwards no more |
 | [`tracked.py --google`](../prototype/callers/tracked.py): one more grant, key, trigger, name or push on each tracked state | 4 states, 592 additions, 709228 verdicts, none toward `met`. With `--aws`, 792 additions, none toward `met`. The rule was not asked on random states of Google Cloud |
-| [`mutants.py`](../prototype/callers/mutants.py) `run:` | 96 mistakes in the new code. The tests see all, eleven only after rows were added for them. `gcp.py` by itself sees 73 on 4000 states. It fails on a verdict or a caller nearer `met` alone, so a mistake that reads too much as reachable is for the tests |
+| [`mutants.py`](../prototype/callers/mutants.py) `run:` | 96 mistakes in the new code, and four more with P58, which the tests see. The tests see all, eleven only after rows were added for them. `gcp.py` by itself sees 73 on 4000 states. It fails on a verdict or a caller nearer `met` alone, so a mistake that reads too much as reachable is for the tests |
 | [`sources.py`](../prototype/callers/sources.py): `--pages` and `--rows-google` | Each quote of Google Cloud stands on its page. 13 permissions that the import reads, 27 that change a service, a function or a topic, each with a row or a reason |
 | `probe.py --strict` | Passes |
 | Import of a large state | 300 services, each with an account, two grants, a topic and a push subscription: 2.0 s, and 1.3 s before the stage. With an endpoint group and a backend service for each: 3.0 s, and 1.8 s before. The output grows from 1.8 MB to 10.7 MB, since each of the 100 accounts that may call every service is a sender of each |
