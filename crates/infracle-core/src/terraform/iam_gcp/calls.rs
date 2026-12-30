@@ -120,7 +120,10 @@ impl<'p, 'a> Reading<'p, 'a> {
             return Vec::new();
         }
         let accounts = &self.outside.accounts;
-        let projects = self.projects_where(|p| set.iter().any(|a| accounts.within(p, a)));
+        let mut projects = self.projects_where(|p| set.iter().any(|a| accounts.within(p, a)));
+        let foreign = self.foreign().iter().cloned();
+        let is_set = |p: &String| set.contains(&Identity::Scope(format!("gcp-project:{p}")));
+        projects.extend(foreign.filter(is_set));
         let scope = &Scope::Projects(projects);
         let mut out = self.under(scope, Kind::Calls, INVOKE);
         out.extend(self.under(scope, Kind::Topic, holders::PUBLISH));

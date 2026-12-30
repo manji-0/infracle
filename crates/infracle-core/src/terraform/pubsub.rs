@@ -632,7 +632,8 @@ impl<'a> Reading<'a> {
             for h in held {
                 if h.is_call_of_1st() {
                     let mut others = held.iter().filter(|o| o.member == h.member);
-                    let hides = h.assumed || others.any(has_row);
+                    let hides =
+                        h.assumed || others.any(|o| has_row(o) && !self.who.is_passed_over(o));
                     let member = h.member.as_deref().unwrap_or("somebody");
                     if !hides && !member.starts_with("deleted:") {
                         way.traces.insert(format!(

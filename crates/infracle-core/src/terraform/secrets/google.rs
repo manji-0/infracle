@@ -292,22 +292,19 @@ pub(super) fn add_aliases(ids: &Ids<'_>, dbs: &mut [Database<'_>]) {
 
 /// The service accounts a value may hold a key of, by email: those of the state, and those outside it
 /// that a grant of it names.
-pub(super) fn accounts<'a>(ids: &Ids<'a>) -> Vec<(&'a str, Login)> {
-    let mut out: Vec<(&'a str, Login)> = Vec::new();
+pub(super) fn accounts(ids: &Ids<'_>) -> Vec<(String, Login)> {
+    let mut out: Vec<(String, Login)> = Vec::new();
     for r in ids.of_type("google_service_account") {
         if let Some(email) = r.attrs.text("email") {
-            out.push((email, Login::User(r.address.clone())));
+            out.push((email.to_string(), Login::User(r.address.clone())));
         }
     }
-    for r in ids.of_types(&iam_gcp::GRANTS) {
-        let members = r.attrs.texts("members").into_iter();
-        for m in members.chain(r.attrs.text("member")) {
-            let Some(email) = m.strip_prefix("serviceAccount:") else {
-                continue;
-            };
-            if !google_managed(email) && !out.iter().any(|(e, _)| *e == email) {
-                out.push((email, Login::Member(m.to_string())));
-            }
+    for m in iam_gcp::members_named(ids) {
+        let Some(email) = m.strip_prefix("serviceAccount:") else {
+            continue;
+        };
+        if !google_managed(email) && !out.iter().any(|(e, _)| e == email) {
+            out.push((email.to_string(), Login::Member(m.clone())));
         }
     }
     out
@@ -315,7 +312,7 @@ pub(super) fn accounts<'a>(ids: &Ids<'a>) -> Vec<(&'a str, Login)> {
 
 /// The keys of the service accounts: a file that acts as the account everywhere, and a signing key that
 /// acts as it on Cloud Storage.
-pub(super) fn keys<'a>(ids: &Ids<'a>, accounts: &[(&'a str, Login)]) -> Vec<Key<'a>> {
+pub(super) fn keys<'a>(ids: &Ids<'a>, accounts: &[(String, Login)]) -> Vec<Key<'a>> {
     let mut out: Vec<Key<'a>> = Vec::new();
     for k in ids.of_type("google_service_account_key") {
         let named = k.attrs.text("service_account_id");
@@ -330,7 +327,7 @@ pub(super) fn keys<'a>(ids: &Ids<'a>, accounts: &[(&'a str, Login)]) -> Vec<Key<
             .map(|r| Login::User(r.address.clone()))
             .collect();
         if owners.is_empty() {
-            let of = accounts.iter().find(|(e, _)| Some(*e) == short);
+            let of = accounts.iter().find(|(e, _)| Some(e.as_str()) == short);
             owners.extend(of.map(|(_, l)| l.clone()));
         }
         let given = k.attrs.text("private_key");

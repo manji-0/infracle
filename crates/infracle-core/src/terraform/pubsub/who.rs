@@ -5,7 +5,7 @@ use super::super::build::{Ids, Pass};
 use super::super::channels::who::Way;
 use super::super::compute_gcp::{gke::pool_of, DEFAULT_ACCOUNT};
 use super::super::iam_gcp::holders::{Held, Holders};
-use super::super::iam_gcp::{self, Member};
+use super::super::iam_gcp::{self, is_agent, Member};
 use super::super::secrets::Login;
 use super::super::skeleton::Identity;
 use super::super::state::{Address, Resource};
@@ -50,19 +50,6 @@ fn accounts_that_call<'a>(ids: &'a Ids<'a>) -> BTreeSet<&'a str> {
     out.into_iter()
         .filter_map(|e| e.rsplit('/').next())
         .collect()
-}
-
-/// An account that Google makes for one of its services, beside those that S3c knows by their domain:
-/// `service-<number>@<service>.iam.gserviceaccount.com`, and one of a domain of Google that is of no project.
-fn is_agent(email: &str) -> bool {
-    let (local, domain) = email.rsplit_once('@').unwrap_or_default();
-    // Any other domain of Google is of accounts that Google makes, as that of App Engine.
-    if domain.ends_with("gserviceaccount.com") && !domain.ends_with(".iam.gserviceaccount.com") {
-        return true;
-    }
-    let is_number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
-    let of_service = local.strip_prefix("service-").is_some_and(is_number);
-    of_service
 }
 
 impl<'a> Who<'a> {
@@ -115,8 +102,7 @@ impl<'a> Who<'a> {
                 self.take(p, name, verb, way);
                 way.senders.outside.insert(outside());
             }
-            Member::ServiceAccount(email)
-                if h.assumed && is_agent(email) && !self.holders.is_own(email) => {}
+            Member::ServiceAccount(_) if self.is_passed_over(h) => {}
             Member::ServiceAccount(email) => {
                 let runs = self.take(p, name, verb, way);
                 let is_own = self.holders.is_own(email);
@@ -146,6 +132,16 @@ impl<'a> Who<'a> {
             }
         }
         false
+    }
+
+    /// Whether it is the role that an agent of Google is assumed to hold, by which [`Self::add`] adds nobody.
+    pub(super) fn is_passed_over(&self, h: &Held) -> bool {
+        h.assumed
+            && match iam_gcp::member(h.member.as_deref().unwrap_or_default()) {
+                Member::Managed => true,
+                Member::ServiceAccount(email) => is_agent(email) && !self.holders.is_own(email),
+                _ => false,
+            }
     }
 
     /// Whether it is what stands for the default account of a project whose number the state does not give.

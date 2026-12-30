@@ -21,6 +21,7 @@ use super::pubsub::{first, full_name, google_managed, policy_bindings};
 use super::skeleton::{Deed, Grantee, Hold, Identity, KeyNeed, Proof};
 use super::state::{Address, Resource};
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod calls;
@@ -910,6 +911,9 @@ pub(super) fn reads(permission: &str, compute: &str) -> bool {
     })
 }
 
+/// The default account of App Engine: `<project>@appspot.gserviceaccount.com`.
+const APP_ENGINE: &str = "@appspot.gserviceaccount.com";
+
 /// The permission an ID token needs, which the table knows gives nothing.
 const OPEN_ID_TOKEN: &str = "iam.serviceAccounts.getOpenIdToken";
 
@@ -1028,8 +1032,21 @@ pub(super) fn member(member: &str) -> Member<'_> {
     }
 }
 
+/// An account that Google makes for one of its services, beside those that S3c knows by their domain:
+/// `service-<number>@<service>.iam.gserviceaccount.com`, and one of a domain of Google that is of no project.
+pub(super) fn is_agent(email: &str) -> bool {
+    let (local, domain) = email.rsplit_once('@').unwrap_or_default();
+    // Any other domain of Google is of accounts that Google makes, as that of App Engine.
+    if domain.ends_with("gserviceaccount.com") && !domain.ends_with(".iam.gserviceaccount.com") {
+        return true;
+    }
+    let is_number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    let of_service = local.strip_prefix("service-").is_some_and(is_number);
+    of_service
+}
+
 /// The members that the grants of the state name, in the order found.
-fn members_named(ids: &Ids<'_>) -> Vec<String> {
+pub(super) fn members_named(ids: &Ids<'_>) -> Vec<String> {
     let of = |r: &Resource| {
         let a = &r.attrs;
         let mut m: Vec<String> = a.texts("members").into_iter().map(String::from).collect();
@@ -1210,6 +1227,8 @@ pub(super) struct Reading<'p, 'a> {
     assumed: BTreeSet<(Identity, Identity)>,
     /// The members that the grants name.
     named: BTreeSet<String>,
+    /// [`Self::foreign`], once it is asked for.
+    foreign: OnceCell<Vec<String>>,
     /// The calls of what anyone may call but for its ingress, which some permissions open.
     opens: BTreeSet<Address>,
 }
@@ -1368,6 +1387,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             pools: Vec::new(),
             assumed: BTreeSet::new(),
             named: members_named(ids).into_iter().collect(),
+            foreign: OnceCell::new(),
             opens: match early {
                 true => {
                     let all = ids.of_types(&callees::CALLS).into_iter();
@@ -1469,7 +1489,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             Scope::Organization(id) => (self.organization(id), format!("organizations/{id}")),
             _ => return,
         };
-        for p in self.unplaced(&above) {
+        for p in [self.unplaced(&above), self.foreign().to_vec()].concat() {
             let project = self.project(&p);
             let top = self.outside.accounts.top(&project);
             let what = match &top {
@@ -2147,6 +2167,42 @@ impl<'p, 'a> Reading<'p, 'a> {
         out
     }
 
+    /// The projects that the state shows by nothing but the accounts that its grants name.
+    fn foreign(&self) -> &[String] {
+        self.foreign.get_or_init(|| self.find_foreign())
+    }
+
+    fn find_foreign(&self) -> Vec<String> {
+        let own = state_projects(self.ids);
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        for label in &self.named {
+            // An agent of Google lies in a project of Google. That of App Engine lies in the project it is named by.
+            let Member::ServiceAccount(email) = member(label) else {
+                continue;
+            };
+            if is_agent(email) && !email.ends_with(APP_ENGINE) {
+                continue;
+            }
+            if let (projects, true) = self.homes_of_member(label) {
+                out.extend(projects);
+            }
+        }
+        out.retain(|p| !own.contains(&p.as_str()));
+        out.into_iter().collect()
+    }
+
+    /// Those of [`Self::foreign`] that may lie in a folder or an organization, as a project of the state whose place it
+    /// does not give.
+    fn foreign_under(&mut self, scope: &Scope<'a>) -> Vec<String> {
+        let Some(above) = self.account_of(scope) else {
+            return Vec::new();
+        };
+        let mut out = self.foreign().to_vec();
+        let of = |p: &String| Identity::Scope(format!("gcp-project:{p}"));
+        out.retain(|p| self.assumed.contains(&(of(p), above.clone())));
+        out
+    }
+
     /// The projects the state proves to lie in a scope.
     fn projects_in(&mut self, scope: &Scope<'a>) -> Vec<String> {
         if let Scope::Projects(ps) = scope {
@@ -2157,6 +2213,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         let accounts = &self.outside.accounts;
         self.projects_where(|p| accounts.within(p, &above))
+    }
+
+    /// The projects that only may lie in a scope, with those that the state shows by an account alone.
+    fn may_lie_in(&mut self, scope: &Scope<'a>) -> Vec<String> {
+        let mut out = self.projects_assumed(scope);
+        out.extend(self.foreign_under(scope));
+        out
     }
 
     /// The projects that only may lie in a scope.
@@ -2358,7 +2421,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             return (vec![p.to_string()], true);
         }
         // "PROJECT_ID@appspot.gserviceaccount.com", the default account of App Engine.
-        if domain == "appspot.gserviceaccount.com" {
+        if who.is_some_and(|w| w.ends_with(APP_ENGINE)) {
             return (vec![local.to_string()], true);
         }
         match local.strip_suffix("-compute") {
@@ -2539,7 +2602,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 // Who sets the policy of what lies above sets it for each project that may lie there.
                 let mut out: Vec<Identity> = self.account_of(scope).into_iter().collect();
-                for p in self.projects_assumed(scope) {
+                for p in self.may_lie_in(scope) {
                     out.push(self.project(&p));
                 }
                 return out;
@@ -2565,7 +2628,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 // A project that may lie there may lie in a folder. One that the state proves to be right below the
                 // organization does not.
-                for p in self.projects_assumed(scope) {
+                for p in self.may_lie_in(scope) {
                     out.push(self.project(&p));
                 }
                 return out;
@@ -2575,7 +2638,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     return Vec::new();
                 };
                 let mut out = vec![self.organization(id)];
-                for p in self.projects_assumed(scope) {
+                for p in self.may_lie_in(scope) {
                     out.push(self.project(&p));
                 }
                 return out;
@@ -2672,7 +2735,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             Kind::Account => match scope {
                 Scope::Outside(label) => return vec![Identity::Credential(label.clone())],
                 Scope::Projects(_) | Scope::Folder(_) | Scope::Organization(_) => {
-                    let projects = self.projects_under(scope);
+                    let mut projects = self.projects_under(scope);
+                    projects.extend(self.foreign_under(scope));
                     return self.accounts_in(|x| x.iter().any(|p| projects.contains(p)));
                 }
                 _ => {}
@@ -2750,9 +2814,13 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     /// The projects a project grant's `project` names, with the note of P46.
     fn projects_of_grant(&mut self, project: &str, owner: &Address) -> (Vec<String>, Proof) {
-        let (projects, note) = projects_named(self.ids, project);
+        let (mut projects, note) = projects_named(self.ids, project);
         let proof = match note {
-            Some(note) => self.notes.gives(owner, note),
+            Some(note) => {
+                // The number may be of one that the state shows by an account alone.
+                projects.extend_from_slice(self.foreign());
+                self.notes.gives(owner, note)
+            }
             None => Proof::Proven,
         };
         (projects, proof)
@@ -3172,6 +3240,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 projects.extend(self.projects_under(&g.scope));
             }
         }
+        let foreign = self.foreign();
+        projects.retain(|p| !foreign.contains(p));
         projects
     }
 

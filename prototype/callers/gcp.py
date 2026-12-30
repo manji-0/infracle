@@ -50,8 +50,6 @@ CHOICES = {
     "text-run.app": "an unknown *.run.app or *.cloudfunctions.net in any resource is a trace, as in a push subscription",
     "function-iam": "run.services.setIamPolicy and the updates count by a grant on the function itself",
     "mention-self": "a service whose own variables name another service, or a topic, is a trace on that one",
-    "over-strangers": "a grant on a folder or an organization reaches the accounts of projects that the state does not show, and one on a project "
-                      "or above it those that Google manages there: who holds it may act as each",
     "may-be-above": "who sets only the policy of a folder or an organization that may lie above a project, and does not surely, may write what is in it "
                     "(iam-import.md gives a direct grant where the state does not say what lies above)",
 }
@@ -752,24 +750,16 @@ class Reading:
         m = re.fullmatch(r"[^@]+@([\w-]+)\.iam\.gserviceaccount\.com", email) or re.fullmatch(r"([\w-]+)@appspot\.gserviceaccount\.com", email)
         return m[1] if m else None
 
-    def stranger(self, email, place):
-        """Whether an account may lie below `place` only as one of a project that the state does not show."""
-        of = self.project_of(email)
-        if of is None:  # a default account by a number: of the projects whose number the state does not give
-            return not any(self.within(place, p) for p in self.projects if p not in self.numbers)
-        return of not in self.projects and str(place).removeprefix("projects/") != of
-
-    def within(self, place, p):
-        return self.covers(place, p) if "/" in str(place) else self.project(place, p) is not None
+    @staticmethod
+    def of_google(email):
+        """Whether an account lies in a project of Google's own, on which no grant of the state is."""
+        return bool(MANAGED.fullmatch(email) or re.search(r"@(cloudservices|cloudbuild|system)\.gserviceaccount\.com$|^service-\d+@", email))
 
     def on_account(self, g, email):
         """Whether a grant is on an account, or on what it lies in."""
         if g.kind == SA:
             return True if g.on is None else self.same(self.account_of(g.on), email)
-        if not wide("over-strangers") and re.search(r"@cloud(services|build)\.", email):
-            return False
-        above = {"google_project": "", "google_folder": "folders/", "google_organization": "organizations/"}.get(g.kind)
-        if above is not None and g.on is not None and not wide("over-strangers") and self.stranger(email, above + str(g.on).split("/")[-1]):
+        if self.of_google(email):
             return False
         if g.kind == "google_project":
             return True if g.on is None else self.project(g.on, self.project_of(email)) is not None
@@ -794,7 +784,7 @@ class Reading:
             kind = {SA: "the account", "google_project": "its project", "google_folder": "a folder", "google_organization": "the organization"}[g.kind]
             out.append((f"{g.address} lets {g.member} act as it", "acts: a grant on " + kind + ("" if g.role and g.member and g.on else ", that does not say all")))
         for address, parent, perms in self.entitlements:
-            if parent is not None and not wide("over-strangers") and self.stranger(email, parent):
+            if self.of_google(email):
                 continue
             if parent is not None and (perms & ACTS or self.sets_above(self.kind_of(parent), perms, self.project_of(email))) and self.covers(parent, self.project_of(email)):
                 out.append((f"who is eligible for {address} may act as it", "entitlement: on an account that may call"))
@@ -2189,6 +2179,12 @@ def one(binary, command, tmp, seed, narrowed):
                     continue
                 if RANK[now] <= RANK[was]:
                     count["more: away from met" if RANK[now] < RANK[was] else "more: the same"] += 1
+                elif not reason and RANK[now] <= RANK[expected(after, q) or "unmet"] and any(r["type"] == "google_project" and r["values"].get("number") for r in added):
+                    # The reading takes the default account by its number for that of the project before the state says so, and the import does not.
+                    count["excepted, in the binary: " + LISTED[4]] += 1
+                elif not reason and now == "not decided" and after.projects - reading.projects:
+                    # A sender that the import names beside a trace, and the reading by the trace alone.
+                    count["excepted, in the binary: " + LISTED[8]] += 1
                 elif reason and RANK[now] <= RANK[expected(after, q) or "met"]:  # an exception excuses no more than the reading allows
                     count[f"excepted: {reason}"] += 1
                 else:

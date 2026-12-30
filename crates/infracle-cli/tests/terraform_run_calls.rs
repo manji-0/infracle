@@ -1866,6 +1866,129 @@ fn a_right_on_an_unsaid_account_reaches_those_that_a_grant_names() {
     }
 }
 
+/// An account of a project that the state does not show may lie below a folder or an organization, as one of a project
+/// whose place the state does not give.
+#[test]
+fn a_right_on_a_folder_reaches_the_accounts_of_a_project_that_only_a_grant_names() {
+    let calls = on_service(
+        INVOKER,
+        "serviceAccount:sync@partner.iam.gserviceaccount.com",
+    );
+    let place = |v: Value| res("google_project.p", v);
+    let apart = place(json!({"project_id": "p", "number": "77", "folder_id": null, "org_id": "8"}));
+    let folder = json!({"folder": "folders/9"});
+    let organization = json!({"org_id": "9"});
+    let maker = "roles/iam.serviceAccountTokenCreator";
+    let ann = |model: &str| {
+        let mut lines = model.lines();
+        let found = lines.find(|l| l.starts_with("const IdentityAnnExample: "));
+        found.unwrap_or_default().to_string()
+    };
+    for (ty, on) in [("folder", folder.clone()), ("organization", organization)] {
+        // Neither the folder nor the organization is above `p`, so all that is reached is of the partner.
+        for (role, says) in [
+            (maker, "assume(IdentitySyncPartner)"),
+            ("roles/resourcemanager.projectIamAdmin", "grant("),
+        ] {
+            let right = grant(ty, on.clone(), role, json!("user:ann@example.com"));
+            let model = with(json!({}), &[apart.clone(), calls.clone(), right]);
+            assert!(
+                api(&model).ends_with("sendersUnread: true"),
+                "{ty} {role}: {model}"
+            );
+            assert!(ann(&model).contains(says), "{ty} {role}: {}", ann(&model));
+            assert!(!model.contains("ComputePartner"), "{model}");
+        }
+    }
+    // A number that no project of the state has may be the partner's.
+    let numbered = grant(
+        "project",
+        json!({"project": "99"}),
+        maker,
+        json!("user:ann@example.com"),
+    );
+    let model = with(json!({}), &[apart.clone(), calls.clone(), numbered]);
+    assert!(
+        ann(&model).contains("IdentitySyncPartner"),
+        "{}",
+        ann(&model)
+    );
+    // The account of App Engine lies in the project it is named by.
+    let app = on_service(
+        INVOKER,
+        "serviceAccount:partner@appspot.gserviceaccount.com",
+    );
+    let right = grant(
+        "folder",
+        folder.clone(),
+        maker,
+        json!("user:ann@example.com"),
+    );
+    let model = with(json!({}), &[apart.clone(), app, right]);
+    assert!(
+        ann(&model).contains("assume(IdentityPartnerAppspot)"),
+        "{}",
+        ann(&model)
+    );
+    // An agent of Google lies in a project of Google.
+    let agent = "serviceAccount:service-77@gcp-sa-pubsub.iam.gserviceaccount.com";
+    let right = grant(
+        "folder",
+        folder.clone(),
+        maker,
+        json!("user:ann@example.com"),
+    );
+    let model = with(json!({}), &[apart, on_service(INVOKER, agent), right]);
+    assert!(!ann(&model).contains("assume("), "{}", ann(&model));
+}
+
+/// A part that is given a key calls as its account, also where a whole policy alone names that.
+#[test]
+fn a_key_of_an_account_that_only_a_policy_names() {
+    let worker = "worker@p.iam.gserviceaccount.com";
+    let file = json!({"type": "service_account", "client_email": worker,
+                      "private_key": "-----BEGIN PRIVATE KEY-----MII"});
+    let container = json!({"image": "nginx", "env": [{"name": "KEY", "value": file.to_string(), "value_source": []}],
+                           "args": [], "command": [], "source_code": [], "volume_mounts": []});
+    let template =
+        json!([{"service_account": email("job"), "volumes": [], "containers": [container]}]);
+    let policy =
+        json!({"bindings": [{"role": INVOKER, "members": [format!("serviceAccount:{worker}")]}]});
+    let on = json!({"name": "api", "location": REGION, "project": "p", "policy_data": policy.to_string()});
+    let model = with(
+        json!({}),
+        &[
+            account("job"),
+            service("job", json!({"template": template})),
+            res("google_cloud_run_v2_service_iam_policy.g", on),
+        ],
+    );
+    assert!(api(&model).contains("CloudRunV2ServiceJob"), "{model}");
+}
+
+/// The Editor that an agent of Google is assumed to hold is no reason to leave out what the state gives it.
+#[test]
+fn an_agent_that_may_call_a_function_of_the_1st_generation() {
+    let number = json!({"project_id": "p", "number": "77", "folder_id": null, "org_id": null});
+    let role = json!({"role_id": "called", "project": "p", "name": "projects/p/roles/called", "stage": "GA",
+                      "deleted": false, "permissions": ["cloudfunctions.functions.call"]});
+    let on = json!({"cloud_function": "send", "location": REGION, "project": "p"});
+    let agent = json!("serviceAccount:77@cloudservices.gserviceaccount.com");
+    let model = imported(&[
+        res("google_project.p", number),
+        account("send"),
+        function("send", json!({}), json!([])),
+        res("google_project_iam_custom_role.called", role),
+        grant(
+            "cloudfunctions2_function",
+            on,
+            "projects/p/roles/called",
+            agent,
+        ),
+    ]);
+    assert_eq!(senders(&model, "Cloudfunctions2FunctionSendCalls"), TRACE);
+}
+
 /// The agent of Cloud Build has one set, which holds what the state gives it.
 #[test]
 fn an_agent_that_a_grant_names_has_one_set() {

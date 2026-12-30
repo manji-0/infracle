@@ -351,7 +351,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             let parent = r.attrs.text("parent").and_then(|p| p.split_once('/'));
             let scope = match parent {
-                Some(("projects", id)) => Some(Scope::Projects(projects_named(self.ids, id).0)),
+                Some(("projects", id)) => {
+                    Some(Scope::Projects(self.projects_of_grant(id, &r.address).0))
+                }
                 Some(("folders", id)) => Some(Scope::Folder(id.to_string())),
                 Some(("organizations", id)) => Some(Scope::Organization(id.to_string())),
                 _ => None,

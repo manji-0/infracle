@@ -1016,7 +1016,7 @@ struct Known<'a> {
     dbs: Vec<Database<'a>>,
     keys: Vec<Key<'a>>,
     /// The service accounts by email.
-    accounts: Vec<(&'a str, Login)>,
+    accounts: Vec<(String, Login)>,
 }
 
 /// A credential in the state of who is no database: an IAM user, a service account.

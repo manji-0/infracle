@@ -211,8 +211,8 @@ MISTAKES = {
     "run: whoever makes a key does not act as the account": (H, '    "iam.serviceAccountKeys.create",\n', '    "iam.serviceAccountKeys.nothing",\n'),
     "run: whoever sets the policy of the project calls nothing": (H, "    on_channels.chain(ACTING).chain(POLICIES)", "    on_channels.chain(ACTING).chain(POLICIES.into_iter().take(0))"),
     "run: whoever sets the policy of folders sets that of a project right below the organization": (S, "            Some(1) => Kind::FolderPolicy,\n", "            Some(1) => Kind::Policy,\n"),
-    "run: whoever sets the policy of folders sets none of a project that may be there": ("iam_gcp.rs", "                // A project that may lie there may lie in a folder. One that the state proves to be right below the\n                // organization does not.\n                for p in self.projects_assumed(scope) {", "                for p in self.projects_assumed(scope).into_iter().take(0) {"),
-    "run: whoever sets the policy of an organization sets none of a project that may be there": ("iam_gcp.rs", "                let mut out = vec![self.organization(id)];\n                for p in self.projects_assumed(scope) {", "                let mut out = vec![self.organization(id)];\n                for p in self.projects_assumed(scope).into_iter().take(0) {"),
+    "run: whoever sets the policy of folders sets none of a project that may be there": ("iam_gcp.rs", "                // A project that may lie there may lie in a folder. One that the state proves to be right below the\n                // organization does not.\n                for p in self.may_lie_in(scope) {", "                for p in self.may_lie_in(scope).into_iter().take(0) {"),
+    "run: whoever sets the policy of an organization sets none of a project that may be there": ("iam_gcp.rs", "                let mut out = vec![self.organization(id)];\n                for p in self.may_lie_in(scope) {", "                let mut out = vec![self.organization(id)];\n                for p in self.may_lie_in(scope).into_iter().take(0) {"),
     "run: whoever sets the policy of the project acts as no account": (S, "        out.extend(self.under(scope, Kind::Account, OPEN_ID_TOKEN));\n", ""),
     "run: whoever makes ID tokens of an account calls nothing": (H, "    out.add_makers_of_tokens();\n", ""),
     "run: whoever makes ID tokens of an account has no deed": ("iam_gcp.rs", "        items.extend(self.by_id_token(g, holder));\n", ""),
@@ -234,8 +234,8 @@ MISTAKES = {
     "run: an account by which something calls is a trace": (L, "(is_own && self.called_by.contains(email))", "(false && self.called_by.contains(email))"),
     "run: any account by which something calls is known": (L, "(is_own && self.called_by.contains(email))", "self.called_by.contains(email)"),
     "run: an agent is nobody": (L, "            Member::Managed | Member::Unread => {\n                way.traces\n", "            Member::Managed | Member::Unread => {\n                Way::default().traces\n"),
-    "run: an account of a domain of Google costs a part": (L, '    if domain.ends_with("gserviceaccount.com") &&', '    if false && domain.ends_with("gserviceaccount.com") &&'),
-    "run: the assumed Editor of a default account is an agent": (L, "if h.assumed && is_agent(email) && !self.holders.is_own(email)", "if h.assumed && is_agent(email)"),
+    "run: an account of a domain of Google costs a part": ("iam_gcp.rs", '    if domain.ends_with("gserviceaccount.com") &&', '    if false && domain.ends_with("gserviceaccount.com") &&'),
+    "run: the assumed Editor of a default account is an agent": (L, "is_agent(email) && !self.holders.is_own(email),", "is_agent(email),"),
     "run: every account of a project costs a part": (L, 'if name.starts_with("principalSet://cloudresourcemanager.googleapis.com/") {', 'if false && name.starts_with("principalSet://cloudresourcemanager.googleapis.com/") {'),
     "run: a user is nobody": (L, "            Member::Outside => {\n                way.senders.outside.insert(outside());", "            Member::Outside => {\n                let _ = outside();"),
     "run: whoever may act as the account is not seen": (L, "        if !account.others.is_empty() {\n", "        if false && !account.others.is_empty() {\n"),
@@ -285,8 +285,15 @@ MISTAKES = {
     # What is written.
     # What gcp.py found.
     "run: a right on a project reaches no account that only a grant names": ("iam_gcp.rs", "found.extend(others.map(", "found.extend(others.filter(|l| l.ends_with(DEFAULT_ACCOUNT)).map("),
+    "run: a folder is above no project that only a grant names": ("iam_gcp.rs", "[self.unplaced(&above), self.foreign().to_vec()].concat()", "self.unplaced(&above)"),
+    "run: an agent of Google lies below a folder": ("iam_gcp.rs", "if is_agent(email) && !email.ends_with(APP_ENGINE) {", "if false && is_agent(email) {"),
+    "run: a number is of no project that only a grant names": ("iam_gcp.rs", "                projects.extend_from_slice(self.foreign());\n", ""),
+    "run: a project that only a grant names has a default account": ("iam_gcp.rs", "        projects.retain(|p| !foreign.contains(p));\n", "        let _ = foreign;\n"),
+    "run: whoever sets the policy of a project that only a grant names acts as nobody": (S, "        projects.extend(foreign.filter(is_set));\n", "        let _ = foreign.filter(is_set).count();\n"),
+    "run: the assumed Editor of an agent hides what the state gives it": (Q, "others.any(|o| has_row(o) && !self.who.is_passed_over(o))", "others.any(has_row)"),
+    "run: a whole policy names no account that a key is of": ("secrets/google.rs", "    for m in iam_gcp::members_named(ids) {\n", "    for m in iam_gcp::members_named(ids).into_iter().take(0) {\n"),
     "run: an agent of Google has two sets": ("iam_gcp.rs", "filter(|label| !agents.contains(*label))", "filter(|label| agents.len() < 99 || !agents.contains(*label))"),
-    "run: the account of App Engine is of no project": ("iam_gcp.rs", 'if domain == "appspot.gserviceaccount.com" {', 'if false && domain == "appspot.gserviceaccount.com" {'),
+    "run: the account of App Engine is of no project": ("iam_gcp.rs", 'if who.is_some_and(|w| w.ends_with(APP_ENGINE)) {', 'if false && who.is_some_and(|w| w.ends_with(APP_ENGINE)) {'),
     "run: whoever makes ID tokens in a project reaches no default account": ("iam_gcp.rs", "if makes_tokens || rows()", "if makes_tokens && false || rows()"),
     "run: a key by the short name is of nobody": (L, "                        || last == email.split('@').next()\n", ""),
     "run: a key that does not say of whom is not of the default account": (L, "of.is_none_or(|id| id.ends_with(DEFAULT_ACCOUNT))", "of.is_some_and(|id| id.ends_with(DEFAULT_ACCOUNT))"),
@@ -343,16 +350,16 @@ def seen(site, dst):
     b = os.path.join(dst, "target", "release", "infracle")
     by = []
     # What a draw of functions of AWS says of a mistake in the reading of Google Cloud is nothing.
-    draws = "--tests" not in sys.argv and not (site and site[0].startswith(("pubsub", "iam_gcp", "gcp_names")))
+    draws = "--tests" not in sys.argv and not (site and site[0].startswith(("pubsub", "iam_gcp", "gcp_names", "secrets/google")))
     if draws and M.run(sys.executable, os.path.join(HERE, "callers.py"), b, "--seeds", "600", "--jobs", "4").returncode:
         by.append("callers.py")
     if draws and M.run(sys.executable, os.path.join(HERE, "senders.py"), b, "--seeds", "800", "--jobs", "4").returncode:
         by.append("senders.py")
     if draws and M.run(sys.executable, os.path.join(HERE, "apis.py"), b, "--seeds", "4000", "--jobs", "4").returncode:
         by.append("apis.py")
-    google = bool(site) and site[0].startswith(("pubsub", "iam_gcp", "gcp_names"))
+    google = bool(site) and site[0].startswith(("pubsub", "iam_gcp", "gcp_names", "secrets/google"))
     if google and "--tests" not in sys.argv:
-        draw = [os.path.join(HERE, "gcp.py"), b, "--first", "1", "--seeds", "3000", "--jobs", "4", "--narrow", "shared-host,idle-default,over-strangers"]
+        draw = [os.path.join(HERE, "gcp.py"), b, "--first", "1", "--seeds", "3000", "--jobs", "4", "--narrow", "shared-host,idle-default"]
         if M.run(sys.executable, *draw).returncode:
             by.append("gcp.py")
     if "--draws" in sys.argv:
