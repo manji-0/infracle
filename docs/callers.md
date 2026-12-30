@@ -834,6 +834,8 @@ Each is where the specification is silent, or where the code reads more as reach
 12. **Whoever may make ID tokens of an account is a sender, and the trace that somebody else may act as the account stays.** The specification says the first in one section and the second in another.
 13. **A folder or an organization that the state does not place may be above a project** also for an entitlement and for a grant that does not say to whom, as the permission sets read it for every other grant.
 
+**A mistake of P47 that the stage found.** `folders.setIamPolicy` and `organizations.setIamPolicy` gave no direct `grant` on a project that only may lie below, against [iam-import.md](./iam-import.md), so a `cannot` on it was `met`. They do now, and the senders read these rights the same way. `folders.setIamPolicy` on an organization still does not cover a project that the state proves to be right below it. No tracked state changes by it.
+
 ### Limits of P54d
 
 - The [limits foreseen](#limits-foreseen-1) hold. How many checks change is under [Changed verdicts](#changed-verdicts-of-p54d).
@@ -866,7 +868,7 @@ As those ask little of who calls, both imports were asked who reaches each servi
 | `terraform_pgsecure.rs` | The 49 rewrites of a grant, a subscription or a service, each with the lines that it changes, written again from the output. A script compared them with those before the stage: no topic lost a sender or `sendersAll` without getting `sendersUnread`. Read by hand in part |
 | Every tracked state against the code before | Of the 34 states tracked before, 30 are byte for byte the same, exit code and messages included. The other four: `pgsecure`, `gcp-iam-escalation` and its mock get the channels, traces and deeds; `gcp-cloudrun-sql` gets the member of its backend service, and its load balancer, in front of a service that asks IAM, forwards no more |
 | [`tracked.py --google`](../prototype/callers/tracked.py): one more grant, key, trigger, name or push on each tracked state | 4 states, 592 additions, 709228 verdicts, none toward `met`. With `--aws`, 792 additions, none toward `met`. The rule was not asked on random states of Google Cloud |
-| [`mutants.py`](../prototype/callers/mutants.py) `run:` | 52 mistakes in the new code, asked of the tests alone, which see all. Seven were seen only after rows were added for them |
+| [`mutants.py`](../prototype/callers/mutants.py) `run:` | 80 mistakes in the new code, asked of the tests alone, which see all, in two runs. Eight were seen only after rows were added for them |
 | [`sources.py`](../prototype/callers/sources.py): `--pages` and `--rows-google` | Each quote of Google Cloud stands on its page. 13 permissions that the import reads, 27 that change a service, a function or a topic, each with a row or a reason |
 | `probe.py --strict` | Passes |
 | Import of a large state | 300 services, each with an account, two grants, a topic and a push subscription: 2.0 s, and 1.3 s before the stage. With an endpoint group and a backend service for each: 3.0 s, and 1.8 s before. The output grows from 1.8 MB to 10.7 MB, since each of the 100 accounts that may call every service is a sender of each |

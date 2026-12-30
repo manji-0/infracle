@@ -1761,10 +1761,10 @@ fn what_the_second_reading_added() {
         r["address"] = json!(format!("data.{}", r["address"].as_str().unwrap()));
         r
     };
-    let workflow = || {
+    let secret = || {
         res(
-            "google_workflows_workflow.w",
-            json!({"name": "w", "source_contents": URI}),
+            "google_secret_manager_secret_version.v",
+            json!({"secret": "projects/p/secrets/s", "secret_data": URI}),
         )
     };
     check_api(vec![
@@ -2059,16 +2059,16 @@ fn what_the_second_reading_added() {
             OPEN_QUESTION,
         ),
         (
-            "a workflow",
+            "a secret that holds its address",
             json!({}),
-            vec![workflow()],
+            vec![secret()],
             TRACE,
             OPEN_QUESTION,
         ),
         (
-            "a workflow that is only looked up",
+            "a secret that is only looked up",
             json!({}),
-            vec![data(workflow())],
+            vec![data(secret())],
             NONE,
             MET,
         ),
