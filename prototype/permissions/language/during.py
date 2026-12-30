@@ -252,7 +252,10 @@ class Model:
 
     def scenarios(self):
         for f, a, b in self.flows:
-            # What requires the flow requires its end: a part, or the role that the part has with another.
+            # What requires the flow requires its ends: a part, or the role that the part has with another.
+            if self.odds(0.4):
+                self.component("Start" + f, "vm", p=0, attaches=f"[{a}]", scope='"external"' if self.odds(0.4) else None)
+                a = "Start" + f
             if self.odds(0.6):
                 door, end = "Door" + f, "End" + f
                 fulfils = f"[{door}]" if self.odds(0.4) else None
@@ -263,7 +266,7 @@ class Model:
                 b = end
             self.say(f, "Flow", **{"from": a, "to": b})
         # No end needs a flow back: prototype/flows/ends.py asks about cycles.
-        self.over = [x for x in self.over if not x[0].startswith(("End", "Twin"))]
+        self.over = [x for x in self.over if not x[0].startswith(("Start", "End", "Twin"))]
         self.component("Idle", "vm", p=0)
         self.pairs = []
         for i in range(3):

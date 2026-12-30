@@ -1,20 +1,42 @@
-//! What requires a flow requires what the flow leads to (docs/network.md, "What requires a
-//! flow"). A flow is the pipe alone, so without this a service that requires only the flow to a
-//! load balancer would stay up with the load balancer down.
+//! What requires a flow requires what stands at both ends of it (docs/network.md, "What requires
+//! a flow"). A flow is the pipe alone, so without this a service that requires only the flow to
+//! a load balancer would stay up with the load balancer down, and one that requires only the
+//! flow from a server with the server down.
 //!
 //! The dependency is added once, to the model, and every check reads it as any other.
 
 use crate::check::edges;
 use crate::diag::{Code, Diagnostic};
 use crate::ids::*;
-use crate::model::{Dep, Endpoint, Model, Node, Target};
+use crate::model::{Dep, Endpoint, Model, Node, Scope, Target};
 use std::collections::{HashMap, HashSet};
 
-/// What stands at the end of flow `f`. A component that fulfils roles stands for them, since
+/// What stands at the ends of flow `f`: at its destination, then at its start.
+///
+/// An external component at the start is a user of what the flow leads to (a browser, the
+/// senders of metrics). That a user is down is no outage of the service.
+fn ends_of(model: &Model, f: FlowId) -> Vec<Target> {
+    let flow = model.flow(f);
+    let ours = flow.from.filter(|e| match e {
+        Endpoint::Component(c) => model.component(*c).scope != Some(Scope::External),
+        Endpoint::Network(_) => true,
+    });
+    let mut out: Vec<Target> = Vec::new();
+    for end in [flow.to, ours].into_iter().flatten() {
+        for t in stands_for(model, end) {
+            if !out.contains(&t) {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
+/// What the end of a flow stands for. A component that fulfils roles stands for them, since
 /// what the other members serve does not stop with it; a role that is one shard of a shards
 /// role stands for that. A network is on every path already.
-fn end(model: &Model, f: FlowId) -> Vec<Target> {
-    let Some(Endpoint::Component(c)) = model.flow(f).to else {
+fn stands_for(model: &Model, end: Endpoint) -> Vec<Target> {
+    let Endpoint::Component(c) = end else {
         return Vec::new();
     };
     let mut out: Vec<Target> = Vec::new();
@@ -39,14 +61,14 @@ fn end(model: &Model, f: FlowId) -> Vec<Target> {
     out
 }
 
-/// Adds to everything that requires a flow a dependency on the flow's end, held the same way.
+/// Adds to everything that requires a flow a dependency on each of its ends, held the same way.
 ///
 /// An end that itself needs the dependant would close a cycle and is left out, whatever the
 /// order of the declarations: all are added first, and those on a cycle are taken out. That
-/// is silent where the dependant is the end (a load balancer that requires the flow to
-/// itself), and a warning elsewhere.
+/// is silent where the dependant is an end of the flow (a server that requires the flow from
+/// itself, as most do), and a warning elsewhere.
 pub(crate) fn add(model: &mut Model, diags: &mut Vec<Diagnostic>) {
-    let ends: Vec<Vec<Target>> = model.flow_ids().map(|f| end(model, f)).collect();
+    let ends: Vec<Vec<Target>> = model.flow_ids().map(|f| ends_of(model, f)).collect();
     let derive = |requires: &mut Vec<Dep>| {
         let derived: Vec<Dep> = requires
             .iter()
@@ -156,16 +178,20 @@ fn requires_of(model: &Model, n: Node) -> &[Dep] {
     }
 }
 
-/// Whether `n` is what flow `f` leads to: its destination, or a role the destination fulfils.
+/// Whether `n` is at an end of flow `f`: its start or its destination, or a role that either
+/// fulfils.
 fn stands_at(model: &Model, n: Node, f: FlowId) -> bool {
-    let Some(Endpoint::Component(c)) = model.flow(f).to else {
-        return false;
-    };
-    match n {
-        Node::Component(x) => x == c,
-        Node::Role(r) => model.role(r).members.contains(&c),
-        _ => false,
-    }
+    let flow = model.flow(f);
+    [flow.from, flow.to].into_iter().flatten().any(|end| {
+        let Endpoint::Component(c) = end else {
+            return false;
+        };
+        match n {
+            Node::Component(x) => x == c,
+            Node::Role(r) => model.role(r).members.contains(&c),
+            _ => false,
+        }
+    })
 }
 
 /// Every node that `n` stops with, itself included.

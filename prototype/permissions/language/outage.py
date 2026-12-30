@@ -87,15 +87,18 @@ class Outage:
         return out
 
     def with_end(self, x):
-        """What a `requires` that names `x` needs: a flow needs its end too, the roles that the part at the end
-        fulfils or, when it fulfils none, the part (docs/network.md, "What requires a flow"). No model here has an
-        end that needs what requires the flow, nor one in a shard."""
+        """What a `requires` that names `x` needs: a flow needs both ends too, the roles that the part at an
+        end fulfils or, when it fulfils none, the part (docs/network.md, "What requires a flow"). An external start
+        is a user of the flow. No model here has an end that needs what requires the flow, nor one in a shard."""
         if self.kind(x) != "flow" or self.x == "a-flow-is-the-pipe-alone":
             return [x]
-        end = self.get(x, "to")
-        if self.kind(end) != "component":
-            return [x]
-        return [x] + ([wrapped(r)[1] for r in listed(self.get(end, "fulfils"))] or [end])
+        out = [x]
+        for side in ("to", "from"):
+            end = self.get(x, side)
+            user = side == "from" and self.x != "a-user-is-needed" and self.get(end, "scope") == '"external"'
+            if self.kind(end) == "component" and not user:
+                out += [wrapped(r)[1] for r in listed(self.get(end, "fulfils"))] or [end]
+        return out
 
     def required(self, n):
         return [(word, e, grace) for word, x, grace in map(wrapped, listed(self.get(n, "requires")))

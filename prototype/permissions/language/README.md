@@ -6,9 +6,9 @@ Written before the implementation, from [permission-questions.md](../../../docs/
 
 | File | What it checks | Run |
 |---|---|---|
-| `semantics.py` | The proposed rules by explicit fixpoints, on the P51 oracle (`../compute/oracle.py`), and 124 rejected readings, each named by its Decision | used by the others |
+| `semantics.py` | The proposed rules by explicit fixpoints, on the P51 oracle (`../compute/oracle.py`), and 125 rejected readings, each named by its Decision | used by the others |
 | `outage.py` | What is up while a scenario lasts, by recursion over the declarations, from the documents of the language | used by `semantics.py` |
-| `core.infra` | 176 verdicts derived by hand, one beside each check | read by `load.py --core` |
+| `core.infra` | 178 verdicts derived by hand, one beside each check | read by `load.py --core` |
 | `join.infra` | 78 verdicts of the joined checks derived by hand, with a case for each departure of P52e from the memo | read by `load.py --core` |
 | `calls.infra` | 67 verdicts derived by hand from [callers.md](../../../docs/callers.md) (P54a): messages for relays, relays that call, senders that are not read, callers that no state shows, claims and overrides | read by `load.py --core` and `crates/infracle-cli/tests/calls.rs` |
 | `load.py` | `--core`: `semantics.py` gives the verdicts, each rejected reading but one changes a verdict, the two extreme worlds answer for all of them (for a check with `.during`, for every settling of what the outage leaves unknown in these two), and the binary gives the verdict of each sentence it reads, with the list of who reaches the target. `--today`: what the binary says to each form of a later stage. With a file: every verdict, and what a `not decided` rests on | `python3 prototype/permissions/language/load.py --core B`, `--today B`, or `FILE.infra` |

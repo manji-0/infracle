@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""What requires a flow requires the flow's end: a second reading of docs/network.md, on random models.
+"""What requires a flow requires both of its ends: a second reading of docs/network.md, on random models.
 
     python3 prototype/flows/ends.py [--bin target/release/infracle] [--seed 1] [--models 2000] [--mutant NAME]
 
 Written from the rule, not from the code:
 
 - A flow alone is up when a path is: its networks and one of the hops between them.
-- Whoever requires a flow requires its end as well, held the same way: each role that the destination
-  fulfils, or the destination itself when it fulfils none.
+- Whoever requires a flow requires its ends as well, held the same way: for the destination and for the start,
+  each role that it fulfils, or itself when it fulfils none. An external start is a user, and is not required.
 - An end that itself needs the dependant is not counted (it would close a cycle), and `check` warns, but not
-  where the dependant is the end or a role that the end fulfils.
+  where the dependant is an end of the flow or a role that an end fulfils.
 
 Each model is asked `survives` for a random outage, and `meetsRto`: with a `maxRepair` on every part and no
 switchover, a service is back by `t` exactly when it would be up had the parts that are back by `t` never
@@ -18,7 +18,8 @@ stopped. The warnings are compared too. Exit code 1 on any difference.
 import argparse, pathlib, random, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-MUTANTS = ["pipe-alone", "the-member-not-its-role", "a-cycle-is-counted-once", "soft-ends-stop", "one-role-of-two"]
+MUTANTS = ["pipe-alone", "the-member-not-its-role", "a-cycle-is-counted-once", "soft-ends-stop", "one-role-of-two",
+           "the-start-is-free", "an-external-start-counts"]
 
 
 class Model:
@@ -30,6 +31,7 @@ class Model:
         self.zone = {c: rng.choice(list(self.zones)) for c in comps}
         self.repair = {c: rng.choice([5, 60]) for c in comps}
         self.net = {c: rng.choice("AB") for c in comps}
+        self.external = {c for c in comps if rng.random() < .2}
         self.fulfils = {c: rng.sample(roles, rng.choice([0, 1, 1, 1, 2])) for c in comps}
         roles = [r for r in roles if any(r in f for f in self.fulfils.values())]
         self.members = {r: [c for c in comps if r in self.fulfils[c]] for r in roles}
@@ -78,7 +80,14 @@ class Model:
 
     # -- the rule ---------------------------------------------------------------------------------------------
     def ends(self, f, mutant=None):
-        c = self.flows[f][1]
+        start, c = self.flows[f]
+        if start.startswith("Net") or start in self.external and mutant != "an-external-start-counts":
+            return self.stands_for(c, mutant)
+        if mutant == "the-start-is-free":
+            return self.stands_for(c, mutant)
+        return self.stands_for(c, mutant) + self.stands_for(start, mutant)
+
+    def stands_for(self, c, mutant):
         if mutant == "the-member-not-its-role":
             return [c]
         return (self.fulfils[c][:1] if mutant == "one-role-of-two" else self.fulfils[c]) or [c]
@@ -88,12 +97,12 @@ class Model:
 
     def counted(self, n, f, mutant=None):
         """The ends of `f` that `n` requires, and those left out with a warning."""
-        c = self.flows[f][1]
+        own = [x for c in self.flows[f] if c in self.fulfils for x in [c] + self.fulfils[c]]
         yes, warned = [], []
         for e in self.ends(f, mutant):
             if not self.reaches(e, n, self.with_ends):
                 yes.append(e)
-            elif not (n == c or n in self.fulfils[c]):
+            elif n not in own:
                 warned.append((n, f, e))
         return yes, warned
 
@@ -138,7 +147,7 @@ class Model:
         for c, z in self.zone.items():
             more = [req(c), f"fulfils: [{', '.join(self.fulfils[c])}]" if self.fulfils[c] else ""]
             out.append(f'const {c}: Component = {{ label: "c", type: "vm", mtbf: 800h, mttr: 1m, maxRepair: {self.repair[c]}m, '
-                       + ", ".join([f"in: {z}", f"attaches: [Net{self.net[c]}]"] + [m for m in more if m]) + " }")
+                       + ('scope: "external", ' if c in self.external else "") + ", ".join([f"in: {z}", f"attaches: [Net{self.net[c]}]"] + [m for m in more if m]) + " }")
         out += [f'const {r}: Role = {{ ' + ", ".join(x for x in ['label: "r"', f"needs: {k}", req(r)] if x) + " }"
                 for r, k in self.need.items()]
         out += [f'const {f}: Flow = {{ label: "f", from: {a}, to: {b} }}' for f, (a, b) in self.flows.items()]

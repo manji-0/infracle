@@ -487,7 +487,7 @@ The gate of a flow has this form:
 up(flow, F) = ∨_{path π} ∧_{x ∈ elements(π)} up(x, F)
 ```
 
-`elements(π)` are the networks the path passes through, the ancestor `P` of the local route, and the components and links of the hops. The endpoint components themselves are not included: a dependency on the flow comes with one on its end ([What requires a flow](./network.md#what-requires-a-flow)), as a second entry of `requires`, so no gate is new. The gate of a network is an `And` of its own event (if any), its `in` domain, and its `partOf` parent. The gate of a link is an `And` of its own event and its `in` domain.
+`elements(π)` are the networks the path passes through, the ancestor `P` of the local route, and the components and links of the hops. The endpoint components themselves are not included: a dependency on the flow comes with one on each of its ends ([What requires a flow](./network.md#what-requires-a-flow)), as further entries of `requires`, so no gate is new. The gate of a network is an `And` of its own event (if any), its `in` domain, and its `partOf` parent. The gate of a link is an `And` of its own event and its `in` domain.
 
 **Procedure and the properties it relies on.** The path search runs once at the end of name resolution, and the paths are stored in the model. The circuit, RTO, and `paths` read only those paths.
 

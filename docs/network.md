@@ -101,7 +101,7 @@ A single path is up when all of the following are up.
 - The common ancestor `P` used by a local route.
 - Every hop on the path. A component hop is up under the existing rule for components: itself, its `in` domains, and the roles and flows it hard-depends on. A link is up when itself and its `in` domains are up. A link with `partOf` is up when that network is up.
 
-The endpoint components themselves are not included. A flow expresses the availability of the pipe, and each node expresses the availability of its endpoint. What requires a flow requires its end too ([What requires a flow](#what-requires-a-flow)). So if `App1` writes `requires: [PayA]`, the availability of `App1` is its own availability AND that of the pipe AND that of `PayGw`.
+The endpoint components themselves are not included. A flow expresses the availability of the pipe, and each node expresses the availability of its endpoint. What requires a flow requires its ends too ([What requires a flow](#what-requires-a-flow)). So if `App1` writes `requires: [PayA]`, the availability of `App1` is its own availability AND that of the pipe AND that of `PayGw`.
 
 A flow is up when any path is up (OR over all paths). Multiplying per-path availabilities would be wrong when paths share a zone or a link. This is the same error found with shared zones (a claimed 99.99978% against a correct 99.94990%). The flow is expressed with circuit AND and `AtLeast { k: 1 }`, and the BDD computes it exactly.
 
@@ -109,18 +109,19 @@ A flow is up when any path is up (OR over all paths). Multiplying per-path avail
 
 <!-- constrained-by #when-a-path-is-up -->
 
-A way to a stopped server is of no use. Until P55 a service that required only the flow to a load balancer was `met` with the load balancer down. So whatever writes a flow in `requires` (a component, a role, a service or a permission set) also requires what the flow leads to.
+A way to a stopped server is of no use. Until P55 a service that required only the flow to a load balancer was `met` with the load balancer down. So whatever writes a flow in `requires` (a component, a role, a service or a permission set) also requires what stands at its ends, `to` and `from`. The start counts since P56: a service that required only the flow from a server to a database was `met` with the server down.
 
-| `to` of the flow | What is required besides |
+| An end of the flow | What is required besides |
 |---|---|
 | A component that fulfils no role | The component |
 | A component that fulfils roles | Each of those roles, not the component |
 | A component of a role that is one shard of a `mode: "shards"` role | The `mode: "shards"` role |
 | A network | Nothing. It is on every path |
+| A component with `scope: "external"` at the start | Nothing. It is a user of what the flow leads to, as a browser or a sender of metrics is, and that a user is down is no outage of the service |
 
-- **Held as the flow is.** `soft(F)` is soft on the end, and a grace or `start(F)` applies to it too.
+- **Held as the flow is.** `soft(F)` is soft on its ends, and a grace or `start(F)` applies to it too.
 - **Why the role and not the member.** The way to a database is written to its primary, as `to` names no role. A standby takes over when the primary stops, so to count the primary alone gave a wrong `unmet` in three of the experiment models.
-- **An end that needs the dependant is left out,** since the two would form a cycle. All ends are added first, and those on a cycle are taken out, so the order of the declarations does not matter. It is silent where the dependant is the end or a role that the end fulfils: a load balancer that requires the way to itself. Elsewhere the warning `FlowEndNotCounted` says that only the flow is counted.
+- **An end that needs the dependant is left out,** since the two would form a cycle. All ends are added first, and those on a cycle are taken out, so the order of the declarations does not matter. It is silent where the dependant is an end of the flow or a role that an end fulfils: a server that requires the way from itself, as most do, or a load balancer that requires the way to itself. Elsewhere the warning `FlowEndNotCounted` says that only the flow is counted.
 - **A flow asked about by itself is still the pipe:** `survives(F, S)`, its cut sets and its availability leave both ends out.
 - **An end without a figure** leaves the availability `not decided`, as any part without one. Give the payment provider an `estimate`.
 - **The dependency is in the model once** (`crates/infracle-core/src/flow_ends.rs`), so every check reads it: availability, cut sets, recovery time, data loss, the temporal properties and `can(...).during(S)`. The diagram has no line for it, since it draws the end with the flow. `drift` does not report it as a `requires` that the state lacks.
@@ -128,9 +129,9 @@ A way to a stopped server is of no use. Until P55 a service that required only t
 **Limits.**
 
 - **A flow to one member of a redundant role** does not say that this member is needed. With it down and the role up, the dependant is up.
-- **The start of a flow is not required.** A service that requires only the flow from a server to a database is up with the server down. Write the server's role in `requires` too.
+- **An external start that the service lives on**, as a partner that has to send its data, is read as a user, so the service is up with it down. Write a role with the partner in it in `requires`.
 
-**What was checked.** [`prototype/flows/ends.py`](../prototype/flows/ends.py) computes the rule again in another language, on random models. The author of the code wrote it, from the rule and after the code, so it finds slips and not a wrong reading that both share. It draws models with cycles, soft flows, and ends in no role, one or two. On 20,000 models (seed 500000) its verdicts of `survives` and `meetsRto` and its warnings are the binary's; the end decides a verdict in 8,634 of them. It sees each of its five wrong readings (`--mutant`). The permission questions draw such flows too ([`during.py`](../prototype/permissions/language/during.py)): 57,830 checks on 700 models, no difference. Of 27 mistakes planted in the code of P55, the tests see every one.
+**What was checked.** [`prototype/flows/ends.py`](../prototype/flows/ends.py) computes the rule again in another language, on random models. The author of the code wrote it, from the rule and after the code, so it finds slips and not a wrong reading that both share. It draws models with cycles, soft flows, and ends in no role, one or two. On 20,000 models (seed 500000) its verdicts of `survives` and `meetsRto` and its warnings are the binary's; the end decides a verdict in 8,634 of them. It sees each of its seven wrong readings (`--mutant`). The permission questions draw such flows too ([`during.py`](../prototype/permissions/language/during.py)): 57,830 checks on 700 models, no difference. Of 27 mistakes planted in the code of P55, the tests see every one.
 
 ### Example
 

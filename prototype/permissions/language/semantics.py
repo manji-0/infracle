@@ -105,7 +105,8 @@ MUTANTS = {
     "key-stands-alone": "a key whose own key is down is used",
     # `requires` of a set
     "requires-ignored": "a set is usable whatever is down",
-    "a-flow-is-the-pipe-alone": "what requires a flow does not need its end",
+    "a-flow-is-the-pipe-alone": "what requires a flow does not need its ends",
+    "a-user-is-needed": "an external part that a flow starts from is needed as well",
     "subject-needs-nothing": "the set that the subject starts with is usable",
     "login-needs-nothing": "the set that a secret unlocks is usable",
     "held-is-enough": "for `hold`, the set itself need not be usable",

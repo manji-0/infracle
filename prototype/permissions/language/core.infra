@@ -333,6 +333,17 @@ const LoseDoor: Scenario = { label: "the gateway is down", fails: [Door] }
 const OpDoor: PermissionSet = { label: "signs in at the gateway", allow: [delete(Stop)], trusts: [], requires: [ToDoor] }
 can(OpDoor, "delete", Stop).during(LoseDoor) // unmet
 can(OpFlow, "delete", Stop).during(LoseDoor) // met
+// And what it starts from, but for an external part, which is a user of it.
+const Jump: Component = { label: "the host to come from", type: "vm", in: R, attaches: [Branch] }
+const FromJump: Flow = { label: "from the host", from: Jump, to: Core }
+const LoseJump: Scenario = { label: "the host is down", fails: [Jump] }
+const OpJump: PermissionSet = { label: "signs in from it", allow: [delete(Stop)], trusts: [], requires: [FromJump] }
+can(OpJump, "delete", Stop).during(LoseJump) // unmet
+const Laptop: Component = { label: "somebody's laptop", type: "external", scope: "external", attaches: [Branch] }
+const FromLaptop: Flow = { label: "from the laptop", from: Laptop, to: Core }
+const LoseLaptop: Scenario = { label: "the laptop is down", fails: [Laptop] }
+const OpLaptop: PermissionSet = { label: "may sign in from it", allow: [delete(Stop)], trusts: [], requires: [FromLaptop] }
+can(OpLaptop, "delete", Stop).during(LoseLaptop) // met
 // A link that is part of a network stops with the network alone. Whoever says that it fails means it.
 const Yard: Network = { label: "a site", routes: { Core: Dock } }
 const Dock: Link = { label: "its attachment to the network of the databases", between: [Yard, Core], partOf: Core }

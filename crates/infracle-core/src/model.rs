@@ -51,13 +51,13 @@ impl Node {
     }
 }
 
-/// What a `requires` names, a role or a flow, or the component at the end of a flow it names
+/// What a `requires` names, a role or a flow, or the component at an end of a flow it names
 /// (docs/network.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
     Role(RoleId),
     Flow(FlowId),
-    /// Only as the end of a flow: no `requires` names a component.
+    /// Only as an end of a flow: no `requires` names a component.
     Component(ComponentId),
 }
 
@@ -101,7 +101,7 @@ pub struct Dep {
     pub target: Target,
     pub hold: Hold,
     pub span: Span,
-    /// The flow whose end `target` is, for a dependency that nobody wrote: the dependant
+    /// The flow that `target` is an end of, for a dependency that nobody wrote: the dependant
     /// requires the flow (docs/network.md).
     pub end_of: Option<FlowId>,
 }

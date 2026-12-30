@@ -1,4 +1,4 @@
-//! What requires a flow requires what the flow leads to (docs/network.md). The rule on random
+//! What requires a flow requires what stands at both its ends (docs/network.md). The rule on random
 //! models is `prototype/flows/ends.py`; here is each case once.
 
 mod common;
@@ -86,6 +86,84 @@ survives(S, LoseWeb)
     assert!(says(&out, "survives(S, LoseWeb)").starts_with("unmet"));
 }
 
+/// Two servers, a flow from each to a database, and a service that names the flows alone.
+const FROM_WEB: &str = r#"const Db: Component = { label: "db", type: "db", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net] }
+const Db1: Flow = { label: "1", from: W1, to: Db }
+const Db2: Flow = { label: "2", from: W2, to: Db }
+const S: Service = { label: "s", slo: 99, requires: [Db1, Db2] }
+survives(S, LoseW1)
+survives(S, LoseWeb)
+survives(Db1, LoseW1)
+"#;
+
+#[test]
+fn a_service_that_requires_the_flows_of_its_servers_stops_with_the_servers() {
+    let out = verify(FROM_WEB);
+    assert!(says(&out, "survives(S, LoseW1)").starts_with("met"));
+    assert!(says(&out, "survives(S, LoseWeb)").starts_with("unmet"));
+    // Asked about itself, a flow is the pipe.
+    assert!(says(&out, "survives(Db1, LoseW1)").starts_with("met"));
+}
+
+#[test]
+fn an_external_start_is_a_user_and_an_external_end_is_not() {
+    let out = verify(
+        r#"const User: Component = { label: "user", type: "external", scope: "external", attaches: [Net] }
+const Pay: Component = { label: "pay", type: "external", scope: "external", mtbf: 800h, mttr: 1h, attaches: [Net] }
+const In: Flow = { label: "in", from: User, to: Lb }
+const Out: Flow = { label: "out", from: Lb, to: Pay }
+const S: Service = { label: "s", slo: 99, requires: [In] }
+const P: Service = { label: "p", slo: 99, requires: [Out] }
+const LoseUser: Scenario = { label: "user", fails: [User] }
+const LosePay: Scenario = { label: "pay", fails: [Pay] }
+survives(S, LoseUser)
+survives(S, LoseLb)
+survives(P, LosePay)
+survives(P, LoseLb)
+"#,
+    );
+    assert!(says(&out, "survives(S, LoseUser)").starts_with("met"));
+    // The user has no figure, and none is asked for.
+    assert!(!out.contains("no figure for User"), "{out}");
+    for check in [
+        "survives(S, LoseLb)",
+        "survives(P, LosePay)",
+        "survives(P, LoseLb)",
+    ] {
+        assert!(says(&out, check).starts_with("unmet"), "{check}: {out}");
+    }
+}
+
+/// `scope: "global"` is a part of the model as any other.
+#[test]
+fn a_global_start_is_required() {
+    let out = verify(
+        r#"const Out: Flow = { label: "out", from: Lb, to: Net }
+const S: Service = { label: "s", slo: 99, requires: [Out] }
+survives(S, LoseLb)
+"#,
+    );
+    assert!(says(&out, "survives(S, LoseLb)").starts_with("unmet"));
+}
+
+/// The usual form: a server requires the flow from itself.
+#[test]
+fn a_server_that_requires_its_own_flow_gets_no_warning() {
+    let text = model("const Out: Flow = { label: \"out\", from: W1, to: Lb2 }\nconst Lb2: Component = { label: \"lb2\", type: \"lb\", mtbf: 800h, mttr: 1h, in: Z2, attaches: [Net] }\nconst LoseLb2: Scenario = { label: \"lb2\", fails: [Lb2] }\nconst S: Service = { label: \"s\", slo: 99, requires: [Web] }\nsurvives(S, LoseLb2).fullyUp()\nsurvives(S, LoseLb2)\n")
+        .edit("in: Z1, attaches: [Net], fulfils: [Web]", "in: Z1, attaches: [Net], fulfils: [Web], requires: [Out]");
+    let (_dir, path) = fixture(&text);
+    let run = infracle(&["verify", &path]);
+    let out = format!("{}{}", run.stdout, run.stderr);
+    assert!(
+        !out.contains("error[") && !out.contains("FlowEndNotCounted"),
+        "{out}"
+    );
+    assert!(
+        says(&out, "survives(S, LoseLb2)").starts_with("met"),
+        "{out}"
+    );
+}
+
 #[test]
 fn an_end_without_a_figure_leaves_the_service_without_one() {
     let out = verify(
@@ -149,10 +227,10 @@ fn a_component_that_requires_the_flow_to_itself_is_no_cycle() {
 #[test]
 fn ends_that_need_each_other_are_left_out_with_a_warning() {
     let a = r#"const A: Component = { label: "a", type: "vm", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], requires: [ToB] }
-const ToB: Flow = { label: "b", from: A, to: B }
+const ToB: Flow = { label: "b", from: Net, to: B }
 "#;
     let b = r#"const B: Component = { label: "b", type: "vm", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], requires: [ToA] }
-const ToA: Flow = { label: "a", from: B, to: A }
+const ToA: Flow = { label: "a", from: Net, to: A }
 "#;
     let rest = r#"const S: Service = { label: "s", slo: 99, requires: [ToA] }
 const LoseB: Scenario = { label: "b", fails: [B] }
@@ -288,4 +366,27 @@ fn a_mistake_in_an_entry_that_names_a_flow_is_reported_once() {
     let run = infracle(&["check", &path]);
     let out = format!("{}{}", run.stdout, run.stderr);
     assert_eq!(out.matches("error[InvalidClause]").count(), 1, "{out}");
+}
+
+#[test]
+fn a_start_that_needs_the_dependant_is_left_out_with_a_warning() {
+    let out = verify(
+        r#"const A: Component = { label: "a", type: "vm", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], fulfils: [Ra],
+  requires: [FromB] }
+const Ra: Role = { label: "ra", needs: 1 }
+const B: Component = { label: "b", type: "vm", mtbf: 800h, mttr: 1h, in: Z1, attaches: [Net], requires: [Ra] }
+const FromB: Flow = { label: "from b", from: B, to: Lb }
+const S: Service = { label: "s", slo: 99, requires: [Ra] }
+survives(S, LoseLb)
+"#,
+    );
+    let warns =
+        "warning[FlowEndNotCounted]: `A` requires flow `FromB`, whose end `B` needs `A` itself";
+    assert_eq!(out.matches("FlowEndNotCounted").count(), 1, "{out}");
+    assert!(out.contains(warns), "{out}");
+    // The other end is no part of the cycle.
+    assert!(
+        says(&out, "survives(S, LoseLb)").starts_with("unmet"),
+        "{out}"
+    );
 }
