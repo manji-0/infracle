@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, HashMap};
 
 pub(super) mod apis;
 pub(super) mod calls;
-mod who;
+pub(super) mod who;
 
 use apis::Late;
 use who::{Reader, Subject, Traces, Way};

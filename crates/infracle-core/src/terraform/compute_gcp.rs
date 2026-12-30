@@ -103,13 +103,6 @@ pub(super) struct Compute<'a> {
     pub position: Position<'a>,
 }
 
-impl Compute<'_> {
-    /// Whoever is in it may be an identity of a workload pool.
-    pub(super) fn has_pool(&self) -> bool {
-        self.runs.iter().any(|r| matches!(r, Runs::Pool(_)))
-    }
-}
-
 /// The compute of a state.
 #[derive(Default)]
 pub(super) struct Computes<'a> {

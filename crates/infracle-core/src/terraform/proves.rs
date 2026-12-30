@@ -6,7 +6,7 @@
 
 use super::build::Ids;
 use super::iam_aws::databases;
-use super::pubsub::full_name;
+use super::pubsub::{callees, full_name};
 use super::skeleton::Proof;
 use super::state::Resource;
 use super::stores;
@@ -66,6 +66,9 @@ pub(super) enum Fact {
     NoSqlReplica,
     /// Each subscription of the topic, of which there is one, hands every message to who pulls.
     Subscription,
+    /// The ingress of a Cloud Run service or a function lets anybody get to it. One that the state does not give does
+    /// not show it.
+    LetsAnybodyIn,
     /// An S3 access grant names the caller. [`iam_aws::resource`](super::iam_aws::resource) reads them.
     NamedGrant,
 }
@@ -117,6 +120,7 @@ impl Fact {
                 };
                 mine.peek().is_some() && mine.all(pulls)
             }
+            Fact::LetsAnybodyIn => callees::of(ids, &r.address).is_some_and(callees::shows_open),
             Fact::NamedGrant => false,
         }
     }

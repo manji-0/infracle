@@ -23,7 +23,7 @@ pub(super) struct Loose {
 
 /// Who may put something in one way in: a queue, a topic, the calls of a function or a URL.
 #[derive(Default)]
-pub(super) struct Way<'a> {
+pub(in super::super) struct Way<'a> {
     pub senders: Senders<'a>,
     /// Those of the parts that the state does not prove.
     pub assumed: takers::Assumed<'a>,
@@ -32,7 +32,7 @@ pub(super) struct Way<'a> {
 }
 
 impl<'a> Way<'a> {
-    pub(super) fn take(&mut self, more: Way<'a>) {
+    pub(in super::super) fn take(&mut self, more: Way<'a>) {
         self.senders.all |= more.senders.all;
         self.senders.outside.extend(more.senders.outside);
         self.traces.extend(more.traces);
@@ -53,12 +53,12 @@ impl<'a> Way<'a> {
     }
 
     /// Whether `sendersUnread` is written.
-    pub(super) fn is_unread(&self) -> bool {
+    pub(in super::super) fn is_unread(&self) -> bool {
         !self.traces.is_empty() && !self.senders.all
     }
 
     /// `sendersAll`, or the senders with `sendersUnread` beside them where the state shows more.
-    pub(super) fn fields(&self) -> Vec<Field> {
+    pub(in super::super) fn fields(&self) -> Vec<Field> {
         let unread = self.is_unread().then_some(Field::SendersUnread);
         std::iter::once(self.senders.field())
             .chain(unread)

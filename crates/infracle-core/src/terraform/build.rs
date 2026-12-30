@@ -12,6 +12,7 @@ use super::compute_gcp;
 use super::gcp::Gcp;
 use super::given;
 use super::hybrid::Hybrid;
+use super::iam_gcp::holders::{self, Holders};
 use super::iam_sets;
 use super::images;
 use super::position::Door;
@@ -28,6 +29,7 @@ use infracle_syntax::escape;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::rc::Rc;
 
 /// A state that lacks something a mapping needs to place a resource.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +78,8 @@ pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildE
     let state = completed.as_ref().unwrap_or(state);
     let completed = channels::apis::complete(state);
     let state = completed.as_ref().unwrap_or(state);
+    let completed = pubsub::callees::complete(state);
+    let state = completed.as_ref().unwrap_or(state);
     let ids = Ids::new(state);
     // The tables read by an earlier import on this thread are not this one's.
     super::iam::take_tables();
@@ -123,12 +127,14 @@ pub fn build_after(state: &State, previous: Previous) -> Result<Skeleton, BuildE
     let late = channels::run(&mut pass)?;
     // The topics, services and functions of Google Cloud, and who may publish (S3c), after
     // S3b: their declarations and notes follow its.
-    pubsub::run(&mut pass)?;
+    let calls = pubsub::run(&mut pass)?;
     // The entry of each load balancer and its dependency on what it forwards to, once every
     // `forwardsTo` and `fulfils` is written.
     pass.entries();
     // The channels of the APIs and the VPC links, which name those entries (P54c).
     late.declare(&mut pass);
+    // The calls of the services and the functions (P54d), which take the name of nothing else.
+    calls.declare(&mut pass)?;
     // The permission sets and the `runsAs` of the components (P45), once everything a statement
     // may name is declared; their notes follow every other.
     iam_sets::run(&mut pass);
@@ -299,6 +305,13 @@ pub struct Pass<'a> {
     relays: BTreeSet<Address>,
     /// The relays whose `requires` the generator writes: its forwarding targets.
     entries: BTreeSet<Address>,
+    /// What a relay requires, where it does not forward to all of it: a service asks IAM behind a load balancer too.
+    behind: BTreeMap<Address, Vec<Identity>>,
+    /// The resources of a type without a mapping that are read all the same.
+    read: BTreeSet<Address>,
+    holders: OnceCell<Rc<Holders<'a>>>,
+    /// The calls of the services that anyone may call but for the ingress.
+    opens: BTreeSet<Address>,
 }
 
 /// What follows from what compute is given, which only the permission checks ask for.
@@ -357,6 +370,10 @@ impl<'a> Pass<'a> {
             guarded: BTreeSet::new(),
             relays: BTreeSet::new(),
             entries: BTreeSet::new(),
+            behind: BTreeMap::new(),
+            read: BTreeSet::new(),
+            holders: OnceCell::new(),
+            opens: BTreeSet::new(),
         }
     }
 
@@ -745,6 +762,7 @@ impl<'a> Pass<'a> {
             && self
                 .index_of(address)
                 .is_some_and(|i| forwards_to(&self.decls[i]).is_some())
+            || self.behind.contains_key(address)
     }
 
     /// Whether the channel at `address` is declared as one that anyone may send to.
@@ -752,6 +770,31 @@ impl<'a> Pass<'a> {
         let of = |d: &&Decl| matches!(&d.identity, Identity::Resource(a) if a == address);
         let channel = self.channels.iter().find(of);
         channel.is_some_and(|d| d.fields.contains(&Field::SendersAll))
+    }
+
+    /// Who holds what on the services and the topics of Google Cloud, found once.
+    pub(super) fn holders(&self) -> Rc<Holders<'a>> {
+        self.holders
+            .get_or_init(|| Rc::new(holders::read(self)))
+            .clone()
+    }
+
+    pub(super) fn opens(&self) -> &BTreeSet<Address> {
+        &self.opens
+    }
+
+    pub(super) fn set_opens(&mut self, opens: BTreeSet<Address>) {
+        self.opens = opens;
+    }
+
+    /// Records that the resource, whose type has no mapping, is read, so that it is not listed as not modeled.
+    pub(super) fn is_read(&mut self, address: &Address) {
+        self.read.insert(address.clone());
+    }
+
+    /// Records what the relay at `address` requires, all that its rules name, where it does not forward to each.
+    pub(super) fn requires_behind(&mut self, address: &Address, roles: Vec<Identity>) {
+        self.behind.insert(address.clone(), roles);
     }
 
     /// Whether a declaration writes the resource `address` as `terraform`.
@@ -1081,12 +1124,13 @@ impl<'a> Pass<'a> {
                     continue;
                 }
             };
-            let Some(roles) = forwards_to(&decl).map(<[Identity]>::to_vec) else {
+            let all = self.behind.get(&address).cloned();
+            let Some(roles) = all.or_else(|| forwards_to(&decl).map(<[Identity]>::to_vec)) else {
                 self.decls.push(decl);
                 continue;
             };
             // After the fields of the relay (docs/compromise.md, S2a, Order).
-            let at = 1 + decl
+            let at = decl
                 .fields
                 .iter()
                 .rposition(|f| {
@@ -1095,7 +1139,7 @@ impl<'a> Pass<'a> {
                         Field::ForwardsTo(_) | Field::KeepsSource | Field::Passthrough
                     )
                 })
-                .expect("the relay has forwardsTo");
+                .map_or(decl.fields.len(), |last| last + 1);
             decl.fields.insert(at, Field::Requires(roles.clone()));
             let entry = Fulfil {
                 role: Identity::Entry(address.clone()),
@@ -1292,6 +1336,7 @@ impl<'a> Pass<'a> {
             .filter(|r| !r.address.is_made())
             .filter(|r| {
                 (registry::mapping_of(&r.tf_type).is_none()
+                    && !self.read.contains(&r.address)
                     && !self.compute.folds(&r.address)
                     && !self.compute_gcp.folds(&r.address))
                     || self.unmodeled.contains(&r.address)

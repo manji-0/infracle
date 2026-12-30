@@ -63,9 +63,10 @@ impl Thing {
         }
     }
 
-    /// The attribute by which a grant names the thing it is on.
-    pub(super) fn named_by(self) -> &'static str {
+    /// The attribute by which a grant of the type `tf_type` names the thing it is on.
+    pub(super) fn named_by(self, tf_type: &str) -> &'static str {
         match self {
+            Thing::Service if tf_type.starts_with(SERVICE_V1_GRANTS) => "service",
             Thing::Secret | Thing::RegionalSecret => "secret_id",
             Thing::Ring => "key_ring_id",
             Thing::Key => "crypto_key_id",
@@ -96,6 +97,8 @@ impl Thing {
             Some(Thing::Key)
         } else if is("google_kms_key_ring") {
             Some(Thing::Ring)
+        } else if is(SERVICE_V1_GRANTS) {
+            Some(Thing::Service)
         } else {
             // Other types start with these names: `google_compute_instance_group`.
             [
@@ -133,6 +136,8 @@ pub(super) const SECRETS: [&str; 2] = [
 ];
 pub(super) const CRYPTO_KEY: &str = "google_kms_crypto_key";
 pub(super) const SERVICE: &str = "google_cloud_run_v2_service";
+/// The front of the grants on a service by the older resource of the provider, which name any service of Cloud Run.
+pub(super) const SERVICE_V1_GRANTS: &str = "google_cloud_run_service_iam_";
 pub(super) const FUNCTION: &str = "google_cloudfunctions2_function";
 pub(super) const INSTANCE: &str = "google_compute_instance";
 pub(super) const JOB: &str = "google_cloud_run_v2_job";
@@ -251,7 +256,7 @@ pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
     };
     let mut out: Vec<Name<'_>> = Vec::new();
     if r.tf_type.contains("_iam_") {
-        out.extend(short(thing.named_by()));
+        out.extend(short(thing.named_by(tf_type)));
     } else if [SERVICE, FUNCTION, INSTANCE, JOB].contains(&tf_type) {
         out.extend([full("id"), short("name")].into_iter().flatten());
     } else if tf_type == DOCKER {
@@ -301,6 +306,20 @@ pub(super) fn names_of(r: &Resource) -> Vec<Name<'_>> {
     out.retain(Name::is_known);
     out.dedup();
     out
+}
+
+/// The Cloud Run service below a function, by what [`callees`](super::pubsub::callees) wrote of it: its name where the
+/// state gives it, and else those that it may have.
+pub(super) fn below<'a>(calls: &'a Resource, keys: &[&str]) -> Vec<Name<'a>> {
+    let texts = keys.iter().filter_map(|k| calls.attrs.text(k));
+    texts
+        .map(|t| Name::read(Thing::Service, t).beside(Thing::Service, calls))
+        .collect()
+}
+
+/// The name of a thing by its parts, each `None` where a text does not give it.
+pub(super) fn name<'a>(project: Option<&'a str>, parts: Vec<Option<&'a str>>) -> Name<'a> {
+    Name { project, parts }
 }
 
 pub(super) fn is_number(project: &str) -> bool {

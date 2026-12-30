@@ -70,3 +70,4 @@ gcp	run.jobs.get	read	Job	https://docs.cloud.google.com/run/docs/reference/iam/p
 gcp	run.jobs.list	read	Job	https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.jobs/list	Lists Jobs. Results are sorted by creation time, descending.
 gcp	artifactregistry.repositories.downloadArtifacts	read	Repository	https://docs.cloud.google.com/artifact-registry/docs/audit-logging	Download a blob file (also known as an image layer).
 gcp	artifactregistry.repositories.delete	delete	Repository	https://docs.cloud.google.com/artifact-registry/docs/reference/rest/v1/projects.locations.repositories/delete	Deletes a repository and all of its contents.
+gcp	run.routes.invoke	write	Calls	https://docs.cloud.google.com/run/docs/reference/iam/permissions	Invoke a route.

@@ -12,6 +12,7 @@
 use super::build::{Ids, Pass};
 use super::compute_gcp::{Runs, DEFAULT_ACCOUNT};
 use super::position::{At, From, Guard};
+use super::pubsub::{self, callees::Callee, groups};
 use super::security::{whole, Admits, Block, Networks, Sources};
 use super::skeleton::{Field, Identity, Stand, Ty};
 use super::state::{Address, Attrs, Resource};
@@ -406,6 +407,8 @@ pub(super) fn gcp(
 
     // ---- what the forwarding rules forward to ----
     let mut balancers: Vec<ProxyBalancer> = Vec::new();
+    let callees = Callee::all(ids);
+    let groups = groups::of_state(ids, &callees);
     for r in ids.of_types(&FORWARDING_RULES) {
         let Some(i) = p.index_of(&r.address) else {
             continue;
@@ -471,8 +474,39 @@ pub(super) fn gcp(
             }
         }
         if !roles.is_empty() {
-            let roles = roles.into_iter().map(Identity::Resource).collect();
-            let mut fields = vec![Field::ForwardsTo(roles)];
+            let named = |all: &[Address]| {
+                all.iter()
+                    .cloned()
+                    .map(Identity::Resource)
+                    .collect::<Vec<_>>()
+            };
+            let all = named(&roles);
+            if !groups.is_empty() {
+                let holders = p.holders();
+                let is_open = |calls: &Address| {
+                    let mut callees = callees.iter();
+                    callees.any(|c| c.calls.address == *calls && pubsub::opens(&holders, c))
+                };
+                let scheme = a.text("load_balancing_scheme");
+                roles.retain(|b| {
+                    let mut backends = ids.of_types(&BACKEND_SERVICES).into_iter();
+                    let backend = backends.find(|r| r.address == *b);
+                    let why = backend.and_then(|backend| {
+                        groups::shuts(ids, backend, &groups, &callees, scheme, is_open)
+                    });
+                    if let Some(why) = why {
+                        notes.push(format!("{}: it lets nobody in to {b}: {why}", r.address));
+                    }
+                    why.is_none()
+                });
+            }
+            let mut fields = Vec::new();
+            if !roles.is_empty() {
+                fields.push(Field::ForwardsTo(named(&roles)));
+            }
+            if all.len() > roles.len() {
+                p.requires_behind(&r.address, all);
+            }
             if passthrough {
                 fields.push(Field::Passthrough);
             }

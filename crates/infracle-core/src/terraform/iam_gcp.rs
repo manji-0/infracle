@@ -16,14 +16,17 @@ use super::iam_sets::{identity_base, Draft, Item, Outside};
 use super::images;
 use super::messaging::Notes;
 use super::proves::{Fact::*, Proves, Proves::*};
+use super::pubsub::callees;
 use super::pubsub::{first, full_name, google_managed, policy_bindings};
 use super::skeleton::{Deed, Grantee, Hold, Identity, KeyNeed, Proof};
 use super::state::{Address, Resource};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+mod calls;
 mod deny;
 mod gke;
+pub(super) mod holders;
 mod marks;
 mod reads;
 mod repositories;
@@ -89,6 +92,9 @@ enum Kind {
     Kubernetes,
     /// The same, where whoever gets onto a node is in it.
     Nodes,
+    /// The calls of a Cloud Run service or of a function: the channel of whoever may call it (docs/callers.md,
+    /// Specification of P54d).
+    Calls,
     /// Each identity of the workload pools of the projects the grant covers.
     Pools,
     /// The same, of those projects that hold a cluster.
@@ -796,7 +802,8 @@ pub(super) fn rows_written() -> impl Iterator<Item = (String, Proves)> {
 /// does (docs/managed-templates.md, Decision 13).
 fn rows() -> impl Iterator<Item = RowOf> {
     let own = ROWS.iter().map(|(p, d, k, i, _, x)| (*p, *d, *k, *i, *x));
-    let more = gke::rows().chain(reads::rows()).chain(repositories::rows());
+    let more = gke::rows().chain(reads::rows());
+    let more = more.chain(repositories::rows()).chain(calls::rows());
     own.chain(more).chain([
         ("cloudsql.users.create", Deed::Write, Kind::Sql, false, No),
         ("cloudsql.users.update", Deed::Read, Kind::Sql, false, No),
@@ -882,6 +889,7 @@ pub(super) fn reads(permission: &str, compute: &str) -> bool {
             | Kind::PoolsOfClusters => Some("gke"),
             Kind::Account
             | Kind::Topic
+            | Kind::Calls
             | Kind::Sql
             | Kind::Bucket
             | Kind::Secret
@@ -913,13 +921,14 @@ pub(super) fn read_permissions() -> Vec<&'static str> {
     out.extend(gke::seconds());
     out.extend(repositories::seconds());
     out.extend(deny::DENY_ADMIN_PERMISSIONS);
+    out.extend(calls::BESIDE);
     out.sort_unstable();
     out.dedup();
     out
 }
 
 /// The grant resource types the sets are read from.
-pub(super) const GRANTS: [&str; 51] = [
+pub(super) const GRANTS: [&str; 54] = [
     "google_project_iam_member",
     "google_project_iam_binding",
     "google_project_iam_policy",
@@ -941,6 +950,9 @@ pub(super) const GRANTS: [&str; 51] = [
     "google_cloud_run_v2_service_iam_member",
     "google_cloud_run_v2_service_iam_binding",
     "google_cloud_run_v2_service_iam_policy",
+    "google_cloud_run_service_iam_member",
+    "google_cloud_run_service_iam_binding",
+    "google_cloud_run_service_iam_policy",
     "google_cloud_run_v2_job_iam_member",
     "google_cloud_run_v2_job_iam_binding",
     "google_cloud_run_v2_job_iam_policy",
@@ -1103,7 +1115,12 @@ enum Scope<'a> {
     /// A service account, a topic, a service, a function or an instance of the state.
     Resource(&'a Address),
     /// A subscription, which folds into its topic: only consuming applies.
-    Subscription(&'a Address),
+    Subscription {
+        topic: Option<&'a Address>,
+        of: &'a Address,
+    },
+    /// The services of Cloud Run that a name is, or may be, of. A function among them is named by the service below it.
+    Services(Vec<&'a Address>),
     /// The secrets, keys, services, functions or instances a name may stand for, where the state does not settle which.
     Each(Vec<&'a Address>),
     /// A key ring, by its keys.
@@ -1118,7 +1135,8 @@ impl Scope<'_> {
         matches!(
             self,
             Scope::Resource(_)
-                | Scope::Subscription(_)
+                | Scope::Subscription { .. }
+                | Scope::Services(_)
                 | Scope::Each(_)
                 | Scope::Ring(_)
                 | Scope::Outside(_)
@@ -1173,6 +1191,8 @@ pub(super) struct Reading<'p, 'a> {
     /// The projects and folders the state does not place, each with a folder or an organization that a
     /// grant is on and that may be above it.
     assumed: BTreeSet<(Identity, Identity)>,
+    /// The calls of what anyone may call but for its ingress, which some permissions open.
+    opens: BTreeSet<Address>,
 }
 
 /// The Google APIs Service Agent or the legacy Cloud Build service account of a project
@@ -1265,6 +1285,12 @@ impl Homes {
 
 impl<'p, 'a> Reading<'p, 'a> {
     pub(super) fn new(p: &'p Pass<'a>, notes: &'p mut Notes, outside: &'p mut Outside) -> Self {
+        Self::when(p, notes, outside, false)
+    }
+
+    /// `early`: before the topics, the services and the functions are declared, and with them the calls of each that
+    /// somebody makes. All but those calls are declared later whatever is read.
+    fn when(p: &'p Pass<'a>, notes: &'p mut Notes, outside: &'p mut Outside, early: bool) -> Self {
         let ids: &'a Ids<'a> = p.ids;
         let accounts: Vec<&'a Resource> = ids.of_type("google_service_account").to_vec();
         let kinds = [
@@ -1285,12 +1311,18 @@ impl<'p, 'a> Reading<'p, 'a> {
             (SECRETS[1], Kind::Secret),
             (CRYPTO_KEY, Kind::Key),
             (images::DOCKER, Kind::Repository),
+            (callees::CALLS[0], Kind::Calls),
+            (callees::CALLS[1], Kind::Calls),
         ];
         let types: Vec<&str> = kinds.iter().map(|(t, _)| *t).collect();
         let declared = ids
             .of_types(&types)
             .into_iter()
-            .filter(|r| r.tf_type == "google_service_account" || p.is_declared(&r.address))
+            .filter(|r| {
+                r.tf_type == "google_service_account"
+                    || is_there(p, r)
+                    || (early && callees::CALLS.contains(&r.tf_type.as_str()))
+            })
             .map(|r| {
                 let kind = kinds.iter().find(|(t, _)| *t == r.tf_type).unwrap().1;
                 (&r.address, kind, project_in(ids, r))
@@ -1315,6 +1347,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             signing: None,
             pools: Vec::new(),
             assumed: BTreeSet::new(),
+            opens: p.opens().clone(),
         }
     }
 
@@ -1428,6 +1461,23 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
+    /// Every grant that is read, in the order of the state, those that the import assumes after them: the default role of
+    /// each default account of Compute Engine and of each agent that a row acts as.
+    fn read_grants(&mut self) -> Vec<Grant<'a>> {
+        let types = self.ids.of_types(&GRANTS).into_iter();
+        let mut grants: Vec<Grant<'a>> = types.flat_map(|r| self.grants_of(r)).collect();
+        grants.extend(self.list_grants());
+        self.assume_places(&grants);
+        self.find_pools(&grants);
+        self.find_runtime(&grants);
+        grants.extend(self.editor_grants());
+        // The accounts Google creates and grants by itself that the rows act as, with the role
+        // each holds by default (Decision 12).
+        self.find_agents(&grants);
+        grants.extend(self.agent_grants());
+        grants
+    }
+
     /// The sets of the service accounts, in state order, then the sets the members may create;
     /// the identities go to `outside`.
     pub(super) fn sets(&mut self) -> Vec<Draft> {
@@ -1444,22 +1494,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             d.deny = self.doubt_account(r);
             drafts.push(d);
         }
-        let grants: Vec<Grant<'a>> = self
-            .ids
-            .of_types(&GRANTS)
-            .into_iter()
-            .flat_map(|r| self.grants_of(r))
-            .collect();
-        let mut grants = grants;
-        grants.extend(self.list_grants());
-        self.assume_places(&grants);
-        self.find_pools(&grants);
-        self.find_runtime(&grants);
-        grants.extend(self.editor_grants());
-        // The accounts Google creates and grants by itself that the rows act as, with the role
-        // each holds by default (Decision 12).
-        self.find_agents(&grants);
-        grants.extend(self.agent_grants());
+        let grants = self.read_grants();
+        self.note_invokers(&grants);
         let projects = self.covered(&grants);
         let grants = self.with_convenience(grants, &projects);
         // The members of each custom role (Decisions 8 and 12).
@@ -1739,6 +1775,8 @@ impl<'p, 'a> Reading<'p, 'a> {
             let covers = |r: &Resource| match &g.scope {
                 Scope::Resource(a) => **a == r.address,
                 Scope::Each(those) => those.contains(&&r.address),
+                // What the service below a function gives on it says its row.
+                Scope::Services(those) => those.contains(&&r.address) && r.tf_type == SERVICE,
                 _ if on_resource => false,
                 _ => project_of_resource(r).is_none_or(|p| projects.iter().any(|x| x == p)),
             };
@@ -2397,6 +2435,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                     }
                 }
                 let mut proof = self.proof(g, proves, &target);
+                if Self::is_on_function(&g.scope, permission) && kind == Kind::Calls {
+                    proof = Proof::Assumed;
+                }
                 if indirect {
                     proof = self.notes.gives(
                         &g.owner,
@@ -2453,7 +2494,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         }
-        (items, active && held.is_empty())
+        (items, active && held.iter().all(|p| self.is_idle(p)))
     }
 
     /// The declarations or accounts of `kind` under `scope`.
@@ -2509,6 +2550,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .map(|a| a.identity.clone())
                     .collect();
             }
+            Kind::Calls => return self.calls_under(scope, permission),
             Kind::Signing => {
                 let projects = self.projects_under(scope);
                 return self
@@ -2613,7 +2655,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect();
         // A permission on another resource than the one granted on gives nothing.
         let above = match scope {
-            Scope::Resource(_) | Scope::Each(_) => {
+            Scope::Resource(_) | Scope::Each(_) | Scope::Services(_) => {
                 ABOVE.contains(&permission) || reads::LISTS.contains(&permission)
             }
             Scope::Ring(_) => permission == PROPOSALS,
@@ -2630,8 +2672,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .filter(|(_, p)| match p {
                         Some(p) => projects.iter().any(|x| x == p),
                         // A store whose project the state does not give may be of any (toward
-                        // reachable); a note says so.
-                        None => kind.is_store(),
+                        // reachable); a note says so. So may a topic.
+                        None => kind.is_store() || kind == Kind::Topic,
                     })
                     .map(|(a, _)| resource(a))
                     .collect()
@@ -2648,10 +2690,16 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .filter(|(d, _)| those.contains(d))
                 .map(|(a, _)| resource(a))
                 .collect(),
-            Scope::Subscription(topic) if permission == "pubsub.subscriptions.consume" => {
-                vec![resource(topic)]
+            // On the function, what a permission of Cloud Run does to the service below it.
+            Scope::Services(those) => of_kind
+                .into_iter()
+                .filter(|(d, _)| those.contains(d) && permission.starts_with("run."))
+                .map(|(a, _)| resource(a))
+                .collect(),
+            Scope::Subscription { topic, .. } if permission == "pubsub.subscriptions.consume" => {
+                topic.iter().map(|t| resource(t)).collect()
             }
-            Scope::Subscription(_) | Scope::Outside(_) => Vec::new(),
+            Scope::Subscription { .. } | Scope::Outside(_) => Vec::new(),
         }
     }
 
@@ -2665,8 +2713,8 @@ impl<'p, 'a> Reading<'p, 'a> {
         (projects, proof)
     }
 
-    /// The grants of one resource, one per member.
-    fn grants_of(&mut self, r: &'a Resource) -> Vec<Grant<'a>> {
+    /// What one resource of [`GRANTS`] is on, where the state holds that, and whether it surely is.
+    fn scope_of_grant(&mut self, r: &'a Resource) -> (Option<Scope<'a>>, Proof) {
         let a = &r.attrs;
         let project = a.text("project");
         let t = r.tf_type.as_str();
@@ -2714,8 +2762,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
         } else if t.starts_with("google_pubsub_topic_iam_") {
-            let key = full_name(a.text("topic").unwrap_or_default(), project, "topics");
-            self.topic(&key).map(Scope::Resource)
+            let (found, sure) = self.topics_named(a.text("topic"), project);
+            proof = Proof::when(sure);
+            match found[..] {
+                [] => None,
+                [one] => Some(Scope::Resource(one)),
+                _ => Some(Scope::Each(found)),
+            }
         } else if t.starts_with("google_pubsub_subscription_iam_") {
             let key = full_name(
                 a.text("subscription").unwrap_or_default(),
@@ -2732,15 +2785,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                         "subscriptions",
                     ) == key
                 })
-                .and_then(|s| {
-                    let topic = full_name(
-                        s.attrs.text("topic").unwrap_or_default(),
-                        s.attrs.text("project"),
-                        "topics",
-                    );
-                    self.topic(&topic)
+                .map(|s| {
+                    let topic = s.attrs.text("topic");
+                    let (topics, _) = self.topics_named(topic, s.attrs.text("project"));
+                    Scope::Subscription {
+                        topic: topics.first().copied(),
+                        of: &s.address,
+                    }
                 })
-                .map(Scope::Subscription)
         } else if let Some(thing) = Thing::of(t) {
             self.scope_of_thing(r, thing).map(|(scope, sure)| {
                 proof = sure;
@@ -2763,40 +2815,26 @@ impl<'p, 'a> Reading<'p, 'a> {
         } else {
             unreachable!("a grant type of GRANTS: {t}")
         };
-        let Some(scope) = scope else {
+        (scope, proof)
+    }
+
+    /// The grants of one resource, one per member.
+    fn grants_of(&mut self, r: &'a Resource) -> Vec<Grant<'a>> {
+        let (Some(scope), proof) = self.scope_of_grant(r) else {
             return Vec::new();
         };
-        let grant = |role: &str, member: &str, condition: Option<String>| Grant {
-            scope: scope.clone(),
-            role: role.to_string(),
-            member: member.to_string(),
-            condition,
-            proof,
-            owner: Cow::Borrowed(&r.address),
-        };
-        if t.ends_with("_iam_policy") {
-            return policy_bindings(a.text("policy_data"))
-                .into_iter()
-                .flat_map(|(role, members, condition)| {
-                    members
-                        .into_iter()
-                        .map(|m| grant(&role, &m, condition.clone()))
-                        .collect::<Vec<_>>()
-                })
-                .collect();
+        let mut out = Vec::new();
+        for (role, members, condition) in bindings_of(r) {
+            out.extend(members.into_iter().map(|member| Grant {
+                scope: scope.clone(),
+                role: role.clone(),
+                member,
+                condition: condition.clone(),
+                proof,
+                owner: Cow::Borrowed(&r.address),
+            }));
         }
-        let condition = first(a, "condition")
-            .filter(|c| !c.is_empty())
-            .map(|c| c.text("title").unwrap_or_default().to_string());
-        let role = a.text("role").unwrap_or_default();
-        let members = match a.text("member") {
-            Some(m) if t.ends_with("_member") => vec![m],
-            _ => a.texts("members"),
-        };
-        members
-            .into_iter()
-            .map(|m| grant(role, m, condition.clone()))
-            .collect()
+        out
     }
 
     /// The secret, the key, the keys of the ring, the service, the function or the instance that a grant is on. One whose name the state
@@ -2833,7 +2871,20 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Same::No => {}
             }
         }
-        let named = r.attrs.text(thing.named_by()).unwrap_or_default();
+        if thing == Thing::Service {
+            // A function of the 2nd generation is a service as well.
+            for calls in self.ids.of_type(callees::CALLS[1]) {
+                let Some(function) = callees::of(self.ids, &calls.address) else {
+                    continue;
+                };
+                match callees::is_below(self.ids, &names, calls) {
+                    Same::Yes => sure.push(&function.address),
+                    Same::Maybe => maybe.push(&function.address),
+                    Same::No => {}
+                }
+            }
+        }
+        let named = r.attrs.text(thing.named_by(&r.tf_type)).unwrap_or_default();
         if names.is_empty() {
             proof = self.notes.gives(
                 &r.address,
@@ -2875,26 +2926,24 @@ impl<'p, 'a> Reading<'p, 'a> {
         sure.extend(maybe);
         let scope = match (thing, &sure[..]) {
             (Thing::Ring, _) => Scope::Ring(sure),
+            (Thing::Service, those) if those.iter().any(|a| a.tf_type() == FUNCTION) => {
+                Scope::Services(sure)
+            }
             (_, [one]) => Scope::Resource(one),
             _ => Scope::Each(sure),
         };
         Some((scope, proof))
     }
 
-    /// The declared topic of a full name.
-    fn topic(&self, key: &str) -> Option<&'a Address> {
-        self.ids
-            .of_type("google_pubsub_topic")
-            .iter()
-            .filter(|t| self.p.is_declared(&t.address))
-            .rfind(|t| {
-                full_name(
-                    t.attrs.text("name").unwrap_or_default(),
-                    t.attrs.text("project"),
-                    "topics",
-                ) == key
-            })
-            .map(|t| &t.address)
+    /// The topics that `text` names, beside a `project`: the one that it surely is, else each that it may be.
+    fn topics_named(&self, text: Option<&str>, project: Option<&str>) -> (Vec<&'a Address>, bool) {
+        let mut found = callees::topics_named(self.ids, text, project);
+        // The last of two of one name.
+        if let Some(last) = found.iter().rposition(|(_, same)| *same == Same::Yes) {
+            return (vec![&found.swap_remove(last).0.address], true);
+        }
+        found.retain(|_| text.is_some());
+        (found.into_iter().map(|(t, _)| &t.address).collect(), false)
     }
 
     /// The `runsAs` of the compute: the service accounts it runs as, or may, each a set of the state or an
@@ -3363,13 +3412,37 @@ pub(super) fn default_label(ids: &Ids<'_>, project: &str) -> String {
     }
 }
 
+/// Whether the resource is declared, or is once the topics, the services and the functions are, as each of them is.
+fn is_there(p: &Pass<'_>, r: &Resource) -> bool {
+    ["google_pubsub_topic", SERVICE, FUNCTION].contains(&r.tf_type.as_str())
+        || p.is_declared(&r.address)
+}
+
+/// The bindings of a resource of [`GRANTS`]: a role, its members and the title of its condition.
+fn bindings_of(r: &Resource) -> Vec<(String, Vec<String>, Option<String>)> {
+    let a = &r.attrs;
+    if r.tf_type.ends_with("_iam_policy") {
+        return policy_bindings(a.text("policy_data"));
+    }
+    let condition = first(a, "condition")
+        .filter(|c| !c.is_empty())
+        .map(|c| c.text("title").unwrap_or_default().to_string());
+    let role = a.text("role").unwrap_or_default().to_string();
+    let members = match a.text("member") {
+        Some(m) if r.tf_type.ends_with("_member") => vec![m],
+        _ => a.texts("members"),
+    };
+    let members = members.into_iter().map(str::to_string).collect();
+    vec![(role, members, condition)]
+}
+
 /// What the compute of the state that is declared runs as.
 fn runs_of<'a>(p: &Pass<'a>) -> Vec<(&'a Resource, Vec<Runs<'a>>)> {
     let ids: &'a Ids<'a> = p.ids;
     let types = [INSTANCE, SERVICE, FUNCTION];
     let declared = ids.of_types(&types).into_iter();
     let mut out: Vec<(&'a Resource, Vec<Runs<'a>>)> = declared
-        .filter(|r| p.is_declared(&r.address))
+        .filter(|r| is_there(p, r))
         .map(|r| {
             let runs = match r.tf_type.as_str() {
                 INSTANCE => compute_gcp::of_machine(r).unwrap_or(Runs::Unknown {
@@ -3481,7 +3554,8 @@ fn project_of_resource(r: &Resource) -> Option<&str> {
 }
 
 /// The project of a resource by its id: that of a secret or a key by any of its names
-/// ([`gcp_names::home`]), and of any other as the state writes it.
+/// ([`gcp_names::home`]), of a topic, a service or a function by its full name where it has no `project`, and of any
+/// other as the state writes it.
 fn project_in<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
     let t = r.tf_type.as_str();
     if SECRETS.contains(&t) || [CRYPTO_KEY, images::DOCKER].contains(&t) {
@@ -3489,6 +3563,8 @@ fn project_in<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
     } else if compute_gcp::KINDS.contains(&t) || gcp_names::INSTANCE_TEMPLATES.contains(&t) {
         let written = gcp_names::projects_written(r);
         gcp_names::project_of(ids, r).or(written.first().copied())
+    } else if ["google_pubsub_topic", SERVICE, FUNCTION].contains(&t) {
+        project_of_resource(r).or_else(|| callees::project_in_id(r))
     } else {
         project_of_resource(r)
     }

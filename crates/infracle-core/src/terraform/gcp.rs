@@ -12,6 +12,7 @@
 //! rules share (the default route of each network, the instances of each backend service).
 
 use super::build::{path, require, BuildError, Ids, Pass};
+use super::pubsub::{callees::Callee, groups};
 use super::skeleton::{Field, Fulfil, Identity, Preset, RouteEntry, RouteKey, Target, Ty, Wrap};
 use super::state::{Address, Attrs, Resource};
 use std::collections::HashMap;
@@ -161,6 +162,8 @@ impl<'a> Gcp<'a> {
             internet.insert(&net.address, to_gateway);
         }
 
+        let callees = Callee::all(ids);
+        let groups = groups::of_state(ids, &callees);
         let mut backends = Vec::new();
         for service in ids.of_types(&BACKEND_SERVICES) {
             let mut instances: Vec<&'a Resource> = Vec::new();
@@ -198,6 +201,8 @@ impl<'a> Gcp<'a> {
                             }
                         }
                     }
+                    // A service or a function is behind it (pubsub/groups.rs).
+                    None if groups.iter().any(|g| groups::is_group(ids, group, g.of)) => {}
                     None => {
                         let managed = ids.of_types(&MANAGED_GROUPS).into_iter().find(|m| {
                             m.attrs
