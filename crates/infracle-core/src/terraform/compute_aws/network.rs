@@ -176,7 +176,8 @@ impl<'a> Reader<'a> {
         if let Some(lack) = lack {
             self.anywhere(&vpcs, at, &mut out);
             out.say(format!(
-                "{lack}; it is read as in each subnet there that the state holds, and on the Internet; \
+                "{lack}; an attacker is read as in each subnet there that the state holds and on the Internet, and no \
+                 flow uses them; \
                  {NARROW_ATTACHES}"
             ));
         }
@@ -240,7 +241,8 @@ impl<'a> Reader<'a> {
         self.anywhere(&vpcs, at, &mut out);
         self.any_group(&vpcs, at, &mut out);
         out.say(format!(
-            "{lack}; it is read as in each subnet there that the state holds and on the Internet, and as open to anyone \
+            "{lack}; an attacker is read as in each subnet there that the state holds and on the Internet, no flow uses \
+             them, and it is open to anyone \
              the routes carry; an override of its attaches and its guardedBy narrows it"
         ));
         out
@@ -320,7 +322,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The network of the tasks that `from`, a service or a task set, runs: its own with the mode `awsvpc`, and that
-    /// of the hosts with each other, "exposed container ports are mapped directly" to the host's.
+    /// of the hosts with each other, "exposed container ports are mapped directly" to the host's. `hosts` says what of
+    /// it is sure.
     pub(super) fn tasks_place(
         &self,
         from: &'a Attrs,
@@ -334,7 +337,7 @@ impl<'a> Reader<'a> {
             Block::None => {
                 let own_card = |d: &&Resource| d.attrs.text("network_mode") == Some("awsvpc");
                 match hosts {
-                    Some(hosts) if !definitions.iter().any(own_card) => hosts.clone().assumed(),
+                    Some(hosts) if !definitions.iter().any(own_card) => hosts.clone(),
                     _ => self.unknown_place(None, at, lack),
                 }
             }

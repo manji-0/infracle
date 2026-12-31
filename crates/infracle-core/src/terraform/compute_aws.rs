@@ -1499,14 +1499,28 @@ impl<'a> Reader<'a> {
         if t.of.tf_type == EXPRESS {
             return self.express_place(t.of, &t.at);
         }
-        let mut hosts = t.hosts.place.clone();
-        for m in &t.hosts.machines {
-            let one = match groups.iter().find(|g| g.of.address == m.address) {
+        let machines = t.hosts.machines.iter().map(|m| {
+            match groups.iter().find(|g| g.of.address == m.address) {
                 Some(g) => g.place.clone(),
                 None => self.instance_place(m),
-            };
-            hosts.get_or_insert_default().add(one);
-        }
+            }
+        });
+        let machines: Vec<At<'a>> = machines.collect();
+        // It runs on one of its hosts, so it is surely on what each of them is on.
+        let shared = match t.hosts.untied || t.hosts.bare {
+            true => Vec::new(),
+            false => At::shared(&machines),
+        };
+        let all = t.hosts.place.iter().cloned().chain(machines);
+        let hosts = all.reduce(|mut all, one| {
+            all.add(one);
+            all
+        });
+        let hosts = hosts.map(|h| {
+            let mut hosts = h.assumed();
+            shared.into_iter().for_each(|n| hosts.on(n, true));
+            hosts
+        });
         if t.of.tf_type == DEFINITION {
             return self.definition_place(&hosts, &t.at);
         }

@@ -142,7 +142,8 @@ impl<'a> Nets<'a, '_> {
                 (None, None) => "the state does not give its network".to_string(),
             };
             out.at.say(format!(
-                "{lack}; it is read as in each network and subnetwork of the state that it may be in; {NARROW}"
+                "{lack}; it is written as uncertain(...) in each network and subnetwork of the state that it may be in, which an \
+                 attacker uses and no flow does; {NARROW}"
             ));
         }
         out.networks

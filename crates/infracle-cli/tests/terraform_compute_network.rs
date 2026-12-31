@@ -45,6 +45,7 @@ struct Import {
     dir: tempfile::TempDir,
     /// Without the marks.
     out: String,
+    marked: String,
     state: String,
 }
 
@@ -60,6 +61,7 @@ fn import(resources: Vec<Value>) -> Import {
     Import {
         dir,
         out: unmarked(&path, &run.stdout),
+        marked: run.stdout,
         state: path,
     }
 }
@@ -454,6 +456,124 @@ fn a_task_without_a_network_of_its_own_is_on_its_hosts() {
         "aws_ecs_task_definition.app",
         "no service of the state runs it",
     );
+}
+
+/// The `attaches` of `name`, with its marks.
+fn marks(found: &Import, name: &str) -> String {
+    let front = format!("const {name}: ");
+    let line = found.marked.lines().find(|l| l.starts_with(&front));
+    let (_, list) = line.unwrap().split_once(" attaches: [").unwrap();
+    list.split(']').next().unwrap().to_string()
+}
+
+#[test]
+fn a_task_is_surely_on_what_all_of_its_hosts_are_on() {
+    let provider = |name: &str| {
+        let group = arn(
+            "autoscaling",
+            &format!("autoScalingGroup:1:autoScalingGroupName/{name}"),
+        );
+        res(
+            &format!("aws_ecs_capacity_provider.{name}"),
+            json!({"name": name, "region": R, "arn": arn("ecs", &format!("capacity-provider/{name}")),
+                   "auto_scaling_group_provider": [{"auto_scaling_group_arn": group}]}),
+        )
+    };
+    let hosts = |name: &str, subnets: Value| {
+        let mut out = group();
+        out["address"] = json!(format!("aws_autoscaling_group.{name}"));
+        for (key, value) in [
+            ("name", json!(name)),
+            ("id", json!(name)),
+            ("vpc_zone_identifier", subnets),
+        ] {
+            out["values"][key] = value;
+        }
+        out["values"]["arn"] = json!(arn(
+            "autoscaling",
+            &format!("autoScalingGroup:1:autoScalingGroupName/{name}")
+        ));
+        out["name"] = json!(name);
+        out
+    };
+    let on = |providers: Value, more: Vec<Value>| {
+        let task = put(&service(json!([])), "launch_type", Some(Value::Null));
+        let task = put(&task, "capacity_provider_strategy", Some(providers));
+        let own = vec![
+            role(),
+            profile(),
+            template(),
+            definition(json!("bridge")),
+            task,
+        ];
+        import([vpc(), own, more].concat())
+    };
+    let one = json!([{"capacity_provider": "g"}]);
+    let two = json!([{"capacity_provider": "g"}, {"capacity_provider": "h"}]);
+    let g = || vec![provider("g"), hosts("g", json!(["open"]))];
+    let app = "EcsServiceApp";
+    let found = on(one.clone(), g());
+    assert_eq!(marks(&found, app), "SubnetOpen");
+    // So a flow of it goes as one of its hosts does.
+    let flow = "const F: Flow = { label: \"f\", from: EcsServiceApp, to: SubnetShut }\n";
+    let run = found.run("check", flow);
+    assert!(!run.stdout.contains("error["), "{}", run.stdout);
+    let h = |subnets: Value| [g(), vec![provider("h"), hosts("h", subnets)]].concat();
+    let found = on(two.clone(), h(json!(["open", "shut"])));
+    assert_eq!(marks(&found, app), "SubnetOpen, uncertain(SubnetShut)");
+    let found = on(two.clone(), h(json!(["shut"])));
+    assert_eq!(
+        marks(&found, app),
+        "uncertain(SubnetOpen), uncertain(SubnetShut)"
+    );
+    // A host that the state does not show may be anywhere.
+    let found = on(two, g());
+    assert!(marks(&found, app).contains("uncertain(SubnetOpen)"));
+    assert!(marks(&found, app).contains("uncertain(Internet)"));
+    let run = found.run("check", flow);
+    assert!(run.stdout.contains("error[NotAttached]"), "{}", run.stdout);
+}
+
+#[test]
+fn a_network_that_the_state_does_not_prove_is_marked() {
+    let network = |subnets: Value| json!([{"subnets": subnets, "security_groups": ["web"], "assign_public_ip": false}]);
+    let of = |subnets: Value| {
+        let own = vec![
+            role(),
+            definition(json!("awsvpc")),
+            service(network(subnets)),
+        ];
+        import([vpc(), own].concat())
+    };
+    let app = "EcsServiceApp";
+    assert_eq!(marks(&of(json!(["shut"])), app), "SubnetShut");
+    let one = of(json!(["shut", "gone"]));
+    assert_eq!(
+        marks(&one, app),
+        "SubnetShut, uncertain(VpcOwn), uncertain(SubnetOpen), uncertain(Internet)"
+    );
+    // A file from before the marks is out of date, and an override settles them.
+    let marked = "uncertain(VpcOwn), uncertain(SubnetOpen), uncertain(Internet)";
+    let old = one.marked.replace(marked, "VpcOwn, SubnetOpen, Internet");
+    assert_ne!(old, one.marked);
+    std::fs::write(one.dir.path().join("generated.infra"), old).unwrap();
+    let run = one.run("drift", "");
+    assert!(
+        run.stdout.contains("[DriftMismatch]") || run.stderr.contains("[DriftMismatch]"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    std::fs::write(one.dir.path().join("generated.infra"), &one.marked).unwrap();
+    for on in ["SubnetShut", "SubnetShut, SubnetOpen"] {
+        let run = one.run("drift", &format!("override {app} {{ attaches: [{on}] }}\n"));
+        assert!(
+            !format!("{}{}", run.stdout, run.stderr).contains("[Drift"),
+            "{on}: {}{}",
+            run.stdout,
+            run.stderr
+        );
+    }
 }
 
 #[test]

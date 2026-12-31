@@ -148,6 +148,17 @@ impl<'a> At<'a> {
         }
     }
 
+    /// The networks that each of `all` is surely on.
+    pub(super) fn shared(all: &[At<'a>]) -> Vec<&'a Address> {
+        let Some((first, rest)) = all.split_first() else {
+            return Vec::new();
+        };
+        let sure = |at: &At<'a>, n: &Address| at.networks.iter().any(|(x, sure)| *sure && *x == n);
+        let networks = first.networks.iter().map(|(n, _)| *n);
+        let shared = networks.filter(|n| sure(first, n) && rest.iter().all(|at| sure(at, n)));
+        shared.collect()
+    }
+
     /// The same place where it only may be that the thing is there. What it says is said of the other thing.
     pub(super) fn assumed(mut self) -> Self {
         self.networks.iter_mut().for_each(|(_, sure)| *sure = false);
@@ -195,7 +206,10 @@ impl<'a> Position<'a> {
         let mut targets = Vec::new();
         let mut may_go = BTreeSet::new();
         for (network, sure) in &at.networks {
-            targets.push(Target::Resource((*network).clone()));
+            targets.push(match sure {
+                true => Target::Resource((*network).clone()),
+                false => Target::MayBeOn((*network).clone()),
+            });
             if !sure {
                 may_go.insert((*network).clone());
             }

@@ -1192,12 +1192,13 @@ Each attribute below is in the schema of its provider (`hashicorp/aws` 6.75.0, `
 - **An unknown security group** is every group of the VPC, and `UnknownRules`, a firewall that admits everybody whom the routes carry.
 - **A component that may be in a network the state does not hold** reaches each other one of that kind, and they reach it.
 - **A rule that admits a private range** admits also the components that may have an address there, in a subnet that the state does not hold. A range of a VPC that the component is surely not in admits nothing more.
+- **Each network that is only assumed has the mark `uncertain(...)`** (P65). An attacker uses it, and a flow does not ([network.md](./network.md#attachments-that-may-be-missing)). Before, a flow of a service whose subnet was missing went over every subnet of the VPC, and outlived its own.
 - Each has a note that names the attribute and the override that narrows it.
 
 | Kind | Network | Guard | Null, absent, empty |
 |---|---|---|---|
 | ECS service, task set, `awsvpc` | `network_configuration.subnets` | `.security_groups` | The block null or absent: unknown, and its hosts. `[]` with `awsvpc`: unknown. `security_groups: []`: the default group of the VPC, and unknown where the state does not name that |
-| The same with `bridge`, `host`, or null | Those of its hosts, assumed | Those of its hosts | `network_mode` null is `bridge`. Hosts that the state does not show: unknown |
+| The same with `bridge`, `host`, or null | Those of its hosts: proved for what every host is on, where the state ties the service to groups of machines by its capacity providers; assumed otherwise | Those of its hosts, assumed | `network_mode` null is `bridge`. Hosts that the state does not show: unknown |
 | The same, started by something else | What a target of an EventBridge rule, a schedule, a pipe or an `ecs:runTask` of a state machine gives, assumed, beside its own | The same | A network that is not given, or that a run gives (`$.` or `{% %}`): unknown. A definition that is not given: any service of the account and Region |
 | Task definition that no service runs | Unknown, and its hosts | Unknown | Always, by its kind |
 | Express service | `network_configuration` | The same, and `UnknownRules` for the load balancer that ECS makes | Null or `[]`: the default VPC, which no attribute names: unknown |
