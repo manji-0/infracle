@@ -827,3 +827,58 @@ fn a_mark_that_the_state_has_come_to_settle_is_drift() {
         assert!(!said.contains("attaches: model"), "{said}");
     }
 }
+
+#[test]
+fn an_attacker_on_a_machine_whose_subnet_the_state_does_not_hold_goes_on_in_its_vpc() {
+    let region = json!("ap-northeast-1");
+    let vpc = |name: &str, id: &str| {
+        let values = json!({"id": id, "cidr_block": "10.0.0.0/16", "region": region});
+        resource(&format!("aws_vpc.{name}"), values)
+    };
+    // `open` admits anybody, and `inner` the VPC alone.
+    let group = |name: &str, from: &str| {
+        let rule = json!([{"cidr_blocks": [from], "security_groups": [], "self": false, "from_port": 0, "to_port": 0, "protocol": "-1"}]);
+        let values = json!({"id": format!("sg-{name}"), "name": name, "vpc_id": "vpc-9", "region": region, "ingress": rule});
+        resource(&format!("aws_security_group.{name}"), values)
+    };
+    let link = json!({"id": "p", "subnet_id": "subnet-p", "route_table_id": "rtb-1"});
+    let table = json!({"id": "rtb-1", "vpc_id": "vpc-9", "region": region, "route": []});
+    let vm = |name: &str, subnet: Value, group: &str| {
+        let values = json!({"id": format!("i-{name}"), "subnet_id": subnet, "region": region,
+                            "availability_zone": "ap-northeast-1a", "vpc_security_group_ids": [group]});
+        resource(&format!("aws_instance.{name}"), values)
+    };
+    let state = |subnet: Value, group_of_edge: &str| {
+        import(vec![
+            vpc("main", "vpc-9"),
+            vpc("other", "vpc-8"),
+            aws_subnet("p", "vpc-9"),
+            aws_subnet("far", "vpc-8"),
+            resource("aws_route_table_association.p", link.clone()),
+            resource("aws_route_table.t", table.clone()),
+            group("open", "0.0.0.0/0"),
+            group("inner", "10.0.0.0/16"),
+            vm("edge", subnet, group_of_edge),
+            vm("vm", json!("subnet-p"), "sg-inner"),
+        ])
+        .stands()
+    };
+    let one = |found: &Imported| -> bool {
+        let text =
+            "extends \"./generated.infra\"\nresistsCompromise(InstanceVm, 1).from(Internet)\n";
+        std::fs::write(found.path("intent.infra"), text).unwrap();
+        let said = infracle(&["compromise", &found.path("intent.infra")]).stdout;
+        assert!(said.contains(": met") || said.contains(": unmet"), "{said}");
+        said.contains(": met")
+    };
+    let found = state(json!("subnet-gone"), "sg-open");
+    found
+        .has("attaches: [uncertain(SubnetP), uncertain(VpcMain), uncertain(Internet)]")
+        .has("aws_instance.edge: the state does not hold every subnet of it");
+    assert!(!one(&found));
+    // Its VPC is that of its security group, and any there where the state does not hold that either.
+    state(json!("subnet-gone"), "sg-gone")
+        .has("attaches: [uncertain(SubnetFar), uncertain(SubnetP), uncertain(VpcMain), uncertain(VpcOther), uncertain(Internet)]");
+    // One whose subnet is known is there alone.
+    state(json!("subnet-p"), "sg-open").lacks("uncertain(");
+}

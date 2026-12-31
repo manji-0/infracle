@@ -4,7 +4,7 @@
 
 use super::build::{require, BuildError, Ids, Pass};
 use super::cloudflare;
-use super::compute_aws::{self, may_hold_balancer};
+use super::compute_aws::{self, may_hold};
 use super::compute_gcp;
 use super::datastores;
 use super::gcp;
@@ -741,9 +741,12 @@ fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         let subnet = p.resolve_id(r, "subnet_id", id, "aws_subnet");
         let subnet = subnet.map(|s| Target::Resource(s.address.clone()));
         let internet = on_the_internet(r, &[id], p).then_some(Target::Internet(Proof::Assumed));
-        fields.push(Field::Attaches(
-            subnet.into_iter().chain(internet).collect(),
-        ));
+        let around = match subnet {
+            Some(_) => Vec::new(),
+            None => may_be_beside(r, &[], p),
+        };
+        let attaches = subnet.into_iter().chain(around).chain(internet);
+        fields.push(Field::Attaches(attaches.collect()));
     }
     let roles = target_groups_of(r, p);
     let state = r.attrs.text("instance_state");
@@ -798,6 +801,24 @@ fn target_groups_with<'a>(ids: &Ids<'a>, is_it: impl Fn(&str) -> bool) -> Vec<&'
 /// A load balancer attaches to every subnet it has a node in. It is in its region, or in its one
 /// zone when every subnet is in that zone: a Network Load Balancer may have one, and its node
 /// goes down with the zone (audit C5). No preset fits: `ElbSingleAz` is bound to one zone.
+/// The networks that `r` may be on beside `subnets`, which it is on, because the state does not hold every subnet of it
+/// (docs/terraform.md, Routes that the state does not settle). Says so.
+fn may_be_beside(r: &Resource, subnets: &[&Resource], p: &mut Pass<'_>) -> Vec<Target> {
+    let mut around: BTreeSet<Address> = may_hold(p.ids, r).into_iter().cloned().collect();
+    for s in subnets {
+        around.remove(&s.address);
+    }
+    if !around.is_empty() {
+        p.note(format!(
+            "{}: the state does not hold every subnet of it, so it may be on each network of its VPC there: an attacker \
+             uses them, and no flow does; an override of its attaches settles it",
+            r.address
+        ));
+        p.may_leave_network(&r.address, around.clone());
+    }
+    around.into_iter().map(Target::MayBeOn).collect()
+}
+
 fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let ids = r.attrs.texts("subnets");
     let subnets: Vec<&Resource> = ids
@@ -827,25 +848,14 @@ fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     };
     // "Internet-facing" is what the provider makes of an absent `internal`.
     let is_public = r.attrs.flag("internal") != Some(true) && on_the_internet(r, &named, p);
-    let mut around: BTreeSet<Address> = BTreeSet::new();
-    if !settled {
-        around.extend(may_hold_balancer(p.ids, r).into_iter().cloned());
-        subnets.iter().for_each(|s| {
-            around.remove(&s.address);
-        });
-    }
-    if !around.is_empty() {
-        p.note(format!(
-            "{}: the state does not hold every subnet of it, so it may be on each network of its VPC there: an attacker \
-             uses them, and no flow does; an override of its attaches settles it",
-            r.address
-        ));
-        p.may_leave_network(&r.address, around.clone());
-    }
+    let around = match settled {
+        true => Vec::new(),
+        false => may_be_beside(r, &subnets, p),
+    };
     let attaches = subnets
         .iter()
         .map(|s| Target::Resource(s.address.clone()))
-        .chain(around.into_iter().map(Target::MayBeOn))
+        .chain(around)
         .chain(is_public.then_some(Target::Internet(Proof::Assumed)))
         .collect();
     p.declare(

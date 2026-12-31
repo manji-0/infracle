@@ -68,16 +68,17 @@ fn networks_there<'a>(ids: &Ids<'a>, vpcs: &BTreeSet<&str>, at: &Place<'_>) -> V
     known.chain(subnets).map(|r| &r.address).collect()
 }
 
-/// The networks of the state that the load balancer `lb` may be on where the state does not settle its subnets: those of
-/// its VPC, which it gives itself, or a subnet or a security group of it.
-pub(in super::super) fn may_hold_balancer<'a>(ids: &Ids<'a>, lb: &Resource) -> Vec<&'a Address> {
-    let mut vpcs: BTreeSet<&str> = lb.attrs.text("vpc_id").into_iter().collect();
+/// The networks of the state that `r`, a load balancer or an instance, may be on where the state does not settle its
+/// subnets: those of its VPC, which a load balancer gives itself, or a subnet or a security group of `r`.
+pub(in super::super) fn may_hold<'a>(ids: &Ids<'a>, r: &Resource) -> Vec<&'a Address> {
+    let mut vpcs: BTreeSet<&str> = r.attrs.text("vpc_id").into_iter().collect();
     if vpcs.is_empty() {
-        let named = ["subnets", "security_groups"].map(|key| lb.attrs.texts(key));
+        let named =
+            ["subnets", "security_groups", "vpc_security_group_ids"].map(|k| r.attrs.texts(k));
         let named = named.iter().flatten().filter_map(|id| ids.by_id(id));
         vpcs.extend(named.filter_map(|r| r.attrs.text("vpc_id")));
     }
-    networks_there(ids, &vpcs, &Place::of(lb))
+    networks_there(ids, &vpcs, &Place::of(r))
 }
 
 impl<'a> Reader<'a> {

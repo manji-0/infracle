@@ -12,7 +12,7 @@
 mod aws_auth;
 mod eks;
 mod network;
-pub(super) use network::may_hold_balancer;
+pub(super) use network::may_hold;
 
 pub(super) use eks::{Admitted, Caller};
 
