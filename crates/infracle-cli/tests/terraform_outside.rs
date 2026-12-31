@@ -183,6 +183,31 @@ fn a_part_with_a_public_address_in_a_vpc_that_the_state_only_names_is_on_the_int
     }
 }
 
+#[test]
+fn a_public_address_that_a_machine_loses_or_gets_is_drift() {
+    let state = |ip: &str| {
+        let vm = json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": "ap-northeast-1a",
+                        "region": "ap-northeast-1", "vpc_security_group_ids": [], "public_ip": ip});
+        import(vec![
+            aws_subnet("a", "vpc-9"),
+            resource("aws_instance.vm", vm),
+        ])
+    };
+    let (with, without) = (state("203.0.113.5"), state(""));
+    for (model, now) in [(&with, &without), (&without, &with)] {
+        let run = infracle(&[
+            "drift",
+            &model.path("generated.infra"),
+            &now.path("state.json"),
+        ]);
+        let said = format!("{}{}", run.stdout, run.stderr);
+        assert!(
+            said.contains("DriftMismatch") && said.contains("InstanceVm"),
+            "{said}"
+        );
+    }
+}
+
 fn aws_subnet(name: &str, vpc: &str) -> Value {
     resource(
         &format!("aws_subnet.{name}"),

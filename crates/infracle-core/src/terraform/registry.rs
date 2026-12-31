@@ -462,8 +462,8 @@ pub(super) fn public_outside(r: &Resource, subnets: &[&Resource], p: &mut Pass<'
     }
     p.compare_internet(r);
     let flags = ["associate_public_ip_address", "publicly_accessible"];
-    let is_public = r.attrs.text("public_ip").is_some_and(|ip| !ip.is_empty())
-        || flags.iter().any(|f| r.attrs.flag(f) == Some(true));
+    let is_public =
+        r.attrs.text("public_ip").is_some() || flags.iter().any(|f| r.attrs.flag(f) == Some(true));
     if is_public {
         p.use_internet();
         p.note(format!(
