@@ -117,6 +117,10 @@ impl Names {
     fn target(&self, target: &Target) -> String {
         match target {
             Target::Resource(address) => self.resource(address).to_string(),
+            Target::MayBeOn(address) if self.marked => {
+                format!("uncertain({})", self.resource(address))
+            }
+            Target::MayBeOn(address) => self.resource(address).to_string(),
             Target::Foreign(id) => self.of_identity(Identity::Foreign(id.clone())).to_string(),
             Target::Internet(proof) => {
                 let name = self.internet.as_deref();

@@ -734,3 +734,96 @@ fn a_group_inside_the_cloud_is_not_read_as_one_on_the_internet() {
         .has("not modeled: google_compute_region_network_endpoint_group.partner")
         .lacks("scope: \"external\"");
 }
+
+/// A balancer in subnets of which the state holds `held`, and a machine of the VPC behind it, by its subnet.
+fn balanced(held: &[&str], more: Value) -> Imported {
+    let region = json!("ap-northeast-1");
+    let arn =
+        |rest: &str| format!("arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:{rest}");
+    let (lb, tg) = (arn("loadbalancer/app/w/1"), arn("targetgroup/t/1"));
+    let mut balancer = json!({"id": lb, "arn": lb, "name": "w", "internal": false, "region": region, "vpc_id": "vpc-9",
+                              "load_balancer_type": "application", "subnets": ["subnet-a", "subnet-b"], "security_groups": []});
+    for (key, value) in more.as_object().unwrap() {
+        balancer[key] = value.clone();
+    }
+    let vpc = |name: &str, id: &str| {
+        let values = json!({"id": id, "cidr_block": "10.0.0.0/16", "region": region});
+        resource(&format!("aws_vpc.{name}"), values)
+    };
+    let mut all = vec![vpc("main", "vpc-9"), vpc("other", "vpc-8")];
+    all.extend(["p", "q"].map(|s| aws_subnet(s, "vpc-9")));
+    all.push(aws_subnet("far", "vpc-8"));
+    all.extend(held.iter().map(|s| aws_subnet(s, "vpc-9")));
+    // No route of the VPC leads to a gateway.
+    for s in ["p", "q", "far"].iter().chain(held) {
+        let subnet = format!("subnet-{s}");
+        let link = json!({"id": s, "subnet_id": subnet, "route_table_id": "rtb-1"});
+        all.push(resource(&format!("aws_route_table_association.{s}"), link));
+    }
+    let table = json!({"id": "rtb-1", "vpc_id": "vpc-9", "region": region, "route": []});
+    all.push(resource("aws_route_table.t", table));
+    let rule = json!([{"cidr_blocks": ["10.0.0.0/16"], "security_groups": [], "self": false, "from_port": 0, "to_port": 0, "protocol": "-1"}]);
+    let group =
+        json!({"id": "sg-vm", "name": "vm", "vpc_id": "vpc-9", "region": region, "ingress": rule});
+    all.push(resource("aws_security_group.vm", group));
+    all.push(resource("aws_lb.w", balancer));
+    let target = json!({"id": tg, "arn": tg, "name": "t", "vpc_id": "vpc-9", "region": region});
+    all.push(resource("aws_lb_target_group.t", target));
+    let action = json!([{"type": "forward", "target_group_arn": tg}]);
+    let listener =
+        json!({"id": "l", "load_balancer_arn": lb, "region": region, "default_action": action});
+    all.push(resource("aws_lb_listener.l", listener));
+    let member = json!({"id": "a", "target_group_arn": tg, "target_id": "i-1", "region": region});
+    all.push(resource("aws_lb_target_group_attachment.a", member));
+    let vm = json!({"id": "i-1", "subnet_id": "subnet-p", "availability_zone": "ap-northeast-1a", "region": region,
+                    "vpc_security_group_ids": ["sg-vm"]});
+    all.push(resource("aws_instance.vm", vm));
+    import(all).stands()
+}
+
+#[test]
+fn a_balancer_whose_subnets_the_state_does_not_hold_passes_an_attacker_on() {
+    let unknown = "attaches: [uncertain(SubnetP), uncertain(SubnetQ), uncertain(VpcMain), uncertain(Internet)]";
+    for more in [json!({}), json!({"subnets": null}), json!({"subnets": []})] {
+        let found = balanced(&[], more.clone());
+        found.has(unknown);
+        assert!(!resists(&found, "InstanceVm"), "{more}");
+    }
+    // One of its two subnets is known, and is the only network that a flow uses.
+    let found = balanced(&["a"], json!({}));
+    found.has("attaches: [SubnetA, uncertain(SubnetP), uncertain(SubnetQ), uncertain(VpcMain), uncertain(Internet)]");
+    assert!(!resists(&found, "InstanceVm"));
+    // Where all are known, nothing is added.
+    balanced(&["a", "b"], json!({}))
+        .has("attaches: [SubnetA, SubnetB], ")
+        .lacks("uncertain(");
+    // One that is internal may be anywhere in the VPC as well, and not on the Internet.
+    let found = balanced(&[], json!({"internal": true}));
+    let inside = "attaches: [uncertain(SubnetP), uncertain(SubnetQ), uncertain(VpcMain)], ";
+    assert!(resists(found.has(inside), "InstanceVm"));
+}
+
+#[test]
+fn the_vpc_of_a_balancer_is_that_of_a_subnet_or_any_there() {
+    let one = balanced(&["a"], json!({"vpc_id": null}));
+    one.lacks("uncertain(SubnetFar)").has("uncertain(SubnetP)");
+    balanced(&[], json!({"vpc_id": null})).has("uncertain(SubnetFar), uncertain(SubnetP)");
+}
+
+#[test]
+fn a_mark_that_the_state_has_come_to_settle_is_drift() {
+    let (before, after) = (
+        balanced(&["a"], json!({})),
+        balanced(
+            &["a"],
+            json!({"subnets": ["subnet-a", "subnet-b", "subnet-p"]}),
+        ),
+    );
+    let said = drift(&before, "", &after);
+    assert!(said.contains("uncertain(`aws_subnet.p`)"), "{said}");
+    let settled = "override LbW { attaches: [SubnetA, SubnetP] }";
+    for now in [&before, &after] {
+        let said = drift(&before, settled, now);
+        assert!(!said.contains("attaches: model"), "{said}");
+    }
+}

@@ -376,6 +376,8 @@ impl Place {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Target {
     Resource(Address),
+    /// A network that the thing may be on, written `uncertain(X)` (docs/network.md, Attachments that may be missing).
+    MayBeOn(Address),
     /// `Assumed` is written `uncertain(Internet)`: whether its routes lead there is not in the state
     /// (docs/terraform.md, Routes that the state does not settle).
     Internet(Proof),

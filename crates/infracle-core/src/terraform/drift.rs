@@ -77,6 +77,8 @@ struct View {
     internet: Option<bool>,
     /// It may be on the Internet: `uncertain(Internet)`.
     may_be_on_internet: bool,
+    /// Those of `attaches` that are written `uncertain(X)`.
+    may_be_on: BTreeSet<Address>,
     /// For the model: it attaches to some network, one written by hand among them.
     placed: bool,
     /// The two ends of a link.
@@ -495,11 +497,15 @@ impl View {
         }
         let on = |v: &View| (v.internet, v.may_be_on_internet);
         let internet = internet_sides(on(self), on(state), self.marks("attaches"));
-        if self.attaches != state.attaches || internet.0 != internet.1 {
+        // A mark is out of date where the state has come to settle the question.
+        let mut both = self.attaches.intersection(&state.attaches);
+        let unmarks = self.marks("attaches") == Marks::Written
+            && both.any(|a| self.may_be_on.contains(a) != state.may_be_on.contains(a));
+        if self.attaches != state.attaches || internet.0 != internet.1 || unmarks {
             out.push(format!(
                 "attaches: model {}, state {}",
-                attached(&self.attaches, internet.0),
-                attached(&state.attaches, internet.1)
+                attached(&self.attaches, &self.may_be_on, internet.0),
+                attached(&state.attaches, &state.may_be_on, internet.1)
             ));
         }
         if self.between != state.between {
@@ -554,8 +560,8 @@ impl View {
             if &found != expected || internet.0 != internet.1 {
                 out.push(format!(
                     "member attaches: model {}, state {}",
-                    attached(&found, internet.0),
-                    attached(expected, internet.1)
+                    attached(&found, &BTreeSet::new(), internet.0),
+                    attached(expected, &BTreeSet::new(), internet.1)
                 ));
             }
         }
@@ -1059,16 +1065,21 @@ fn internet_sides(
     (widest(found), widest(expected))
 }
 
-/// The addresses a declaration attaches to, and the Internet when it does.
-fn attached(addresses: &BTreeSet<Address>, internet: Option<Proof>) -> String {
-    let Some(proof) = internet else {
-        return list(addresses);
+/// The addresses a declaration attaches to, those of `may_be_on` marked, and the Internet when it does.
+fn attached(
+    addresses: &BTreeSet<Address>,
+    may_be_on: &BTreeSet<Address>,
+    internet: Option<Proof>,
+) -> String {
+    let one = |a: &Address| match may_be_on.contains(a) {
+        true => format!("uncertain({})", quoted(a.as_str())),
+        false => quoted(a.as_str()),
     };
-    let mut items: Vec<String> = addresses.iter().map(|a| quoted(a.as_str())).collect();
-    items.push(match proof {
+    let mut items: Vec<String> = addresses.iter().map(one).collect();
+    items.extend(internet.map(|proof| match proof {
         Proof::Proven => "Internet".to_string(),
         Proof::Assumed => "uncertain(Internet)".to_string(),
-    });
+    }));
     format!("[{}]", items.join(", "))
 }
 
@@ -1354,7 +1365,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         targets
             .into_iter()
             .filter_map(|t| match t {
-                Target::Resource(a) => Some(a.clone()),
+                Target::Resource(a) | Target::MayBeOn(a) => Some(a.clone()),
                 Target::Internet(_) | Target::Foreign(_) => None,
             })
             .collect()
@@ -1606,6 +1617,14 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         attaches: addresses(decl.attaches()),
         internet,
         may_be_on_internet: may_be(decl),
+        may_be_on: decl
+            .attaches()
+            .into_iter()
+            .filter_map(|t| match t {
+                Target::MayBeOn(a) => Some(a.clone()),
+                _ => None,
+            })
+            .collect(),
         member_may_be_on_internet,
         member_marks: Marks::None,
         between: addresses(decl.between()),
@@ -2064,6 +2083,12 @@ impl ModelView<'_> {
                     .is_some_and(|i| c.attaches.widest().contains(&i)),
             ),
             may_be_on_internet: self.may_be_on_internet(id),
+            may_be_on: c
+                .attaches
+                .uncertain()
+                .iter()
+                .filter_map(|n| self.address_of_network(*n))
+                .collect(),
             placed: !c.attaches.is_unwritten(),
             guarded: Some(self.guards(id)),
             relay: Some((

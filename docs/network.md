@@ -106,6 +106,7 @@ When there are several hops, the flow reaches if any one path reaches. This is t
 | [`can`](./language-reference.md#permission-sets) | Not known. A verdict that depends on it is `not decided`, and names it |
 | `diagram --view network` | It is drawn inside the networks that it is on, with a dotted line to `Internet` |
 
+- `import terraform` writes the mark on `Internet`, and on the networks of a load balancer whose subnets the state does not hold ([terraform.md](./terraform.md#routes-that-the-state-does-not-settle)).
 - **To settle it,** write the list without the mark: `override Web { attaches: [SubnetA, Internet] }`, or `[SubnetA]`.
 - A flow whose only path takes such an attachment is `Unreachable`, and the message says that there is one. A flow endpoint or a hop with nothing but marked networks is `NotAttached`.
 - The members of a [role hop](./transitions.md#e3-a-role-as-a-hop) have to agree in the marks as well.

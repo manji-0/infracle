@@ -5,11 +5,12 @@
 //! A group that the state does not settle may let anybody in. A subnet is as public as its route table, as for an
 //! instance: whether a machine has a public address is not read.
 
+use super::super::build::Ids;
 use super::super::iam_names::joined;
 use super::super::position::{At, Block, Door, From, Guard, Listed, Rest};
 use super::super::registry::may_be_public;
 use super::super::skeleton::Stand;
-use super::super::state::{Attrs, Resource};
+use super::super::state::{Address, Attrs, Resource};
 use super::{Place, Reader};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -51,6 +52,34 @@ fn no_address(at: &mut At<'_>) {
     }
 }
 
+/// The VPCs `vpcs` that the state holds and its subnets there. Without any in `vpcs`, those that may be in the account
+/// and the Region of `at`.
+fn networks_there<'a>(ids: &Ids<'a>, vpcs: &BTreeSet<&str>, at: &Place<'_>) -> Vec<&'a Address> {
+    let known = ids.of_type("aws_vpc").iter().copied();
+    let known = known.filter(|v| match vpcs.is_empty() {
+        true => Place::of(v).near(at),
+        false => v.id().is_some_and(|id| vpcs.contains(id)),
+    });
+    let subnets = ids.of_type("aws_subnet").iter().copied();
+    let subnets = subnets.filter(|s| match s.attrs.text("vpc_id") {
+        Some(of) if !vpcs.is_empty() => vpcs.contains(of),
+        _ => Place::of(s).near(at),
+    });
+    known.chain(subnets).map(|r| &r.address).collect()
+}
+
+/// The networks of the state that the load balancer `lb` may be on where the state does not settle its subnets: those of
+/// its VPC, which it gives itself, or a subnet or a security group of it.
+pub(in super::super) fn may_hold_balancer<'a>(ids: &Ids<'a>, lb: &Resource) -> Vec<&'a Address> {
+    let mut vpcs: BTreeSet<&str> = lb.attrs.text("vpc_id").into_iter().collect();
+    if vpcs.is_empty() {
+        let named = ["subnets", "security_groups"].map(|key| lb.attrs.texts(key));
+        let named = named.iter().flatten().filter_map(|id| ids.by_id(id));
+        vpcs.extend(named.filter_map(|r| r.attrs.text("vpc_id")));
+    }
+    networks_there(ids, &vpcs, &Place::of(lb))
+}
+
 impl<'a> Reader<'a> {
     fn group_named(&self, id: &str) -> Option<&'a Resource> {
         let mut groups = self.ids.of_type("aws_security_group").iter().copied();
@@ -64,23 +93,8 @@ impl<'a> Reader<'a> {
 
     /// In a subnet that the state does not settle: of the VPCs `vpcs`, or of any there.
     fn anywhere(&self, vpcs: &BTreeSet<&str>, at: &Place<'_>, out: &mut At<'a>) {
-        for v in self.ids.of_type("aws_vpc").iter().copied() {
-            let one = match vpcs.is_empty() {
-                true => Place::of(v).near(at),
-                false => v.id().is_some_and(|id| vpcs.contains(id)),
-            };
-            if one {
-                out.on(&v.address, false);
-            }
-        }
-        for s in self.ids.of_type("aws_subnet").iter().copied() {
-            let one = match s.attrs.text("vpc_id") {
-                Some(of) if !vpcs.is_empty() => vpcs.contains(of),
-                _ => Place::of(s).near(at),
-            };
-            if one {
-                out.on(&s.address, false);
-            }
+        for network in networks_there(self.ids, vpcs, at) {
+            out.on(network, false);
         }
         out.on_internet(false);
         out.adrift = true;

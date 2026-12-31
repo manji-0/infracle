@@ -4,11 +4,12 @@
 
 use super::build::{require, BuildError, Ids, Pass};
 use super::cloudflare;
-use super::compute_aws;
+use super::compute_aws::{self, may_hold_balancer};
 use super::compute_gcp;
 use super::datastores;
 use super::gcp;
 use super::hybrid;
+use super::position::{Listed, Rest};
 use super::skeleton::{
     Field, Fulfil, Identity, Place, Preset, Proof, RouteEntry, RouteKey, Target, Ty, Wrap,
 };
@@ -818,11 +819,33 @@ fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         }
         _ => p.region(r)?,
     };
+    let listed = Listed::of(&r.attrs, "subnets").required();
+    let settled = listed.rest == Rest::Nothing && subnets.len() == ids.len();
+    let named: Vec<&str> = match ids.is_empty() {
+        true => vec!["its subnets"],
+        false => ids,
+    };
     // "Internet-facing" is what the provider makes of an absent `internal`.
-    let is_public = r.attrs.flag("internal") != Some(true) && on_the_internet(r, &ids, p);
+    let is_public = r.attrs.flag("internal") != Some(true) && on_the_internet(r, &named, p);
+    let mut around: BTreeSet<Address> = BTreeSet::new();
+    if !settled {
+        around.extend(may_hold_balancer(p.ids, r).into_iter().cloned());
+        subnets.iter().for_each(|s| {
+            around.remove(&s.address);
+        });
+    }
+    if !around.is_empty() {
+        p.note(format!(
+            "{}: the state does not hold every subnet of it, so it may be on each network of its VPC there: an attacker \
+             uses them, and no flow does; an override of its attaches settles it",
+            r.address
+        ));
+        p.may_leave_network(&r.address, around.clone());
+    }
     let attaches = subnets
         .iter()
         .map(|s| Target::Resource(s.address.clone()))
+        .chain(around.into_iter().map(Target::MayBeOn))
         .chain(is_public.then_some(Target::Internet(Proof::Assumed)))
         .collect();
     p.declare(
