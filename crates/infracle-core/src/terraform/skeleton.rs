@@ -497,6 +497,9 @@ pub struct UnreadZone {
     pub is_one_of_them: bool,
     /// A zone that it is not in: that of the primary for a standby, and the other way round.
     pub apart_from: Option<String>,
+    /// The import writes several zones, of which it is in one. An earlier import wrote one of them without knowing, so
+    /// only an `override` settles it.
+    pub is_one_of_those_written: bool,
 }
 
 /// One field of a generated declaration, in the order the declaration writes them.

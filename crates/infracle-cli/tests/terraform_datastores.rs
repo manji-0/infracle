@@ -458,7 +458,7 @@ fn replicas_without_automatic_failover_take_no_writes_and_are_left_in_a_note() {
         "const ElasticacheReplicationGroupMain: Role = { label: \"aws_elasticache_replication_group.main\", needs: 1, replication: \"none\", terraform:"
     ));
     assert!(g.decl("ElasticacheReplicationGroupMainNode1").starts_with(
-        "const ElasticacheReplicationGroupMainNode1: Component = { label: \"aws_elasticache_replication_group.main (node1)\", type: \"cache\", in: ApNortheast1a,"
+        "const ElasticacheReplicationGroupMainNode1: Component = { label: \"aws_elasticache_replication_group.main (node1)\", type: \"cache\", in: [ApNortheast1a, ApNortheast1c],"
     ));
     assert!(!g.text.contains("ElasticacheReplicationGroupMainNode2"));
     assert!(g.text.contains(
@@ -1046,8 +1046,6 @@ fn the_zones_of_a_cache_without_shards_are_those_the_provider_reads_back() {
         "{}",
         g.text
     );
-    let g = import(false, both(), group("", &["c"], 1));
-    assert_eq!(node(&g, 1), "ApNortheast1a");
 
     // A model of nodes in two zones, and one from before the block was read, differ from a state that names one.
     let now = import(true, both(), group("a", &["a"], 1));
@@ -1069,15 +1067,199 @@ fn the_zones_of_a_cache_without_shards_are_those_the_provider_reads_back() {
             run.stdout
         );
     }
+}
 
-    // Without failover, only the primary counts, and the provider takes the first node for it.
-    let unsure = "does not say which is the primary";
-    let g = import(false, both(), group("c", &["a"], 1));
-    assert_eq!(node(&g, 1), "ApNortheast1c");
-    assert!(!survives(&g, "C"));
-    assert!(g.text.contains(unsure), "{}", g.text);
-    let g = import(false, both(), group("c", &["c"], 1));
-    assert!(!g.text.contains(unsure), "{}", g.text);
+/// Without automatic failover only the primary takes writes, and the state does not say which node that is.
+#[test]
+fn a_cache_without_failover_stops_with_the_zone_of_any_node_that_may_be_the_primary() {
+    let import = |primary: &str, replicas: Value| {
+        let mut s = state(AWS);
+        let v = values(&mut s, CACHE);
+        v["automatic_failover_enabled"] = json!(false);
+        v["multi_az_enabled"] = json!(false);
+        v["num_cache_clusters"] = json!(2);
+        v["preferred_cache_cluster_azs"] = Value::Null;
+        v["node_group_configuration"] = json!([{ "node_group_id": "0001", "slots": "", "replica_count": 1,
+            "primary_availability_zone": primary, "replica_availability_zones": replicas }]);
+        Generated::new(AWS_SAMPLE, &s)
+    };
+    let survives = |g: &Generated, zone: &str| {
+        let run = g.verify();
+        verdict(&run, &format!("survives(Orders, Lose{zone})")).starts_with("met")
+    };
+    let intent = read(
+        &repo_root()
+            .join("samples")
+            .join(AWS_SAMPLE)
+            .join("intent.infra"),
+    );
+    let settle = |g: &Generated, fields: &str| {
+        let own = match fields {
+            "" => String::new(),
+            _ => format!("\noverride ElasticacheReplicationGroupMainNode1 {{ {fields} }}\n"),
+        };
+        std::fs::write(g.intent(), format!("{intent}{own}")).unwrap();
+        let run = infracle(&["drift", &g.intent(), &g.state()]);
+        assert_eq!(
+            run.stdout.matches("error[").count(),
+            run.stdout.matches("error[Drift").count(),
+            "{}",
+            run.stdout
+        );
+        !run.stdout.contains("[Drift")
+    };
+    const DOUBT: &str = "does not say which node is the primary";
+
+    let g = import("ap-northeast-1a", json!(["ap-northeast-1c"]));
+    let node = g.decl("ElasticacheReplicationGroupMainNode1");
+    assert!(
+        node.contains("in: [ApNortheast1a, ApNortheast1c], attaches: ["),
+        "{node}"
+    );
+    let written = read(&g.dir.path().join("generated.infra"));
+    let both = "in: [ApNortheast1a, ApNortheast1c], attaches: [uncertain(SubnetPrivateA), uncertain(SubnetPrivateC)]";
+    assert!(written.contains(both), "{written}");
+    assert!(g.text.contains(DOUBT));
+    assert!(settle(&g, ""));
+    assert!(!survives(&g, "A") && !survives(&g, "C"));
+    // Whoever knows the primary writes its zone and its subnet.
+    assert!(settle(&g, "in: ApNortheast1c, attaches: [SubnetPrivateC]"));
+    assert!(survives(&g, "A") && !survives(&g, "C"));
+    assert!(!settle(&g, "in: ApNortheast1c"));
+    assert!(!settle(&g, "in: ApNortheast1"));
+    assert!(!settle(&g, "in: ApNortheast1a, attaches: [SubnetPrivateC]"));
+
+    // A file from before the doubt was written says one zone, which nobody knew.
+    std::fs::write(
+        g.dir.path().join("generated.infra"),
+        written.replace(both, "in: ApNortheast1a, attaches: [SubnetPrivateA]"),
+    )
+    .unwrap();
+    assert!(!settle(&g, ""));
+
+    // The zone of one node is not there.
+    let g = import("ap-northeast-1a", json!([]));
+    assert!(g
+        .decl("ElasticacheReplicationGroupMainNode1")
+        .contains("in: ApNortheast1a,"));
+    assert!(g.text.contains("and no zone for the others"));
+    assert!(settle(&g, "in: ApNortheast1c, attaches: [SubnetPrivateC]"));
+
+    // Where every node is in one zone, there is no doubt.
+    let g = import("ap-northeast-1c", json!(["ap-northeast-1c"]));
+    assert!(!g.text.contains(DOUBT));
+    assert!(survives(&g, "A") && !survives(&g, "C"));
+    assert!(!settle(&g, "in: ApNortheast1a, attaches: [SubnetPrivateA]"));
+}
+
+/// `drift` takes the zone of the primary only where a node may be, and no flow counts on a subnet it may not be on.
+#[test]
+fn the_primary_of_a_cache_without_failover_is_in_a_zone_of_its_nodes() {
+    let region = "ap-northeast-1";
+    let made = |address: &str, mut values: Value| {
+        let (kind, name) = address.split_once('.').unwrap();
+        values["region"] = json!(region);
+        json!({"address": address, "mode": "managed", "type": kind, "name": name,
+               "provider_name": "registry.terraform.io/hashicorp/aws", "values": values})
+    };
+    // The subnets of the group, those of them that the state holds, and the zones of the replicas.
+    let import = |named: &str, held: &str, replicas: &[&str]| {
+        let zone = |z: &str| format!("{region}{z}");
+        let ids: Vec<String> = named.chars().map(|z| format!("subnet-{z}")).collect();
+        let mut all = vec![
+            made(
+                "aws_vpc.v",
+                json!({"id": "vpc-9", "cidr_block": "10.0.0.0/16"}),
+            ),
+            made(
+                "aws_elasticache_subnet_group.g",
+                json!({"id": "g", "name": "g", "subnet_ids": ids}),
+            ),
+            made(
+                "aws_instance.vm",
+                json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": zone("a"),
+                                           "vpc_security_group_ids": []}),
+            ),
+            made(
+                "aws_elasticache_replication_group.c",
+                json!({
+                "id": "c", "replication_group_id": "c", "engine": "redis", "automatic_failover_enabled": false,
+                "multi_az_enabled": false, "num_cache_clusters": 2, "subnet_group_name": "g", "security_group_ids": [],
+                "node_group_configuration": [{"node_group_id": "0001", "slots": "", "replica_count": 1,
+                    "primary_availability_zone": zone("a"),
+                    "replica_availability_zones": replicas.iter().map(|z| zone(z)).collect::<Vec<_>>()}]}),
+            ),
+        ];
+        all.extend(held.chars().map(|z| {
+            let values = json!({"id": format!("subnet-{z}"), "vpc_id": "vpc-9", "availability_zone": zone(&z.to_string())});
+            made(&format!("aws_subnet.{z}"), values)
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let state = json!({"format_version": "1.0", "terraform_version": "1.9.0",
+                           "values": {"root_module": {"resources": all}}});
+        let path = dir.path().join("state.json");
+        std::fs::write(&path, state.to_string()).unwrap();
+        let run = infracle(&["import", "terraform", path.to_str().unwrap()]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        std::fs::write(dir.path().join("generated.infra"), &run.stdout).unwrap();
+        (dir, run.stdout)
+    };
+    let ask = |found: &(tempfile::TempDir, String), command: &str, intent: &str| {
+        let zones: String = ["a", "c", "d", "e"]
+            .iter()
+            .filter(|z| !found.1.contains(&format!("const ApNortheast1{z}: Zone")))
+            .map(|z| format!("const ApNortheast1{z}: Zone = {{ label: \"{region}{z}\", in: ApNortheast1 }}\n"))
+            .collect();
+        let path = found.0.path().join("intent.infra");
+        std::fs::write(
+            &path,
+            format!("extends \"./generated.infra\"\n{zones}{intent}\n"),
+        )
+        .unwrap();
+        let state = found.0.path().join("state.json");
+        let mut args = vec![command, path.to_str().unwrap()];
+        if command == "drift" {
+            args.push(state.to_str().unwrap());
+        }
+        infracle(&args).stdout
+    };
+    let node = |fields: &str| format!("override ElasticacheReplicationGroupCNode1 {{ {fields} }}");
+    let agrees = |found: &(tempfile::TempDir, String), fields: &str| {
+        let said = ask(found, "drift", &node(fields));
+        let errors = said.matches("error[").count();
+        assert_eq!(errors, said.matches("error[Drift").count(), "{said}");
+        !said.contains("[Drift")
+    };
+    let (in_c, in_d) = (
+        "in: ApNortheast1c, attaches: [SubnetC]",
+        "in: ApNortheast1d, attaches: [SubnetD]",
+    );
+
+    // Every node has its zone: the group has a subnet in 1d, and no node there.
+    let found = import("acd", "acd", &["c"]);
+    assert!(agrees(&found, in_c));
+    assert!(!agrees(&found, in_d));
+    // A zone without a subnet of the state.
+    let bare = import("acd", "a", &["c"]);
+    assert!(agrees(&bare, "in: ApNortheast1c, attaches: []"));
+    assert!(!agrees(&bare, "in: ApNortheast1d, attaches: []"));
+
+    // One node has none: it is in a zone of the group, or in any where the state does not show the whole group.
+    let open = import("acd", "acd", &[]);
+    assert!(agrees(&open, in_d));
+    assert!(!agrees(&open, "in: ApNortheast1e, attaches: []"));
+    let open = import("acdx", "acd", &[]);
+    assert!(agrees(&open, "in: ApNortheast1e, attaches: []"));
+
+    let flow =
+        "const F: Flow = { label: \"f\", from: InstanceVm, to: ElasticacheReplicationGroupCNode1 }
+const App: Service = { label: \"a\", requires: [F] }
+const Lost: Scenario = { label: \"l\", fails: [ApNortheast1c] }
+survives(App, Lost)";
+    let said = ask(&found, "verify", flow);
+    assert!(said.contains("error[NotAttached]"), "{said}");
+    let said = ask(&found, "verify", &format!("{}\n{flow}", node(in_c)));
+    assert!(said.contains("survives(App, Lost): unmet"), "{said}");
 }
 
 /// The block alone gives one node its zone and its type, and the nodes of a Multi-AZ group theirs.

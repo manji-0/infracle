@@ -72,8 +72,12 @@ struct Seat {
     places: BTreeSet<String>,
     /// For the model: the regions of its zone, when it sits in one zone and nowhere else.
     regions: Option<BTreeSet<String>>,
+    /// For the model: the user wrote the zone. An import marks what it writes, and an `override` is the user's.
+    is_users: bool,
     /// For the state: what it says of the zone, where it does not hold it.
     unread: Option<UnreadZone>,
+    /// For the state: the networks it attaches to.
+    attaches: BTreeSet<Address>,
 }
 
 impl Seat {
@@ -88,7 +92,19 @@ impl Seat {
             .iter()
             .any(|r| named(r) && zone.starts_with(r.as_str()));
         let among = !unread.is_one_of_them || unread.networks.contains_key(zone);
-        (in_region && among && unread.apart_from.as_ref() != Some(zone)).then_some(zone)
+        let is_said = !unread.is_one_of_those_written || model.is_users;
+        (is_said && in_region && among && unread.apart_from.as_ref() != Some(zone)).then_some(zone)
+    }
+
+    /// The networks of this one, of the state, in the zone that `model` writes: those of the other zones are not its own.
+    fn attaches_as(&self, model: &Seat) -> BTreeSet<Address> {
+        let (Some(zone), Some(unread)) = (self.settled_by(model), &self.unread) else {
+            return self.attaches.clone();
+        };
+        let of_zones: BTreeSet<&Address> = unread.networks.values().flatten().collect();
+        let own = self.attaches.iter().filter(|a| !of_zones.contains(a));
+        let there = unread.networks.get(zone).into_iter().flatten();
+        own.chain(there).cloned().collect()
     }
 
     fn agrees(&self, model: &Seat) -> bool {
@@ -132,15 +148,16 @@ fn pairing(ours: usize, theirs: usize, fits: impl Fn(usize, usize) -> bool) -> O
     Some(out)
 }
 
-/// The networks of the members of one role, or of one shard, whose zone the model settles. `None` when the members of
-/// the model do not agree with those of the state, one for one.
-fn settled_networks(state: &[Seat], model: &[Seat]) -> Option<BTreeSet<Address>> {
+/// The networks of the members of one role, or of one shard, in the zones that the model settles. `None` when the members
+/// of the model do not agree with those of the state, one for one.
+fn settled_attaches(state: &[Seat], model: &[Seat]) -> Option<BTreeSet<Address>> {
     let pairs = pairing(state.len(), model.len(), |s, m| state[s].agrees(&model[m]))?;
-    let networks = state.iter().zip(&pairs).filter_map(|(s, m)| {
-        let zone = s.settled_by(&model[*m])?;
-        s.unread.as_ref()?.networks.get(zone)
-    });
-    Some(networks.flatten().cloned().collect())
+    let attaches = state.iter().zip(&pairs);
+    Some(
+        attaches
+            .flat_map(|(s, m)| s.attaches_as(&model[*m]))
+            .collect(),
+    )
 }
 
 /// What is compared of a declaration, whether it is read from the model or from the state.
@@ -476,19 +493,19 @@ impl View {
         if ours.iter().flatten().all(|s| s.unread.is_none()) {
             return;
         }
-        let agree = |s: usize, m: usize| settled_networks(&ours[s], &theirs[m]).is_some();
+        let agree = |s: usize, m: usize| settled_attaches(&ours[s], &theirs[m]).is_some();
         let Some(pairs) = pairing(ours.len(), theirs.len(), agree) else {
             return;
         };
-        let networks: BTreeSet<Address> = ours
+        let settled: BTreeSet<Address> = ours
             .iter()
             .zip(pairs)
-            .filter_map(|(s, m)| settled_networks(s, &theirs[m]))
+            .filter_map(|(s, m)| settled_attaches(s, &theirs[m]))
             .flatten()
             .collect();
         self.member_zones = found.member_zones.clone();
         if let Some((attaches, _)) = &mut self.member_attaches {
-            attaches.extend(networks);
+            *attaches = settled;
         }
     }
 
@@ -511,9 +528,9 @@ impl View {
         if let Some((attaches, _)) = &mut self.member_attaches {
             attaches.retain(|a| !apart.contains(a));
         }
-        let seats = self.member_seats.iter_mut().flatten();
-        for unread in seats.filter_map(|s| s.unread.as_mut()) {
-            for networks in unread.networks.values_mut() {
+        for seat in self.member_seats.iter_mut().flatten() {
+            let zones = seat.unread.iter_mut().flat_map(|u| u.networks.values_mut());
+            for networks in zones.chain([&mut seat.attaches]) {
                 networks.retain(|a| !apart.contains(a));
             }
         }
@@ -1457,10 +1474,21 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             (e.key.clone(), hops)
         })
         .collect();
+    let addresses = |targets: Vec<&Target>| -> BTreeSet<Address> {
+        targets
+            .into_iter()
+            .filter_map(|t| match t {
+                Target::Resource(a) | Target::MayBeOn(a) => Some(a.clone()),
+                Target::Internet(_) | Target::Foreign(_) => None,
+            })
+            .collect()
+    };
     let seat = |d: &Decl| Seat {
         places: d.places().iter().map(|p| p.name().to_string()).collect(),
         regions: None,
+        is_users: false,
         unread: d.unread_zone().cloned(),
+        attaches: addresses(d.attaches()),
     };
     let mut shard_seats: BTreeMap<&str, Vec<Seat>> = BTreeMap::new();
     let mut seats: Vec<Seat> = Vec::new();
@@ -1522,15 +1550,6 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .collect();
         slots.filter(|s| !s.is_empty())
     });
-    let addresses = |targets: Vec<&Target>| -> BTreeSet<Address> {
-        targets
-            .into_iter()
-            .filter_map(|t| match t {
-                Target::Resource(a) | Target::MayBeOn(a) => Some(a.clone()),
-                Target::Internet(_) | Target::Foreign(_) => None,
-            })
-            .collect()
-    };
     let member_attaches = decl.address().and_then(|role| {
         let parts: Vec<&Decl> = skeleton.parts_of(role).collect();
         (!parts.is_empty()).then(|| {
@@ -1951,7 +1970,8 @@ impl ModelView<'_> {
     }
 
     fn seat(&self, id: ComponentId) -> Seat {
-        let placed = &self.model.component(id).placed;
+        let c = self.model.component(id);
+        let placed = &c.placed;
         let regions = match placed.as_slice() {
             [one] if self.model.domain(*one).level.as_deref() == Some("zone") => {
                 let above = self.model.domain(*one).parents.iter();
@@ -1964,7 +1984,9 @@ impl ModelView<'_> {
         Seat {
             places: self.places(placed, false),
             regions,
+            is_users: !c.marked || self.claimed(c.span).contains("in"),
             unread: None,
+            attaches: BTreeSet::new(),
         }
     }
 

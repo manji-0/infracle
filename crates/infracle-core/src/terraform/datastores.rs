@@ -303,13 +303,13 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
     }
     let members = if failover { nodes } else { 1 };
     let known: BTreeSet<&str> = zones.iter().copied().flatten().collect();
-    if members < nodes && known.len() > 1 {
-        p.note(format!(
-            "{}: the state names {} for its nodes, and does not say which is the primary: the first is read as it, so the \
-             loss of another zone does not reach the group",
-            r.address,
-            known.into_iter().collect::<Vec<_>>().join(", ")
-        ));
+    let is_open = zones.contains(&None);
+    if members < nodes && (known.len() > 1 || (known.len() == 1 && is_open)) {
+        let mut fields = vec![Field::Type("cache")];
+        fields.extend(primary_in_one_of(p, r, &known, is_open, unread)?);
+        fields.push(membership(r, false));
+        p.declare_part(&role, "Node1", r, Ty::Component, fields);
+        return Ok(());
     }
     for (n, zone) in zones.into_iter().enumerate().take(members) {
         let mut fields = Vec::new();
@@ -354,6 +354,50 @@ fn node_zones(r: &Resource, count: usize) -> Vec<Option<&str>> {
             own.or(asked_for.get(n).copied())
         })
         .collect()
+}
+
+/// Where the primary of a group without automatic failover is, whose nodes are in the zones `known`, and in more where
+/// `is_open`: the state does not say which node it is (docs/terraform.md, T5). It is in each of the zones, so that the
+/// loss of any stops it, as the loss of the real one does. It may be on the subnets of each, and no flow counts on one.
+fn primary_in_one_of(
+    p: &mut Pass<'_>,
+    r: &Resource,
+    known: &BTreeSet<&str>,
+    is_open: bool,
+    unread: UnreadZone,
+) -> Result<Vec<Field>, BuildError> {
+    let names = known.iter().copied().collect::<Vec<_>>().join(", ");
+    let rest = match is_open {
+        true => ", and no zone for the others",
+        false => "",
+    };
+    p.note(format!(
+        "{}: the state names {names} for its nodes{rest}, and does not say which node is the primary: the loss of any of \
+         these zones stops the group; an override of the `in` and the `attaches` of the node settles it",
+        r.address
+    ));
+    let places: Result<Vec<Place>, BuildError> = known.iter().map(|z| p.zone(r, z)).collect();
+    let mut networks = unread.networks;
+    if !is_open {
+        networks.retain(|z, _| known.contains(z.as_str()));
+    }
+    for zone in known {
+        networks.entry(zone.to_string()).or_default();
+    }
+    let zone = UnreadZone {
+        region: r.attrs.text("region").map(str::to_string),
+        networks,
+        is_one_of_them: !is_open || unread.is_one_of_them,
+        apart_from: None,
+        is_one_of_those_written: true,
+    };
+    let attaches = zone.networks.values().flatten().cloned();
+    let attaches: Vec<Target> = attaches.map(Target::MayBeOn).collect();
+    let mut fields = vec![Field::In(places?), Field::ZoneUnread(zone)];
+    if !attaches.is_empty() {
+        fields.push(Field::Attaches(attaches));
+    }
+    Ok(fields)
 }
 
 /// The note that a group of a global datastore is declared as its own region's.
