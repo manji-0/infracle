@@ -648,21 +648,24 @@ impl<'m> Ask<'m> {
             Target::Set(t) => Some(t.index()),
             Target::Component(..) => None,
         }));
-        loop {
-            let mut more = BTreeSet::new();
-            for site in &self.sites {
-                for (&s, all) in &site.steps {
-                    more.extend(all.iter().any(|(t, _)| out.contains(t)).then_some(s));
+        // Back from there, each set once: a chain of sets is as long as the model.
+        let mut before: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (&s, all) in self.sites.iter().flat_map(|site| &site.steps) {
+            for (t, _) in all {
+                before.entry(*t).or_default().push(s);
+            }
+        }
+        for &(s, c, _) in o.acts.iter().filter(|(_, _, aim)| !aim) {
+            for t in &m.component(c).unlocks {
+                before.entry(t.index()).or_default().push(s);
+            }
+        }
+        let mut todo: Vec<usize> = out.iter().copied().collect();
+        while let Some(t) = todo.pop() {
+            for &s in before.get(&t).into_iter().flatten() {
+                if out.insert(s) {
+                    todo.push(s);
                 }
-            }
-            for &(s, c, aim) in &o.acts {
-                let leads = |t: &PermissionSetId| out.contains(&t.index());
-                more.extend((!aim && m.component(c).unlocks.iter().any(leads)).then_some(s));
-            }
-            let before = out.len();
-            out.extend(more);
-            if out.len() == before {
-                break;
             }
         }
         out.retain(|&s| {
