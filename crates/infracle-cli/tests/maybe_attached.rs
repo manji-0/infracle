@@ -59,7 +59,7 @@ fn a_flow_does_not_use_an_attachment_that_may_be_missing() {
     let maybe = on("A, uncertain(Internet)");
     assert!(maybe.contains("error[Unreachable]"), "{maybe}");
     assert!(
-        maybe.contains("there is one over an `attaches` that is `uncertain(...)`"),
+        maybe.contains("there is one over an `attaches` or a route that is `uncertain(...)`"),
         "{maybe}"
     );
     let without = on("A");

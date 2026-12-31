@@ -1363,7 +1363,9 @@ impl<'m> Attack<'m> {
             let shown = reach.get(&from).cloned().unwrap_or_default();
             // Nor does a network, a link or a hop that the import wrote, wherever it is on the way.
             let (networks, hops) = on_the_way(model, from, d);
-            if networks.into_iter().any(imported) || hops.into_iter().any(carried) {
+            if networks.into_iter().any(imported)
+                || hops.iter().any(|h| h.uncertain || carried(h.hop))
+            {
                 return false;
             }
             !shown.is_empty()

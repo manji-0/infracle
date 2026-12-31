@@ -148,6 +148,10 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
                     Hop::Role(role) => model.flat_members(role),
                     Hop::Link(_) => continue,
                 };
+                let key = match h.uncertain {
+                    true => format!("{key} (uncertain)"),
+                    false => key.clone(),
+                };
                 for c in members {
                     match by_hop.iter_mut().find(|(hop, _)| *hop == c) {
                         Some((_, keys)) => keys.push(key.clone()),

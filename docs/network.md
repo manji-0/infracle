@@ -83,7 +83,7 @@ The path of a flow `from → to` starts at the `from` network. It looks up the r
    - **Local route:** If some network is an ancestor of (or equal to) both `N` and `D` (following `partOf`), take the deepest one, `P`. It is a candidate. The path goes through `P` and reaches `D` directly. Subnets in the same VPC reach each other this way.
    - **Explicit route:** If a key in the `routes` of `N` is an ancestor of (or equal to) `D`, it is a candidate. The key `default` matches any destination.
 4. **Pick the deepest key.** Among candidates, pick the one whose key network is deepest in the `partOf` tree. `default` has depth 0. This is the same idea as longest-prefix-match routing. If there are no candidates, this path does not reach. If the chosen route is `drop`, the path does not reach either: the packet is dropped here and does not fall to a broader key or to `default`. `Unreachable` then says `it is dropped at N`.
-5. **Follow the hops.** Move to the next network for each hop of the chosen route.
+5. **Follow the hops.** Move to the next network for each hop of the chosen route that is not marked [`uncertain(...)`](#routes-that-may-be-missing).
    - If the hop is a component, move to all of its `attaches` except the network we came from and those marked `uncertain(...)`.
    - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets. When both ends are `N` or its ancestors (a link from a subnet to its own VPC), the packet is at the end nearest `N` and moves to the other one, whichever end `between` lists first. If the link has `entersAt` entries part of the end reached, the packet lands in each of them instead, as alternatives. A Transit Gateway attachment lands in its route table on the gateway's side and in its subnet on the VPC's side.
    - A packet that crossed a link with `type: "peering"` is delivered in the network it arrived in or by its local route, and takes no other hop: a peering is not transitive and has no edge to edge routing ([forwarding.md](./forwarding.md#n7-a-peering-does-not-forward)). The Terraform import writes peerings this way.
@@ -110,6 +110,23 @@ When there are several hops, the flow reaches if any one path reaches. This is t
 - **To settle it,** write the list without the mark: `override Web { attaches: [SubnetA, Internet] }`, or `[SubnetA]`.
 - A flow whose only path takes such an attachment is `Unreachable`, and the message says that there is one. A flow endpoint or a hop with nothing but marked networks is `NotAttached`.
 - The members of a [role hop](./transitions.md#e3-a-role-as-a-hop) have to agree in the marks as well.
+
+### Routes that may be missing
+
+<!-- derived-from ./terraform.md#routes-that-the-state-does-not-settle -->
+
+`routes: { default: [NatA, uncertain(NatB)] }` says that the table sends through `NatA`, and that nobody knows whether it sends through `NatB` (P68). The mark means what it means [in `attaches`](#attachments-that-may-be-missing).
+
+| Who reads it | Reading |
+|---|---|
+| A [flow](#how-routes-are-chosen), and so `verify`, `survives` and the other availability checks | The hop carries nothing. It is no second way beside `NatA` either |
+| [`resistsCompromise`, `cannot`](./compromise.md#approach), `compromise` | The hop carries the packet, and a hop with `type: "nat"` shows its own address |
+| [`can`](./language-reference.md#permission-sets) | Not known. A login over a table with such a hop for its destination is `not decided` |
+| `diagram --view network` | The label of the edge ends with `(uncertain)` |
+
+- **An entry with nothing but marked hops may be missing as a whole.** The packet would then fall to the next broader key, or to the local route. An attacker may use both. A flow uses neither, and is `Unreachable`.
+- **To settle it,** write the table without the marks: `override SubnetA { routes: { default: NatA } }`, or `routes: {}`.
+- A mark takes one hop: a component, a link or a role. `drop` takes none.
 
 ### When a path is up
 

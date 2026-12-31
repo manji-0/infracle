@@ -69,7 +69,7 @@ fn a_mark_where_it_means_nothing_is_an_error() {
         ),
         (
             r#"const S: PermissionSet = { label: "s", trusts: [], allow: [read(uncertain(Db))] }"#,
-            "InvalidClause: `uncertain(...)` marks a name of `trusts`, `runsAs`, `unlocks`, `codeFrom`, `attaches` or `caller(K)`; a statement is marked whole, as in `read(X).uncertain()`",
+            "InvalidClause: `uncertain(...)` marks a name of `trusts`, `runsAs`, `unlocks`, `codeFrom`, `attaches`, `routes` or `caller(K)`; a statement is marked whole, as in `read(X).uncertain()`",
         ),
         (
             r#"const S: Component = { label: "s", type: "s3", scope: "global", encryptedWith: [uncertain(Key)] }"#,

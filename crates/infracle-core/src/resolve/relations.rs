@@ -283,19 +283,33 @@ impl Resolver {
         };
         let mut out: Vec<RouteHop> = Vec::new();
         for v in &list {
-            let ValueKind::Name(name) = &v.kind else {
-                self.network_broken = true;
-                self.err(
-                    Code::InvalidClause,
-                    v.span,
-                    "a route takes a component, a role or a link, or a list of them, as in `OnPrem: [Dx1, Dx2]`",
-                );
-                continue;
+            let marked = match &v.kind {
+                ValueKind::Call(p) if p.chain.is_empty() && p.call.name.name == UNCERTAIN => {
+                    match p.call.args.as_slice() {
+                        [Arg::Ident(name)] => Some(name.clone()),
+                        _ => None,
+                    }
+                }
+                _ => None,
             };
-            let ident = Ident {
-                name: name.clone(),
-                span: v.span,
+            let uncertain = marked.is_some();
+            let ident = match (&v.kind, marked) {
+                (_, Some(name)) => name,
+                (ValueKind::Name(name), None) => Ident {
+                    name: name.clone(),
+                    span: v.span,
+                },
+                _ => {
+                    self.network_broken = true;
+                    self.err(
+                        Code::InvalidClause,
+                        v.span,
+                        "a route takes a component, a role or a link, each `X` or `uncertain(X)`, or a list of them, as in `OnPrem: [Dx1, Dx2]`",
+                    );
+                    continue;
+                }
             };
+            let name = ident.name.clone();
             let hop = match self.node(
                 &Arg::Ident(ident),
                 &[Root::Component, Root::Link, Root::Role],
@@ -317,7 +331,11 @@ impl Resolver {
                 );
                 continue;
             }
-            out.push(RouteHop { hop, span: v.span });
+            out.push(RouteHop {
+                hop,
+                uncertain,
+                span: v.span,
+            });
         }
         if list.is_empty() {
             self.network_broken = true;

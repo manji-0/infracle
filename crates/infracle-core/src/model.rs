@@ -1237,6 +1237,9 @@ pub enum RouteKey {
 #[derive(Clone, Copy, Debug)]
 pub struct RouteHop {
     pub hop: Hop,
+    /// `uncertain(X)`: whether the entry goes through the hop is not known (docs/network.md, Routes that may be
+    /// missing).
+    pub uncertain: bool,
     pub span: Span,
 }
 
@@ -1255,6 +1258,19 @@ pub struct Route {
     pub hops: Vec<RouteHop>,
     /// `drop`: a packet bound for `key` is dropped here and falls to no broader key.
     pub drop: bool,
+}
+
+impl Route {
+    /// Every hop is `uncertain(...)`, so the table may have no such entry.
+    pub fn may_be_missing(&self) -> bool {
+        !self.hops.is_empty() && self.hops.iter().all(|h| h.uncertain)
+    }
+
+    /// The hops that carry a packet in `reading`.
+    pub fn hops_in(&self, reading: Reading) -> impl Iterator<Item = &RouteHop> {
+        let widest = matches!(reading, Reading::Widest);
+        self.hops.iter().filter(move |h| widest || !h.uncertain)
+    }
 }
 
 /// A region packets are carried in following route tables: a VPC, a subnet, the Internet, a

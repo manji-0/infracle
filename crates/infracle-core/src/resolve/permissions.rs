@@ -299,7 +299,7 @@ impl Resolver {
                     self.err(
                         Code::InvalidClause,
                         p.span,
-                        "`uncertain(...)` marks a name of `trusts`, `runsAs`, `unlocks`, `codeFrom`, `attaches` or `caller(K)`; a statement is marked whole, as in `read(X).uncertain()`",
+                        "`uncertain(...)` marks a name of `trusts`, `runsAs`, `unlocks`, `codeFrom`, `attaches`, `routes` or `caller(K)`; a statement is marked whole, as in `read(X).uncertain()`",
                     );
                     ok = false;
                 }

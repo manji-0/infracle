@@ -57,14 +57,41 @@ pub enum Choice<'m> {
 /// No two candidates are as deep: a key that is `at` or one of its ancestors is an error, so
 /// the shared ancestor of the local route is never a key, and a key is written once.
 pub fn choose<'m>(model: &'m Model, at: NetworkId, dest: NetworkId) -> Option<Choice<'m>> {
+    choose_below(model, at, dest, usize::MAX).map(|(_, choice)| choice)
+}
+
+/// What `at` may do with traffic bound for `dest` in `reading`. An entry that may be missing leaves the traffic to
+/// the next broader one, so whoever may use either does (docs/network.md, Routes that may be missing). A flow takes
+/// the first alone, whose hops then carry nothing.
+fn choices(model: &Model, at: NetworkId, dest: NetworkId, reading: Reading) -> Vec<Choice<'_>> {
+    let mut out = Vec::new();
+    let mut below = usize::MAX;
+    while let Some((depth, choice)) = choose_below(model, at, dest, below) {
+        out.push(choice);
+        let goes_on = matches!(choice, Choice::Route(r) if r.may_be_missing());
+        if !goes_on || depth == 0 || matches!(reading, Reading::Sure) {
+            break;
+        }
+        below = depth;
+    }
+    out
+}
+
+/// [`choose`] among the entries whose key is less deep than `below`, with the depth of the key.
+fn choose_below<'m>(
+    model: &'m Model,
+    at: NetworkId,
+    dest: NetworkId,
+    below: usize,
+) -> Option<(usize, Choice<'m>)> {
     if at == dest {
-        return Some(Choice::Deliver);
+        return Some((usize::MAX, Choice::Deliver));
     }
     let mine = ancestors_or_self(model, at);
     let theirs = ancestors_or_self(model, dest);
     let mut best: Option<(usize, Choice<'m>)> = None;
     let mut consider = |depth: usize, choice: Choice<'m>| {
-        if best.is_none_or(|(d, _)| depth > d) {
+        if depth < below && best.is_none_or(|(d, _)| depth > d) {
             best = Some((depth, choice));
         }
     };
@@ -81,16 +108,14 @@ pub fn choose<'m>(model: &'m Model, at: NetworkId, dest: NetworkId) -> Option<Ch
             RouteKey::Network(_) => {}
         }
     }
-    best.map(|(_, choice)| choice)
+    best
 }
 
 /// A packet in `n` reaches `target` without another hop: `n` is the target, or its local route
 /// leads there. All a packet that came over a peering may still do.
-fn delivers(model: &Model, target: NetworkId, n: NetworkId) -> bool {
-    matches!(
-        choose(model, n, target),
-        Some(Choice::Deliver | Choice::Local(_))
-    )
+fn delivers(model: &Model, target: NetworkId, n: NetworkId, reading: Reading) -> bool {
+    let mut all = choices(model, n, target, reading).into_iter();
+    all.any(|c| matches!(c, Choice::Deliver | Choice::Local(_)))
 }
 
 /// The step crosses a link with `type: "peering"`: what comes over it is delivered in the
@@ -270,12 +295,12 @@ pub fn arrivals(model: &Model, target: NetworkId) -> HashMap<NetworkId, HashSet<
 }
 
 /// The networks that a packet from `from` to `target` may be in, both ends among them, and the hops that may
-/// carry it on. Both are empty when the route tables do not carry it there.
+/// carry it on, those that may be missing among them. Both are empty when the route tables do not carry it there.
 pub fn on_the_way(
     model: &Model,
     from: NetworkId,
     target: NetworkId,
-) -> (HashSet<NetworkId>, Vec<Hop>) {
+) -> (HashSet<NetworkId>, Vec<RouteHop>) {
     let walker = Walker::aimed(model, target);
     let mut seen: HashSet<At> = HashSet::new();
     let mut stack = vec![At::fresh(from)];
@@ -287,8 +312,10 @@ pub fn on_the_way(
     let networks: HashSet<NetworkId> = seen.into_iter().map(|at| at.network).collect();
     let mut hops = Vec::new();
     for &n in networks.iter().filter(|&&n| n != target) {
-        if let Some(Choice::Route(route)) = choose(model, n, target) {
-            hops.extend(route.hops.iter().map(|h| h.hop));
+        for choice in choices(model, n, target, Reading::Widest) {
+            if let Choice::Route(route) = choice {
+                hops.extend(&route.hops);
+            }
         }
     }
     (networks, hops)
@@ -317,7 +344,8 @@ pub fn sent_from(model: &Model) -> Vec<BTreeSet<NetworkId>> {
                     continue;
                 }
                 // A local route is not a hop: what it delivers shows the address it left with.
-                if let Some(Choice::Route(_)) = choose(model, at.network, target) {
+                let mut all = choices(model, at.network, target, Reading::Widest).into_iter();
+                if all.any(|c| matches!(c, Choice::Route(_))) {
                     for &(to, _) in &walker.next[&at] {
                         out[from.index()].insert(to.network);
                         stack.push(to);
@@ -508,36 +536,38 @@ impl Walker<'_> {
         let model = self.model;
         let target = self.target;
         let mut successors = Vec::new();
-        match choose(model, at.network, target) {
-            None | Some(Choice::Deliver) => {}
-            // A local route is not a hop: the packet keeps how it arrived.
-            Some(Choice::Local(_)) => successors.push((
-                At {
-                    network: target,
-                    edge: at.edge,
-                },
-                None,
-            )),
-            Some(Choice::Route(route)) => {
-                for rh in &route.hops {
-                    let carried = carriers(model, rh.hop, at.edge);
-                    if carried.is_empty() || self.too_few_carriers(rh.hop, at.edge) {
-                        // It came over an edge link, and the hop is a NAT, or a role with fewer
-                        // carriers than a path needs.
-                        self.stops.entry(at).or_default().push(at.network);
-                        continue;
-                    }
-                    let step = Step::Hop(rh.hop);
-                    let over_peering = peering(model, &step);
-                    let edge = edge_link(model, &step);
-                    for m in next_networks(model, rh.hop, at.network, self.reading) {
-                        if !over_peering || delivers(model, target, m) {
-                            let to = At { network: m, edge };
-                            successors.extend(carried.iter().map(|&nat| (to, nat)));
-                        } else {
-                            // It arrives in `m` and goes no further.
-                            self.stops.entry(at).or_default().push(m);
-                        }
+        for choice in choices(model, at.network, target, self.reading) {
+            let route = match choice {
+                Choice::Deliver => continue,
+                // A local route is not a hop: the packet keeps how it arrived.
+                Choice::Local(_) => {
+                    let to = At {
+                        network: target,
+                        edge: at.edge,
+                    };
+                    successors.push((to, None));
+                    continue;
+                }
+                Choice::Route(route) => route,
+            };
+            for rh in route.hops_in(self.reading) {
+                let carried = carriers(model, rh.hop, at.edge);
+                if carried.is_empty() || self.too_few_carriers(rh.hop, at.edge) {
+                    // It came over an edge link, and the hop is a NAT, or a role with fewer
+                    // carriers than a path needs.
+                    self.stops.entry(at).or_default().push(at.network);
+                    continue;
+                }
+                let step = Step::Hop(rh.hop);
+                let over_peering = peering(model, &step);
+                let edge = edge_link(model, &step);
+                for m in next_networks(model, rh.hop, at.network, self.reading) {
+                    if !over_peering || delivers(model, target, m, self.reading) {
+                        let to = At { network: m, edge };
+                        successors.extend(carried.iter().map(|&nat| (to, nat)));
+                    } else {
+                        // It arrives in `m` and goes no further.
+                        self.stops.entry(at).or_default().push(m);
                     }
                 }
             }
@@ -601,12 +631,26 @@ impl Walker<'_> {
             return;
         }
         let at = *networks.last().expect("a path has a start");
-        match choose(self.model, at, self.target) {
-            None => {
-                self.found.dead_ends.insert(at);
-            }
-            Some(Choice::Deliver) => self.finish_path(networks, steps),
-            Some(Choice::Local(shared)) => {
+        let all = choices(self.model, at, self.target, self.reading);
+        if all.is_empty() {
+            self.found.dead_ends.insert(at);
+        }
+        for choice in all {
+            self.follow(choice, at, networks, steps);
+        }
+    }
+
+    /// Goes on from `at`, the last of `networks`, by one of its choices.
+    fn follow(
+        &mut self,
+        choice: Choice<'_>,
+        at: NetworkId,
+        networks: &mut Vec<NetworkId>,
+        steps: &mut Vec<Step>,
+    ) {
+        match choice {
+            Choice::Deliver => self.finish_path(networks, steps),
+            Choice::Local(shared) => {
                 if networks.contains(&self.target) {
                     self.found.dead_ends.insert(at);
                     return;
@@ -619,14 +663,14 @@ impl Walker<'_> {
                 steps.pop();
                 networks.pop();
             }
-            Some(Choice::Route(_)) if steps.last().is_some_and(|s| peering(self.model, s)) => {
+            Choice::Route(_) if steps.last().is_some_and(|s| peering(self.model, s)) => {
                 // A packet that came over a peering is never sent on (audit N7).
                 self.found.dead_ends.insert(at);
             }
-            Some(Choice::Route(route)) => {
+            Choice::Route(route) => {
                 let came_over_edge = steps.last().is_some_and(|s| edge_link(self.model, s));
                 let mut moved = false;
-                for rh in &route.hops {
+                for rh in route.hops_in(self.reading) {
                     if carriers(self.model, rh.hop, came_over_edge).is_empty()
                         || self.too_few_carriers(rh.hop, came_over_edge)
                     {
@@ -749,7 +793,7 @@ pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: boo
             let wide = find_paths(model, from, to, Reading::Widest);
             let hint = match wide.paths.is_empty() {
                 true => "",
-                false => "; there is one over an `attaches` that is `uncertain(...)`, which carries no flow: write the name without the mark if the component is on that network",
+                false => "; there is one over an `attaches` or a route that is `uncertain(...)`, which carries no flow: write the name without the mark if the component is on that network, or the route goes that way",
             };
             diags.push(Diagnostic::new(
                 Code::Unreachable,
