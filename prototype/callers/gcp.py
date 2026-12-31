@@ -1079,7 +1079,7 @@ class Reading:
                     for s in found:
                         self.tell(s, UNREAD, why=f"{r['address']} may lead to it", row="endpoint group: " + ("a url_mask" if block.get("url_mask") else "a name that is null"))
         self.backends = {}  # the address of a backend service -> its services
-        self.all_needed = set()  # the backend services with an unnamed group
+        self.all_needed = set()  # the backend services with an unnamed group, or whose load balancer stays with a region that fails
         self.iap = set()
         for kind in BACKENDS:
             for r in self.by[kind]:
@@ -1088,6 +1088,11 @@ class Reading:
                 self.backends[r["address"]] = [s for n in mine for s in behind[n]]
                 if unnamed & set(mine):
                     self.all_needed.add(r["address"])
+                elif len({s.address for s in self.backends[r["address"]]}) > 1:
+                    why = self.stays(r, [n for n in self.by[NEG] if n["address"] in mine], behind, is_it)
+                    self.hit("failover: " + (why or "the load balancer moves"))
+                    if why:
+                        self.all_needed.add(r["address"])
                 if first(v.get("iap")).get("enabled") is True:
                     self.iap.add(r["address"])
                     # Choice: the scheme of the backend service says which load balancer it is, with a rule in the state or without.
@@ -1116,6 +1121,44 @@ class Reading:
                                 self.hit("load balancer: " + ("a service that is not open" if not s.open else "an ingress that keeps it out" if not enters else
                                                               "IAP" if b["address"] in self.iap else "it lets somebody in"))
                             self.forwards[rule["address"], b["address"]] = lets
+
+    def stays(self, backend, negs, behind, is_it):
+        """Why the load balancer goes on sending to a region whose service fails, by the pages of Google. None: it moves."""
+        v = backend["values"]
+        if backend["type"] != BACKENDS[0]:
+            return "a regional backend service"
+        if v.get("load_balancing_scheme") not in ("EXTERNAL_MANAGED", "INTERNAL_MANAGED"):
+            return "a classic load balancer, or one that is not said"
+        for rule in self.by["google_compute_global_forwarding_rule"]:
+            if rule["values"].get("load_balancing_scheme") in (None, "", "EXTERNAL"):
+                for proxy in (p for k in self.by if re.fullmatch(r"google_compute_target_https?_proxy", k) for p in self.by[k] if is_it(rule["values"].get("target"), p)):
+                    for m in self.by["google_compute_url_map"]:
+                        if is_it(proxy["values"].get("url_map"), m) and any(is_it(json.loads(t), backend) for t in re.findall(r'"(?:default_)?service": ("[^"]*")', json.dumps(m["values"]))):
+                            return "a classic load balancer before it"
+        # Outlier detection: a chance of zero ejects nobody, and it is not to be had with IAP.
+        detect = first(v.get("outlier_detection"))
+        if v.get("outlier_detection") and first(v.get("iap")).get("enabled") is not True and detect.get("max_ejection_percent") != 0:
+            chances = {detect.get("enforcing_consecutive_errors"), detect.get("enforcing_consecutive_gateway_failure")}
+            if chances == {None} or max(c or 0 for c in chances) > 0:
+                return None
+        # The health of Cloud Run: every region has to tell its own.
+        for n in negs:
+            block = first(n["values"].get("cloud_run"))
+            if not behind[n["address"]] or not block or block.get("tag") or block.get("url_mask"):
+                return "a group whose health is not told"
+            for s in behind[n["address"]]:
+                r = next(r for r in self.by[RUN] + self.by[FN] if r["address"] == s.address)
+                if r["type"] == FN:
+                    return "a function"
+                template = first(r["values"].get("template"))
+                least = [first(x.get("scaling")).get("min_instance_count") or 0 for x in (r["values"], template)]
+                boxes = template.get("containers") or []
+                front = boxes if len(boxes) == 1 else [b for b in boxes if b.get("ports")][:1]
+                if max(least) < 1:
+                    return "no instance to ask"
+                if not any(b.get("readiness_probe") for b in front):
+                    return "no readiness probe"
+        return None
 
     # ---- verdicts
     def reached(self, taken, wide_open):
@@ -1752,7 +1795,7 @@ class Draw:
         rng = self.rng
         inner = r and (r["values"].get("ingress") or first(r["values"].get("service_config")).get("ingress_settings")) in ONLY
         internal = self.networked and rng.random() < (0.8 if inner else 0.4)
-        chosen = [r] if r else rng.sample(self.services, min(len(self.services), rng.choice([1, 1, 1, 2])))
+        chosen = [r] if r else rng.sample(self.services, min(len(self.services), rng.choice([1, 1, 2, 2])))
         groups = []
         for r in chosen:
             v = r["values"]
@@ -1770,8 +1813,29 @@ class Draw:
                 continue
             groups.append(self.add(group(self.next(), v["location"], **{"cloud_function" if by_fn else "cloud_run": {**block, **({} if by_fn else {"tag": None})}})))
         if groups and rng.random() < 0.9:
-            self.out += balancer(self.next(), groups, internal, self.odds((None, 6), (True, 2), (False, 1)), rng.random() < 0.3)
+            made = balancer(self.next(), groups, internal, self.odds((None, 6), (True, 2), (False, 1)), rng.random() < 0.3)
+            self.out += made
+            if len(groups) > 1:
+                self.failover(chosen, made)
         return groups
+
+    def failover(self, chosen, made):
+        """What moves a load balancer off a region, whole or in part."""
+        rng, chance = self.rng, lambda: self.odds((None, 2), (0, 2), (100, 2), (5, 1))
+        if rng.random() < 0.4:
+            made[0]["values"]["outlier_detection"] = [{"enforcing_consecutive_errors": chance(), "enforcing_consecutive_gateway_failure": chance(),
+                                                       "max_ejection_percent": self.odds((None, 2), (10, 4), (0, 1))}]
+        if rng.random() < 0.15:
+            made[rng.choice([0, 3])]["values"]["load_balancing_scheme"] = self.odds(("EXTERNAL", 3), (None, 1))
+        if rng.random() < 0.6:
+            for r in chosen:
+                if r["type"] == RUN:
+                    template = r["values"]["template"][0]
+                    r["values"]["scaling"] = [{"min_instance_count": self.odds((None, 1), (0, 1), (1, 3))}]
+                    template["scaling"] = [{"min_instance_count": self.odds((None, 1), (0, 2), (2, 2))}]
+                    template["containers"][0]["readiness_probe"] = [{"http_get": [{"path": "/"}]}] if rng.random() < 0.85 else []
+                    if rng.random() < 0.15:
+                        template["containers"].append({**template["containers"][0], "env": [], "ports": [{"container_port": 80}], "readiness_probe": []})
 
     def mapping(self):
         rng = self.rng
@@ -2562,6 +2626,44 @@ def cases():
     case("an inner balancer, and a machine", behind(service("api", email("api"), ingress=only), named, everyone, *network(), machine("front", None, True), internal=True), want={"0 api": "not decided", "1 api": "unmet"})
     case("a group of the service of a function", behind(function("on_order", email("fn"), ingress="ALLOW_INTERNAL_AND_GCLB"), group("n", cloud_run={"service": "on-order"}), below("allUsers")), want={"on_order": "?", "lb": "yes"})
     case("a group of a function", behind(function("on_order", email("fn"), ingress="ALLOW_INTERNAL_AND_GCLB"), group("n", cloud_function={"function": "on_order"}), below("allUsers")), want={"lb": "yes"})
+
+    # Two regions behind one load balancer: does it leave the one that fails?
+    def regions(near={}, far={}, blocks=({}, {}), classic=None, internal=False, of=service, **backend):
+        both = [of("api", region=R1, **near), of("api", region=R2, **far)]
+        key = "cloud_run" if of is service else "cloud_function"
+        negs = [group(f"n{i}", region, **{key: {"service" if of is service else "function": "api", **b}}) for i, (region, b) in enumerate(zip((R1, R2), blocks))]
+        made = balancer("lb", negs, internal, backend.pop("iap", None))
+        made[0]["values"].update(backend)
+        if classic is not None:
+            made[classic]["values"]["load_balancing_scheme"] = "EXTERNAL"
+        return [*both, *negs, *made]
+
+    def told(probe=True, whole=1, revision=0, front=False):
+        box = {"image": "gcr.io/x/y:1", "env": [], "readiness_probe": [{"http_get": [{"path": "/"}]}] if probe else []}
+        return dict(scaling=[{"min_instance_count": whole}], template=[{"service_account": email("run"), "volumes": [], "scaling": [{"min_instance_count": revision}],
+                    "containers": [box, *([{**box, "ports": [{"container_port": 80}], "readiness_probe": []}] if front else [])]}])
+
+    ejects = lambda errors, gateway, share=10: [{"enforcing_consecutive_errors": errors, "enforcing_consecutive_gateway_failure": gateway, "max_ejection_percent": share}]
+    for what, made, stays in [
+        ("nothing is set", regions(), "yes"),
+        ("outlier detection", regions(outlier_detection=ejects(100, 0)), "no"),
+        ("outlier detection by gateway errors", regions(outlier_detection=ejects(0, 100)), "no"),
+        ("outlier detection with a chance of zero", regions(outlier_detection=ejects(0, 0)), "yes"),
+        ("outlier detection of no part", regions(outlier_detection=ejects(100, 100, 0)), "yes"),
+        ("outlier detection and IAP", regions(outlier_detection=ejects(100, 0), iap=True), "yes"),
+        ("a classic backend service", regions(outlier_detection=ejects(100, 0), classic=0), "yes"),
+        ("a classic forwarding rule", regions(outlier_detection=ejects(100, 0), classic=3), "yes"),
+        ("a regional one", regions(outlier_detection=ejects(100, 0), internal=True), "yes"),
+        ("the health of both", regions(told(), told(whole=0, revision=1)), "no"),
+        ("the health of one", regions(told(), told(probe=False)), "yes"),
+        ("no instance to ask", regions(told(), told(whole=0)), "yes"),
+        ("the probe of a sidecar", regions(told(), told(front=True)), "yes"),
+        ("health behind a tag", regions(told(), told(), blocks=({}, {"tag": "blue"})), "yes"),
+        ("functions", regions(of=function), "yes"),
+        ("functions, with outlier detection", regions(of=function, outlier_detection=ejects(100, 0)), "no"),
+        ("a mask beside outlier detection", regions(outlier_detection=ejects(100, 0), blocks=({}, {"service": None, "url_mask": "x/<service>"})), "yes"),
+    ]:
+        case("two regions: " + what, made, want={"stays": stays})
     case("a group with a mask", [api, fn, service("far", email("w"), R2), group("n", cloud_run={"service": None, "url_mask": "x/<service>"})], want={"api": "?", "on_order": "?", "far": "-"})
     case("a group with a name of null", [api, fn, group("n", cloud_function={"function": None, "url_mask": None})], want={"api": "-", "on_order": "?"})
     case("a group of another kind", [api, group("n", kind="PRIVATE_SERVICE_CONNECT")], want={"api": "-"})
@@ -2617,6 +2719,8 @@ event trigger: a topic of the state|event trigger: another|eventarc: a topic of 
 eventarc: no destination|eventarc: a function|name: its host|name: its host by the number|name: its full name|name: its name of the API of v1|name: its mapped domain|name: a run.app that may be its
 name: its short name|name: a null where a short name stands|name: a document that is not read|name: a resource that calls nothing
 endpoint group: cloud_run|endpoint group: cloud_run of a function|endpoint group: cloud_function|endpoint group: a url_mask|endpoint group: a name that is null
+failover: the load balancer moves|failover: a regional backend service|failover: a classic load balancer, or one that is not said|failover: a classic load balancer before it
+failover: a group whose health is not told|failover: a function|failover: no instance to ask|failover: no readiness probe
 load balancer: it lets somebody in|load balancer: a service that is not open|load balancer: an ingress that keeps it out|load balancer: IAP|load balancer: IAP on the backend service
 topic: ingestion settings|topic: named in full|topic: named by its short name|dead letters: of a topic of the state|dead letters: from a topic outside the state
 dead letters: to a topic that the state does not say|pull: a part that receives
@@ -2653,6 +2757,8 @@ def self_check():
                 got, answer = {d + ("" if p else "~") for d, p in reading.deeds[member, named[c]].items()}, set(answer.split())
                 if "grant~" not in answer:  # the memo does not say when a `grant` is proven
                     got = {g.replace("grant~", "grant") for g in got}
+            elif asked == "stays":
+                got = "yes" if reading.all_needed else "no"
             elif asked == "lb":
                 got = "yes" if any(reading.forwards.values()) else "no"
             else:

@@ -12,6 +12,7 @@
 //! rules share (the default route of each network, the instances of each backend service).
 
 use super::build::{path, require, BuildError, Ids, Pass};
+use super::failover;
 use super::pubsub::{callees::Callee, groups};
 use super::skeleton::{Field, Fulfil, Identity, Preset, RouteEntry, RouteKey, Target, Ty, Wrap};
 use super::state::{Address, Attrs, Resource};
@@ -53,6 +54,8 @@ struct Serverless {
     members: Vec<Address>,
     /// The endpoint groups that name none, and may lead to several of them.
     unnamed: Vec<Address>,
+    /// Whether the load balancer leaves one that fails for another.
+    moves: bool,
 }
 
 /// What the rules share, read once from the state.
@@ -247,6 +250,7 @@ impl<'a> Gcp<'a> {
                 Serverless {
                     members,
                     unnamed: unnamed.map(|g| g.of.address.clone()).collect(),
+                    moves: failover::moves(ids, service, &behind, &callees),
                 },
             );
         }
@@ -498,20 +502,28 @@ pub(super) fn backend_service(r: &Resource, p: &mut Pass<'_>) -> Result<(), Buil
     let mut needs = 1;
     if let Some(serverless) = p.gcp.serverless.get(&r.address) {
         members.extend(serverless.members.iter().cloned());
-        // A request goes to the one service that its URL names, and to no other when that one is down.
-        if !serverless.unnamed.is_empty() && members.len() > 1 {
-            needs = members.len() as u32;
-            let list = |all: &[Address]| {
-                let all: Vec<&str> = all.iter().map(|a| a.as_str()).collect();
-                all.join(", ")
-            };
-            let note = format!(
-                "{}: {} names no service, so the role needs each that may be behind it: {}; for one that is not, take the role off its `fulfils` and one off the `needs`, each in an `override`",
-                r.address,
+        let list = |all: &[Address]| {
+            let all: Vec<&str> = all.iter().map(|a| a.as_str()).collect();
+            all.join(", ")
+        };
+        let why = if !serverless.unnamed.is_empty() {
+            // A request goes to the one service that its URL names, and to no other when that one is down.
+            Some(format!(
+                "{} names no service, so the role needs each that may be behind it: {}; for one that is not, take the role off its `fulfils` and one off the `needs`, each in an `override`",
                 list(&serverless.unnamed),
                 list(&members)
-            );
-            p.note(note);
+            ))
+        } else if !serverless.members.is_empty() && !serverless.moves {
+            Some(format!(
+                "the state does not show that the load balancer leaves a region whose service fails (outlier detection, or a readiness probe and a minimum instance on every service), so the role needs each of {}; where it does, write `needs: 1` in an `override`",
+                list(&members)
+            ))
+        } else {
+            None
+        };
+        if let Some(why) = why.filter(|_| members.len() > 1) {
+            needs = members.len() as u32;
+            p.note(format!("{}: {why}", r.address));
         }
     }
     p.declare(

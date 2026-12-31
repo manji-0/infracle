@@ -352,6 +352,18 @@ fn services_of_url_map<'a>(map: &'a Resource, notes: &mut Vec<String>) -> Vec<Op
     out.into_iter().filter(Option::is_some).collect()
 }
 
+/// Whether a forwarding rule leads to the backend service by a proxy and a URL map.
+pub(super) fn leads_to(ids: &Ids<'_>, rule: &Resource, backend: &Resource) -> bool {
+    let to = |r: &Resource, key: &str, types: &[&str]| resolve(ids, r.attrs.text(key), types);
+    let map = to(rule, "target", &HTTP_PROXIES).and_then(|proxy| to(proxy, "url_map", &URL_MAPS));
+    // The rule of the URL map writes its notes.
+    let services = map.map(|m| services_of_url_map(m, &mut Vec::new()));
+    services
+        .into_iter()
+        .flatten()
+        .any(|s| resolve(ids, s, &BACKEND_SERVICES).is_some_and(|b| b.address == backend.address))
+}
+
 /// Declares the firewalls and the implied denies of the state and writes `guardedBy`,
 /// `forwardsTo` and `passthrough`. Adds the CIDRs of the external sources to `externals`, and
 /// returns the notes, in the order of docs/compromise.md (S2b, Order).

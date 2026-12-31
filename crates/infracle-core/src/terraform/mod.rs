@@ -22,6 +22,7 @@ mod compute_gcp;
 mod copies;
 mod datastores;
 mod drift;
+mod failover;
 mod gcp;
 mod gcp_names;
 mod gcp_roles;
