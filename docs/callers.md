@@ -715,7 +715,10 @@ Today a backend service with a serverless network endpoint group is a role witho
   - A service that is not behind the load balancer is needed too then, which errs towards `unmet`. A note names those counted and says how to take one off.
   - With another group beside it, or instances, all the members of the backend service are needed.
   - One service alone is the member with `needs: 1`, and the backend service gets no note.
-  - **Not checked against the pages of Google:** that the mask takes the name of a service from the URL, that it reaches services of the group's own region and project alone, and that no other service answers for one that is down. The second is what a wrong `met` could come from: a service elsewhere is not counted. All three are from memory; the page on serverless network endpoint groups could not be read when it was written.
+  - **Checked against the pages of Google on 2026-12-31:**
+    - The mask takes the name from the URL: "The NEG extracts the service name from the request's URL" ([serverless NEG concepts](https://docs.cloud.google.com/load-balancing/docs/negs/serverless-neg-concepts)).
+    - It reaches its own region alone: "Serverless NEGs can point only to serverless resources residing in the same region where the NEG is created" (same page). The same page wants the group and the service in one project, with a Shared VPC too.
+    - No other service answers for one that is down: "even if your resource is returning errors, the load balancer continues to direct traffic to it" (same page). A URL that gives no name of a service, or one that does not exist, gets a 404 for Cloud Run and its functions ([troubleshooting](https://docs.cloud.google.com/load-balancing/docs/https/troubleshooting-ext-https-lbs)).
 - **The load balancer `requires` the backend service** as it does today. It `forwardsTo` it only where it lets somebody in whom nothing else lets in, since IAM is asked behind a load balancer as well: for some service that fulfils it, all of these hold.
   1. The service is open to anyone.
   2. Its ingress lets the load balancer in: any ingress but the `internal only` ones, which let in one of an internal scheme alone.
@@ -850,6 +853,7 @@ Each is where the specification is silent, or where the code reads more as reach
 
 - The [limits foreseen](#limits-foreseen-1) hold. How many checks change is under [Changed verdicts](#changed-verdicts-of-p54d).
 - **A backend service whose only backend is a group with a `url_mask` and no name, where the state has no service of its region and project,** has no member, and `check` rejects the model (`RoleUnderfilled`), as for a group of machines that the state does not have. A service of another state behind such a group is not counted, and no note says so.
+- **Two groups of two regions that each name a service count as standing in for each other** (`needs: 1`), whatever the state says of failover. Google moves traffic off a region whose service fails only with outlier detection on the backend service or with Cloud Run service health (a readiness probe and at least one minimum instance in each region), and a classic load balancer has neither ([serverless NEG concepts](https://docs.cloud.google.com/load-balancing/docs/negs/serverless-neg-concepts), [Cloud Run in multiple regions](https://docs.cloud.google.com/run/docs/multiple-regions)). Without them a check that stops the service of one region is `met` and should be `unmet`. Found on 2026-12-31, not fixed.
 - **ID tokens are followed for one step.** Whoever makes those of an account that itself calls only by the ID tokens of another gets nothing by it but a trace on what that one calls.
 - **A firewall that names a service account by its email is a trace on what that account may call or publish to**, as any resource beside `INERT`. It lets nobody act as the account. So `sendersUnread` comes from it on many topics of `pgsecure`, where another trace stands beside it each time.
 
