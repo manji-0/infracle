@@ -16,6 +16,7 @@ use super::failover;
 use super::pubsub::{callees::Callee, groups};
 use super::skeleton::{Field, Fulfil, Identity, Preset, RouteEntry, RouteKey, Target, Ty, Wrap};
 use super::state::{Address, Attrs, Resource};
+use crate::check::serves_without_two;
 use std::collections::HashMap;
 
 const NETWORK: &str = "google_compute_network";
@@ -530,11 +531,13 @@ pub(super) fn backend_service(r: &Resource, p: &mut Pass<'_>) -> Result<(), Buil
             p.note(format!("{}: {why}", r.address));
         }
     }
-    p.declare(
-        r,
-        Ty::Role,
-        vec![Field::Needs(needs), Field::Members(members)],
-    );
+    let mut fields = vec![Field::Needs(needs)];
+    // The same service of several regions. Said only where `check` would ask (`QuorumUnstated`).
+    if serves_without_two(needs, members.len()) {
+        fields.push(Field::Interchangeable);
+    }
+    fields.push(Field::Members(members));
+    p.declare(r, Ty::Role, fields);
     Ok(())
 }
 

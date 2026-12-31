@@ -625,25 +625,34 @@ fn degraded_below(role: &Role) -> Option<Diagnostic> {
     }
 }
 
-/// A plain role that needs two or more members, and no more than half of them. Two sets of
-/// members with nothing in common can each serve then, so no majority is behind the number. It
-/// is right for workers, and stronger than reality for a store that keeps each piece of data on
-/// some of the members (docs/replicas.md). A role with `switchover` moves load between its
-/// members, which says that they are workers.
+/// Whether a role that needs two or more of its members serves without two of them. It is right for
+/// workers, and may be stronger than reality for a store that keeps each piece of data on some of the
+/// members: a ring of 3 copies that needs 2 serves without one member only, however many it has
+/// (docs/replicas.md).
+pub(crate) fn serves_without_two(needs: u32, members: usize) -> bool {
+    needs >= 2 && members.saturating_sub(needs as usize) >= 2
+}
+
+/// A plain role that [`serves_without_two`] and does not say what its members hold. A role with
+/// `switchover` moves load between its members, which says that they are workers.
 fn quorum_unstated(role: &Role) -> Option<Diagnostic> {
     let plain = role.replicas.is_none() && !role.failover && !role.consensus && !role.shards;
     let says = role.interchangeable || role.switchover_hours.is_some();
-    if !plain || says || role.needs < 2 || role.needs as usize * 2 > role.members.len() {
+    let members = role.members.len();
+    if !plain || says || !serves_without_two(role.needs, members) {
         return None;
     }
+    let vote = if role.needs as usize == members / 2 + 1 {
+        "; if they vote and a majority decides, write `mode: \"consensus\", replication: \"sync\"`"
+    } else {
+        ""
+    };
     Some(Diagnostic::new(
         Code::QuorumUnstated,
         role.span,
         format!(
-            "role `{}` is up with any {} of its {} members: if each piece of its data is on some of them only, write `replicas`; if any of them can do the work, write `interchangeable: true`",
-            role.name,
-            role.needs,
-            role.members.len()
+            "role `{}` is up with any {} of its {} members: if each piece of its data is on some of them only, write `replicas`{vote}; if any of them can do the work, write `interchangeable: true`",
+            role.name, role.needs, members
         ),
     ))
 }

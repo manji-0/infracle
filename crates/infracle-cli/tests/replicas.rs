@@ -75,13 +75,15 @@ fn without_replicas_the_same_ring_reads_two_of_six_members() {
 }
 
 #[test]
-fn a_role_that_half_its_members_can_serve_is_asked_what_they_hold() {
+fn a_role_that_serves_without_two_members_is_asked_what_they_hold() {
     let warns = |role: &str| check_edited(ROW_STORE, role).contains("[QuorumUnstated]");
     // `Nodes` has 5 members.
     assert!(warns("needs: 2 }"));
+    // A majority, and a ring of 3 copies that needs 2 stands the loss of one node only.
+    assert!(warns("needs: 3 }"));
     for says in [
         "needs: 1 }",                        // any one of them: nobody writes a store so
-        "needs: 3 }",                        // a majority
+        "needs: 4 }",                        // it stands the loss of one
         "needs: 2, interchangeable: true }", // workers
         "needs: 2, switchover: 1m }",        // load moves between them
         "replicas: 3, needs: 2 }",
@@ -89,7 +91,10 @@ fn a_role_that_half_its_members_can_serve_is_asked_what_they_hold() {
     ] {
         assert!(!warns(says), "{says}");
     }
-    // Exactly half: two sets of two can each serve.
+    // Only a majority may be a vote.
+    let vote = "if they vote and a majority decides";
+    assert!(check_edited(ROW_STORE, "needs: 3 }").contains(vote));
+    assert!(!check_edited(ROW_STORE, "needs: 2 }").contains(vote));
     let four = |needs: u32| {
         let text = sample_text("replicas/ring.infra")
             .edit(ROW_STORE, &format!("needs: {needs} }}"))

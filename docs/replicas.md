@@ -41,7 +41,7 @@ const Gateways: Role = { label: "store-gateway ring", replicas: 3, needs: 1, spr
 - `degradedBelow: D` means the role is `degraded` unless every piece of data has D replicas running. D is at least Q and at most R.
 - With `acks`, `needs` is the larger of what a read and a write need. Cassandra with write `ONE` and read `QUORUM` over 3 replicas is `replicas: 3, needs: 2, acks: 1`. An `acks` above `needs` is an error: the role would be up while it refuses writes.
 
-**A plain role that may be a ring gets a warning.** `needs: 2` over 6 members is right for workers, and stronger than reality for a store. The text does not say which it is, so the verdict stays and `check` warns `QuorumUnstated` when `needs` is at least 2 and at most half of the members. Two sets of `needs` members with nothing in common could then each serve, which no store that reads its own writes allows. Write `replicas`, or `interchangeable: true`. A role with `switchover` gets no warning, since moving load between members says that they are workers. `import terraform` writes `interchangeable: true` for a Cloudflare pool of which half the origins or fewer have to be healthy.
+**A plain role that may be a ring gets a warning.** `needs: 2` over 6 members is right for workers, and stronger than reality for a store. The text does not say which it is, so the verdict stays and `check` warns `QuorumUnstated` when `needs` is at least 2 and the role serves without two or more of its members (`members - needs >= 2`). A ring stands the loss of any `R - Q` members, however many it has: of one, for 3 replicas and quorum 2. So `needs: 4` over 6 members, or `needs: 3` over 5, is too strong for it as well. Write `replicas`, or `interchangeable: true`, or `mode: "consensus"` where the members vote and a majority decides. Four of six servers in three zones is an ordinary group of workers and gets the warning too: one `interchangeable: true` settles it. Before P60 the warning asked only up to half of the members. A role with `switchover` gets no warning, since moving load between members says that they are workers. `import terraform` writes `interchangeable: true` for a Cloudflare pool, and for the regions behind a Google Cloud load balancer, where the warning would ask.
 
 ## Up condition
 
@@ -72,7 +72,7 @@ The recovery time (`meetsRto`) is counted over the same units. A unit returns wh
 | `spreadOver` or `acks` without `replicas` | `InvalidClause` |
 | `acks` without `replication`, or above `needs` | `InvalidClause` |
 | `interchangeable` with `replicas` or `mode` | `InvalidClause` |
-| No `replicas`, `mode`, `switchover` or `interchangeable`, and `needs` is at least 2 and at most half of the members | `QuorumUnstated` (warning) |
+| No `replicas`, `mode`, `switchover` or `interchangeable`, and `needs` is at least 2 and at most the number of members less 2 | `QuorumUnstated` (warning) |
 | A `backsUp` component of a role with `replicas` has no `flushes` | `FlushUnstated` (warning) |
 | `mode: "failover"` with `replicas` | `InvalidClause` |
 | `replicas` with a `replication` other than `"sync"` | `InvalidClause` |
@@ -120,7 +120,7 @@ When a scenario's `destroys` makes any member of a unit lose data, that unit cou
 
 ## Remaining limits
 
-- The plain `needs: 2` form still gives a strong verdict, with the warning `QuorumUnstated` since P55. A `needs` above half of the members gets none: 4 of 6 is still too few for a ring with 3 replicas and quorum 2, which needs 5.
+- The plain `needs: 2` form still gives a strong verdict, with the warning `QuorumUnstated` since P55. A `needs` of all members but one gets none, and is too strong for a ring that needs every replica (`replicas: 3, needs: 3`).
 - A ring serves again without the writes it lost. A store that commits on a majority and cannot serve once a majority's disks are gone (etcd, ZooKeeper) is `mode: "consensus"` ([consensus.md](./consensus.md)), not a ring.
 - A backup of a ring without `flushes` still gives the strong verdict, a loss of 0 when it is lost, with the warning `FlushUnstated`.
 - When a write is acknowledged by fewer replicas than `needs` (Cassandra with write `ONE` and read `QUORUM`) and `acks` is not written, the loss comes out smaller than reality. Nothing in the text shows it, so there is no warning. The reason of `meetsRpo` prints how many copies it counts (`a write is on 2`).

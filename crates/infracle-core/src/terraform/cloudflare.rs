@@ -6,6 +6,7 @@
 use super::build::{camel, BuildError, Pass};
 use super::skeleton::{Decl, DeclName, Field, Fulfil, Identity, Origin, Preset, Target, Ty, Wrap};
 use super::state::{Attrs, Resource};
+use crate::check::serves_without_two;
 
 const ZONE: &str = "cloudflare_zone";
 const POOL: &str = "cloudflare_load_balancer_pool";
@@ -294,7 +295,7 @@ pub(super) fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildE
     let mut fields = vec![Field::Needs(needs)];
     // Any origin of a pool does the same work. Said only where `check` would ask
     // (`QuorumUnstated`), so that no other generated file changes.
-    if needs >= 2 && needs as usize * 2 <= members.len() {
+    if serves_without_two(needs, members.len()) {
         fields.push(Field::Interchangeable);
     }
     if let Some(edge) = edge_of(p, r) {

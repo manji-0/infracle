@@ -3014,6 +3014,47 @@ fn the_share_of_outlier_detection_says_how_many_regions_it_leaves() {
     }
 }
 
+/// Two of four regions will do, and `check` would ask what they hold: the import says it.
+#[test]
+fn regions_of_which_two_may_fail_are_interchangeable() {
+    for (share, needs, says) in [
+        (50, "needs: 2,", true),
+        (25, "needs: 3,", false),
+        (100, "needs: 1,", false),
+    ] {
+        let detection = json!({"outlier_detection": [{"enforcing_consecutive_errors": 100, "max_ejection_percent": share}]});
+        let mut all = two_regions(detection, json!({}), json!({}));
+        for (name, region) in [("three", "europe-west1"), ("four", "europe-north1")] {
+            let id = format!("projects/p/regions/{region}/networkEndpointGroups/{name}");
+            let backends = all[0]["values"]["backend"].as_array_mut().unwrap();
+            backends.push(json!({"group": id}));
+            let mut neg = group(json!({"service": "api", "tag": "", "url_mask": ""}));
+            neg["address"] = json!(format!(
+                "google_compute_region_network_endpoint_group.{name}"
+            ));
+            neg["name"] = json!(name);
+            for (key, value) in [("name", name), ("region", region), ("id", &id)] {
+                neg["values"][key] = json!(value);
+            }
+            let mut run = another("api", region);
+            run["address"] = json!(format!("google_cloud_run_v2_service.{name}"));
+            run["name"] = json!(name);
+            all.extend([neg, run]);
+        }
+        let model = imported(&all);
+        let role = model
+            .lines()
+            .find(|l| l.starts_with("const BackendServiceWeb: "))
+            .unwrap();
+        assert!(role.contains(needs), "{role}");
+        assert_eq!(role.contains("interchangeable: true"), says, "{role}");
+        let (_dir, path) = fixture(&model);
+        let run = infracle(&["check", &path]);
+        let out = format!("{}{}", run.stdout, run.stderr);
+        assert!(!out.contains("QuorumUnstated"), "{out}");
+    }
+}
+
 /// What the note says to write where a region does stand in, and `drift` takes it.
 #[test]
 fn an_override_says_that_a_region_stands_in() {
