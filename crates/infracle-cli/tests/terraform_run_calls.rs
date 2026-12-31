@@ -3052,6 +3052,20 @@ fn regions_of_which_two_may_fail_are_interchangeable() {
         let run = infracle(&["check", &path]);
         let out = format!("{}{}", run.stdout, run.stderr);
         assert!(!out.contains("QuorumUnstated"), "{out}");
+        // The user knows better: the field of the import stays, and `drift` takes the word.
+        let intent = "extends \"./generated.infra\"\noverride BackendServiceWeb { needs: 1 }\n";
+        let (dir, path) = fixture(intent);
+        std::fs::write(dir.path().join("generated.infra"), &model).unwrap();
+        let json = json!({"format_version": "1.0", "values": {"root_module": {"resources": all}}});
+        let file = dir.path().join("state.json");
+        std::fs::write(&file, json.to_string()).unwrap();
+        for args in [
+            &["check", &path][..],
+            &["drift", &path, &file.display().to_string()],
+        ] {
+            let run = infracle(args);
+            assert_eq!(run.code, 0, "{share} {args:?} {}{}", run.stdout, run.stderr);
+        }
     }
 }
 
