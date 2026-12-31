@@ -1,0 +1,285 @@
+//! `infracle import terraform` where a state names what it does not hold (docs/terraform.md, What a state only
+//! names): the network of a subnet, an address on the Internet behind a backend service, the bucket behind a load
+//! balancer.
+
+mod common;
+use common::*;
+use serde_json::{json, Value};
+
+const PROJECT: &str = "projects/shop";
+
+fn resource(address: &str, values: Value) -> Value {
+    let (ty, name) = address.split_once('.').unwrap();
+    let provider = ty.split('_').next().unwrap();
+    json!({"address": address, "mode": "managed", "type": ty, "name": name,
+           "provider_name": format!("registry.terraform.io/hashicorp/{provider}"), "values": values})
+}
+
+struct Imported {
+    dir: tempfile::TempDir,
+    text: String,
+}
+
+fn import(resources: Vec<Value>) -> Imported {
+    let state = json!({"format_version": "1.0", "terraform_version": "1.9.0",
+                       "values": {"root_module": {"resources": resources}}});
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    std::fs::write(&path, state.to_string()).unwrap();
+    let run = infracle(&["import", "terraform", path.to_str().unwrap()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    std::fs::write(dir.path().join("generated.infra"), &run.stdout).unwrap();
+    Imported {
+        dir,
+        text: run.stdout,
+    }
+}
+
+impl Imported {
+    fn path(&self, name: &str) -> String {
+        self.dir.path().join(name).display().to_string()
+    }
+
+    /// The import passes `check`, and nothing drifts from the state it was read from.
+    fn stands(self) -> Self {
+        let model = self.path("generated.infra");
+        let run = infracle(&["check", &model]);
+        assert_eq!(run.code, 0, "{}{}\n{}", run.stdout, run.stderr, self.text);
+        let run = infracle(&["drift", &model, &self.path("state.json")]);
+        assert_eq!(run.code, 0, "{}{}\n{}", run.stdout, run.stderr, self.text);
+        assert!(!run.stderr.contains("Drift"), "{}", run.stderr);
+        self
+    }
+
+    fn verdict(&self, intent: &str) -> String {
+        let text = format!("extends \"./generated.infra\"\n{intent}");
+        std::fs::write(self.path("intent.infra"), text).unwrap();
+        let run = infracle(&["verify", &self.path("intent.infra")]);
+        let found = run.stdout.lines().find(|l| l.starts_with("survives("));
+        let line = found.unwrap_or_else(|| panic!("{}{}", run.stdout, run.stderr));
+        line.split(": ").nth(1).unwrap()[..].trim().to_string()
+    }
+
+    #[track_caller]
+    fn has(&self, piece: &str) -> &Self {
+        assert!(self.text.contains(piece), "no {piece} in\n{}", self.text);
+        self
+    }
+
+    #[track_caller]
+    fn lacks(&self, piece: &str) -> &Self {
+        assert!(!self.text.contains(piece), "{piece} in\n{}", self.text);
+        self
+    }
+}
+
+fn aws_subnet(name: &str, vpc: &str) -> Value {
+    resource(
+        &format!("aws_subnet.{name}"),
+        json!({"id": format!("subnet-{name}"), "vpc_id": vpc, "availability_zone": "ap-northeast-1a",
+               "region": "ap-northeast-1", "cidr_block": "10.0.0.0/24"}),
+    )
+}
+
+fn subnetwork(name: &str, network: &str) -> Value {
+    let id = format!("{PROJECT}/regions/us-east4/subnetworks/{name}");
+    resource(
+        &format!("google_compute_subnetwork.{name}"),
+        json!({"id": id, "name": name, "region": "us-east4", "project": "shop", "network": network}),
+    )
+}
+
+#[test]
+fn a_subnet_is_part_of_a_vpc_that_the_state_only_names() {
+    let found = import(vec![
+        aws_subnet("a", "vpc-9"),
+        aws_subnet("b", "vpc-9"),
+        aws_subnet("c", "vpc-8"),
+    ])
+    .stands();
+    found
+        .has("const OutsideVpc9: Vpc = { label: \"vpc-9\", in: ApNortheast1 }")
+        .has("const OutsideVpc8: Vpc")
+        .has("aws_subnet.a: vpc_id vpc-9 is not in the state");
+    assert_eq!(found.text.matches("partOf: OutsideVpc9").count(), 2);
+}
+
+#[test]
+fn the_vpc_of_a_subnet_and_of_a_peering_is_one() {
+    let vpc = json!({"id": "vpc-1", "cidr_block": "10.1.0.0/16", "region": "ap-northeast-1"});
+    let peering = json!({"id": "pcx-1", "vpc_id": "vpc-1", "peer_vpc_id": "vpc-9", "region": "ap-northeast-1"});
+    let found = import(vec![
+        resource("aws_vpc.main", vpc),
+        aws_subnet("a", "vpc-9"),
+        resource("aws_vpc_peering_connection.p", peering),
+    ])
+    .stands();
+    found
+        .has("between: [VpcMain, OutsideVpc9]")
+        .has("partOf: OutsideVpc9")
+        .lacks("PeerVpc");
+}
+
+#[test]
+fn a_subnetwork_is_part_of_a_network_that_the_state_only_names_in_either_form() {
+    let id = format!("{PROJECT}/global/networks/default");
+    let url = format!("https://www.googleapis.com/compute/v1/{id}");
+    let found = import(vec![subnetwork("a", &id), subnetwork("b", &url)]).stands();
+    found.has("const OutsideNetworkDefault: VpcNetwork = {");
+    assert_eq!(found.text.matches("VpcNetwork = {").count(), 1);
+    assert_eq!(
+        found.text.matches("partOf: OutsideNetworkDefault").count(),
+        2
+    );
+}
+
+/// A global load balancer whose URL map names `default` and, on a path, `path`.
+fn balancer(default: &str, path: &str) -> Vec<Value> {
+    let id = |kind: &str| format!("{PROJECT}/global/{kind}/web");
+    let matcher = json!([{"name": "m", "default_service": default,
+                          "route_rules": [{"priority": 1, "service": path}]}]);
+    vec![
+        resource(
+            "google_compute_url_map.web",
+            json!({"id": id("urlMaps"), "name": "web", "default_service": default, "path_matcher": matcher}),
+        ),
+        resource(
+            "google_compute_target_https_proxy.web",
+            json!({"id": id("targetHttpsProxies"), "name": "web", "url_map": id("urlMaps")}),
+        ),
+        resource(
+            "google_compute_global_forwarding_rule.web",
+            json!({"id": id("forwardingRules"), "name": "web", "target": id("targetHttpsProxies"),
+                   "load_balancing_scheme": "EXTERNAL_MANAGED", "project": "shop"}),
+        ),
+    ]
+}
+
+fn backend_bucket() -> (String, Value) {
+    let id = format!("{PROJECT}/global/backendBuckets/files");
+    let values = json!({"id": id, "name": "files", "bucket_name": "shop-files", "project": "shop"});
+    (id, resource("google_compute_backend_bucket.files", values))
+}
+
+fn bucket() -> Value {
+    let values = json!({"id": "shop-files", "name": "shop-files", "location": "US-EAST4", "project": "shop"});
+    resource("google_storage_bucket.files", values)
+}
+
+fn backend_service(name: &str, group: &str) -> (String, Value) {
+    let id = format!("{PROJECT}/global/backendServices/{name}");
+    let values = json!({"id": id, "name": name, "project": "shop", "backend": [{"group": group}],
+                        "load_balancing_scheme": "EXTERNAL_MANAGED"});
+    (
+        id,
+        resource(&format!("google_compute_backend_service.{name}"), values),
+    )
+}
+
+/// A group with an endpoint for each host, global or of a region.
+fn group(kind: &str, region: Option<&str>, hosts: &[&str]) -> (String, Vec<Value>) {
+    let (place, scope) = match region {
+        Some(r) => (format!("regions/{r}"), "region"),
+        None => ("global".to_string(), "global"),
+    };
+    let id = format!("{PROJECT}/{place}/networkEndpointGroups/partner");
+    let mut values =
+        json!({"id": id, "name": "partner", "project": "shop", "network_endpoint_type": kind});
+    if let Some(r) = region {
+        values["region"] = json!(r);
+    }
+    let ty = format!("google_compute_{scope}_network_endpoint");
+    let mut all = vec![resource(&format!("{ty}_group.partner"), values)];
+    for (i, host) in hosts.iter().enumerate() {
+        let mut e = json!({"id": format!("e{i}"), "project": "shop", "fqdn": host, "port": 443});
+        e[format!("{scope}_network_endpoint_group")] = json!("partner");
+        if let Some(r) = region {
+            e["region"] = json!(r);
+        }
+        all.push(resource(&format!("{ty}.e{i}"), e));
+    }
+    (id, all)
+}
+
+const SITE: &str =
+    "const Site: Service = { label: \"site\", requires: [GlobalForwardingRuleWebEntry] }\n";
+
+#[test]
+fn a_load_balancer_needs_the_bucket_behind_it_and_connects_nobody_to_it() {
+    let (files, backend) = backend_bucket();
+    let mut all = balancer(&files, &files);
+    all.extend([backend, bucket()]);
+    let found = import(all).stands();
+    found
+        .has("requires: [BackendBucketFiles]")
+        .has("fulfils: [BackendBucketFiles]")
+        .has("reads what it serves of google_storage_bucket.files")
+        .lacks("forwardsTo")
+        .lacks("backendBuckets/files is not in the state")
+        .lacks("which is not an google_compute_backend_service")
+        .lacks("not modeled: google_compute_backend_bucket");
+    let lose = "const Lose: Scenario = { label: \"lose the region\", fails: [UsEast4] }\nsurvives(Site, Lose)\n";
+    assert!(found.verdict(&format!("{SITE}{lose}")).starts_with("unmet"));
+}
+
+#[test]
+fn a_backend_bucket_whose_bucket_is_elsewhere_is_said_and_not_modeled() {
+    let (files, backend) = backend_bucket();
+    let mut all = balancer(&files, &files);
+    all.push(backend);
+    import(all)
+        .stands()
+        .has("its bucket shop-files is not in the state, so nothing requires it")
+        .has("not modeled: google_compute_backend_bucket.files")
+        .lacks("requires:");
+}
+
+#[test]
+fn a_bucket_and_a_service_behind_one_load_balancer_are_both_needed() {
+    let (files, backend) = backend_bucket();
+    let (neg, group) = group("INTERNET_FQDN_PORT", None, &["api.example.com"]);
+    let (api, service) = backend_service("api", &neg);
+    let mut all = balancer(&api, &files);
+    all.extend([service, backend, bucket()]);
+    all.extend(group);
+    let found = import(all).stands();
+    found
+        .has("forwardsTo: [BackendServiceApi], requires: [BackendServiceApi, BackendBucketFiles]")
+        .has("fulfils: [BackendServiceApi], address: \"api.example.com\"")
+        .lacks("not modeled: google_compute_global_network_endpoint");
+    for lost in ["GlobalNetworkEndpointGroupPartner", "StorageBucketFiles"] {
+        let lose = format!(
+            "const Lose: Scenario = {{ label: \"l\", fails: [{lost}] }}\nsurvives(Site, Lose)\n"
+        );
+        let verdict = found.verdict(&format!("{SITE}{lose}"));
+        assert!(verdict.starts_with("unmet"), "{lost}: {verdict}");
+    }
+}
+
+#[test]
+fn a_group_of_a_region_with_two_hosts_is_one_part_of_each_backend_service() {
+    let hosts = ["a.example.com", "b.example.com"];
+    let (neg, group) = group("INTERNET_FQDN_PORT", Some("us-east4"), &hosts);
+    let mut all = vec![
+        backend_service("one", &neg).1,
+        backend_service("two", &neg).1,
+    ];
+    all.extend(group);
+    import(all)
+        .stands()
+        .has("fulfils: [BackendServiceOne, BackendServiceTwo]")
+        .has("it sends to a.example.com, b.example.com, read as one component")
+        .lacks("address:")
+        .lacks("not modeled: google_compute_region_network_endpoint");
+}
+
+#[test]
+fn a_group_inside_the_cloud_is_not_read_as_one_on_the_internet() {
+    let (neg, group) = group("PRIVATE_SERVICE_CONNECT", Some("us-east4"), &[]);
+    let mut all = vec![backend_service("one", &neg).1];
+    all.extend(group);
+    import(all)
+        .has("is not an instance group in the state")
+        .has("not modeled: google_compute_region_network_endpoint_group.partner")
+        .lacks("scope: \"external\"");
+}

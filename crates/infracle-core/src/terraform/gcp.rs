@@ -34,6 +34,20 @@ const BACKEND_SERVICES: [&str; 2] = [
     "google_compute_backend_service",
     "google_compute_region_backend_service",
 ];
+pub(super) const BACKEND_BUCKET: &str = "google_compute_backend_bucket";
+/// The groups that may send to an address on the Internet, with their endpoints and how those name them.
+const OUTSIDE_GROUPS: [(&str, &str, &str); 2] = [
+    (
+        "google_compute_global_network_endpoint_group",
+        "google_compute_global_network_endpoint",
+        "global_network_endpoint_group",
+    ),
+    (
+        "google_compute_region_network_endpoint_group",
+        "google_compute_region_network_endpoint",
+        "region_network_endpoint_group",
+    ),
+];
 const PROXIES: [&str; 4] = [
     "google_compute_target_http_proxy",
     "google_compute_target_https_proxy",
@@ -217,6 +231,8 @@ impl<'a> Gcp<'a> {
                     }
                     // A service or a function is behind it (pubsub/groups.rs).
                     None if groups.iter().any(|g| groups::is_group(ids, group, g.of)) => {}
+                    // The rule of the backend service declares what is behind it.
+                    None if outside_group(ids, group).is_some() => {}
                     None => {
                         let managed = ids.of_types(&MANAGED_GROUPS).into_iter().find(|m| {
                             m.attrs
@@ -291,6 +307,78 @@ fn stopped(instance: &Resource) -> Option<&str> {
         .filter(|s| ["STOPPING", "TERMINATED", "SUSPENDING", "SUSPENDED"].contains(s))
 }
 
+/// The group `reference` names, if it sends to an address on the Internet, with its endpoints in the state.
+fn outside_group<'a>(ids: &Ids<'a>, reference: &str) -> Option<(&'a Resource, Vec<&'a Resource>)> {
+    let group = ids.by_id(reference)?;
+    let (_, endpoint, names) = OUTSIDE_GROUPS
+        .iter()
+        .find(|(t, _, _)| *t == group.tf_type)?;
+    let kind = group.attrs.text("network_endpoint_type")?;
+    if !kind.starts_with("INTERNET_") {
+        return None;
+    }
+    let is_of = |e: &&Resource| {
+        let named = e.attrs.text(names);
+        let same = |key: &str| e.attrs.text(key) == group.attrs.text(key);
+        named.is_some_and(|n| {
+            ids.by_id(n).is_some_and(|g| g.address == group.address)
+                || (Some(n) == group.attrs.text("name") && same("project") && same("region"))
+        })
+    };
+    let endpoints = ids.of_type(endpoint).iter().copied().filter(is_of);
+    Some((group, endpoints.collect()))
+}
+
+/// Declares what a backend service sends to on the Internet, one component for each group, as an origin outside the
+/// state of a Cloudflare role. Gives the groups.
+fn outside_members(r: &Resource, p: &mut Pass<'_>) -> Vec<Address> {
+    let mut out = Vec::new();
+    for backend in r.attrs.blocks("backend") {
+        if scales_capacity(r) && backend.int("capacity_scaler") == Some(0) {
+            continue;
+        }
+        let found = backend.text("group").and_then(|g| outside_group(p.ids, g));
+        let Some((group, endpoints)) = found else {
+            continue;
+        };
+        if out.contains(&group.address) {
+            continue;
+        }
+        out.push(group.address.clone());
+        if p.is_declared(&group.address) {
+            p.add_fulfil(&group.address, Identity::Resource(r.address.clone()));
+            continue;
+        }
+        let mut hosts = Vec::new();
+        for e in endpoints {
+            hosts.extend(e.attrs.text("fqdn").or_else(|| e.attrs.text("ip_address")));
+            p.is_read(&e.address);
+        }
+        let mut fields = vec![
+            Field::Type("origin"),
+            Field::Scope("external"),
+            Field::Attaches(vec![Target::Internet]),
+            Field::Fulfils(vec![Fulfil::of(&r.address)]),
+        ];
+        match hosts[..] {
+            [host] => fields.push(Field::Address(host.to_string())),
+            [] => p.note(format!(
+                "{}: its endpoint is not in the state",
+                group.address
+            )),
+            _ => p.note(format!(
+                "{}: it sends to {}, read as one component",
+                group.address,
+                hosts.join(", ")
+            )),
+        }
+        p.use_internet();
+        p.is_read(&group.address);
+        p.declare(group, Ty::Component, fields);
+    }
+    out
+}
+
 /// The router of a NAT. The NAT names it by name only, so it is found by the relative id the
 /// NAT's project and region make with it.
 fn router_of<'a>(nat: &Resource, ids: &Ids<'a>) -> Option<&'a Resource> {
@@ -340,6 +428,8 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
     let net = resolve(p, r, &r.attrs, "network", &[NETWORK]);
     if let Some(net) = net {
         fields.push(Field::PartOf(net.address.clone()));
+    } else if let Some(id) = r.attrs.text("network") {
+        fields.push(p.part_of_foreign(id, "OutsideNetwork", Preset::VpcNetwork, Vec::new()));
     }
     let nats = nats_serving(r, net, p);
     if let (Some(net), false) = (net, nats.is_empty()) {
@@ -501,6 +591,7 @@ pub(super) fn router_nat(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
 pub(super) fn backend_service(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let instances = p.gcp.members(r).iter().map(|i| i.address.clone());
     let mut members: Vec<Address> = instances.collect();
+    members.extend(outside_members(r, p));
     let mut needs = 1;
     if let Some(serverless) = p.gcp.serverless.get(&r.address) {
         members.extend(serverless.members.iter().cloned());
@@ -538,6 +629,33 @@ pub(super) fn backend_service(r: &Resource, p: &mut Pass<'_>) -> Result<(), Buil
     }
     fields.push(Field::Members(members));
     p.declare(r, Ty::Role, fields);
+    Ok(())
+}
+
+/// A backend bucket is the role of its bucket, which a load balancer requires to serve what is in it.
+pub(super) fn backend_bucket(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
+    let name = r.attrs.text("bucket_name");
+    let buckets = p.ids.of_type("google_storage_bucket").iter();
+    let bucket = buckets
+        .copied()
+        .find(|b| name.is_some() && b.attrs.text("name") == name && p.is_declared(&b.address));
+    let Some(bucket) = bucket else {
+        p.note(format!(
+            "{}: its bucket {} is not in the state, so nothing requires it",
+            r.address,
+            name.unwrap_or("(none)")
+        ));
+        p.not_modeled(r);
+        return Ok(());
+    };
+    let members = vec![bucket.address.clone()];
+    p.declare(r, Ty::Role, vec![Field::Needs(1), Field::Members(members)]);
+    p.add_fulfil(&bucket.address, Identity::Resource(r.address.clone()));
+    p.note(format!(
+        "{}: whoever gets to a load balancer in front of it reads what it serves of {}; the permission checks do not \
+         see that way, and a copy that Cloud CDN keeps is not counted",
+        r.address, bucket.address
+    ));
     Ok(())
 }
 
@@ -661,6 +779,10 @@ fn services_behind<'a>(r: &Resource, p: &mut Pass<'a>) -> Vec<&'a Resource> {
     }
     let mut out: Vec<&'a Resource> = Vec::new();
     for (attrs, attr) in refs {
+        // It has no machine, and its rule writes its notes.
+        if quiet(p.ids, attrs.text(attr), &[BACKEND_BUCKET]).is_some() {
+            continue;
+        }
         if let Some(s) = resolve(p, url_map, attrs, attr, &BACKEND_SERVICES) {
             if !out.contains(&s) {
                 out.push(s);

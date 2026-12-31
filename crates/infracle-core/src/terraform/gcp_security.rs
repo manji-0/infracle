@@ -11,6 +11,7 @@
 
 use super::build::{Ids, Pass};
 use super::compute_gcp::{Runs, DEFAULT_ACCOUNT};
+use super::gcp::BACKEND_BUCKET;
 use super::position::{At, From, Guard};
 use super::pubsub::{self, callees::Callee, groups};
 use super::security::{whole, Admits, Block, Networks, Sources};
@@ -470,11 +471,21 @@ pub(super) fn gcp(
             }
         }
         let mut roles: Vec<Address> = Vec::new();
+        // What it requires: the backend services, and the backend buckets. Nobody connects to a bucket through it, so
+        // it does not forward to one.
+        let mut behind: Vec<Address> = Vec::new();
         for service in services {
+            if let Some(b) = resolve(ids, service, &[BACKEND_BUCKET]) {
+                if p.name_of(&b.address).is_some() && !behind.contains(&b.address) {
+                    behind.push(b.address.clone());
+                }
+                continue;
+            }
             match resolve(ids, service, &BACKEND_SERVICES) {
                 Some(b) if p.name_of(&b.address).is_some() => {
                     if !roles.contains(&b.address) {
                         roles.push(b.address.clone());
+                        behind.push(b.address.clone());
                     }
                 }
                 Some(_) => {}
@@ -485,14 +496,14 @@ pub(super) fn gcp(
                 )),
             }
         }
-        if !roles.is_empty() {
+        if !behind.is_empty() {
             let named = |all: &[Address]| {
                 all.iter()
                     .cloned()
                     .map(Identity::Resource)
                     .collect::<Vec<_>>()
             };
-            let all = named(&roles);
+            let all = named(&behind);
             if !groups.is_empty() {
                 let holders = p.holders();
                 let is_open = |calls: &Address| {

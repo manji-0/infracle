@@ -485,6 +485,8 @@ pub enum Field {
     Type(&'static str),
     In(Vec<Place>),
     PartOf(Address),
+    /// It is part of a VPC that the state does not have ([`Identity::Foreign`]).
+    PartOfForeign(String),
     Attaches(Vec<Target>),
     /// The two ends of a link.
     Between(Vec<Target>),
@@ -743,7 +745,7 @@ pub enum Identity {
         far: Address,
         cidr: String,
     },
-    /// The VPC of a peering that the state does not have, by its id.
+    /// A VPC that the state does not have, by its id: that of a peering or of a subnet.
     Foreign(String),
     /// One member of a role that the role's resource backs (the primary and the standby of a
     /// Multi-AZ database, a node of a cache), by the suffix of its name in lower case, as its

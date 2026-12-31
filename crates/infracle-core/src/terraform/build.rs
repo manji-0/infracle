@@ -949,6 +949,31 @@ impl<'a> Pass<'a> {
         self.foreign.insert(id.to_string())
     }
 
+    /// The `partOf` of a subnet whose VPC `id` the state does not have. The type of a subnet asks for one, so the
+    /// VPC is declared, once, by its id: `base` and the end of the id name it. The state shows nothing of what is in
+    /// it, so nothing else is read as being there.
+    pub(super) fn part_of_foreign(
+        &mut self,
+        id: &str,
+        base: &str,
+        ty: Preset,
+        fields: Vec<Field>,
+    ) -> Field {
+        let id = path(id);
+        if self.first_foreign(id) {
+            let last = id.rsplit('/').next().unwrap_or(id);
+            let last = last.strip_prefix("vpc-").unwrap_or(last);
+            self.declare_identity(
+                Identity::Foreign(id.to_string()),
+                format!("{base}{}", camel(last)),
+                Ty::Preset(ty),
+                id.to_string(),
+                fields,
+            );
+        }
+        Field::PartOfForeign(id.to_string())
+    }
+
     /// The availability zone `zone`, in the region of `r`.
     pub fn zone(&mut self, r: &Resource, zone: &str) -> Result<Place, BuildError> {
         let Place::Region(region) = self.region(r)? else {

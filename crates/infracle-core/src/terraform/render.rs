@@ -153,6 +153,12 @@ fn field(field: &Field, names: &Names) -> Option<String> {
             one_or_list(places.iter().map(|p| names.place(p).to_string()).collect())
         ),
         Field::PartOf(parent) => format!("partOf: {}", names.resource(parent)),
+        Field::PartOfForeign(id) => {
+            format!(
+                "partOf: {}",
+                names.of_identity(Identity::Foreign(id.clone()))
+            )
+        }
         Field::Attaches(targets) => format!("attaches: [{}]", targets_text(targets, names)),
         Field::Between(targets) => format!("between: [{}]", targets_text(targets, names)),
         Field::EntersAt(targets) => format!(

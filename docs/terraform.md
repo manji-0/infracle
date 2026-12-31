@@ -69,7 +69,7 @@ const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, part
 | (the `region` of a resource) | `Region` | `region` |
 | (the `availability_zone` of subnets and instances) | `Zone`, with `in` the `Region` | `availability_zone` |
 | `aws_vpc` | `Network`, with `in` the region | `region` |
-| `aws_subnet` | `Network`, with `in` the zone, `partOf` the VPC, and `routes` the associated route table | `availability_zone`, `vpc_id` |
+| `aws_subnet` | `Network`, with `in` the zone, `partOf` the VPC ([one that the state only names](#what-a-state-only-names) included), and `routes` the associated route table | `availability_zone`, `vpc_id` |
 | `aws_route_table`, `aws_route`, `aws_route_table_association` | Folded into the subnet's `routes` | `route`, `destination_cidr_block`, the ID of each target |
 | `aws_internet_gateway` | `Component`, with `in` the region and `attaches` the VPC and `Internet` | `vpc_id` |
 | (a subnet that has a path to the internet gateway) | Added to the `routes` of `Internet`, keyed by that subnet | |
@@ -484,13 +484,15 @@ GCP networking differs from AWS in three ways. Most T3 rules come from these dif
 | (the `region` of a resource) | `Region` | `region` |
 | (the zone of instances and Cloud SQL) | `Zone`, with `in` the region, which is the zone name minus its trailing `-<letter>` | `zone`, `location_preference` |
 | `google_compute_network` | `VpcNetwork`. `in` is not written | `delete_default_routes_on_create` |
-| `google_compute_subnetwork` | `Subnetwork`, with `in` the region, `partOf` the network, and `routes` per [T3 route rules](#t3-route-rules) | `region`, `network` |
+| `google_compute_subnetwork` | `Subnetwork`, with `in` the region, `partOf` the network ([one that the state only names](#what-a-state-only-names) included), and `routes` per [T3 route rules](#t3-route-rules) | `region`, `network` |
 | `google_compute_route` | Folded into the subnet's `routes` | `network`, `dest_range`, `priority`, `tags`, `next_hop_gateway` |
 | `google_compute_router_nat` | `CloudNat`, with `in` the router's region and `attaches` the router's network and `Internet`. A Private NAT (`type = "PRIVATE"`) does not attach `Internet` and serves no subnet's `default`, with a `// note:` | `router`, `region`, `type`, `source_subnetwork_ip_ranges_to_nat`, `subnetwork` |
 | `google_compute_router` | Folded into the NAT | `network`, `region` |
 | `google_compute_instance` | `GceInstance` or `GceMemoryOptimizedInstance`, with `in` the zone, `attaches` the subnet of the network interface (and `Internet` if there is an external IP), and `fulfils` the backend service. `guardedBy` in S2b ([compromise.md](./compromise.md#s2b-generation)) | `zone`, `machine_type`, `network_interface`, `tags`, `service_account` |
 | `google_compute_backend_service`, `google_compute_region_backend_service` | A role (`needs: 1`). The instances of an unmanaged instance group `fulfils` it, except one whose `current_status` (else `desired_status`) is `STOPPING`, `TERMINATED`, `SUSPENDING` or `SUSPENDED`, and those of a backend with `capacity_scaler` 0, which "means the group is completely drained" (audit C4). The provider says `capacity_scaler` cannot be set on a region backend service with the scheme `INTERNAL`, its default, and its state may hold 0 for a field never set, so there it is not read. Every other scheme reads it, which errs toward draining  | `backend[].group` |
 | `google_compute_instance_group` | Folded into the members of the backend service | `instances` |
+| `google_compute_global_network_endpoint_group`, `google_compute_region_network_endpoint_group` of the kind `INTERNET_FQDN_PORT` or `INTERNET_IP_PORT`, behind a backend service | `Component`, `type: "origin"`, `scope: "external"`, `attaches` `Internet`, and `fulfils` the backend service ([What a state only names](#what-a-state-only-names)) | `network_endpoint_type`; `fqdn` and `ip_address` of its endpoints |
+| `google_compute_backend_bucket` | A role (`needs: 1`) that its bucket fulfils ([What a state only names](#what-a-state-only-names)) | `bucket_name` |
 | `google_compute_instance_group_manager`, `google_compute_region_instance_group_manager` | Since P51c: a plain `Component` with `type: "vm"`, `in` its region, `runsAs` and `account`. No figure, no network yet, and never a member of a role: the instances are not in the state, so the members of the role of a backend service stay empty, with a `// note:` ([compute-roles.md](./compute-roles.md#implemented-p51c)) | `instance_group`, `version`, `region`, `zone` |
 | `google_cloud_run_v2_job`, `google_composer_environment` | Since P51c: the same, with `type` `"container"`, and `"workflow"` with `compromisable: true` | `location`, `region`; the account they name |
 | `google_container_cluster`, `google_container_node_pool` | Since P51d: the same, with `type: "kubernetes"` and `compromisable: true`. An inline node pool is read into its cluster ([compute-roles.md](./compute-roles.md#implemented-p51d)) | `location`, `node_pool`, `node_config`, `cluster_autoscaling`, `enable_autopilot`, `workload_identity_config`; `cluster` |
@@ -590,9 +592,27 @@ Resources not in the mapping table are listed under `// not modeled:`, as in T1.
 
 - **HA VPN, Classic VPN, Cloud Interconnect, VPC network peering, BGP of Cloud Router.** This is the GCP version of T2, and it becomes a separate stage (T3b). The built-in types `HaVpn` and `ClassicVpn` exist.
 - **Read replicas (Cloud SQL with `master_instance_name`).** A `// note:` remains.
-- **Backends of network endpoint groups (NEG), target pools.** The backend members cannot be decided, so a `// note:` remains. Since P54d a serverless group of a Cloud Run service or a function of the state is read: the service fulfils the backend service ([callers.md](./callers.md#load-balancers-in-front-of-a-service)).
+- **Backends of network endpoint groups (NEG), target pools.** The backend members cannot be decided, so a `// note:` remains. A group that sends to the Internet is read since P61 ([What a state only names](#what-a-state-only-names)). Since P54d a serverless group of a Cloud Run service or a function of the state is read: the service fulfils the backend service ([callers.md](./callers.md#load-balancers-in-front-of-a-service)).
 - **Instances of managed instance groups.** They are not in the state, so the role's members are empty. `check` raises the `RoleUnderfilled` error. This is the same reading as Auto Scaling in T1. The subnet is known from the instance template, but it is not used for the `attaches` of a load balancer, because a template does not show that an instance exists.
 - **Firewall rules.** They were out of scope in T3. The compromise-resistance stage S2b models them as `Firewall` and `guardedBy` ([compromise.md](./compromise.md#s2b-generation-from-gcp)). Firewall policies, target pools, and TCP and SSL proxy resources stay under `// not modeled:`.
+
+### What a state only names
+
+<!-- constrained-by #t3-mapping-table -->
+<!-- constrained-by #entry-and-forwarding-targets -->
+
+**Problem (P61, 2026-12-31):** a public configuration, imported as it was, did not pass `check`. Its subnetworks are in a network that a data source finds, and one backend service sends to a site on the Internet. Its load balancer also serves files from a bucket, and no scenario that lost the bucket reached the site.
+
+**Rule:**
+
+- **The network of a subnet.** The types `aws.Subnet` and `gcp.Subnetwork` ask for a `partOf`. Where the state does not hold the network, or holds it only as a data source, the import declares `OutsideVpc<id>` or `OutsideNetwork<name>` by the id that the subnet gives, once for all its subnets, with no `terraform`. The peer of a peering is the same declaration. The `// note:` that the network is not in the state stays. Nothing else is read as being there: no route, no firewall, and no implied deny, because the rules of that network are in another state. For the same reason the attributes of the data source are not read. `drift` compares no `partOf` of such a subnet.
+- **An address on the Internet behind a backend service.** The endpoint group is one component outside the state, as an [origin of Cloudflare](./cloudflare.md#c2-generation-from-terraform) is, with the `address` of its one endpoint. A group of several endpoints is one component too, with a `// note:`. That errs toward no redundancy. A group of another kind, as `PRIVATE_SERVICE_CONNECT`, stays a `// note:`, and `check` says `RoleUnderfilled`.
+- **A backend bucket.** The load balancer `requires` its role as it does a backend service. It is not in `forwardsTo`: whoever gets to the load balancer reads objects, and does not connect to the bucket. A backend bucket whose bucket is not in the state is listed as not modeled, with a `// note:`.
+
+**Limits:**
+
+- **A copy that Cloud CDN keeps is not counted.** A site that serves most files from the cache is judged as if it read the bucket each time.
+- **The permission checks do not see the way through the load balancer.** Whoever reaches it reads what the backend bucket serves, also where IAM gives them nothing on the bucket. The import says so in a `// note:`.
 
 ### Drift check in T3
 

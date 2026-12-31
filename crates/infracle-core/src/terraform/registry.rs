@@ -200,6 +200,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_ecr_repository", stores::aws),
     declares("aws_ecrpublic_repository", stores::aws),
     declares("google_storage_bucket", stores::gcs),
+    // After the buckets, one of which fulfils it.
+    declares("google_compute_backend_bucket", gcp::backend_bucket),
     declares("google_secret_manager_secret", stores::google_secret),
     declares(
         "google_secret_manager_regional_secret",
@@ -430,6 +432,14 @@ fn subnet(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let mut fields = vec![Field::In(vec![zone])];
     if let Some(vpc) = p.resolve(r, "vpc_id", "aws_vpc") {
         fields.push(Field::PartOf(vpc.address.clone()));
+    } else if let Some(id) = r.attrs.text("vpc_id") {
+        let region = p.region(r)?;
+        fields.push(p.part_of_foreign(
+            id,
+            "OutsideVpc",
+            Preset::Vpc,
+            vec![Field::In(vec![region])],
+        ));
     }
     let entries = routes_of(r, p);
     if !entries.is_empty() {
