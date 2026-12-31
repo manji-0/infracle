@@ -743,7 +743,7 @@ fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         let internet = on_the_internet(r, &[id], p).then_some(Target::Internet(Proof::Assumed));
         let around = match subnet {
             Some(_) => Vec::new(),
-            None => may_be_beside(r, &[], p),
+            None => may_be_beside(r, r, &[], p),
         };
         let attaches = subnet.into_iter().chain(around).chain(internet);
         fields.push(Field::Attaches(attaches.collect()));
@@ -803,8 +803,15 @@ fn target_groups_with<'a>(ids: &Ids<'a>, is_it: impl Fn(&str) -> bool) -> Vec<&'
 /// goes down with the zone (audit C5). No preset fits: `ElbSingleAz` is bound to one zone.
 /// The networks that `r` may be on beside `subnets`, which it is on, because the state does not hold every subnet of it
 /// (docs/terraform.md, Routes that the state does not settle). Says so.
-fn may_be_beside(r: &Resource, subnets: &[&Resource], p: &mut Pass<'_>) -> Vec<Target> {
-    let mut around: BTreeSet<Address> = may_hold(p.ids, r).into_iter().cloned().collect();
+///
+/// `by` names the security groups of `r`: itself, or the cluster of an instance of Aurora.
+pub(super) fn may_be_beside(
+    r: &Resource,
+    by: &Resource,
+    subnets: &[&Resource],
+    p: &mut Pass<'_>,
+) -> Vec<Target> {
+    let mut around: BTreeSet<Address> = may_hold(p.ids, by).into_iter().cloned().collect();
     for s in subnets {
         around.remove(&s.address);
     }
@@ -850,7 +857,7 @@ fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let is_public = r.attrs.flag("internal") != Some(true) && on_the_internet(r, &named, p);
     let around = match settled {
         true => Vec::new(),
-        false => may_be_beside(r, &subnets, p),
+        false => may_be_beside(r, r, &subnets, p),
     };
     let attaches = subnets
         .iter()
@@ -887,14 +894,26 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
                 .collect()
         })
         .unwrap_or_default();
-    let is_public = r.attrs.flag("publicly_accessible") == Some(true)
-        && on_the_internet(r, &datastores::database_subnets(p, r), p);
+    let named = datastores::database_subnets(p, r);
+    let is_public =
+        r.attrs.flag("publicly_accessible") == Some(true) && on_the_internet(r, &named, p);
+    // Where the subnet of its zone is not there, it may be on any network of its VPC but the subnets that are there:
+    // those are in other zones.
+    let shown = |s: &&Resource| s.attrs.text("availability_zone") == Some(primary_zone);
+    let around = match is_public && subnets.len() < named.len() && !subnets.iter().any(shown) {
+        true => may_be_beside(r, r, &subnets, p),
+        false => Vec::new(),
+    };
     // The subnets of one zone: a database's interface is in the subnet of its own zone.
     let in_zone = |zone: &str| -> Vec<Target> {
-        subnets
+        let there = subnets
             .iter()
-            .filter(|s| s.attrs.text("availability_zone") == Some(zone))
+            .filter(|s| s.attrs.text("availability_zone") == Some(zone));
+        // The standby is in the subnet of its zone, also where that of the primary is not there.
+        let around = around.iter().filter(|_| zone == primary_zone);
+        there
             .map(|s| Target::Resource(s.address.clone()))
+            .chain(around.cloned())
             .chain(is_public.then_some(Target::Internet(Proof::Assumed)))
             .collect()
     };

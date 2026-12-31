@@ -354,6 +354,14 @@ impl View {
                 let kept = |a: &Address| !may_go.contains(a) || found.attaches.contains(a);
                 self.attaches.retain(kept);
             }
+            // The members of a role that are no resource, as those of a database with a standby.
+            if let (Some((own, _)), Some((theirs, on_internet))) =
+                (&mut self.member_attaches, &found.member_attaches)
+            {
+                if !theirs.is_empty() || *on_internet == Some(true) {
+                    own.retain(|a| !may_go.contains(a) || theirs.contains(a));
+                }
+            }
         }
         let (Some(own), Some(theirs)) = (&mut self.guarded, &found.guarded) else {
             return;

@@ -882,3 +882,128 @@ fn an_attacker_on_a_machine_whose_subnet_the_state_does_not_hold_goes_on_in_its_
     // One whose subnet is known is there alone.
     state(json!("subnet-p"), "sg-open").lacks("uncertain(");
 }
+
+#[test]
+fn a_public_database_whose_subnets_the_state_does_not_hold_is_reached_from_its_vpc() {
+    let region = json!("ap-northeast-1");
+    let zone = json!("ap-northeast-1a");
+    let group = |name: &str, from: &str| {
+        let rule = json!([{"cidr_blocks": [from], "security_groups": [], "self": false, "from_port": 0, "to_port": 0, "protocol": "-1"}]);
+        let values = json!({"id": format!("sg-{name}"), "name": name, "vpc_id": "vpc-9", "region": region, "ingress": rule});
+        resource(&format!("aws_security_group.{name}"), values)
+    };
+    let database = |public: bool, multi: bool| {
+        let values = json!({"id": "db", "availability_zone": zone, "region": region, "multi_az": multi,
+                            "db_subnet_group_name": "g", "publicly_accessible": public,
+                            "vpc_security_group_ids": ["sg-inner"]});
+        vec![resource("aws_db_instance.db", values)]
+    };
+    let aurora = |public: bool| {
+        let cluster = json!({"id": "c", "cluster_identifier": "c", "db_subnet_group_name": "g", "region": region,
+                             "vpc_security_group_ids": ["sg-inner"]});
+        let instance = json!({"id": "i", "cluster_identifier": "c", "availability_zone": zone, "region": region,
+                              "publicly_accessible": public, "writer": true});
+        vec![
+            resource("aws_rds_cluster.c", cluster),
+            resource("aws_rds_cluster_instance.db", instance),
+        ]
+    };
+    let subnets = |ids: Value| {
+        let values = json!({"id": "g", "name": "g", "region": region, "subnet_ids": ids});
+        vec![resource("aws_db_subnet_group.g", values)]
+    };
+    let state = |store: Vec<Value>, group_of_it: Vec<Value>| {
+        let vpc = json!({"id": "vpc-9", "cidr_block": "10.0.0.0/16", "region": region});
+        let other = json!({"id": "vpc-8", "cidr_block": "10.1.0.0/16", "region": region});
+        let table = json!({"id": "rtb-1", "vpc_id": "vpc-9", "region": region, "route": []});
+        let link = |s: &str| {
+            let values =
+                json!({"id": s, "subnet_id": format!("subnet-{s}"), "route_table_id": "rtb-1"});
+            resource(&format!("aws_route_table_association.{s}"), values)
+        };
+        let vm = json!({"id": "i-1", "subnet_id": "subnet-p", "availability_zone": zone, "region": region,
+                        "vpc_security_group_ids": ["sg-inner"]});
+        let all = vec![
+            resource("aws_vpc.main", vpc),
+            resource("aws_vpc.other", other),
+            aws_subnet("p", "vpc-9"),
+            link("p"),
+            resource("aws_route_table.t", table),
+            group("open", "0.0.0.0/0"),
+            group("inner", "10.0.0.0/16"),
+            resource("aws_instance.vm", vm),
+        ];
+        import([all, store, group_of_it].concat())
+    };
+    let verdict = |found: &Imported, name: &str| {
+        let internet = match found.text.contains("const Internet:") {
+            true => "",
+            false => "const Internet: Network = { label: \"i\" }\n",
+        };
+        let text = format!("extends \"./generated.infra\"\n{internet}const Other: Component = {{ label: \"o\", type: \"vm\", scope: \"global\", attaches: [Internet] }}\nresistsCompromise({name}, 0).from(SubnetP)\n");
+        std::fs::write(found.path("intent.infra"), text).unwrap();
+        let said = infracle(&["compromise", &found.path("intent.infra")]).stdout;
+        let line = said.lines().find(|l| l.starts_with("resists"));
+        let line = line.unwrap_or_else(|| panic!("{said}"));
+        line.rsplit("SubnetP: ").next().unwrap().to_string()
+    };
+    let around = "attaches: [uncertain(SubnetP), uncertain(VpcMain), uncertain(Internet)]";
+    for (name, public, private) in [
+        (
+            "DbInstanceDb",
+            database(true, false),
+            database(false, false),
+        ),
+        (
+            "DbInstanceDbPrimary",
+            database(true, true),
+            database(false, true),
+        ),
+        ("RdsClusterInstanceDb", aurora(true), aurora(false)),
+    ] {
+        // The group is not there, or its subnets are not.
+        for more in [vec![], subnets(json!(["subnet-x", "subnet-y"]))] {
+            let found = state(public.clone(), more.clone());
+            found.has(around);
+            assert_eq!(verdict(&found, name), "unmet", "{name}");
+            // A private one is on no network that the state shows, and the check says so.
+            let found = state(private.clone(), more);
+            found.lacks("uncertain(");
+            let said = verdict(&found, name);
+            assert_eq!(
+                said, "not decided (the target attaches to no network)",
+                "{name}"
+            );
+        }
+        // Where the subnet of its zone is known, it is there alone.
+        let found = state(public, subnets(json!(["subnet-p", "subnet-y"])));
+        found.lacks("uncertain(VpcMain)");
+    }
+    // The subnet of the standby is known, and that of the primary is not: each is where it can be.
+    let mut far = aws_subnet("q", "vpc-9");
+    far["values"]["availability_zone"] = json!("ap-northeast-1c");
+    let group_of_it = [subnets(json!(["subnet-x", "subnet-q"])), vec![far]].concat();
+    let found = state(database(true, true), group_of_it.clone());
+    let on = |suffix: &str| {
+        let start = format!("const DbInstanceDb{suffix}:");
+        let line = found.text.lines().find(|l| l.starts_with(&start)).unwrap();
+        let list = line.split("attaches: [").nth(1).unwrap();
+        list.split(']').next().unwrap().to_string()
+    };
+    assert_eq!(
+        on("Primary"),
+        "uncertain(SubnetP), uncertain(VpcMain), uncertain(Internet)"
+    );
+    assert_eq!(on("Standby"), "SubnetQ, uncertain(Internet)");
+    assert_eq!(verdict(&found, "DbInstanceDbPrimary"), "unmet");
+    let left = "override DbInstanceDbStandby { attaches: [SubnetP] }";
+    let said = drift(&found, left, &found);
+    assert!(said.contains("[Drift"), "{said}");
+    let found = state(aurora(true), group_of_it);
+    found.has(around);
+    // An override of a member that is no resource settles it as well.
+    let found = state(database(true, true), vec![]);
+    let settled = "override DbInstanceDbPrimary { attaches: [SubnetP] }\noverride DbInstanceDbStandby { attaches: [SubnetP] }";
+    let said = drift(&found, settled, &found);
+    assert!(!said.contains("[Drift"), "{said}");
+}
