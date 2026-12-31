@@ -2137,7 +2137,7 @@ fn a_vpc_link_is_written_as_a_part() {
     let state = |all: &[Value]| {
         json!({"format_version": "1.0", "terraform_version": "1.17.0", "values": {"root_module": {"resources": all}}}).to_string()
     };
-    let (_m, path) = fixture(&(model + "\nconst Internet: Network = { label: \"internet\" }\nresistsCompromise(InstanceApp, 0)\n"));
+    let (_m, path) = fixture(&(model + "\nresistsCompromise(InstanceApp, 0)\n"));
     let drift = |all: &[Value]| {
         let (_s, state) = fixture(&state(all));
         infracle(&["drift", &path, &state])

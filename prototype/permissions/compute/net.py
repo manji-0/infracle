@@ -100,8 +100,7 @@ OF_AWS = KINDS.index("zonal group")
 # A `met` that is wrong and has its note, as the memo lists it.
 EXCEPTIONS = {
     "a load balancer": r"through a load balancer",
-    # The reading of an instance is older than this stage, which leaves it alone: it is the target here, and a hop.
-    "an instance or a balancer whose subnet has no route table in the state": r"no route table association|route_table_id .* is not in the state",
+    # It is read as on the Internet, and not as beside what is in the subnet.
     "an instance whose subnet or group is not in the state": r"^// note: aws_instance\.\w+: .* is not in the state|^// note: google_compute_instance\.\w+: .* not in the state",
 }
 
@@ -325,9 +324,9 @@ class SearchAws(Search):
         return super().admits(guard, src)
 
 
-def truth_aws(w, hidden=True, routes=(), gone=()):
-    """`hidden`: with what the balancers serve that is no member of a target group in the file. `routes`: subnets that
-    are no way out for an instance; `gone`: components that are left out."""
+def truth_aws(w, hidden=True, gone=()):
+    """`hidden`: with what the balancers serve that is no member of a target group in the file. `gone`: components that
+    are left out."""
     machines = {}
     for c in w["compute"]:
         machines[c["name"]] = [([m["subnet"]], guards_of(m)) for m in c["machines"]]
@@ -351,20 +350,17 @@ def truth_aws(w, hidden=True, routes=(), gone=()):
                 nets = [s + "/private"]
             out.append((nets, guards))
         machines[name] = out
-    for s in w["stores"]:
-        if s["subnet"] in routes:
-            machines[s["name"]] = [([s["subnet"] + "/private"], [("group", s["group"])])]
     machines = {k: v for k, v in machines.items() if k not in gone}
-    return SearchAws(with_private(w)).reach(machines, lambda n: n in w["subnets"] and w["subnets"][n]["public"], w["lbs"] if hidden else shown_balancers(w, routes))
+    return SearchAws(with_private(w)).reach(machines, lambda n: n in w["subnets"] and w["subnets"][n]["public"], w["lbs"] if hidden else shown_balancers(w))
 
 
 def with_private(w):
     return {**w, "part": {**w["part"], **{s + "/private": s for s in w["subnets"]}}}
 
 
-def shown_balancers(w, routes):
-    """The balancers with the one member that the file gives them; in one of `routes` they have no way out either."""
-    return [{**b, "serves": ["web0"], "subnets": [s + "/private" if s in routes else s for s in b["subnets"]]} for b in w["lbs"]]
+def shown_balancers(w, on_internet=()):
+    """The balancers with the one member that the file gives them; with a subnet of `on_internet` they are there too."""
+    return [{**b, "serves": ["web0"], "subnets": b["subnets"] + (["Internet"] if set(b["subnets"]) & set(on_internet) else [])} for b in w["lbs"]]
 
 
 def rule_aws(w):
@@ -418,8 +414,7 @@ def rule_aws(w):
             guards = guards + [("group", g) for g in w["in"] if w["vpcs"][w["in"][g]["vpc"]]["at"] == c["at"]]
             machines[c["name"]] = [(nets, guards)]
     for s in w["stores"]:
-        # An instance in a subnet without a route table of its own has no route, as before this stage.
-        machines[s["name"]] = [([s["subnet"] + ("/private" if s["subnet"] in by_main else "")], [("group", s["group"])])]
+        machines[s["name"]] = [([s["subnet"]] + (["Internet"] if s["subnet"] in by_main else []), [("group", s["group"])])]
     return SearchAws(with_private(w)).reach(machines, lambda n: n in w["subnets"] and w["subnets"][n]["public"], shown_balancers(w, by_main))
 
 
@@ -468,24 +463,23 @@ def state_aws(rng, w, whole):
     t = Writer(rng, whole)
     f, may, pick = t.form, t.may, rng.choice
     t.hide(*w["vpcs"])
-    # A subnet whose VPC is not in the state is an error of the file, whatever is in it.
-    t.hidden |= {s for s, x in w["subnets"].items() if x["vpc"] in t.hidden}
-    t.hide(*w["subnets"], *w["in"], *(c["name"] + " template" for c in w["compute"]), *(c["name"] + " cluster" for c in w["compute"]), *("route " + s for s in w["subnets"]))
+    t.hide(*w["subnets"], *w["in"], *(c["name"] + " template" for c in w["compute"]), *(c["name"] + " cluster" for c in w["compute"]), *("route " + s for s in w["subnets"]), *("gateway " + v for v in w["vpcs"]))
     if not whole and t.may(0.25):
         t.hidden.add(w["stores"][0]["subnet"])
     # What the import reads of a balancer and of an instance is not of this stage.
     for b in w["lbs"]:
         web = next(s for s in w["stores"] if s["name"] == "web0")
-        t.hidden -= {b["vpc"], *b["subnets"], *("route " + s for s in b["subnets"]), b["group"], web["group"]}
+        t.hidden -= {*b["subnets"], b["group"], web["group"]}
     named = {}
     t.res("aws_ecs_cluster.main", {"name": "main", "id": "main", "arn": arn("ecs", (ACCOUNTS[0], REGIONS[0]), "cluster/main")})
     for v, x in w["vpcs"].items():
+        if "gateway " + v not in t.hidden:
+            t.res(f"aws_internet_gateway.{v}", {"id": "igw-" + v, "vpc_id": v, "arn": arn("ec2", x["at"], "internet-gateway/igw-" + v), "region": x["at"][1]})
         if v in t.hidden:
             continue
         default = next(g for g, y in w["in"].items() if y["vpc"] == v and y["name"] == "default")
         t.res(f"aws_vpc.{v}", {"id": v, "arn": arn("ec2", x["at"], "vpc/" + v), "cidr_block": x["cidr"], "region": x["at"][1],
                                "default_security_group_id": default if whole else pick([default, None, GONE])})
-        t.res(f"aws_internet_gateway.{v}", {"id": "igw-" + v, "vpc_id": v, "arn": arn("ec2", x["at"], "internet-gateway/igw-" + v), "region": x["at"][1]})
     tables = set()
     for s, x in w["subnets"].items():
         if s in t.hidden:
@@ -1197,11 +1191,6 @@ def excused(w, t, who, k, unseen, out):
     parts = {}
     if w["lbs"]:
         parts["a load balancer"] = {"hidden": False}
-    if aws:
-        theirs = {s["subnet"] for s in w["stores"]} | {s for b in w["lbs"] for s in b["subnets"]}
-        routes = {s for s in theirs if w["subnets"][s]["main"] or "route " + s in t.hidden}
-        if routes:
-            parts["an instance or a balancer whose subnet has no route table in the state"] = {"routes": routes}
     place = lambda s: {s["subnet"], s["group"]} if aws else {s["subnet"], w["subnets"][s["subnet"]]["net"]}
     dropped = {s["name"] for s in w["stores"] if place(s) & t.hidden}
     if dropped:

@@ -4,7 +4,6 @@
 // The user says that the state holds every caller and every denial. That settles no trace of a caller in the state.
 extends "./generated.infra"
 
-const Internet: Network = { label: "internet" }
 override AwsAccount111111111111 { noUnseenCallers: true, noUnseenDenials: true }
 // Somebody else's machine on the internet, so that the network is one that somebody is on.
 const Edge: Component = { label: "edge", type: "external", scope: "external", attaches: [Internet], compromisable: false }

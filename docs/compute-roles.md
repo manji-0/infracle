@@ -1188,7 +1188,7 @@ The networks and guards follow the same line. What an attribute of the component
 Each attribute below is in the schema of its provider (`hashicorp/aws` 6.75.0, `hashicorp/google`). "Unknown" is null, absent, partial, or a name that the state does not hold, unless the table says otherwise.
 
 - **An unknown subnet** is every subnet of the VPC, the VPC itself and the Internet. The VPC is known by another subnet, by a security group or by `vpc_id`. Without one it is every VPC of the account and Region.
-- **A known subnet without its route table** in the state is on the Internet too, since it has the main table of its VPC.
+- **A known subnet without its route table** in the state is on the Internet too, since it has the main table of its VPC. Since P62 so is one whose route goes to an internet gateway that the state does not hold ([terraform.md](./terraform.md#routes-that-the-state-does-not-settle)).
 - **An unknown security group** is every group of the VPC, and `UnknownRules`, a firewall that admits everybody whom the routes carry.
 - **A component that may be in a network the state does not hold** reaches each other one of that kind, and they reach it.
 - **A rule that admits a private range** admits also the components that may have an address there, in a subnet that the state does not hold. A range of a VPC that the component is surely not in admits nothing more.
@@ -1266,7 +1266,7 @@ Nothing was run against a cloud. Every attribute is in the schemas of the provid
 
 | Check | What it shows |
 |---|---|
-| `net.py` | 64,000 random states (seeds 7, 31337, 555001 and 20261226; 659,628 checks), each of 294 forms of the attributes in each run, judged by what was planted: no false `met` but for three readings, which are counted and need their note. They are the way through a load balancer (126 of the checks), and two holes of the instances and load balancers that the import already had: a subnet without its route table (815), and a subnet or a group that the state does not hold (43). In the 21,336 states that say all, every answer is exact |
+| `net.py` | 64,000 random states (seeds 7, 31337, 555001 and 20261226; 659,628 checks), each of 294 forms of the attributes in each run, judged by what was planted: no false `met` but for three readings, which are counted and need their note. They are the way through a load balancer (126 of the checks), and two holes of the instances and load balancers that the import already had: a subnet without its route table (815), and a subnet or a group that the state does not hold (43). In the 21,336 states that say all, every answer is exact. P62 closed the hole of the subnet without its route table |
 | `availability.py` | The exposed service, written by hand and by the import. No figure of availability changes |
 | `checks.py`, `sources.py`, and the older checkers of P47 to P51e | The same counts as on the base, on the same seeds |
 | `mutants.py --net` | 178 conditions broken, one at a time: each is seen, three of them only since P51g gave each a test. The 20 of the review and the 3 whose code it changed ran on the last version, the others before the review |

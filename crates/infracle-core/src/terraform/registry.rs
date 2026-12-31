@@ -449,29 +449,70 @@ fn subnet(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     Ok(())
 }
 
-/// Whether `r` is read as on the Internet for want of its network: it has a public address (`attrs` say so), in a subnet
-/// of a VPC that the state does not have. Whether its routes carry the Internet is then in another state, and what is
-/// not known is read as reachable (docs/terraform.md, What a state only names). Says so.
-pub(super) fn public_outside(r: &Resource, subnets: &[&Resource], p: &mut Pass<'_>) -> bool {
-    let is_outside = |s: &&Resource| {
-        let vpc = s.attrs.text("vpc_id");
-        vpc.is_some_and(|id| p.ids.by_id(id).is_none_or(|v| v.tf_type != "aws_vpc"))
+/// Whether `subnet` may be public for all that the state shows: it does not say where the default route of the subnet goes,
+/// or it goes to an internet gateway that the state does not hold. A subnet without an association has the main table of
+/// its VPC, which is not read.
+pub(super) fn may_be_public(ids: &Ids<'_>, subnet: &Resource) -> bool {
+    /// The targets of a route that [`route_of`] does not read, none of which is an internet gateway.
+    const OTHERS: [&str; 6] = [
+        "carrier_gateway_id",
+        "core_network_arn",
+        "egress_only_gateway_id",
+        "local_gateway_id",
+        "odb_network_arn",
+        "vpc_endpoint_id",
+    ];
+    let links = ids.of_type("aws_route_table_association").iter();
+    let mut own =
+        links.filter(|l| subnet.id().is_some() && l.attrs.text("subnet_id") == subnet.id());
+    let Some(id) = own.find_map(|l| l.attrs.text("route_table_id")) else {
+        return true;
     };
-    if !subnets.iter().any(is_outside) {
+    let table = ids.by_id(id).filter(|t| t.tf_type == "aws_route_table");
+    let separate = ids.of_type("aws_route").iter();
+    let separate = separate.filter(|r| r.attrs.text("route_table_id") == Some(id));
+    let inside = table.map(|t| t.attrs.blocks("route"));
+    let all = inside
+        .into_iter()
+        .flatten()
+        .chain(separate.map(|r| &r.attrs));
+    let mut defaults = all.filter(|r| route_of(r).0.text == "0.0.0.0/0").peekable();
+    if defaults.peek().is_none() {
+        return table.is_none_or(|t| t.attrs.is_partial("route"));
+    }
+    defaults.any(|r| match route_of(r).1 {
+        None => !OTHERS.iter().any(|a| r.is_set(a)),
+        // A virtual private gateway and an endpoint are named by the same attribute.
+        Some(to) => {
+            let is_other = to == "local" || ["vgw-", "vpce-"].iter().any(|p| to.starts_with(p));
+            r.text("gateway_id") == Some(to) && ids.by_id(to).is_none() && !is_other
+        }
+    })
+}
+
+/// Whether `r`, which has an address on the Internet or may have one, is read as there for want of the routes of the
+/// subnets it names by `ids`, which the state may not hold: what is not known is read as reachable
+/// (docs/terraform.md, Routes that the state does not settle). Says so.
+pub(super) fn on_the_internet(r: &Resource, ids: &[&str], p: &mut Pass<'_>) -> bool {
+    let open = ids.iter().filter_map(|id| {
+        let subnet = p.ids.by_id(id).filter(|s| s.tf_type == "aws_subnet");
+        match subnet {
+            Some(s) => may_be_public(p.ids, s).then_some(s.address.as_str()),
+            None => Some(*id),
+        }
+    });
+    let open: Vec<&str> = open.collect();
+    if open.is_empty() {
         return false;
     }
-    p.compare_internet(r);
-    let flags = ["associate_public_ip_address", "publicly_accessible"];
-    let is_public =
-        r.attrs.text("public_ip").is_some() || flags.iter().any(|f| r.attrs.flag(f) == Some(true));
-    if is_public {
-        p.use_internet();
-        p.note(format!(
-            "{}: it has a public address, and its VPC is not in the state, so it is read as on the Internet",
-            r.address
-        ));
-    }
-    is_public
+    p.use_internet();
+    p.note(format!(
+        "{}: the state does not show whether {} has a route to an internet gateway, so it is read as on the Internet \
+         too, also by a flow out of it; an override of its attaches narrows it",
+        r.address,
+        open.join(" or ")
+    ));
+    true
 }
 
 /// The entries of the route table a subnet is associated with that the state proves: the route
@@ -695,12 +736,13 @@ const NOT_RUNNING: [&str; 4] = ["stopping", "stopped", "shutting-down", "termina
 fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let zone = p.zone(r, require(r, "availability_zone")?)?;
     let mut fields = vec![Field::In(vec![zone])];
-    if let Some(subnet) = p.resolve(r, "subnet_id", "aws_subnet") {
-        let mut attaches = vec![Target::Resource(subnet.address.clone())];
-        if public_outside(r, &[subnet], p) {
-            attaches.push(Target::Internet);
-        }
-        fields.push(Field::Attaches(attaches));
+    if let Some(id) = r.attrs.text("subnet_id") {
+        let subnet = p.resolve_id(r, "subnet_id", id, "aws_subnet");
+        let subnet = subnet.map(|s| Target::Resource(s.address.clone()));
+        let internet = on_the_internet(r, &[id], p).then_some(Target::Internet);
+        fields.push(Field::Attaches(
+            subnet.into_iter().chain(internet).collect(),
+        ));
     }
     let roles = target_groups_of(r, p);
     let state = r.attrs.text("instance_state");
@@ -776,9 +818,12 @@ fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         }
         _ => p.region(r)?,
     };
+    // "Internet-facing" is what the provider makes of an absent `internal`.
+    let is_public = r.attrs.flag("internal") != Some(true) && on_the_internet(r, &ids, p);
     let attaches = subnets
         .iter()
         .map(|s| Target::Resource(s.address.clone()))
+        .chain(is_public.then_some(Target::Internet))
         .collect();
     p.declare(
         r,
@@ -809,7 +854,8 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
                 .collect()
         })
         .unwrap_or_default();
-    let is_public = public_outside(r, &subnets, p);
+    let is_public = r.attrs.flag("publicly_accessible") == Some(true)
+        && on_the_internet(r, &datastores::database_subnets(p, r), p);
     // The subnets of one zone: a database's interface is in the subnet of its own zone.
     let in_zone = |zone: &str| -> Vec<Target> {
         subnets

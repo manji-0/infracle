@@ -7,6 +7,7 @@
 
 use super::super::iam_names::joined;
 use super::super::position::{At, Block, Door, From, Guard, Listed, Rest};
+use super::super::registry::may_be_public;
 use super::super::skeleton::Stand;
 use super::super::state::{Attrs, Resource};
 use super::{Place, Reader};
@@ -59,20 +60,6 @@ impl<'a> Reader<'a> {
     fn subnet_named(&self, id: &str) -> Option<&'a Resource> {
         let mut subnets = self.ids.of_type("aws_subnet").iter().copied();
         subnets.find(|s| s.id() == Some(id))
-    }
-
-    /// Whether the state shows the route table of a subnet: one that has none of its own has the main one of its
-    /// VPC.
-    fn shows_routes(&self, subnet: &Resource) -> bool {
-        let links = self.ids.of_type("aws_route_table_association").iter();
-        let mut own = links.filter(|l| l.attrs.text("subnet_id") == subnet.id());
-        own.any(|l| {
-            let table = l
-                .attrs
-                .text("route_table_id")
-                .and_then(|t| self.ids.by_id(t));
-            table.is_some_and(|t| t.tf_type == "aws_route_table")
-        })
     }
 
     /// In a subnet that the state does not settle: of the VPCs `vpcs`, or of any there.
@@ -141,7 +128,7 @@ impl<'a> Reader<'a> {
                 Some(s) => {
                     out.on(&s.address, true);
                     vpcs.extend(s.attrs.text("vpc_id"));
-                    if !self.shows_routes(s) {
+                    if may_be_public(self.ids, s) {
                         open_routes.push(s.address.to_string());
                     }
                 }
@@ -158,9 +145,9 @@ impl<'a> Reader<'a> {
         if !open_routes.is_empty() {
             out.on_internet(false);
             out.say(format!(
-                "the state does not show the route table of {}, which may have a route to an internet gateway; it is \
+                "the state does not show whether {} has a route to an internet gateway; it is \
                  read as on the Internet too; {NARROW_ATTACHES}",
-                joined(&open_routes, "and")
+                joined(&open_routes, "or")
             ));
         }
         let lack = match (&missing[..], subnets.rest) {

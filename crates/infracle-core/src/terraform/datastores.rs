@@ -5,7 +5,7 @@
 //! any state of it; the configuration decides its type, its `mode` and its members.
 
 use super::build::{require, BuildError, Pass, Piece};
-use super::registry::public_outside;
+use super::registry::on_the_internet;
 use super::skeleton::{DeclName, Field, Fulfil, Identity, Place, Preset, Target, Ty, Wrap};
 use super::state::Resource;
 use std::collections::BTreeSet;
@@ -31,6 +31,15 @@ pub(super) fn subnet_group<'a>(
         .iter()
         .copied()
         .find(|g| g.attrs.text("name") == Some(name) && g.attrs.text("region") == region)
+}
+
+/// The ids of the subnets that a database or a cluster may be in, or its subnet group where the state does not hold it.
+pub(super) fn database_subnets<'a: 'r, 'r>(p: &Pass<'a>, owner: &'r Resource) -> Vec<&'r str> {
+    let name = owner.attrs.text("db_subnet_group_name");
+    match subnet_group(p, DB_SUBNET_GROUP, owner, name) {
+        Some(group) => group.attrs.texts("subnet_ids"),
+        None => vec![name.unwrap_or("its subnet group")],
+    }
 }
 
 /// The subnets of the subnet group of type `group_type` that `owner` names `name`, by the
@@ -189,7 +198,9 @@ pub(super) fn aurora(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         };
         fields.push(Field::In(vec![place]));
         let mut own = in_zone(&subnets, zone);
-        if public_outside(i, &subnets, p) {
+        if i.attrs.flag("publicly_accessible") == Some(true)
+            && on_the_internet(i, &database_subnets(p, r), p)
+        {
             own.push(Target::Internet);
         }
         if !own.is_empty() {

@@ -613,7 +613,7 @@ fn a_subnet_without_its_route_table_may_be_public() {
     assert_eq!(out.attaches(kind.name), "Internet SubnetShut");
     out.noted(
         "aws_ecs_service.app",
-        "does not show the route table of aws_subnet.shut",
+        "does not show whether aws_subnet.shut has a route to an internet gateway",
     );
 }
 

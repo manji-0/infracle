@@ -4,14 +4,15 @@ import { Ec2Instance, Lambda, Subnet, Vpc } from "aws"
 const ApNortheast1: Region = { label: "ap-northeast-1" }
 const ApNortheast1a: Zone = { label: "ap-northeast-1a", in: ApNortheast1 }
 const ApNortheast1c: Zone = { label: "ap-northeast-1c", in: ApNortheast1 }
+const Internet: Network = { label: "インターネット" }
 const VpcMain: Vpc = { label: "aws_vpc.main", in: ApNortheast1, terraform: "aws_vpc.main" }
 const SubnetPrivateA: Subnet = { label: "aws_subnet.private[\"a\"]", in: ApNortheast1a, partOf: VpcMain, terraform: "aws_subnet.private[\"a\"]" }
 const SubnetPrivateC: Subnet = { label: "aws_subnet.private[\"c\"]", in: ApNortheast1c, partOf: VpcMain, terraform: "aws_subnet.private[\"c\"]" }
 const LbTargetGroupAppApplication: Role = { label: "aws_lb_target_group.app[\"application\"]", needs: 1, terraform: "aws_lb_target_group.app[\"application\"]" }
 const LbTargetGroupAppNetwork: Role = { label: "aws_lb_target_group.app[\"network\"]", needs: 1, terraform: "aws_lb_target_group.app[\"network\"]" }
-const InstanceAppCaller: Ec2Instance = { label: "aws_instance.app[\"caller\"]", in: ApNortheast1a, attaches: [SubnetPrivateA], guardedBy: [SecurityGroupApp], runsAs: [IamRoleApp], account: AwsAccount111111111111, marked: true, terraform: "aws_instance.app[\"caller\"]" }
-const InstanceAppClassic: Ec2Instance = { label: "aws_instance.app[\"classic\"]", in: ApNortheast1a, attaches: [SubnetPrivateA], guardedBy: [SecurityGroupApp], fulfils: [LbTargetGroupAppNetwork], account: AwsAccount111111111111, marked: true, terraform: "aws_instance.app[\"classic\"]" }
-const InstanceAppLinked: Ec2Instance = { label: "aws_instance.app[\"linked\"]", in: ApNortheast1a, attaches: [SubnetPrivateA], guardedBy: [SecurityGroupApp], fulfils: [LbTargetGroupAppApplication], account: AwsAccount111111111111, marked: true, terraform: "aws_instance.app[\"linked\"]" }
+const InstanceAppCaller: Ec2Instance = { label: "aws_instance.app[\"caller\"]", in: ApNortheast1a, attaches: [SubnetPrivateA, Internet], guardedBy: [SecurityGroupApp], runsAs: [IamRoleApp], account: AwsAccount111111111111, marked: true, terraform: "aws_instance.app[\"caller\"]" }
+const InstanceAppClassic: Ec2Instance = { label: "aws_instance.app[\"classic\"]", in: ApNortheast1a, attaches: [SubnetPrivateA, Internet], guardedBy: [SecurityGroupApp], fulfils: [LbTargetGroupAppNetwork], account: AwsAccount111111111111, marked: true, terraform: "aws_instance.app[\"classic\"]" }
+const InstanceAppLinked: Ec2Instance = { label: "aws_instance.app[\"linked\"]", in: ApNortheast1a, attaches: [SubnetPrivateA, Internet], guardedBy: [SecurityGroupApp], fulfils: [LbTargetGroupAppApplication], account: AwsAccount111111111111, marked: true, terraform: "aws_instance.app[\"linked\"]" }
 const LbFrontApplication: Component = { label: "aws_lb.front[\"application\"]", type: "lb", in: ApNortheast1, attaches: [SubnetPrivateC, SubnetPrivateA], guardedBy: [SecurityGroupAlb], forwardsTo: [LbTargetGroupAppApplication], requires: [LbTargetGroupAppApplication], fulfils: [LbFrontApplicationEntry], account: AwsAccount111111111111, marked: true, terraform: "aws_lb.front[\"application\"]" }
 const LbFrontApplicationEntry: Role = { label: "aws_lb.front[\"application\"] (entry)", needs: 1 }
 const LbFrontNetwork: Component = { label: "aws_lb.front[\"network\"]", type: "lb", in: ApNortheast1, attaches: [SubnetPrivateC, SubnetPrivateA], guardedBy: [SecurityGroupNlb], forwardsTo: [LbTargetGroupAppNetwork], keepsSource: true, requires: [LbTargetGroupAppNetwork], fulfils: [LbFrontNetworkEntry], account: AwsAccount111111111111, marked: true, terraform: "aws_lb.front[\"network\"]" }
@@ -93,6 +94,9 @@ const UnreadGuardrails2: Guardrail = { label: "resource control policies of 1111
 
 // note: aws_subnet.private["a"]: no route table association; the VPC main route table is not in the state, so the subnet has no routes
 // note: aws_subnet.private["c"]: no route table association; the VPC main route table is not in the state, so the subnet has no routes
+// note: aws_instance.app["caller"]: the state does not show whether aws_subnet.private["a"] has a route to an internet gateway, so it is read as on the Internet too, also by a flow out of it; an override of its attaches narrows it
+// note: aws_instance.app["classic"]: the state does not show whether aws_subnet.private["a"] has a route to an internet gateway, so it is read as on the Internet too, also by a flow out of it; an override of its attaches narrows it
+// note: aws_instance.app["linked"]: the state does not show whether aws_subnet.private["a"] has a route to an internet gateway, so it is read as on the Internet too, also by a flow out of it; an override of its attaches narrows it
 // note: aws_api_gateway_integration.classic: reaches aws_lb.front["network"] past its firewall: API Gateway asks that a Network Load Balancer evaluates no security group for it
 // note: aws_api_gateway_rest_api.private: the state does not show everyone who calls it (open), so that channel has sendersUnread: it is private, and whoever its policy and the endpoints of a VPC let in may call it
 // note: aws_api_gateway_rest_api.shop: the state does not show everyone who calls it (IAM), so that channel has sendersUnread: a stage may still run a deployment from before its routes asked for IAM

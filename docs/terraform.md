@@ -112,7 +112,7 @@ A built-in type supplies `type` and `mode`, so the generated declaration does no
 ### Decisions
 
 - **Route keys:** Stage 1 models only routes with destination `0.0.0.0/0` (key `default`) whose target is an internet gateway or a NAT gateway. Other routes are not modeled and are left in a `// note:`. T2 decides the mapping between other destination CIDRs and networks, together with hybrid connections. The local route inside a VPC is expressed by `partOf`.
-- **Subnets with no association:** The main route table of a VPC is not in the state unless Terraform manages it. Such a subnet gets no `routes`, and a `// note:` records it.
+- **Subnets with no association:** The main route table of a VPC is not in the state unless Terraform manages it. Such a subnet gets no `routes`, and a `// note:` records it. What is in it is [read as on the Internet too](#routes-that-the-state-does-not-settle).
 - **Standby zone:** The state has no zone for the standby of a Multi-AZ RDS. Its subnet group is the group of the `db_subnet_group_name` in the instance's `region`: a group's name is unique only in its region (audit C7). The same holds for the subnet groups of Aurora and ElastiCache. If the subnet group has two zones, the zone that is not the primary's is the standby zone. If it has three or more, the standby is `in` the region, with a `// note:`: the loss of the region stops it, and no zone loss does (audit C6). Before P31 it had no `in`, and survived the loss of the region.
 - **`attaches` of RDS members:** Only the subnet in the member's own zone. If a member attached to both subnets, the flow to the standby would stay inside the source subnet, and a failure of zone 1c would become invisible. This mistake occurred in the prototype, so it became a rule.
 - **Target group:** The set of instances a load balancer spreads over becomes a role. Instances that Auto Scaling creates are not in the state, so the group's members are empty. The `RoleUnderfilled` diagnostic points this out.
@@ -586,6 +586,40 @@ The GCP provider writes references to the state in three forms.
 
 The test state ([make_gcp_state.py](../prototype/terraform/make_gcp_state.py)) uses all three forms, because the provider documentation and schema do not fix the form per attribute.
 
+### Routes that the state does not settle
+
+<!-- constrained-by ./compromise.md#approach -->
+<!-- constrained-by ./compute-roles.md#how-an-unknown-network-is-read -->
+
+**Problem (P62, 2026-12-31):** where the route table or the internet gateway of a subnet is in another state, an `aws_instance`, and one behind a load balancer that faces the Internet, were read as reached by nobody. `resistsCompromise` said `met`. The parts of [compute-roles.md](./compute-roles.md) in the same subnet were read as reached.
+
+**Rule:** a subnet may be public where
+
+- the state does not hold it, or holds no `aws_route_table_association` for it, so that it has the main route table of its VPC, which is not read, or
+- the state does not hold its route table, and shows no route to `0.0.0.0/0` of it, or
+- its route to `0.0.0.0/0` goes to a `gateway_id` that the state does not hold, but for a virtual private gateway (`vgw-`), an endpoint (`vpce-`) and `local`, or gives no target.
+
+A part in such a subnet attaches to `Internet` too, with a `// note:` that names the subnet:
+
+| Part | Where |
+|---|---|
+| `aws_instance` | Always. As for a [task of ECS](./compute-roles.md#how-an-unknown-network-is-read), the absence of a public address narrows nothing, because an Elastic IP may be added elsewhere |
+| `aws_lb` | Unless `internal` is true |
+| `aws_db_instance`, `aws_rds_cluster_instance` | Where `publicly_accessible` is true. Without it, a database has no public address. A subnet group that the state does not hold counts as such a subnet |
+| The parts of [compute-roles.md](./compute-roles.md) | Always, as before. Since P62 also where the gateway alone is missing |
+
+`drift` does not compare that `Internet`, so an `override` of `attaches` that leaves it out is no drift.
+
+**Measured** on the 36 states of the repository: the import of 3 configurations changes, and one verdict, of an `aws_instance` without a route table and without a security group in the state. No verdict of a hand-written intent changes. `net.py` plants the truth: on 6,000 random states the old import gives a false `met` that no note covers in 83 (seed 7), and the new one in none of 18,000 (seeds 7, 11 and 12).
+
+**Limits:**
+
+- **An `unmet` may be too wide.** A machine in a private subnet whose route table is elsewhere is read as on the Internet. Write its `attaches` in an `override`.
+- **A flow out of such a part takes that way too,** and no NAT gateway. A flow that was `Unreachable` for want of a route may now be judged. The note says so.
+- **A machine whose subnet is not in the state is not read as beside the others of that subnet.** An attacker on it who goes on by private addresses is not seen.
+- **The main route table is not read,** also where Terraform manages it (`aws_default_route_table`, `aws_main_route_table_association`).
+- An `intent.infra` that declares `Internet` itself fails with `DuplicateDeclaration` once the generated file declares it. Remove the line.
+
 ### What T3 does not model
 
 Resources not in the mapping table are listed under `// not modeled:`, as in T1. These are deferred past T3.
@@ -606,14 +640,13 @@ Resources not in the mapping table are listed under `// not modeled:`, as in T1.
 **Rule:**
 
 - **The network of a subnet.** The types `aws.Subnet` and `gcp.Subnetwork` ask for a `partOf`. Where the state does not hold the network, or holds it only as a data source, the import declares `OutsideVpc<id>` or `OutsideNetwork<name>` by the id that the subnet gives, once for all its subnets, with no `terraform`. The peer of a peering is the same declaration. The `// note:` that the network is not in the state stays. Nothing else is read as being there: no route, no firewall, and no implied deny, because the rules of that network are in another state. For the same reason the attributes of the data source are not read. `drift` compares no `partOf` of such a subnet, so it does not see one that moves to another such network.
-- **A public address in such a network.** Whether the routes of the network carry the Internet is in another state, and [what is unknown is read as reachable](./compromise.md#approach). So an instance of Compute Engine with an external IP, also one whose subnetwork the state does not hold, an `aws_instance` with a public address, and a database of RDS or Aurora with `publicly_accessible` attach to `Internet`, with a `// note:`. The firewall rules and the security groups are read as elsewhere. An internet gateway of the state attaches to such a VPC, so its public subnets are reached as those of any VPC.
+- **A public address in such a network.** Whether the routes of the network carry the Internet is in another state, and [what is unknown is read as reachable](./compromise.md#approach). So an instance of Compute Engine with an external IP, also one whose subnetwork the state does not hold, attaches to `Internet`, with a `// note:`. On AWS the [routes of the subnet](#routes-that-the-state-does-not-settle) decide, whether the state holds the VPC or not. The firewall rules and the security groups are read as elsewhere. An internet gateway of the state attaches to such a VPC, so its public subnets are reached as those of any VPC.
 - **An address on the Internet behind a backend service.** The endpoint group is one component outside the state, as an [origin of Cloudflare](./cloudflare.md#c2-generation-from-terraform) is, with the `address` of its one endpoint. A group of several endpoints is one component too, with a `// note:`. That errs toward no redundancy. A group of another kind, as `PRIVATE_SERVICE_CONNECT`, stays a `// note:`, and `check` says `RoleUnderfilled`.
 - **A backend bucket.** The load balancer `requires` its role as it does a backend service. It is not in `forwardsTo`: whoever gets to the load balancer reads objects, and does not connect to the bucket. A backend bucket whose bucket is not in the state is listed as not modeled, with a `// note:`.
 
 **Limits:**
 
 - **What else is in such a network is not seen,** nor how it gets in: a machine without a public address there is reached only from what the state holds, and a peering or a VPN of the other state is a way in that no check sees.
-- **On AWS a route to a gateway outside the state is not read,** also where the state holds the VPC. An `aws_instance` without a public address, and an `aws_lb` that faces the Internet with what it forwards to, are then read as not reached from the Internet, though they may be. The parts of [compute-roles.md](./compute-roles.md) are read as reached there.
 - **The way out of a machine with a public address is taken to work.** A network whose default route was deleted has none. Write `attaches` in an `override` where that is so.
 - **A copy that Cloud CDN keeps is not counted.** A site that serves most files from the cache is judged as if it read the bucket each time.
 - **The permission checks do not see the way through the load balancer.** Whoever reaches it reads what the backend bucket serves, also where IAM gives them nothing on the bucket. The import says so in a `// note:`.

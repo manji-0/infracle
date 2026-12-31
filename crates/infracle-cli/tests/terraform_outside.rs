@@ -89,6 +89,8 @@ fn resists(found: &Imported, part: &str) -> bool {
     match line.rsplit(": ").next().unwrap() {
         "met" => true,
         "unmet" => false,
+        // The state shows no network of it.
+        "not decided (the target attaches to no network)" => true,
         _ => panic!("{line}"),
     }
 }
@@ -121,66 +123,231 @@ fn a_machine_with_an_external_ip_in_a_network_that_the_state_only_names_is_on_th
     }
 }
 
-#[test]
-fn a_part_with_a_public_address_in_a_vpc_that_the_state_only_names_is_on_the_internet() {
-    let zone = json!("ap-northeast-1a");
-    let vm = |values: Value| {
-        let mut all = json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": zone,
-                             "region": "ap-northeast-1", "vpc_security_group_ids": ["sg-77"]});
-        all.as_object_mut()
-            .unwrap()
-            .extend(values.as_object().unwrap().clone());
-        vec![resource("aws_instance.vm", all)]
-    };
-    let group = resource(
-        "aws_db_subnet_group.g",
-        json!({"id": "g", "name": "g", "region": "ap-northeast-1", "subnet_ids": ["subnet-a"]}),
+/// What stands between a part and the Internet, by what the state holds of its VPC, its subnet and its routes: the
+/// resources, and whether the state shows that no route of the subnet leads to an internet gateway.
+fn routes() -> Vec<(&'static str, Vec<Value>, bool)> {
+    let region = json!("ap-northeast-1");
+    let vpc = resource(
+        "aws_vpc.main",
+        json!({"id": "vpc-9", "cidr_block": "10.0.0.0/16", "region": region}),
     );
-    let database = |public: bool| {
-        let values = json!({"id": "db", "availability_zone": zone, "region": "ap-northeast-1", "multi_az": false,
-                            "db_subnet_group_name": "g", "publicly_accessible": public,
-                            "vpc_security_group_ids": ["sg-77"]});
-        vec![group.clone(), resource("aws_db_instance.vm", values)]
+    let gateway = resource(
+        "aws_internet_gateway.g",
+        json!({"id": "igw-1", "vpc_id": "vpc-9", "region": region}),
+    );
+    let table = |route: Value| {
+        let values = json!({"id": "rtb-1", "vpc_id": "vpc-9", "region": region, "route": route});
+        resource("aws_route_table.t", values)
     };
-    let aurora = |public: bool| {
-        let cluster = json!({"id": "c", "cluster_identifier": "c", "db_subnet_group_name": "g",
-                             "region": "ap-northeast-1", "vpc_security_group_ids": ["sg-77"]});
-        let instance = json!({"id": "i", "cluster_identifier": "c", "availability_zone": zone,
-                              "region": "ap-northeast-1", "publicly_accessible": public, "writer": true});
-        vec![
-            group.clone(),
-            resource("aws_rds_cluster.c", cluster),
-            resource("aws_rds_cluster_instance.vm", instance),
-        ]
+    let to = |key: &str, id: &str| {
+        let mut route = json!({"cidr_block": "0.0.0.0/0"});
+        route[key] = json!(id);
+        json!([route])
     };
-    let cases = [
-        ("InstanceVm", vm(json!({"public_ip": "203.0.113.5"})), true),
+    let link = resource(
+        "aws_route_table_association.t",
+        json!({"id": "x", "subnet_id": "subnet-a", "route_table_id": "rtb-1"}),
+    );
+    let apart = |key: &str, id: &str| {
+        let mut values = json!({"id": "r", "route_table_id": "rtb-1", "region": region, "destination_cidr_block": "0.0.0.0/0"});
+        values[key] = json!(id);
+        resource("aws_route.r", values)
+    };
+    let subnet = aws_subnet("a", "vpc-9");
+    let with = |more: Vec<Value>| [vec![vpc.clone(), subnet.clone(), link.clone()], more].concat();
+    vec![
+        ("no subnet", vec![], false),
+        ("no VPC and no route", vec![subnet.clone()], false),
+        ("no association", vec![vpc.clone(), subnet.clone()], false),
+        ("no table", with(vec![]), false),
         (
-            "InstanceVm",
-            vm(json!({"associate_public_ip_address": true})),
+            "no table, and a route to a NAT gateway",
+            with(vec![apart("nat_gateway_id", "nat-9")]),
             true,
         ),
         (
-            "InstanceVm",
-            vm(json!({"public_ip": "", "associate_public_ip_address": false})),
+            "no gateway",
+            with(vec![table(to("gateway_id", "igw-9"))]),
             false,
         ),
-        ("DbInstanceVm", database(true), true),
-        ("DbInstanceVm", database(false), false),
-        ("RdsClusterInstanceVm", aurora(true), true),
-        ("RdsClusterInstanceVm", aurora(false), false),
-    ];
-    for (name, parts, public) in cases {
-        let mut all = vec![aws_subnet("a", "vpc-9")];
-        all.extend(parts.clone());
-        let found = import(all).stands();
-        assert_eq!(resists(&found, name), !public, "{name} {parts:?}");
-        // The routes of a VPC that the state holds are read, as before.
-        let vpc = json!({"id": "vpc-9", "cidr_block": "10.0.0.0/16", "region": "ap-northeast-1"});
-        let mut all = vec![resource("aws_vpc.main", vpc), aws_subnet("a", "vpc-9")];
-        all.extend(parts);
-        import(all).lacks("read as on the Internet");
+        (
+            "no gateway, by a route apart",
+            with(vec![table(json!([])), apart("gateway_id", "igw-9")]),
+            false,
+        ),
+        (
+            "no target",
+            with(vec![table(json!([{"cidr_block": "0.0.0.0/0"}]))]),
+            false,
+        ),
+        (
+            "a gateway",
+            with(vec![gateway, table(to("gateway_id", "igw-1"))]),
+            false,
+        ),
+        ("no default route", with(vec![table(json!([]))]), true),
+        (
+            "a NAT gateway",
+            with(vec![table(to("nat_gateway_id", "nat-9"))]),
+            true,
+        ),
+        (
+            "a virtual private gateway",
+            with(vec![table(to("gateway_id", "vgw-9"))]),
+            true,
+        ),
+        (
+            "an endpoint",
+            with(vec![table(to("vpc_endpoint_id", "vpce-9"))]),
+            true,
+        ),
+    ]
+}
+
+#[test]
+fn a_machine_whose_routes_the_state_does_not_settle_is_on_the_internet() {
+    let region = json!("ap-northeast-1");
+    let zone = json!("ap-northeast-1a");
+    for (what, around, private) in routes() {
+        let vm = json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": zone, "region": region,
+                        "vpc_security_group_ids": ["sg-77"]});
+        let found =
+            import([around.clone(), vec![resource("aws_instance.vm", vm)]].concat()).stands();
+        assert_eq!(resists(&found, "InstanceVm"), private, "{what}");
+        // A service of ECS there is read alike.
+        let network = json!([{"subnets": ["subnet-a"], "security_groups": ["sg-77"], "assign_public_ip": true}]);
+        let arn = "arn:aws:ecs:ap-northeast-1:111111111111:service/c/s";
+        let service = json!({"id": arn, "arn": arn, "name": "s", "cluster": "c", "launch_type": "FARGATE",
+                             "region": region, "network_configuration": network});
+        let found =
+            import([around, vec![resource("aws_ecs_service.s", service)]].concat()).stands();
+        assert_eq!(resists(&found, "EcsServiceS"), private, "{what}: a service");
     }
+}
+
+#[test]
+fn a_public_database_and_a_public_balancer_are_read_by_the_same_routes() {
+    let region = json!("ap-northeast-1");
+    let zone = json!("ap-northeast-1a");
+    let group = resource(
+        "aws_db_subnet_group.g",
+        json!({"id": "g", "name": "g", "region": region, "subnet_ids": ["subnet-a"]}),
+    );
+    let database = |public: bool| {
+        let values = json!({"id": "db", "availability_zone": zone, "region": region, "multi_az": false,
+                            "db_subnet_group_name": "g", "publicly_accessible": public,
+                            "vpc_security_group_ids": ["sg-77"]});
+        vec![resource("aws_db_instance.db", values)]
+    };
+    let aurora = |public: bool| {
+        let cluster = json!({"id": "c", "cluster_identifier": "c", "db_subnet_group_name": "g", "region": region,
+                             "vpc_security_group_ids": ["sg-77"]});
+        let instance = json!({"id": "i", "cluster_identifier": "c", "availability_zone": zone, "region": region,
+                              "publicly_accessible": public, "writer": true});
+        vec![
+            resource("aws_rds_cluster.c", cluster),
+            resource("aws_rds_cluster_instance.db", instance),
+        ]
+    };
+    let balancer = |public: bool| {
+        let arn =
+            |rest: &str| format!("arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:{rest}");
+        let (lb, tg) = (arn("loadbalancer/app/w/1"), arn("targetgroup/t/1"));
+        // The machine admits the balancer alone.
+        let rule = |from: Value, groups: Value| json!([{"cidr_blocks": from, "security_groups": groups, "self": false, "from_port": 0, "to_port": 0, "protocol": "-1"}]);
+        let sg = |name: &str, ingress: Value| {
+            resource(
+                &format!("aws_security_group.{name}"),
+                json!({"id": format!("sg-{name}"), "name": name, "vpc_id": "vpc-9", "region": region, "ingress": ingress}),
+            )
+        };
+        vec![
+            sg("lb", rule(json!(["0.0.0.0/0"]), json!([]))),
+            sg("vm", rule(json!([]), json!(["sg-lb"]))),
+            resource(
+                "aws_lb.w",
+                json!({"id": lb, "arn": lb, "name": "w", "internal": !public, "region": region,
+                "load_balancer_type": "application", "subnets": ["subnet-a"], "security_groups": ["sg-lb"]}),
+            ),
+            resource(
+                "aws_lb_target_group.t",
+                json!({"id": tg, "arn": tg, "name": "t", "vpc_id": "vpc-9", "region": region}),
+            ),
+            resource(
+                "aws_lb_listener.l",
+                json!({"id": "l", "load_balancer_arn": lb, "region": region,
+                "default_action": [{"type": "forward", "target_group_arn": tg}]}),
+            ),
+            resource(
+                "aws_lb_target_group_attachment.a",
+                json!({"id": "a", "target_group_arn": tg, "target_id": "i-1", "region": region}),
+            ),
+            resource(
+                "aws_instance.vm",
+                json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": zone,
+                "region": region, "vpc_security_group_ids": ["sg-vm"]}),
+            ),
+        ]
+    };
+    for (what, around, private) in routes() {
+        for public in [true, false] {
+            let of = |more: Vec<Value>| {
+                import([around.clone(), vec![group.clone()], more].concat()).stands()
+            };
+            // A subnet with a route to the gateway is public, whatever the flag says.
+            let open = what == "a gateway" || (public && !private);
+            assert_eq!(
+                resists(&of(database(public)), "DbInstanceDb"),
+                !open,
+                "{what}, {public}: a database"
+            );
+            assert_eq!(
+                resists(&of(aurora(public)), "RdsClusterInstanceDb"),
+                !open,
+                "{what}, {public}: Aurora"
+            );
+            assert_eq!(
+                resists(&of(balancer(public)), "InstanceVm"),
+                !open,
+                "{what}, {public}: behind a balancer"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_public_database_whose_subnet_group_the_state_does_not_hold_is_on_the_internet() {
+    for (public, group) in [(true, json!("g")), (true, json!(null)), (false, json!("g"))] {
+        let values = json!({"id": "db", "availability_zone": "ap-northeast-1a", "region": "ap-northeast-1",
+                            "multi_az": true, "db_subnet_group_name": group, "publicly_accessible": public,
+                            "vpc_security_group_ids": ["sg-77"]});
+        let found = import(vec![resource("aws_db_instance.db", values)]);
+        assert_eq!(resists(&found, "DbInstanceDbPrimary"), !public, "{group}");
+    }
+}
+
+#[test]
+fn an_override_that_takes_the_internet_away_is_no_drift() {
+    let vm = json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": "ap-northeast-1a",
+                    "region": "ap-northeast-1", "vpc_security_group_ids": ["sg-77"]});
+    let found = import(vec![
+        aws_subnet("a", "vpc-9"),
+        resource("aws_instance.vm", vm),
+    ]);
+    let text = "extends \"./generated.infra\"\noverride InstanceVm { attaches: [SubnetA] }\n";
+    std::fs::write(found.path("intent.infra"), text).unwrap();
+    let run = infracle(&[
+        "drift",
+        &found.path("intent.infra"),
+        &found.path("state.json"),
+    ]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        !format!("{}{}", run.stdout, run.stderr).contains("[Drift"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
 }
 
 #[test]
@@ -193,7 +360,6 @@ fn a_gateway_of_a_vpc_that_the_state_only_names_carries_the_internet_to_its_publ
                         "vpc_security_group_ids": ["sg-77"]});
         import(vec![
             aws_subnet("a", "vpc-9"),
-            aws_subnet("b", "vpc-9"),
             resource("aws_internet_gateway.g", gateway.clone()),
             resource(
                 "aws_route_table.t",
@@ -208,34 +374,10 @@ fn a_gateway_of_a_vpc_that_the_state_only_names_carries_the_internet_to_its_publ
         .stands()
     };
     let public = vm("subnet-a");
-    public.has("attaches: [OutsideVpc9, Internet]");
+    public
+        .has("attaches: [OutsideVpc9, Internet]")
+        .has("const InstanceVm: Ec2Instance = { label: \"aws_instance.vm\", in: ApNortheast1a, attaches: [SubnetA],");
     assert!(!resists(&public, "InstanceVm"));
-    assert!(resists(&vm("subnet-b"), "InstanceVm"));
-}
-
-#[test]
-fn a_public_address_that_a_machine_loses_or_gets_is_drift() {
-    let state = |ip: &str| {
-        let vm = json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": "ap-northeast-1a",
-                        "region": "ap-northeast-1", "vpc_security_group_ids": [], "public_ip": ip});
-        import(vec![
-            aws_subnet("a", "vpc-9"),
-            resource("aws_instance.vm", vm),
-        ])
-    };
-    let (with, without) = (state("203.0.113.5"), state(""));
-    for (model, now) in [(&with, &without), (&without, &with)] {
-        let run = infracle(&[
-            "drift",
-            &model.path("generated.infra"),
-            &now.path("state.json"),
-        ]);
-        let said = format!("{}{}", run.stdout, run.stderr);
-        assert!(
-            said.contains("DriftMismatch") && said.contains("InstanceVm"),
-            "{said}"
-        );
-    }
 }
 
 fn aws_subnet(name: &str, vpc: &str) -> Value {
