@@ -2782,9 +2782,8 @@ fn a_group_that_names_no_service_needs_each_that_it_may_be_of() {
     }
 }
 
-/// Two groups that each name one service are two backends of one role, as before: one of them serves.
-#[test]
-fn two_groups_that_name_a_service_need_one_of_them() {
+/// A backend service before two groups of two regions, each of which names the service of its region.
+fn two_regions(backend: Value, near: Value, far: Value) -> Vec<Value> {
     let mut all = balancer(json!("EXTERNAL_MANAGED"), json!([]));
     let mut second = group(json!({"service": "api", "tag": "", "url_mask": ""}));
     second["address"] = json!("google_compute_region_network_endpoint_group.two");
@@ -2793,38 +2792,155 @@ fn two_groups_that_name_a_service_need_one_of_them() {
     second["values"]["region"] = json!("us-central1");
     let id = "projects/p/regions/us-central1/networkEndpointGroups/two";
     second["values"]["id"] = json!(id);
-    all[0]["values"]["backend"]
+    let b = all[0]["values"].as_object_mut().unwrap();
+    b.insert("load_balancing_scheme".into(), json!("EXTERNAL_MANAGED"));
+    b["backend"]
         .as_array_mut()
         .unwrap()
         .push(json!({"group": id}));
+    b.extend(backend.as_object().unwrap().clone());
+    let mut other = another("api", "us-central1");
+    other["address"] = json!("google_cloud_run_v2_service.far");
+    other["name"] = json!("far");
+    let more = |r: &mut Value, more: Value| {
+        let v = r["values"].as_object_mut().unwrap();
+        v.extend(more.as_object().unwrap().clone());
+    };
+    more(&mut other, far);
+    let mut own = service("api", json!({}));
+    more(&mut own, near);
     all.push(group(json!({"service": "api", "tag": "", "url_mask": ""})));
-    let mut far = another("api", "us-central1");
-    far["address"] = json!("google_cloud_run_v2_service.far");
-    far["name"] = json!("far");
-    all.push(far);
-    all.push(second.clone());
-    let named = with(json!({}), &all);
-    assert_eq!(
-        survives(
-            &named,
-            "",
-            &["CloudRunV2ServiceApi", "CloudRunV2ServiceFar"]
+    all.extend([other, second, account("api"), own]);
+    all
+}
+
+/// What a load balancer needs to see of a service to leave it: a readiness probe, and an instance to ask.
+fn seen(probe: bool, of_service: i64, of_revision: i64) -> Value {
+    let probe = if probe {
+        json!([{"http_get": [{"path": "/ready"}]}])
+    } else {
+        json!([])
+    };
+    json!({"scaling": [{"min_instance_count": of_service}],
+           "template": [{"service_account": email("api"), "volumes": [], "scaling": [{"min_instance_count": of_revision}],
+                         "containers": [{"image": "nginx", "env": [], "readiness_probe": probe}]}]})
+}
+
+const BOTH: [&str; 2] = ["CloudRunV2ServiceApi", "CloudRunV2ServiceFar"];
+
+/// A load balancer goes on sending to a region whose service fails, unless outlier detection or the health of both
+/// services tells it.
+#[test]
+fn a_region_stands_in_for_another_only_where_the_load_balancer_moves() {
+    let outlier = |v: Value| json!({"outlier_detection": [v]});
+    let none = || json!({});
+    let with_probe = || seen(true, 1, 0);
+    let by_errors =
+        json!({"enforcing_consecutive_errors": 100, "enforcing_consecutive_gateway_failure": 0});
+    let by_gateway =
+        json!({"enforcing_consecutive_errors": 0, "enforcing_consecutive_gateway_failure": 100});
+    let never =
+        json!({"enforcing_consecutive_errors": 0, "enforcing_consecutive_gateway_failure": 0});
+    let mut classic = outlier(by_errors.clone());
+    classic["load_balancing_scheme"] = json!("EXTERNAL");
+    let mut iap = outlier(by_errors.clone());
+    iap["iap"] = json!([{"enabled": true}]);
+    let mut unknown = outlier(by_errors.clone());
+    unknown["load_balancing_scheme"] = json!(null);
+    let mut two_containers = seen(true, 1, 0);
+    let containers = two_containers["template"][0]["containers"]
+        .as_array_mut()
+        .unwrap();
+    containers.push(json!({"image": "front", "env": [], "ports": [{"container_port": 8080}], "readiness_probe": []}));
+    let cases = [
+        ("nothing", none(), none(), none(), false),
+        ("errors", outlier(by_errors), none(), none(), true),
+        ("gateway errors", outlier(by_gateway), none(), none(), true),
+        (
+            "the defaults",
+            outlier(json!({"interval": []})),
+            none(),
+            none(),
+            true,
         ),
-        ["met", "met"],
-        "{named}"
-    );
+        ("it ejects nothing", outlier(never), none(), none(), false),
+        (
+            "one is off, the other not said",
+            outlier(json!({"enforcing_consecutive_errors": 0})),
+            none(),
+            none(),
+            false,
+        ),
+        (
+            "no part of them",
+            outlier(json!({"max_ejection_percent": 0})),
+            none(),
+            none(),
+            false,
+        ),
+        ("a classic one", classic, none(), none(), false),
+        ("a scheme that is not said", unknown, none(), none(), false),
+        ("IAP", iap, none(), none(), false),
+        ("health", none(), with_probe(), seen(true, 0, 2), true),
+        ("health of one alone", none(), with_probe(), none(), false),
+        (
+            "no instance to ask",
+            none(),
+            with_probe(),
+            seen(true, 0, 0),
+            false,
+        ),
+        ("no probe", none(), with_probe(), seen(false, 1, 1), false),
+        (
+            "the probe of a sidecar",
+            none(),
+            with_probe(),
+            two_containers,
+            false,
+        ),
+    ];
+    for (what, backend, near, far, moves) in cases {
+        let model = imported(&two_regions(backend, near, far));
+        let want = if moves { ["met"; 2] } else { ["unmet"; 2] };
+        assert_eq!(survives(&model, "", &BOTH), want, "{what}: {model}");
+        let note = "google_compute_backend_service.web: the state does not show that the load balancer leaves a region whose service fails";
+        assert_eq!(model.contains(note), !moves, "{what}: {model}");
+    }
+    // A classic load balancer leaves no region, also before a backend service that could.
+    let errors = || json!({"outlier_detection": [{"enforcing_consecutive_errors": 100}]});
+    let mut all = two_regions(errors(), none(), none());
+    all[3]["values"]["load_balancing_scheme"] = json!("EXTERNAL");
+    assert_eq!(survives(&imported(&all), "", &BOTH), ["unmet"; 2]);
+    // The health of a service is not asked behind a tag.
+    let mut all = two_regions(none(), with_probe(), with_probe());
+    let neg = all
+        .iter_mut()
+        .find(|r| r["address"].as_str().unwrap().ends_with("group.two"));
+    neg.unwrap()["values"]["cloud_run"] =
+        json!([{"service": "api", "tag": "blue", "url_mask": ""}]);
+    assert_eq!(survives(&imported(&all), "", &BOTH), ["unmet"; 2]);
     // With a mask on either, a request may be for what only one region has.
-    *all.last_mut().unwrap() = second;
-    all.last_mut().unwrap()["values"]["cloud_run"] =
+    let mut all = two_regions(errors(), none(), none());
+    let neg = all
+        .iter_mut()
+        .find(|r| r["address"].as_str().unwrap().ends_with("group.two"));
+    neg.unwrap()["values"]["cloud_run"] =
         json!([{"service": "", "tag": "", "url_mask": "<service>.example.com"}]);
-    let masked = with(json!({}), &all);
-    assert_eq!(
-        survives(
-            &masked,
-            "",
-            &["CloudRunV2ServiceApi", "CloudRunV2ServiceFar"]
-        ),
-        ["unmet", "unmet"],
-        "{masked}"
-    );
+    assert_eq!(survives(&imported(&all), "", &BOTH), ["unmet"; 2]);
+}
+
+/// What the note says to write where a region does stand in, and `drift` takes it.
+#[test]
+fn an_override_says_that_a_region_stands_in() {
+    let state = two_regions(json!({}), json!({}), json!({}));
+    let model = imported(&state);
+    let intent = "override BackendServiceWeb { needs: 1 }";
+    assert_eq!(survives(&model, intent, &BOTH), ["met"; 2]);
+    let (dir, path) = fixture(&format!("extends \"./generated.infra\"\n{intent}\n"));
+    std::fs::write(dir.path().join("generated.infra"), &model).unwrap();
+    let json = json!({"format_version": "1.0", "values": {"root_module": {"resources": state}}});
+    let file = dir.path().join("state.json");
+    std::fs::write(&file, json.to_string()).unwrap();
+    let run = infracle(&["drift", &path, &file.display().to_string()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
 }
