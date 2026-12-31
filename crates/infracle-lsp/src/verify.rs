@@ -46,12 +46,11 @@ impl Verdicts {
 /// The verdicts of a resolved model, as `infracle verify --basis <basis>` gives them with its
 /// default bounds. A model with an error is not analyzed, as by the CLI.
 pub fn run(read: &Resolved, basis: Basis, stop: Stop) -> Result<Ran, String> {
-    if infracle_core::diag::has_errors(&read.diagnostics) {
-        return Err("the model has errors: `infracle check` lists them; fix them first".into());
-    }
     let model = &read.model;
-    let checked = Checked::new(model, Vec::new())
-        .map_err(|_| "the model has errors: fix them first".to_string())?;
+    // The document was checked when it was opened or edited. A second check would run before the deadline is
+    // looked at.
+    let checked = Checked::known(model, &read.diagnostics)
+        .ok_or("the model has errors: `infracle check` lists them; fix them first")?;
     let analysis = Analysis::new(&checked, basis, Bounds::default()).stopping(stop.clone());
     // As `infracle verify` adds them to the warnings of `check`.
     let mut warnings = analysis.perfect_sla(Reads::Availability);

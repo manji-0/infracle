@@ -362,19 +362,29 @@ fn a_run_past_its_deadline_gives_what_it_decided_and_stops_the_rest() {
     let path = fs::canonicalize(tmp.path()).unwrap().join("big.infra");
     let text = slow_model(160);
     fs::write(&path, &text).unwrap();
-    // Long enough for the availability to finish, so that the deadline falls inside the
-    // outage frequency's loop over the events, which then has to give up by itself.
-    let mut server = Client::start_with_options(json!({ "verifyTimeoutSeconds": 3 }));
-    server.open(&path, &text);
-    server.settle();
-    let started = Instant::now();
-    let answer = verify(&mut server, &path, "estimate");
-    let took = started.elapsed();
-    assert!(took < Duration::from_secs(10), "{took:?}");
-    assert_eq!(
-        answer["result"],
-        json!({ "met": 0, "unmet": 1, "notDecided": 1 })
-    );
+    // The deadline has to fall after the availability and inside the outage frequency's loop over the
+    // events, which then gives up by itself. Where that is depends on the machine and on what else runs on
+    // it, so the deadline doubles until the availability has its verdict.
+    let mut deadline = 0.05;
+    let mut server = loop {
+        let mut server = Client::start_with_options(json!({ "verifyTimeoutSeconds": deadline }));
+        server.open(&path, &text);
+        server.settle();
+        let started = Instant::now();
+        let answer = verify(&mut server, &path, "estimate");
+        let late = started.elapsed().as_secs_f64() - deadline;
+        assert!(late < 5.0, "{late} s after a deadline of {deadline} s");
+        if answer["result"] == json!({ "met": 0, "unmet": 0, "notDecided": 2 }) {
+            deadline *= 2.0;
+            continue;
+        }
+        assert_eq!(
+            answer["result"],
+            json!({ "met": 0, "unmet": 1, "notDecided": 1 }),
+            "a deadline of {deadline} s"
+        );
+        break server;
+    };
     let published = verdicts(&server.settle());
     let shown: Vec<&str> = published[&uri(&path)]
         .iter()

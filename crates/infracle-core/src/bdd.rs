@@ -677,10 +677,13 @@ impl Bdd {
                 }
             }
         }
-        Ok(out
-            .into_iter()
-            .map(|(e, i)| (e, Ratio::new(i, scale.below[0].clone())))
-            .collect())
+        // To reduce such a fraction takes as long as the products of many nodes.
+        out.into_iter()
+            .map(|(e, i)| {
+                self.stop.check()?;
+                Ok((e, Ratio::new(i, scale.below[0].clone())))
+            })
+            .collect()
     }
 
     /// The events of the nodes under `root`.
@@ -889,6 +892,21 @@ mod tests {
         assert_eq!(b.importances(f, &half), Err(Stopped));
         assert_eq!(b.first_false_set(f, &position, 3), Err(Stopped));
         assert_eq!(b.minimal_false_sets(f, 3, &position), Err(Stopped));
+    }
+
+    #[test]
+    fn importances_give_up_until_the_last_fraction_is_reduced() {
+        let half = |_| ratio(1, 2);
+        // A series has one node per event: each is walked up and down, and each event has a fraction.
+        let series = |checks| {
+            let mut b = Bdd::new(1000);
+            let vs: Vec<Ref> = (0..5).map(|i| var(&mut b, i)).collect();
+            let f = b.at_least(5, &vs).unwrap();
+            let b = b.with_stop(Stop::after(checks));
+            b.importances(f, &half)
+        };
+        assert_eq!(series(14), Err(Stopped));
+        assert_eq!(series(15).unwrap().len(), 5);
     }
 
     #[test]

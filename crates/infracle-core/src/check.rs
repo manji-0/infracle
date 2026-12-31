@@ -31,6 +31,15 @@ impl<'m> Checked<'m> {
             })
         }
     }
+
+    /// A model whose diagnostics are known already, as [`diagnose`] gave them, without a second check of it.
+    /// `None`: one of them is an error.
+    pub fn known(model: &'m Model, diags: &[Diagnostic]) -> Option<Self> {
+        (!has_errors(diags)).then(|| Checked {
+            model,
+            warnings: diags.to_vec(),
+        })
+    }
 }
 
 /// A service whose `requires` has no hard entry: none, an empty list, or only `soft(...)`. It is

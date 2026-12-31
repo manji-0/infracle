@@ -11,6 +11,9 @@ use std::time::Instant;
 pub struct Stop {
     deadline: Option<Instant>,
     flag: Option<Arc<AtomicBool>>,
+    /// How many checks hold yet, for a test that must not read the clock.
+    #[cfg(test)]
+    left: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 /// A calculation was given up. Its check is not decided.
@@ -28,6 +31,17 @@ impl Stop {
         Stop {
             deadline,
             flag: Some(flag),
+            #[cfg(test)]
+            left: None,
+        }
+    }
+
+    /// Stops at the check after `checks` of them.
+    #[cfg(test)]
+    pub fn after(checks: usize) -> Self {
+        Stop {
+            left: Some(Arc::new(checks.into())),
+            ..Stop::default()
         }
     }
 
@@ -37,6 +51,12 @@ impl Stop {
     }
 
     pub fn check(&self) -> Result<(), Stopped> {
+        #[cfg(test)]
+        if let Some(left) = &self.left {
+            let less = |n: usize| n.checked_sub(1);
+            let had = left.try_update(Ordering::Relaxed, Ordering::Relaxed, less);
+            return had.map(|_| ()).map_err(|_| Stopped);
+        }
         let raised = self
             .flag
             .as_ref()
