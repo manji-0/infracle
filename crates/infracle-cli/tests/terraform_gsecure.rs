@@ -567,8 +567,8 @@ fn the_notes_come_in_the_order_of_the_document() {
         json!(format!("{URL}global/networks/default"));
     let out = import_of(&state);
     let all = notes(&out);
-    // T3's five: the route, the bastion's network, the target, the switchover, the managed group.
-    let s2b = &all[5..];
+    // T3's six: the route, the bastion's network and its external IP, the target, the switchover, the managed group.
+    let s2b = &all[6..];
     let starts: Vec<&str> = s2b
         .iter()
         .map(|n| n.split(':').nth(1).unwrap().trim())
@@ -1104,9 +1104,10 @@ const CASES: &[Case] = &[
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], guardedBy: [FirewallAllowFromBastion, FirewallAllowSsh], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.bastion\" }",
         "const FirewallAllowFromBastion: Firewall = { label: \"google_compute_firewall.allow_from_bastion\", allows: [InstanceBastion], terraform: \"google_compute_firewall.allow_from_bastion\" }",
     ], &[
-        "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.bastion\" }",
+        "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.bastion\" }",
         "const FirewallAllowFromBastion: Firewall = { label: \"google_compute_firewall.allow_from_bastion\", terraform: \"google_compute_firewall.allow_from_bastion\" }",
         "// note: google_compute_instance.bastion: network https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/default is not in the state",
+        "// note: google_compute_instance.bastion: has an external IP, and its network is not in the state, so it is read as on the Internet",
         "// note: google_compute_instance.bastion: its network is not in the state, so the firewall rules that apply are unknown; no guardedBy is written and anyone the routes carry can connect",
     ]),
     ("network with no firewall rule (ops)", &[

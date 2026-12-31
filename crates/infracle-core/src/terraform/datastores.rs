@@ -5,6 +5,7 @@
 //! any state of it; the configuration decides its type, its `mode` and its members.
 
 use super::build::{require, BuildError, Pass, Piece};
+use super::registry::public_outside;
 use super::skeleton::{DeclName, Field, Fulfil, Identity, Place, Preset, Target, Ty, Wrap};
 use super::state::Resource;
 use std::collections::BTreeSet;
@@ -187,7 +188,10 @@ pub(super) fn aurora(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
             Ty::Preset(Preset::AuroraSingleAz)
         };
         fields.push(Field::In(vec![place]));
-        let own = in_zone(&subnets, zone);
+        let mut own = in_zone(&subnets, zone);
+        if public_outside(i, &subnets, p) {
+            own.push(Target::Internet);
+        }
         if !own.is_empty() {
             fields.push(Field::Attaches(own));
         }

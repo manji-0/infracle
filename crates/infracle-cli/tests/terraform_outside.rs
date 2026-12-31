@@ -73,6 +73,116 @@ impl Imported {
     }
 }
 
+/// Whether nobody on the Internet gets to `part` with nothing taken over: `resistsCompromise` of the import, where
+/// something else is on the Internet, so that the question has an answer.
+fn resists(found: &Imported, part: &str) -> bool {
+    let internet = match found.text.contains("const Internet: Network") {
+        true => "",
+        false => "const Internet: Network = { label: \"internet\" }\n",
+    };
+    let other = "const Other: Component = { label: \"other\", type: \"vm\", scope: \"global\", attaches: [Internet] }\n";
+    let text = format!("extends \"./generated.infra\"\n{internet}{other}resistsCompromise({part}, 0).from(Internet)\n");
+    std::fs::write(found.path("intent.infra"), text).unwrap();
+    let run = infracle(&["compromise", &found.path("intent.infra")]);
+    let line = run.stdout.lines().find(|l| l.starts_with("resists"));
+    let line = line.unwrap_or_else(|| panic!("{}{}", run.stdout, run.stderr));
+    match line.rsplit(": ").next().unwrap() {
+        "met" => true,
+        "unmet" => false,
+        _ => panic!("{line}"),
+    }
+}
+
+fn google_vm(network: Value, external: bool) -> Value {
+    let mut nic = network;
+    nic["access_config"] = match external {
+        true => json!([{"nat_ip": "203.0.113.5"}]),
+        false => json!([]),
+    };
+    let id = format!("{PROJECT}/zones/us-east4-a/instances/vm");
+    let values = json!({"id": id, "name": "vm", "zone": "us-east4-a", "project": "shop", "tags": [],
+                        "machine_type": "e2-small", "network_interface": [nic]});
+    resource("google_compute_instance.vm", values)
+}
+
+#[test]
+fn a_machine_with_an_external_ip_in_a_network_that_the_state_only_names_is_on_the_internet() {
+    let id = format!("{PROJECT}/global/networks/default");
+    let subnet = format!("{PROJECT}/regions/us-east4/subnetworks/a");
+    let both = json!({"network": id, "subnetwork": subnet});
+    for (nic, external) in [
+        (both.clone(), true),
+        (json!({"subnetwork": subnet}), true),
+        (both, false),
+    ] {
+        let vm = google_vm(nic.clone(), external);
+        let found = import(vec![subnetwork("a", &id), vm]).stands();
+        assert_eq!(resists(&found, "InstanceVm"), !external, "{nic}");
+    }
+}
+
+#[test]
+fn a_part_with_a_public_address_in_a_vpc_that_the_state_only_names_is_on_the_internet() {
+    let zone = json!("ap-northeast-1a");
+    let vm = |values: Value| {
+        let mut all = json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": zone,
+                             "region": "ap-northeast-1", "vpc_security_group_ids": ["sg-77"]});
+        all.as_object_mut()
+            .unwrap()
+            .extend(values.as_object().unwrap().clone());
+        vec![resource("aws_instance.vm", all)]
+    };
+    let group = resource(
+        "aws_db_subnet_group.g",
+        json!({"id": "g", "name": "g", "region": "ap-northeast-1", "subnet_ids": ["subnet-a"]}),
+    );
+    let database = |public: bool| {
+        let values = json!({"id": "db", "availability_zone": zone, "region": "ap-northeast-1", "multi_az": false,
+                            "db_subnet_group_name": "g", "publicly_accessible": public,
+                            "vpc_security_group_ids": ["sg-77"]});
+        vec![group.clone(), resource("aws_db_instance.vm", values)]
+    };
+    let aurora = |public: bool| {
+        let cluster = json!({"id": "c", "cluster_identifier": "c", "db_subnet_group_name": "g",
+                             "region": "ap-northeast-1", "vpc_security_group_ids": ["sg-77"]});
+        let instance = json!({"id": "i", "cluster_identifier": "c", "availability_zone": zone,
+                              "region": "ap-northeast-1", "publicly_accessible": public, "writer": true});
+        vec![
+            group.clone(),
+            resource("aws_rds_cluster.c", cluster),
+            resource("aws_rds_cluster_instance.vm", instance),
+        ]
+    };
+    let cases = [
+        ("InstanceVm", vm(json!({"public_ip": "203.0.113.5"})), true),
+        (
+            "InstanceVm",
+            vm(json!({"associate_public_ip_address": true})),
+            true,
+        ),
+        (
+            "InstanceVm",
+            vm(json!({"public_ip": "", "associate_public_ip_address": false})),
+            false,
+        ),
+        ("DbInstanceVm", database(true), true),
+        ("DbInstanceVm", database(false), false),
+        ("RdsClusterInstanceVm", aurora(true), true),
+        ("RdsClusterInstanceVm", aurora(false), false),
+    ];
+    for (name, parts, public) in cases {
+        let mut all = vec![aws_subnet("a", "vpc-9")];
+        all.extend(parts.clone());
+        let found = import(all).stands();
+        assert_eq!(resists(&found, name), !public, "{name} {parts:?}");
+        // The routes of a VPC that the state holds are read, as before.
+        let vpc = json!({"id": "vpc-9", "cidr_block": "10.0.0.0/16", "region": "ap-northeast-1"});
+        let mut all = vec![resource("aws_vpc.main", vpc), aws_subnet("a", "vpc-9")];
+        all.extend(parts);
+        import(all).lacks("read as on the Internet");
+    }
+}
+
 fn aws_subnet(name: &str, vpc: &str) -> Value {
     resource(
         &format!("aws_subnet.{name}"),
@@ -271,6 +381,28 @@ fn a_group_of_a_region_with_two_hosts_is_one_part_of_each_backend_service() {
         .has("it sends to a.example.com, b.example.com, read as one component")
         .lacks("address:")
         .lacks("not modeled: google_compute_region_network_endpoint");
+}
+
+#[test]
+fn an_endpoint_of_another_region_and_a_drained_group_are_not_read() {
+    let (neg, mut parts) = group("INTERNET_FQDN_PORT", Some("us-east4"), &["a.example.com"]);
+    let mut other = parts[1].clone();
+    other["address"] = json!("google_compute_region_network_endpoint.other");
+    other["values"]["region"] = json!("us-west1");
+    other["values"]["fqdn"] = json!("b.example.com");
+    parts.push(other);
+    let (_, mut service) = backend_service("one", &neg);
+    let mut all = vec![service.clone()];
+    all.extend(parts.clone());
+    import(all)
+        .stands()
+        .has("address: \"a.example.com\"")
+        .has("not modeled: google_compute_region_network_endpoint.other");
+    service["values"]["backend"][0]["capacity_scaler"] = json!(0);
+    parts.insert(0, service);
+    import(parts)
+        .has("so it is drained")
+        .lacks("scope: \"external\"");
 }
 
 #[test]

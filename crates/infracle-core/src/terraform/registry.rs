@@ -449,6 +449,31 @@ fn subnet(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     Ok(())
 }
 
+/// Whether `r` is read as on the Internet for want of its network: it has a public address (`attrs` say so), in a subnet
+/// of a VPC that the state does not have. Whether its routes carry the Internet is then in another state, and what is
+/// not known is read as reachable (docs/terraform.md, What a state only names). Says so.
+pub(super) fn public_outside(r: &Resource, subnets: &[&Resource], p: &mut Pass<'_>) -> bool {
+    let is_outside = |s: &&Resource| {
+        let vpc = s.attrs.text("vpc_id");
+        vpc.is_some_and(|id| p.ids.by_id(id).is_none_or(|v| v.tf_type != "aws_vpc"))
+    };
+    if !subnets.iter().any(is_outside) {
+        return false;
+    }
+    p.compare_internet(r);
+    let flags = ["associate_public_ip_address", "publicly_accessible"];
+    let is_public = r.attrs.text("public_ip").is_some_and(|ip| !ip.is_empty())
+        || flags.iter().any(|f| r.attrs.flag(f) == Some(true));
+    if is_public {
+        p.use_internet();
+        p.note(format!(
+            "{}: it has a public address, and its VPC is not in the state, so it is read as on the Internet",
+            r.address
+        ));
+    }
+    is_public
+}
+
 /// The entries of the route table a subnet is associated with that the state proves: the route
 /// to `0.0.0.0/0` through an internet gateway or a NAT gateway, and the routes through a VPN
 /// gateway, a peering or a Transit Gateway ([`hybrid::route`]). The other routes stay out, with
@@ -666,9 +691,11 @@ fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let zone = p.zone(r, require(r, "availability_zone")?)?;
     let mut fields = vec![Field::In(vec![zone])];
     if let Some(subnet) = p.resolve(r, "subnet_id", "aws_subnet") {
-        fields.push(Field::Attaches(vec![Target::Resource(
-            subnet.address.clone(),
-        )]));
+        let mut attaches = vec![Target::Resource(subnet.address.clone())];
+        if public_outside(r, &[subnet], p) {
+            attaches.push(Target::Internet);
+        }
+        fields.push(Field::Attaches(attaches));
     }
     let roles = target_groups_of(r, p);
     let state = r.attrs.text("instance_state");
@@ -777,12 +804,14 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
                 .collect()
         })
         .unwrap_or_default();
+    let is_public = public_outside(r, &subnets, p);
     // The subnets of one zone: a database's interface is in the subnet of its own zone.
     let in_zone = |zone: &str| -> Vec<Target> {
         subnets
             .iter()
             .filter(|s| s.attrs.text("availability_zone") == Some(zone))
             .map(|s| Target::Resource(s.address.clone()))
+            .chain(is_public.then_some(Target::Internet))
             .collect()
     };
     let primary = p.zone(r, primary_zone)?;
