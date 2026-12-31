@@ -653,6 +653,11 @@ fn internet_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let mut attaches = Vec::new();
     if let Some(vpc) = p.resolve(r, "vpc_id", "aws_vpc") {
         attaches.push(Target::Resource(vpc.address.clone()));
+    } else if let Some(id) = r.attrs.text("vpc_id") {
+        // The subnets are declared before it, with the VPC that they only name.
+        if p.has_identity(&Identity::Foreign(id.to_string())) {
+            attaches.push(Target::Foreign(id.to_string()));
+        }
     }
     attaches.push(Target::Internet);
     p.use_internet();

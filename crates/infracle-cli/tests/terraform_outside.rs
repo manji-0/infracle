@@ -184,6 +184,36 @@ fn a_part_with_a_public_address_in_a_vpc_that_the_state_only_names_is_on_the_int
 }
 
 #[test]
+fn a_gateway_of_a_vpc_that_the_state_only_names_carries_the_internet_to_its_public_subnets() {
+    let region = json!("ap-northeast-1");
+    let gateway = json!({"id": "igw-1", "vpc_id": "vpc-9", "region": region});
+    let route = json!([{"cidr_block": "0.0.0.0/0", "gateway_id": "igw-1"}]);
+    let vm = |subnet: &str| {
+        let vm = json!({"id": "i-1", "subnet_id": subnet, "availability_zone": "ap-northeast-1a", "region": region,
+                        "vpc_security_group_ids": ["sg-77"]});
+        import(vec![
+            aws_subnet("a", "vpc-9"),
+            aws_subnet("b", "vpc-9"),
+            resource("aws_internet_gateway.g", gateway.clone()),
+            resource(
+                "aws_route_table.t",
+                json!({"id": "rtb-1", "vpc_id": "vpc-9", "region": region, "route": route}),
+            ),
+            resource(
+                "aws_route_table_association.t",
+                json!({"id": "x", "subnet_id": "subnet-a", "route_table_id": "rtb-1"}),
+            ),
+            resource("aws_instance.vm", vm),
+        ])
+        .stands()
+    };
+    let public = vm("subnet-a");
+    public.has("attaches: [OutsideVpc9, Internet]");
+    assert!(!resists(&public, "InstanceVm"));
+    assert!(resists(&vm("subnet-b"), "InstanceVm"));
+}
+
+#[test]
 fn a_public_address_that_a_machine_loses_or_gets_is_drift() {
     let state = |ip: &str| {
         let vm = json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": "ap-northeast-1a",
@@ -380,6 +410,7 @@ fn a_bucket_and_a_service_behind_one_load_balancer_are_both_needed() {
     let found = import(all).stands();
     found
         .has("forwardsTo: [BackendServiceApi], requires: [BackendServiceApi, BackendBucketFiles]")
+        .has("it serves from BackendServiceApi, BackendBucketFiles, and which of them")
         .has("fulfils: [BackendServiceApi], address: \"api.example.com\"")
         .lacks("not modeled: google_compute_global_network_endpoint");
     for lost in ["GlobalNetworkEndpointGroupPartner", "StorageBucketFiles"] {

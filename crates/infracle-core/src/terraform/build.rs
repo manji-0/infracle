@@ -1183,8 +1183,14 @@ impl<'a> Pass<'a> {
                     .filter_map(Identity::source)
                     .map(|r| self.named.get(r).map_or(r.as_str(), |n| n.as_str()))
                     .collect();
+                // Nobody connects to a bucket through it.
+                let is_bucket = |r: &Address| r.tf_type() == super::gcp::BACKEND_BUCKET;
+                let does = match roles.iter().filter_map(Identity::source).any(is_bucket) {
+                    true => "serves from",
+                    false => "forwards to",
+                };
                 self.entry_notes.push(format!(
-                    "{address}: it forwards to {}, and which of them a request needs is not in \
+                    "{address}: it {does} {}, and which of them a request needs is not in \
                      the state; it requires all of them, so override it to require only those a \
                      service needs",
                     listed.join(", ")
