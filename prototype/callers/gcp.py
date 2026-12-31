@@ -2628,10 +2628,10 @@ def cases():
     case("a group of a function", behind(function("on_order", email("fn"), ingress="ALLOW_INTERNAL_AND_GCLB"), group("n", cloud_function={"function": "on_order"}), below("allUsers")), want={"lb": "yes"})
 
     # Two regions behind one load balancer: does it leave the one that fails?
-    def regions(near={}, far={}, blocks=({}, {}), classic=None, internal=False, of=service, **backend):
+    def regions(near={}, far={}, blocks=({}, {}), classic=None, internal=False, of=service, by=None, **backend):
         both = [of("api", region=R1, **near), of("api", region=R2, **far)]
-        key = "cloud_run" if of is service else "cloud_function"
-        negs = [group(f"n{i}", region, **{key: {"service" if of is service else "function": "api", **b}}) for i, (region, b) in enumerate(zip((R1, R2), blocks))]
+        key = by or ("cloud_run" if of is service else "cloud_function")
+        negs = [group(f"n{i}", region, **{key: {"service" if key == "cloud_run" else "function": "api", **b}}) for i, (region, b) in enumerate(zip((R1, R2), blocks))]
         made = balancer("lb", negs, internal, backend.pop("iap", None))
         made[0]["values"].update(backend)
         if classic is not None:
@@ -2660,6 +2660,7 @@ def cases():
         ("the probe of a sidecar", regions(told(), told(front=True)), "yes"),
         ("health behind a tag", regions(told(), told(), blocks=({}, {"tag": "blue"})), "yes"),
         ("functions", regions(of=function), "yes"),
+        ("the services of functions", regions(of=function, by="cloud_run"), "yes"),
         ("functions, with outlier detection", regions(of=function, outlier_detection=ejects(100, 0)), "no"),
         ("a mask beside outlier detection", regions(outlier_detection=ejects(100, 0), blocks=({}, {"service": None, "url_mask": "x/<service>"})), "yes"),
     ]:
