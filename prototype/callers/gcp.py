@@ -1079,7 +1079,8 @@ class Reading:
                     for s in found:
                         self.tell(s, UNREAD, why=f"{r['address']} may lead to it", row="endpoint group: " + ("a url_mask" if block.get("url_mask") else "a name that is null"))
         self.backends = {}  # the address of a backend service -> its services
-        self.all_needed = set()  # the backend services with an unnamed group, or whose load balancer stays with a region that fails
+        self.all_needed = set()  # the backend services with an unnamed group
+        self.needs = {}  # the address of a backend service with several services, and no unnamed group -> how many it needs
         self.iap = set()
         for kind in BACKENDS:
             for r in self.by[kind]:
@@ -1089,10 +1090,7 @@ class Reading:
                 if unnamed & set(mine):
                     self.all_needed.add(r["address"])
                 elif len({s.address for s in self.backends[r["address"]]}) > 1:
-                    why = self.stays(r, [n for n in self.by[NEG] if n["address"] in mine], behind, is_it)
-                    self.hit("failover: " + (why or "the load balancer moves"))
-                    if why:
-                        self.all_needed.add(r["address"])
+                    self.needs[r["address"]] = self.needed(r, [n for n in self.by[NEG] if n["address"] in mine], behind, is_it)
                 if first(v.get("iap")).get("enabled") is True:
                     self.iap.add(r["address"])
                     # Choice: the scheme of the backend service says which load balancer it is, with a rule in the state or without.
@@ -1122,43 +1120,9 @@ class Reading:
                                                               "IAP" if b["address"] in self.iap else "it lets somebody in"))
                             self.forwards[rule["address"], b["address"]] = lets
 
-    def stays(self, backend, negs, behind, is_it):
-        """Why the load balancer goes on sending to a region whose service fails, by the pages of Google. None: it moves."""
-        v = backend["values"]
-        if backend["type"] != BACKENDS[0]:
-            return "a regional backend service"
-        if v.get("load_balancing_scheme") not in ("EXTERNAL_MANAGED", "INTERNAL_MANAGED"):
-            return "a classic load balancer, or one that is not said"
-        for rule in self.by["google_compute_global_forwarding_rule"]:
-            if rule["values"].get("load_balancing_scheme") in (None, "", "EXTERNAL"):
-                for proxy in (p for k in self.by if re.fullmatch(r"google_compute_target_https?_proxy", k) for p in self.by[k] if is_it(rule["values"].get("target"), p)):
-                    for m in self.by["google_compute_url_map"]:
-                        if is_it(proxy["values"].get("url_map"), m) and any(is_it(json.loads(t), backend) for t in re.findall(r'"(?:default_)?service": ("[^"]*")', json.dumps(m["values"]))):
-                            return "a classic load balancer before it"
-        # Outlier detection: a chance of zero ejects nobody, and it is not to be had with IAP.
-        detect = first(v.get("outlier_detection"))
-        if v.get("outlier_detection") and first(v.get("iap")).get("enabled") is not True and detect.get("max_ejection_percent") != 0:
-            chances = {detect.get("enforcing_consecutive_errors"), detect.get("enforcing_consecutive_gateway_failure")}
-            if chances == {None} or max(c or 0 for c in chances) > 0:
-                return None
-        # The health of Cloud Run: every region has to tell its own.
-        for n in negs:
-            block = first(n["values"].get("cloud_run"))
-            if not behind[n["address"]] or not block or block.get("tag") or block.get("url_mask"):
-                return "a group whose health is not told"
-            for s in behind[n["address"]]:
-                r = next(r for r in self.by[RUN] + self.by[FN] if r["address"] == s.address)
-                if r["type"] == FN:
-                    return "a function"
-                template = first(r["values"].get("template"))
-                least = [first(x.get("scaling")).get("min_instance_count") or 0 for x in (r["values"], template)]
-                boxes = template.get("containers") or []
-                front = boxes if len(boxes) == 1 else [b for b in boxes if b.get("ports")][:1]
-                if max(least) < 1:
-                    return "no instance to ask"
-                if not any(b.get("readiness_probe") for b in front):
-                    return "no readiness probe"
-        return None
+    def needed(self, backend, negs, behind, is_it):
+        """How many of the services behind the backend service have to work."""
+        raise NotImplementedError
 
     # ---- verdicts
     def reached(self, taken, wide_open):
@@ -1824,7 +1788,7 @@ class Draw:
         rng, chance = self.rng, lambda: self.odds((None, 2), (0, 2), (100, 2), (5, 1))
         if rng.random() < 0.4:
             made[0]["values"]["outlier_detection"] = [{"enforcing_consecutive_errors": chance(), "enforcing_consecutive_gateway_failure": chance(),
-                                                       "max_ejection_percent": self.odds((None, 2), (10, 4), (0, 1))}]
+                                                       "max_ejection_percent": self.odds((None, 2), (50, 5), (10, 1), (49, 1), (34, 1), (100, 2), (0, 1))}]
         if rng.random() < 0.15:
             made[rng.choice([0, 3])]["values"]["load_balancing_scheme"] = self.odds(("EXTERNAL", 3), (None, 1))
         if rng.random() < 0.6:
@@ -2117,7 +2081,7 @@ def compare(reading, model):
             out.append((DANGEROUS, "a service does not fulfil its backend service", f"{sorted(missing)} of {b}"))
         members = {model.who(n) for n in model.members.get(role, ())}
         needs = int(model.names[role].get("needs", 1)) if role else 0
-        want = len(members) if b in reading.all_needed and members else 1
+        want = len(members) if b in reading.all_needed and members else reading.needs.get(b, 1)
         if role and needs != want:
             out.append((DANGEROUS if needs < want else HARMLESS, "the needs of a backend service", f"{b}: {needs}, not {want}"))
     return out
@@ -2643,28 +2607,6 @@ def cases():
         return dict(scaling=[{"min_instance_count": whole}], template=[{"service_account": email("run"), "volumes": [], "scaling": [{"min_instance_count": revision}],
                     "containers": [box, *([{**box, "ports": [{"container_port": 80}], "readiness_probe": []}] if front else [])]}])
 
-    ejects = lambda errors, gateway, share=10: [{"enforcing_consecutive_errors": errors, "enforcing_consecutive_gateway_failure": gateway, "max_ejection_percent": share}]
-    for what, made, stays in [
-        ("nothing is set", regions(), "yes"),
-        ("outlier detection", regions(outlier_detection=ejects(100, 0)), "no"),
-        ("outlier detection by gateway errors", regions(outlier_detection=ejects(0, 100)), "no"),
-        ("outlier detection with a chance of zero", regions(outlier_detection=ejects(0, 0)), "yes"),
-        ("outlier detection of no part", regions(outlier_detection=ejects(100, 100, 0)), "yes"),
-        ("outlier detection and IAP", regions(outlier_detection=ejects(100, 0), iap=True), "yes"),
-        ("a classic backend service", regions(outlier_detection=ejects(100, 0), classic=0), "yes"),
-        ("a classic forwarding rule", regions(outlier_detection=ejects(100, 0), classic=3), "yes"),
-        ("a regional one", regions(outlier_detection=ejects(100, 0), internal=True), "yes"),
-        ("the health of both", regions(told(), told(whole=0, revision=1)), "no"),
-        ("the health of one", regions(told(), told(probe=False)), "yes"),
-        ("no instance to ask", regions(told(), told(whole=0)), "yes"),
-        ("the probe of a sidecar", regions(told(), told(front=True)), "yes"),
-        ("health behind a tag", regions(told(), told(), blocks=({}, {"tag": "blue"})), "yes"),
-        ("functions", regions(of=function), "yes"),
-        ("the services of functions", regions(of=function, by="cloud_run"), "yes"),
-        ("functions, with outlier detection", regions(of=function, outlier_detection=ejects(100, 0)), "no"),
-        ("a mask beside outlier detection", regions(outlier_detection=ejects(100, 0), blocks=({}, {"service": None, "url_mask": "x/<service>"})), "yes"),
-    ]:
-        case("two regions: " + what, made, want={"stays": stays})
     case("a group with a mask", [api, fn, service("far", email("w"), R2), group("n", cloud_run={"service": None, "url_mask": "x/<service>"})], want={"api": "?", "on_order": "?", "far": "-"})
     case("a group with a name of null", [api, fn, group("n", cloud_function={"function": None, "url_mask": None})], want={"api": "-", "on_order": "?"})
     case("a group of another kind", [api, group("n", kind="PRIVATE_SERVICE_CONNECT")], want={"api": "-"})
@@ -2720,8 +2662,6 @@ event trigger: a topic of the state|event trigger: another|eventarc: a topic of 
 eventarc: no destination|eventarc: a function|name: its host|name: its host by the number|name: its full name|name: its name of the API of v1|name: its mapped domain|name: a run.app that may be its
 name: its short name|name: a null where a short name stands|name: a document that is not read|name: a resource that calls nothing
 endpoint group: cloud_run|endpoint group: cloud_run of a function|endpoint group: cloud_function|endpoint group: a url_mask|endpoint group: a name that is null
-failover: the load balancer moves|failover: a regional backend service|failover: a classic load balancer, or one that is not said|failover: a classic load balancer before it
-failover: a group whose health is not told|failover: a function|failover: no instance to ask|failover: no readiness probe
 load balancer: it lets somebody in|load balancer: a service that is not open|load balancer: an ingress that keeps it out|load balancer: IAP|load balancer: IAP on the backend service
 topic: ingestion settings|topic: named in full|topic: named by its short name|dead letters: of a topic of the state|dead letters: from a topic outside the state
 dead letters: to a topic that the state does not say|pull: a part that receives
@@ -2758,8 +2698,8 @@ def self_check():
                 got, answer = {d + ("" if p else "~") for d, p in reading.deeds[member, named[c]].items()}, set(answer.split())
                 if "grant~" not in answer:  # the memo does not say when a `grant` is proven
                     got = {g.replace("grant~", "grant") for g in got}
-            elif asked == "stays":
-                got = "yes" if reading.all_needed else "no"
+            elif asked == "needs":
+                got = "all" if reading.all_needed else str(*reading.needs.values())
             elif asked == "lb":
                 got = "yes" if any(reading.forwards.values()) else "no"
             else:

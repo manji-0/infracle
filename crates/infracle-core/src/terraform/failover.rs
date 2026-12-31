@@ -11,18 +11,28 @@ use super::state::{Attrs, Resource};
 const MOVABLE: [&str; 2] = ["EXTERNAL_MANAGED", "INTERNAL_MANAGED"];
 const RULE: &str = "google_compute_global_forwarding_rule";
 
-/// Whether the state shows that the services behind the backend service stand in for each other.
-pub(super) fn moves<'a>(
+/// How many of the `count` services behind the backend service have to work, by what the state shows: the load
+/// balancer goes on sending to the others when they fail.
+pub(super) fn needed<'a>(
     ids: &Ids<'a>,
     backend: &Resource,
     behind: &[&Group<'a>],
     callees: &[Callee<'a>],
-) -> bool {
+    count: usize,
+) -> usize {
     let scheme = backend.attrs.text("load_balancing_scheme");
-    backend.tf_type == "google_compute_backend_service"
+    let movable = backend.tf_type == "google_compute_backend_service"
         && scheme.is_some_and(|s| MOVABLE.contains(&s))
-        && !is_before_a_classic_one(ids, backend)
-        && (ejects(backend) || behind.iter().all(|g| reports_health(g, callees)))
+        && !groups::has_iap(backend)
+        && !is_before_a_classic_one(ids, backend);
+    let left = if !movable {
+        0
+    } else if behind.iter().all(|g| reports_health(g, callees)) {
+        count
+    } else {
+        ejected(backend, count)
+    };
+    count.saturating_sub(left).max(1)
 }
 
 /// Whether a classic load balancer sends to it as well, which leaves no region.
@@ -33,20 +43,25 @@ fn is_before_a_classic_one(ids: &Ids<'_>, backend: &Resource) -> bool {
     })
 }
 
-/// Outlier detection that takes a group out. Google and the provider give the two rates other defaults, and in both
-/// one of them is on. It cannot be set beside Identity-Aware Proxy.
-fn ejects(backend: &Resource) -> bool {
+/// How many of `count` groups outlier detection takes out at most. Google and the provider give the two rates other
+/// defaults, and in both one of them is on. Their defaults of the share differ too (50 and 10), so it counts only where
+/// the state gives it.
+fn ejected(backend: &Resource, count: usize) -> usize {
     let Some(outlier) = first(&backend.attrs, "outlier_detection") else {
-        return false;
+        return 0;
     };
     let rates = [
         "enforcing_consecutive_errors",
         "enforcing_consecutive_gateway_failure",
     ];
     let given: Vec<i64> = rates.iter().filter_map(|r| outlier.int(r)).collect();
-    !groups::has_iap(backend)
-        && outlier.int("max_ejection_percent") != Some(0)
-        && (given.is_empty() || given.iter().any(|rate| *rate > 0))
+    let share = outlier.int("max_ejection_percent").unwrap_or(0);
+    let share = usize::try_from(share).unwrap_or(0).min(100);
+    if given.is_empty() || given.iter().any(|rate| *rate > 0) {
+        count * share / 100
+    } else {
+        0
+    }
 }
 
 /// Whether Cloud Run tells the load balancer the health of what is behind the group. A group with a mask or a tag

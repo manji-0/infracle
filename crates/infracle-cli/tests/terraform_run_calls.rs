@@ -2835,14 +2835,13 @@ fn a_region_stands_in_for_another_only_where_the_load_balancer_moves() {
     let outlier = |v: Value| json!({"outlier_detection": [v]});
     let none = || json!({});
     let with_probe = || seen(true, 1, 0);
-    let by_errors =
-        json!({"enforcing_consecutive_errors": 100, "enforcing_consecutive_gateway_failure": 0});
-    let by_gateway =
-        json!({"enforcing_consecutive_errors": 0, "enforcing_consecutive_gateway_failure": 100});
-    let never =
-        json!({"enforcing_consecutive_errors": 0, "enforcing_consecutive_gateway_failure": 0});
+    let by_errors = json!({"enforcing_consecutive_errors": 100, "enforcing_consecutive_gateway_failure": 0, "max_ejection_percent": 50});
+    let by_gateway = json!({"enforcing_consecutive_errors": 0, "enforcing_consecutive_gateway_failure": 100, "max_ejection_percent": 50});
+    let never = json!({"enforcing_consecutive_errors": 0, "enforcing_consecutive_gateway_failure": 0, "max_ejection_percent": 50});
     let mut classic = outlier(by_errors.clone());
     classic["load_balancing_scheme"] = json!("EXTERNAL");
+    let mut inner = outlier(by_errors.clone());
+    inner["load_balancing_scheme"] = json!("INTERNAL_MANAGED");
     let mut iap = outlier(by_errors.clone());
     iap["iap"] = json!([{"enabled": true}]);
     let mut unknown = outlier(by_errors.clone());
@@ -2858,7 +2857,7 @@ fn a_region_stands_in_for_another_only_where_the_load_balancer_moves() {
         ("gateway errors", outlier(by_gateway), none(), none(), true),
         (
             "the defaults",
-            outlier(json!({"interval": []})),
+            outlier(json!({"max_ejection_percent": 50})),
             none(),
             none(),
             true,
@@ -2866,7 +2865,7 @@ fn a_region_stands_in_for_another_only_where_the_load_balancer_moves() {
         ("it ejects nothing", outlier(never), none(), none(), false),
         (
             "one is off, the other not said",
-            outlier(json!({"enforcing_consecutive_errors": 0})),
+            outlier(json!({"enforcing_consecutive_errors": 0, "max_ejection_percent": 50})),
             none(),
             none(),
             false,
@@ -2881,6 +2880,35 @@ fn a_region_stands_in_for_another_only_where_the_load_balancer_moves() {
         ("a classic one", classic, none(), none(), false),
         ("a scheme that is not said", unknown, none(), none(), false),
         ("IAP", iap, none(), none(), false),
+        (
+            "IAP and health",
+            json!({"iap": [{"enabled": true}]}),
+            with_probe(),
+            with_probe(),
+            false,
+        ),
+        (
+            "the share of one of two is not covered",
+            outlier(json!({"enforcing_consecutive_errors": 100, "max_ejection_percent": 49})),
+            none(),
+            none(),
+            false,
+        ),
+        (
+            "a share that is not said",
+            outlier(json!({"enforcing_consecutive_errors": 100})),
+            none(),
+            none(),
+            false,
+        ),
+        (
+            "the whole",
+            outlier(json!({"enforcing_consecutive_errors": 100, "max_ejection_percent": 100})),
+            none(),
+            none(),
+            true,
+        ),
+        ("an inner one across regions", inner, none(), none(), true),
         ("health", none(), with_probe(), seen(true, 0, 2), true),
         ("health of one alone", none(), with_probe(), none(), false),
         (
@@ -2903,11 +2931,11 @@ fn a_region_stands_in_for_another_only_where_the_load_balancer_moves() {
         let model = imported(&two_regions(backend, near, far));
         let want = if moves { ["met"; 2] } else { ["unmet"; 2] };
         assert_eq!(survives(&model, "", &BOTH), want, "{what}: {model}");
-        let note = "google_compute_backend_service.web: the state does not show that the load balancer leaves a region whose service fails";
+        let note = "google_compute_backend_service.web: the state does not show that the load balancer leaves every region whose service fails";
         assert_eq!(model.contains(note), !moves, "{what}: {model}");
     }
     // A classic load balancer leaves no region, also before a backend service that could.
-    let errors = || json!({"outlier_detection": [{"enforcing_consecutive_errors": 100}]});
+    let errors = || json!({"outlier_detection": [{"enforcing_consecutive_errors": 100, "max_ejection_percent": 50}]});
     let mut all = two_regions(errors(), none(), none());
     all[3]["values"]["load_balancing_scheme"] = json!("EXTERNAL");
     assert_eq!(survives(&imported(&all), "", &BOTH), ["unmet"; 2]);
@@ -2927,6 +2955,39 @@ fn a_region_stands_in_for_another_only_where_the_load_balancer_moves() {
     neg.unwrap()["values"]["cloud_run"] =
         json!([{"service": "", "tag": "", "url_mask": "<service>.example.com"}]);
     assert_eq!(survives(&imported(&all), "", &BOTH), ["unmet"; 2]);
+}
+
+/// Outlier detection takes out no more than its share: with half of three, the load balancer leaves one region.
+#[test]
+fn the_share_of_outlier_detection_says_how_many_regions_it_leaves() {
+    for (share, one, two) in [
+        (33, "unmet", "unmet"),
+        (34, "met", "unmet"),
+        (50, "met", "unmet"),
+        (67, "met", "met"),
+        (100, "met", "met"),
+    ] {
+        let detection = json!({"outlier_detection": [{"enforcing_consecutive_errors": 100, "max_ejection_percent": share}]});
+        let mut all = two_regions(detection, json!({}), json!({}));
+        let id = "projects/p/regions/europe-west1/networkEndpointGroups/three";
+        let backends = all[0]["values"]["backend"].as_array_mut().unwrap();
+        backends.push(json!({"group": id}));
+        let mut third = group(json!({"service": "api", "tag": "", "url_mask": ""}));
+        third["address"] = json!("google_compute_region_network_endpoint_group.three");
+        third["name"] = json!("three");
+        third["values"]["name"] = json!("three");
+        third["values"]["region"] = json!("europe-west1");
+        third["values"]["id"] = json!(id);
+        let mut last = another("api", "europe-west1");
+        last["address"] = json!("google_cloud_run_v2_service.last");
+        last["name"] = json!("last");
+        all.extend([third, last]);
+        let stops = [
+            "CloudRunV2ServiceApi",
+            "CloudRunV2ServiceApi, CloudRunV2ServiceLast",
+        ];
+        assert_eq!(survives(&imported(&all), "", &stops), [one, two], "{share}");
+    }
 }
 
 /// What the note says to write where a region does stand in, and `drift` takes it.

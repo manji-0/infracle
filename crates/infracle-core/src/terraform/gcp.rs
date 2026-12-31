@@ -54,8 +54,8 @@ struct Serverless {
     members: Vec<Address>,
     /// The endpoint groups that name none, and may lead to several of them.
     unnamed: Vec<Address>,
-    /// Whether the load balancer leaves one that fails for another.
-    moves: bool,
+    /// How many of the members have to work, by when the load balancer leaves one that fails.
+    needed: usize,
 }
 
 /// What the rules share, read once from the state.
@@ -245,12 +245,13 @@ impl<'a> Gcp<'a> {
                 }
             }
             let unnamed = behind.iter().filter(|g| g.unnamed);
+            let needed = failover::needed(ids, service, &behind, &callees, members.len());
             serverless.insert(
                 &service.address,
                 Serverless {
                     members,
                     unnamed: unnamed.map(|g| g.of.address.clone()).collect(),
-                    moves: failover::moves(ids, service, &behind, &callees),
+                    needed,
                 },
             );
         }
@@ -506,23 +507,26 @@ pub(super) fn backend_service(r: &Resource, p: &mut Pass<'_>) -> Result<(), Buil
             let all: Vec<&str> = all.iter().map(|a| a.as_str()).collect();
             all.join(", ")
         };
-        let why = if !serverless.unnamed.is_empty() {
+        // Other members, which do not go together with a serverless group, are needed as well.
+        let beside = members.len() - serverless.members.len();
+        let why = if serverless.members.is_empty() || members.len() == 1 {
+            None
+        } else if !serverless.unnamed.is_empty() {
+            needs = members.len() as u32;
             // A request goes to the one service that its URL names, and to no other when that one is down.
             Some(format!(
                 "{} names no service, so the role needs each that may be behind it: {}; for one that is not, take the role off its `fulfils` and one off the `needs`, each in an `override`",
                 list(&serverless.unnamed),
                 list(&members)
             ))
-        } else if !serverless.members.is_empty() && !serverless.moves {
-            Some(format!(
-                "the state does not show that the load balancer leaves a region whose service fails (outlier detection, or a readiness probe and a minimum instance on every service), so the role needs each of {}; where it does, write `needs: 1` in an `override`",
+        } else {
+            needs = (serverless.needed + beside) as u32;
+            (needs > 1).then(|| format!(
+                "the state does not show that the load balancer leaves every region whose service fails (outlier detection with a `max_ejection_percent` that covers it, or a readiness probe and a minimum instance on every service), so the role needs {needs} of {}; where it does, write a lower `needs` in an `override`",
                 list(&members)
             ))
-        } else {
-            None
         };
-        if let Some(why) = why.filter(|_| members.len() > 1) {
-            needs = members.len() as u32;
+        if let Some(why) = why {
             p.note(format!("{}: {why}", r.address));
         }
     }
