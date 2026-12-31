@@ -719,9 +719,39 @@ fn nat_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         fields.push(Field::Attaches(vec![Target::Resource(
             subnet.address.clone(),
         )]));
+    } else {
+        fields.extend(nat_gateway_outside(r, p));
     }
     p.declare(r, Ty::Preset(Preset::NatGateway), fields);
     Ok(())
+}
+
+/// Where a NAT gateway is whose subnet the state does not hold, or that has none because it is one for the whole VPC
+/// (`availability_mode = "regional"`): on that subnet, which is declared by its id, or on the VPC. Routes go through
+/// it, so it needs a network that it is on for certain (docs/terraform.md, What a state only names).
+fn nat_gateway_outside(r: &Resource, p: &mut Pass<'_>) -> Vec<Field> {
+    let (id, place, on) = if let Some(id) = r.attrs.text("subnet_id") {
+        let why = "the state does not hold its subnet";
+        let place = p.zone_unknown(r, "NAT gateway", why);
+        (id, place, p.outside_network(id, "OutsideSubnet"))
+    } else if let Some(id) = r.attrs.text("vpc_id") {
+        let on = match p.resolve(r, "vpc_id", "aws_vpc") {
+            Some(vpc) => Target::Resource(vpc.address.clone()),
+            None => p.outside_network(id, "OutsideVpc"),
+        };
+        (id, p.region(r).ok(), on)
+    } else {
+        return Vec::new();
+    };
+    let is_public = r.attrs.text("connectivity_type") != Some("private");
+    let internet = is_public && on_the_internet(r, &[id], p);
+    let internet = internet.then_some(Target::Internet(Proof::Assumed));
+    let attaches = [on].into_iter().chain(internet).collect();
+    let place = place.map(|place| Field::In(vec![place]));
+    place
+        .into_iter()
+        .chain([Field::Attaches(attaches)])
+        .collect()
 }
 
 /// The target group is the role of the instances the load balancer sends to; an instance

@@ -1007,3 +1007,129 @@ fn a_public_database_whose_subnets_the_state_does_not_hold_is_reached_from_its_v
     let said = drift(&found, settled, &found);
     assert!(!said.contains("[Drift"), "{said}");
 }
+
+/// A machine in a private subnet whose way out is a NAT gateway with the attributes `nat`.
+fn behind_a_nat_gateway(nat: Value, more: Vec<Value>) -> Imported {
+    let region = json!("ap-northeast-1");
+    let table = |name: &str, route: Value| {
+        let values = json!({"id": format!("rtb-{name}"), "vpc_id": "vpc-9", "region": region, "route": [route]});
+        resource(&format!("aws_route_table.{name}"), values)
+    };
+    let link = |s: &str| {
+        let values = json!({"id": s, "subnet_id": format!("subnet-{s}"), "route_table_id": format!("rtb-{s}")});
+        resource(&format!("aws_route_table_association.{s}"), values)
+    };
+    let mut values = json!({"id": "nat-1", "region": region});
+    let given = nat.as_object().unwrap().clone();
+    values.as_object_mut().unwrap().extend(given);
+    let vm = json!({"id": "i-1", "subnet_id": "subnet-p", "availability_zone": "ap-northeast-1a", "region": region,
+                    "vpc_security_group_ids": []});
+    let vpc = json!({"id": "vpc-9", "cidr_block": "10.0.0.0/16", "region": region});
+    let all = vec![
+        resource("aws_vpc.main", vpc),
+        resource(
+            "aws_internet_gateway.g",
+            json!({"id": "igw-1", "vpc_id": "vpc-9", "region": region}),
+        ),
+        aws_subnet("p", "vpc-9"),
+        link("p"),
+        table(
+            "p",
+            json!({"cidr_block": "0.0.0.0/0", "nat_gateway_id": "nat-1"}),
+        ),
+        table(
+            "u",
+            json!({"cidr_block": "0.0.0.0/0", "gateway_id": "igw-1"}),
+        ),
+        link("u"),
+        resource("aws_nat_gateway.n", values),
+        resource("aws_instance.vm", vm),
+    ];
+    import([all, more].concat())
+}
+
+#[test]
+fn a_nat_gateway_whose_subnet_the_state_does_not_hold_is_on_that_subnet() {
+    let ask = |found: &Imported, more: &str, ask: &str| {
+        let text = format!(
+            "extends \"./generated.infra\"\n{more}\nconst Site: Component = {{ label: \"x\", type: \"vm\", scope: \"external\", attaches: [Internet] }}\n{ask}\n"
+        );
+        std::fs::write(found.path("intent.infra"), text).unwrap();
+        found.path("intent.infra")
+    };
+    let gets_out = |found: &Imported| {
+        let intent = ask(
+            found,
+            "",
+            "const Far: Component = { label: \"f\", type: \"vm\", scope: \"global\", attaches: [Internet] }\nresistsCompromise(Far, 0).from(SubnetP)",
+        );
+        let said = infracle(&["compromise", &intent]).stdout;
+        said.contains("resistsCompromise(Far, 0) from SubnetP: unmet")
+    };
+    let flow = |found: &Imported, more: &str| {
+        let out = "const Out: Flow = { label: \"o\", from: InstanceVm, to: Site }\nconst App: Service = { label: \"a\", requires: [Out] }\nconst Lost: Scenario = { label: \"l\", fails: [NatGatewayN] }\nsurvives(App, Lost)";
+        let run = infracle(&["verify", &ask(found, more, out)]);
+        format!("{}{}", run.stdout, run.stderr)
+    };
+
+    let here = behind_a_nat_gateway(
+        json!({"subnet_id": "subnet-u"}),
+        vec![aws_subnet("u", "vpc-9")],
+    );
+    let here = here.stands();
+    here.has("in: ApNortheast1a, attaches: [SubnetU]");
+    assert!(gets_out(&here));
+
+    // Its subnet is known by the id alone. An attacker goes on to the Internet, and no flow does.
+    let found = behind_a_nat_gateway(json!({"subnet_id": "subnet-u"}), vec![]).stands();
+    found.has("in: ApNortheast1, attaches: [OutsideSubnetU, uncertain(Internet)]");
+    found.has("const OutsideSubnetU: Network = { label: \"subnet-u\" }");
+    found.has("routes: { default: NatGatewayN }");
+    assert!(gets_out(&found));
+    let said = flow(&found, "");
+    assert!(said.contains("error[Unreachable]"), "{said}");
+    let settled = "override NatGatewayN { attaches: [OutsideSubnetU, Internet] }";
+    let said = flow(&found, settled);
+    assert!(said.contains("survives(App, Lost): unmet"), "{said}");
+    // Its zone has to be written as well, or the loss of it is not seen (docs/terraform.md, What a state only names).
+    let without_zone = |more: &str| {
+        let zone = "const ApNortheast1c: Zone = { label: \"c\", in: ApNortheast1 }\nconst Gone: Scenario = { label: \"z\", fails: [ApNortheast1c] }";
+        flow(&found, &format!("{zone}\n{more}\nsurvives(App, Gone)"))
+    };
+    let said = without_zone(settled);
+    assert!(said.contains("survives(App, Gone): met"), "{said}");
+    let said = without_zone(&settled.replace("{ ", "{ in: ApNortheast1c, "));
+    assert!(said.contains("survives(App, Gone): unmet"), "{said}");
+    let said = drift(&found, settled, &found);
+    assert!(!said.contains("[Drift"), "{said}");
+    // The state comes to hold the subnet.
+    let said = drift(&found, "", &here);
+    assert!(said.contains("`NatGatewayN`"), "{said}");
+
+    // Two of one subnet share it.
+    let second = json!({"id": "nat-2", "subnet_id": "subnet-u", "region": "ap-northeast-1"});
+    let second = resource("aws_nat_gateway.second", second);
+    let found = behind_a_nat_gateway(json!({"subnet_id": "subnet-u"}), vec![second]).stands();
+    assert_eq!(found.text.matches("const OutsideSubnet").count(), 1);
+
+    // One that reaches no Internet has no mark, and no route goes through it.
+    let private = json!({"subnet_id": "subnet-u", "connectivity_type": "private"});
+    let found = behind_a_nat_gateway(private, vec![]).stands();
+    found.has("attaches: [OutsideSubnetU]");
+    found.lacks("default: NatGatewayN");
+
+    // One that names neither a subnet nor a VPC is on none, and the check says so.
+    let found = behind_a_nat_gateway(json!({"subnet_id": null}), vec![]);
+    let said = infracle(&["check", &found.path("generated.infra")]);
+    assert!(
+        said.stdout.contains("error[NotAttached]"),
+        "{}",
+        said.stdout
+    );
+
+    // One for the whole VPC has no subnet.
+    let regional = json!({"subnet_id": null, "availability_mode": "regional", "vpc_id": "vpc-9"});
+    let found = behind_a_nat_gateway(regional, vec![]).stands();
+    found.has("in: ApNortheast1, attaches: [VpcMain, uncertain(Internet)]");
+    assert!(gets_out(&found));
+}

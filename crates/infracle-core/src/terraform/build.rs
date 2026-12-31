@@ -973,6 +973,18 @@ impl<'a> Pass<'a> {
         Field::PartOfForeign(id.to_string())
     }
 
+    /// The network `id` that the state only names, and that something is on: declared once, by `base` and the end of
+    /// the id. Nothing else is read as being there.
+    pub(super) fn outside_network(&mut self, id: &str, base: &str) -> Target {
+        if self.first_foreign(id) {
+            let last = id.strip_prefix("subnet-").or(id.strip_prefix("vpc-"));
+            let name = format!("{base}{}", camel(last.unwrap_or(id)));
+            let identity = Identity::Foreign(id.to_string());
+            self.declare_anon(identity, name, id.to_string(), Vec::new());
+        }
+        Target::Foreign(id.to_string())
+    }
+
     /// The availability zone `zone`, in the region of `r`.
     pub fn zone(&mut self, r: &Resource, zone: &str) -> Result<Place, BuildError> {
         let Place::Region(region) = self.region(r)? else {

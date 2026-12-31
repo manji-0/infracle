@@ -749,7 +749,8 @@ pub enum Identity {
         far: Address,
         cidr: String,
     },
-    /// A VPC that the state does not have, by its id: that of a peering or of a subnet.
+    /// A network that the state does not have, by its id: the VPC of a peering or of a subnet, or the subnet of a NAT
+    /// gateway.
     Foreign(String),
     /// One member of a role that the role's resource backs (the primary and the standby of a
     /// Multi-AZ database, a node of a cache), by the suffix of its name in lower case, as its
