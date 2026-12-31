@@ -194,7 +194,11 @@ fn field(field: &Field, names: &Names) -> Option<String> {
                     let hops = e
                         .hops
                         .iter()
-                        .map(|h| names.of_identity(h.clone()).to_string());
+                        .map(|h| names.of_identity(h.clone()).to_string())
+                        .map(|h| match e.unread {
+                            true => format!("uncertain({h})"),
+                            false => h,
+                        });
                     format!("{key}: {}", one_or_list(hops.collect()))
                 })
                 .collect();

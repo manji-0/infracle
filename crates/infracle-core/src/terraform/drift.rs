@@ -58,6 +58,10 @@ pub struct Finding {
 struct Hops {
     proven: BTreeSet<Address>,
     may_add: BTreeSet<Address>,
+    /// For the model, the hops written `uncertain(...)`.
+    marked: BTreeSet<Address>,
+    /// For the model, some hop has the mark. For the state, it does not show the route.
+    unread: bool,
     /// The entry is `drop` (docs/tgw-route-tables.md).
     drop: bool,
 }
@@ -449,6 +453,7 @@ impl View {
         for hops in self.routes.values_mut() {
             hops.proven.retain(|a| !apart.contains(a));
             hops.may_add.retain(|a| !apart.contains(a));
+            hops.marked.retain(|a| !apart.contains(a));
         }
         self
     }
@@ -456,7 +461,7 @@ impl View {
     /// The routes in which `self`, read from the model, differs from `state`: a route the state
     /// proves is missing, or one the state does not allow is there. A key only the model has is
     /// compared too, so a route removed from the state is a difference. Hops with no address
-    /// are the model's own and never compared; behind a side the table takes propagated routes
+    /// are the model's own and never compared; a route that the state does not show may be left out; behind a side the table takes propagated routes
     /// from, that side's connections are allowed.
     fn route_differences(&self, state: &View) -> Vec<RouteKey> {
         let mut compared: BTreeSet<&RouteKey> = state
@@ -481,6 +486,9 @@ impl View {
                 model.drop != state.drop
                     || !(state.proven.is_subset(&model.proven)
                         && model.proven.is_subset(&(&state.proven | &state.may_add)))
+                    // A mark where the state settles the route, or on what cannot carry it.
+                    || !model.marked.is_subset(&state.may_add)
+                    || (model.unread && !state.unread && state.may_add.is_empty())
             })
             .cloned()
             .collect()
@@ -1269,7 +1277,14 @@ fn route(routes: &BTreeMap<RouteKey, Hops>, keys: &[RouteKey]) -> String {
                 if h.drop {
                     vec!["drop".to_string()]
                 } else {
-                    h.proven.iter().map(|a| quoted(a.as_str())).collect()
+                    let marked = h.marked.iter();
+                    let marked = marked.map(|a| format!("uncertain({})", quoted(a.as_str())));
+                    let named = h.proven.iter().map(|a| quoted(a.as_str()));
+                    let all: Vec<String> = named.chain(marked).collect();
+                    match all.is_empty() && h.unread {
+                        true => vec!["not known".to_string()],
+                        false => all,
+                    }
                 }
             })
             .unwrap_or_default();
@@ -1290,7 +1305,7 @@ fn route(routes: &BTreeMap<RouteKey, Hops>, keys: &[RouteKey]) -> String {
     if matches!(keys, [RouteKey::Default])
         && routes
             .get(&RouteKey::Default)
-            .is_none_or(|h| h.proven.is_empty())
+            .is_none_or(|h| h.proven.is_empty() && !h.unread)
     {
         return "no default route".to_string();
     }
@@ -1314,19 +1329,18 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         // A VPC outside the state has no address, so a route to it cannot be compared.
         .filter(|e| !matches!(e.key, RouteKey::Foreign(_)))
         .map(|e| {
-            (
-                e.key.clone(),
-                Hops {
-                    proven: e
-                        .hops
-                        .iter()
-                        .filter_map(|h| h.terraform())
-                        .cloned()
-                        .collect(),
-                    may_add: e.may_add.iter().cloned().collect(),
-                    drop: e.drop,
-                },
-            )
+            let named = e.hops.iter().filter_map(|h| h.terraform()).cloned();
+            let mut hops = Hops {
+                may_add: e.may_add.iter().cloned().collect(),
+                unread: e.unread,
+                drop: e.drop,
+                ..Hops::default()
+            };
+            match e.unread {
+                true => hops.may_add.extend(named),
+                false => hops.proven.extend(named),
+            }
+            (e.key.clone(), hops)
         })
         .collect();
     let member_zones = decl.address().and_then(|role| {
@@ -1821,13 +1835,19 @@ impl ModelView<'_> {
             let Some(key) = self.route_key(r.key) else {
                 continue;
             };
-            let hops = r.hops.iter().filter_map(|h| match h.hop {
-                Hop::Component(c) => self.address_of_component(c),
-                Hop::Link(l) => self.address_of_link(l),
-                Hop::Role(_) => None,
-            });
             let entry = routes.entry(key).or_default();
-            entry.proven.extend(hops);
+            for h in &r.hops {
+                let address = match h.hop {
+                    Hop::Component(c) => self.address_of_component(c),
+                    Hop::Link(l) => self.address_of_link(l),
+                    Hop::Role(_) => None,
+                };
+                entry.unread |= h.uncertain;
+                match h.uncertain {
+                    true => entry.marked.extend(address),
+                    false => entry.proven.extend(address),
+                }
+            }
             entry.drop |= r.drop;
         }
         View {

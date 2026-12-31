@@ -2,7 +2,7 @@
 //! is the one place that says what the generator does with a type. A type that is not in it is
 //! not modeled. Adding a type is adding an entry and its rule.
 
-use super::build::{require, BuildError, Ids, Pass};
+use super::build::{camel, require, BuildError, Ids, Pass};
 use super::cloudflare;
 use super::compute_aws::{self, may_hold};
 use super::compute_gcp;
@@ -442,7 +442,10 @@ fn subnet(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
             vec![Field::In(vec![region])],
         ));
     }
-    let entries = routes_of(r, p);
+    let mut entries = routes_of(r, p);
+    if !entries.iter().any(|e| e.key == RouteKey::Default) {
+        entries.extend(unread_default(r, p));
+    }
     if !entries.is_empty() {
         fields.push(Field::Routes(entries));
     }
@@ -450,10 +453,160 @@ fn subnet(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     Ok(())
 }
 
+/// What the state shows of the default route of a subnet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DefaultRoute<'a> {
+    /// Where it goes, or that there is none.
+    Shown,
+    Unread,
+    /// It goes to this internet gateway, which the state does not hold.
+    Gateway(&'a str),
+    /// It goes to this NAT gateway, which the state does not hold: what is in the subnet has no public address.
+    Nat(&'a str),
+}
+
 /// Whether `subnet` may be public for all that the state shows: it does not say where the default route of the subnet goes,
-/// or it goes to an internet gateway that the state does not hold. A subnet without an association has the main table of
-/// its VPC, which is not read.
+/// or it goes to an internet gateway that the state does not hold.
 pub(super) fn may_be_public(ids: &Ids<'_>, subnet: &Resource) -> bool {
+    match default_route(ids, subnet) {
+        DefaultRoute::Unread | DefaultRoute::Gateway(_) => true,
+        DefaultRoute::Shown | DefaultRoute::Nat(_) => false,
+    }
+}
+
+/// The default route of a subnet whose table the state does not show: `uncertain(...)` through each NAT gateway of its
+/// VPC, unless the route names an internet gateway, and through the internet gateway of its VPC, which is declared by
+/// the VPC where the state does not hold it (docs/terraform.md, Routes that the state does not settle). Says so.
+fn unread_default(subnet: &Resource, p: &mut Pass<'_>) -> Option<RouteEntry> {
+    let ids = p.ids;
+    let vpc = subnet.attrs.text("vpc_id");
+    let mut hops: Vec<Identity> = Vec::new();
+    let named = match default_route(ids, subnet) {
+        DefaultRoute::Shown => return None,
+        DefaultRoute::Gateway(id) => Some(id),
+        DefaultRoute::Unread => None,
+        DefaultRoute::Nat(id) => return Some(by_outside_nat(subnet, id, p)),
+    };
+    if named.is_none() {
+        let may_carry = |n: &&&Resource| {
+            let on = n.attrs.text("subnet_id");
+            let place = on.and_then(|id| ids.by_id(id)).unwrap_or(n);
+            let placed = on.is_some() || n.attrs.text("vpc_id").is_some();
+            n.attrs.text("connectivity_type") != Some("private")
+                && placed
+                && (on.is_none() || on != subnet.id())
+                && n.attrs.text("region") == subnet.attrs.text("region")
+                && (place.attrs.text("vpc_id").is_none() || place.attrs.text("vpc_id") == vpc)
+        };
+        let nats = ids.of_type("aws_nat_gateway").iter().filter(may_carry);
+        hops.extend(nats.map(|n| Identity::Resource(n.address.clone())));
+    }
+    let own = |g: &&&Resource| vpc.is_some() && g.attrs.text("vpc_id") == vpc;
+    let known = ids.of_type("aws_internet_gateway").iter().find(own);
+    hops.push(match known.filter(|_| named.is_none()) {
+        Some(g) => Identity::Resource(g.address.clone()),
+        None => outside_gateway(subnet, vpc, named, p),
+    });
+    p.note(format!(
+        "{}: the state does not show where its default route goes: an attacker there uses each `uncertain(...)` of its \
+         routes, and no flow does; an override of its routes settles it",
+        subnet.address
+    ));
+    Some(RouteEntry {
+        key: RouteKey::Default,
+        hops,
+        drop: false,
+        may_add: Vec::new(),
+        unread: true,
+    })
+}
+
+/// The default route of `subnet` through the NAT gateway `id`, which the state does not hold. The route is there for
+/// certain. The gateway is in the VPC, and nobody knows whether it gets to the Internet.
+fn by_outside_nat(subnet: &Resource, id: &str, p: &mut Pass<'_>) -> RouteEntry {
+    let identity = Identity::Gateway(id.to_string());
+    if !p.has_identity(&identity) {
+        let base = format!("OutsideNat{}", camel(id.strip_prefix("nat-").unwrap_or(id)));
+        let internet = Target::Internet(Proof::Assumed);
+        declare_outside(
+            identity.clone(),
+            base,
+            id,
+            Preset::NatGateway,
+            internet,
+            subnet,
+            p,
+        );
+    }
+    p.note(format!(
+        "{}: the state does not hold {id}, where its default route goes: an attacker there goes on to the Internet, and \
+         no flow does; an override of the attaches of that gateway settles it",
+        subnet.address
+    ));
+    RouteEntry {
+        key: RouteKey::Default,
+        hops: vec![identity],
+        drop: false,
+        may_add: Vec::new(),
+        unread: false,
+    }
+}
+
+/// Declares a gateway that the state does not hold, on the VPC of `subnet` and on `internet`.
+fn declare_outside(
+    identity: Identity,
+    base: String,
+    label: &str,
+    ty: Preset,
+    internet: Target,
+    subnet: &Resource,
+    p: &mut Pass<'_>,
+) {
+    let on = subnet
+        .attrs
+        .text("vpc_id")
+        .map(|vpc| match p.ids.by_id(vpc) {
+            Some(v) if v.tf_type == "aws_vpc" => Target::Resource(v.address.clone()),
+            _ => Target::Foreign(vpc.to_string()),
+        });
+    let attaches = Field::Attaches(on.into_iter().chain([internet]).collect());
+    let place = p.region(subnet).ok().map(|region| Field::In(vec![region]));
+    let fields = place.into_iter().chain([attaches]).collect();
+    p.use_internet();
+    p.declare_identity(identity, base, Ty::Preset(ty), label.to_string(), fields);
+}
+
+/// The internet gateway of `vpc`, the VPC of `subnet`, which the state does not hold, declared once. `id` is its own.
+fn outside_gateway(
+    subnet: &Resource,
+    vpc: Option<&str>,
+    id: Option<&str>,
+    p: &mut Pass<'_>,
+) -> Identity {
+    let of = vpc.unwrap_or(subnet.address.as_str());
+    let identity = Identity::Gateway(of.to_string());
+    if !p.has_identity(&identity) {
+        let label = id.map_or_else(|| format!("the internet gateway of {of}"), str::to_string);
+        let base = format!(
+            "OutsideGateway{}",
+            camel(of.strip_prefix("vpc-").unwrap_or(of))
+        );
+        let internet = Target::Internet(Proof::Proven);
+        declare_outside(
+            identity.clone(),
+            base,
+            &label,
+            Preset::InternetGateway,
+            internet,
+            subnet,
+            p,
+        );
+    }
+    identity
+}
+
+/// A subnet without an association has the main table of its VPC, which is not read.
+fn default_route<'a>(ids: &Ids<'a>, subnet: &Resource) -> DefaultRoute<'a> {
     /// The targets of a route that [`route_of`] does not read, none of which is an internet gateway.
     const OTHERS: [&str; 6] = [
         "carrier_gateway_id",
@@ -467,7 +620,7 @@ pub(super) fn may_be_public(ids: &Ids<'_>, subnet: &Resource) -> bool {
     let mut own =
         links.filter(|l| subnet.id().is_some() && l.attrs.text("subnet_id") == subnet.id());
     let Some(id) = own.find_map(|l| l.attrs.text("route_table_id")) else {
-        return true;
+        return DefaultRoute::Unread;
     };
     let table = ids.by_id(id).filter(|t| t.tf_type == "aws_route_table");
     let separate = ids.of_type("aws_route").iter();
@@ -479,16 +632,25 @@ pub(super) fn may_be_public(ids: &Ids<'_>, subnet: &Resource) -> bool {
         .chain(separate.map(|r| &r.attrs));
     let mut defaults = all.filter(|r| route_of(r).0.text == "0.0.0.0/0").peekable();
     if defaults.peek().is_none() {
-        return table.is_none_or(|t| t.attrs.is_partial("route"));
+        return match table.is_none_or(|t| t.attrs.is_partial("route")) {
+            true => DefaultRoute::Unread,
+            false => DefaultRoute::Shown,
+        };
     }
-    defaults.any(|r| match route_of(r).1 {
-        None => !OTHERS.iter().any(|a| r.is_set(a)),
+    let unread = defaults.find_map(|r| match route_of(r).1 {
+        None => (!OTHERS.iter().any(|a| r.is_set(a))).then_some(DefaultRoute::Unread),
         // A virtual private gateway and an endpoint are named by the same attribute.
         Some(to) => {
             let is_other = to == "local" || ["vgw-", "vpce-"].iter().any(|p| to.starts_with(p));
-            r.text("gateway_id") == Some(to) && ids.by_id(to).is_none() && !is_other
+            let is_gateway = r.text("gateway_id") == Some(to) && ids.by_id(to).is_none();
+            let is_nat = r.text("nat_gateway_id") == Some(to) && ids.by_id(to).is_none();
+            match is_nat {
+                true => Some(DefaultRoute::Nat(to)),
+                false => (is_gateway && !is_other).then_some(DefaultRoute::Gateway(to)),
+            }
         }
-    })
+    });
+    unread.unwrap_or(DefaultRoute::Shown)
 }
 
 /// Whether `r`, which has an address on the Internet or may have one, may be there for all that the state shows of the
@@ -530,8 +692,7 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
     });
     let Some(table_id) = table_id else {
         p.note(format!(
-            "{}: no route table association; the VPC main route table is not in the state, \
-             so the subnet has no routes",
+            "{}: no route table association; the VPC main route table is not in the state",
             subnet.address
         ));
         return Vec::new();
@@ -633,6 +794,7 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
             hops: vec![Identity::Resource(target.address.clone())],
             drop: false,
             may_add: Vec::new(),
+            unread: false,
         });
     }
     // Two routes may name one key (two destinations in a VPC outside the state). The same hops

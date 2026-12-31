@@ -745,6 +745,7 @@ fn via_gateway(
             .collect(),
         drop: false,
         may_add: addresses(&may_add),
+        unread: false,
     })
 }
 
@@ -779,6 +780,7 @@ fn via_peering(
             hops: hop,
             drop: false,
             may_add: Vec::new(),
+            unread: false,
         }),
         Peer::Vpc(vpc) => match exact(ids, cidr, &[vpc.id()?]).as_slice() {
             [found] => Some(RouteEntry {
@@ -786,6 +788,7 @@ fn via_peering(
                 hops: hop,
                 drop: false,
                 may_add: Vec::new(),
+                unread: false,
             }),
             _ => {
                 let note = vec![
@@ -860,6 +863,7 @@ fn via_transit_gateway(
             },
             drop: false,
             may_add: Vec::new(),
+            unread: false,
         }),
         (None, Some(_)) => None,
         (None, None) => {
@@ -935,6 +939,7 @@ pub(super) fn propagation(
                 .iter()
                 .map(|c| c.resource.address.clone())
                 .collect(),
+            unread: false,
         });
     }
     entries

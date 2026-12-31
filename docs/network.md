@@ -124,7 +124,7 @@ When there are several hops, the flow reaches if any one path reaches. This is t
 | [`can`](./language-reference.md#permission-sets) | Not known. A login over a table with such a hop for its destination is `not decided` |
 | `diagram --view network` | The label of the edge ends with `(uncertain)` |
 
-- **An entry with nothing but marked hops may be missing as a whole.** The packet would then fall to the next broader key, or to the local route. An attacker may use both. A flow uses neither, and is `Unreachable`.
+- **An entry with nothing but marked hops may be missing as a whole.** The packet would then fall to the next broader key, or to the local route. An attacker may use both, also on one way, which errs toward `unmet`. A flow uses neither, and is `Unreachable`.
 - **To settle it,** write the table without the marks: `override SubnetA { routes: { default: NatA } }`, or `routes: {}`.
 - A mark takes one hop: a component, a link or a role. `drop` takes none.
 

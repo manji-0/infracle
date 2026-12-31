@@ -713,6 +713,8 @@ const Data: Component = { label: "data", type: "s3", scope: "global", encryptedW
 const User: PermissionSet = { label: "user", deny: [delete(Data).uncertain()] }
 const Scp: Guardrail = { label: "scp", marked: true, deny: [any("*").uncertain()], bounds: [App, Prod] }
 const Fn: Component = { label: "fn", type: "function", scope: "global", codeFrom: [uncertain(Data)], runsAs: [uncertain(App)] }
+const Lan: Network = { label: "lan", routes: { default: [Fn, uncertain(Gw)] } }
+const Gw: Component = { label: "gw", type: "nat", scope: "global", attaches: [Lan] }
 "#;
     let (_tmp, dir) = temp();
     let path = dir.join("a.infra");
@@ -726,6 +728,7 @@ const Fn: Component = { label: "fn", type: "function", scope: "global", codeFrom
         ("User", "User)] }", "Login"),
         ("Data", "Data).uncertain()] }", "Code"),
         ("Scp", "Scp: ", "Org"),
+        ("Gw", "Gw)] } }", "Way"),
     ] {
         let (line, col) = position(model, needle);
         let result = rename(&mut server, &path, line, col, to);

@@ -16,6 +16,9 @@ flowchart LR
     LbFrontNetwork["LbFrontNetwork<br/>aws_lb.front[#quot;network#quot;]"]
     Apigatewayv2VpcLinkMain["Apigatewayv2VpcLinkMain<br/>aws_apigatewayv2_vpc_link.main"]
   end
+  OutsideGateway0000000000000007e["OutsideGateway0000000000000007e<br/>the internet gateway of vpc-0000000000000007e"]
+  OutsideGateway0000000000000007e --- VpcMain
+  OutsideGateway0000000000000007e --- Internet
   InstanceAppCaller -.- Internet
   InstanceAppClassic -.- Internet
   InstanceAppLinked -.- Internet
@@ -25,4 +28,6 @@ flowchart LR
   LbFrontNetwork --- SubnetPrivateA
   Apigatewayv2VpcLinkMain --- SubnetPrivateC
   Apigatewayv2VpcLinkMain --- SubnetPrivateA
+  SubnetPrivateA -.->|"default (uncertain)"| OutsideGateway0000000000000007e
+  SubnetPrivateC -.->|"default (uncertain)"| OutsideGateway0000000000000007e
   classDef spof stroke:#c00,stroke-width:3px

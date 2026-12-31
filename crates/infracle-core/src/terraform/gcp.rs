@@ -444,6 +444,7 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
                     .collect(),
                 drop: false,
                 may_add: Vec::new(),
+                unread: false,
             }]));
         } else {
             p.note(format!(

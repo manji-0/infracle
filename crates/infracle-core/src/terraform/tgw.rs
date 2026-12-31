@@ -617,12 +617,14 @@ pub(super) fn declare(
                         hops: Vec::new(),
                         drop: true,
                         may_add: Vec::new(),
+                        unread: false,
                     }),
                     Decision::Hop(i) => Some(RouteEntry {
                         key: RouteKey::Default,
                         hops: t.atts[*i].hops_from(zone),
                         drop: false,
                         may_add: Vec::new(),
+                        unread: false,
                     }),
                 }
             };
@@ -842,6 +844,7 @@ pub(super) fn subnet_routes(
             hops: hops.clone(),
             drop: false,
             may_add: Vec::new(),
+            unread: false,
         })
         .collect()
 }

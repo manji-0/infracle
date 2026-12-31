@@ -1357,6 +1357,7 @@ impl<'a> Pass<'a> {
                     hops: vec![Identity::Resource(gateway.clone())],
                     drop: false,
                     may_add: Vec::new(),
+                    unread: false,
                 })
                 .collect();
             head.push(Decl {

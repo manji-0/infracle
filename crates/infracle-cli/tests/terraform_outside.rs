@@ -880,7 +880,7 @@ fn an_attacker_on_a_machine_whose_subnet_the_state_does_not_hold_goes_on_in_its_
     state(json!("subnet-gone"), "sg-gone")
         .has("attaches: [uncertain(SubnetFar), uncertain(SubnetP), uncertain(VpcMain), uncertain(VpcOther), uncertain(Internet)]");
     // One whose subnet is known is there alone.
-    state(json!("subnet-p"), "sg-open").lacks("uncertain(");
+    state(json!("subnet-p"), "sg-open").lacks("attaches: [uncertain(");
 }
 
 #[test]
@@ -1132,4 +1132,156 @@ fn a_nat_gateway_whose_subnet_the_state_does_not_hold_is_on_that_subnet() {
     let found = behind_a_nat_gateway(regional, vec![]).stands();
     found.has("in: ApNortheast1, attaches: [VpcMain, uncertain(Internet)]");
     assert!(gets_out(&found));
+}
+
+#[test]
+fn an_attacker_leaves_a_subnet_whose_default_route_the_state_does_not_show() {
+    let region = json!("ap-northeast-1");
+    let vpc = || {
+        let values = json!({"id": "vpc-9", "cidr_block": "10.0.0.0/16", "region": region});
+        resource("aws_vpc.main", values)
+    };
+    let gateway = || {
+        let values = json!({"id": "igw-1", "vpc_id": "vpc-9", "region": region});
+        resource("aws_internet_gateway.g", values)
+    };
+    let nat = |name: &str, subnet: &str, kind: &str| {
+        let values = json!({"id": format!("nat-{name}"), "subnet_id": format!("subnet-{subnet}"), "region": region,
+                            "connectivity_type": kind});
+        resource(&format!("aws_nat_gateway.{name}"), values)
+    };
+    let table = |name: &str, route: Value| {
+        let values = json!({"id": format!("rtb-{name}"), "vpc_id": "vpc-9", "region": region, "route": route});
+        resource(&format!("aws_route_table.{name}"), values)
+    };
+    let link = |s: &str, table: &str| {
+        let values = json!({"id": s, "subnet_id": format!("subnet-{s}"), "route_table_id": format!("rtb-{table}")});
+        resource(&format!("aws_route_table_association.{s}"), values)
+    };
+    let to = |attr: &str, id: &str| json!([{"cidr_block": "0.0.0.0/0", attr: id}]);
+    let out = |found: &Imported| {
+        let text = "extends \"./generated.infra\"\nconst Far: Component = { label: \"f\", type: \"vm\", scope: \"global\", attaches: [Internet] }\nresistsCompromise(Far, 0).from(SubnetP)\n";
+        std::fs::write(found.path("intent.infra"), text).unwrap();
+        let said = infracle(&["compromise", &found.path("intent.infra")]);
+        said.stdout.contains("from SubnetP: unmet")
+    };
+    let public = || {
+        vec![
+            vpc(),
+            gateway(),
+            aws_subnet("p", "vpc-9"),
+            aws_subnet("u", "vpc-9"),
+            link("u", "u"),
+            table("u", to("gateway_id", "igw-1")),
+            nat("n", "u", "public"),
+        ]
+    };
+
+    // The main table is not read: through each NAT gateway of the VPC that has a way out, or the internet gateway.
+    let mut all = public();
+    all.push(nat("inner", "u", "private"));
+    all.push(nat("own", "p", "public"));
+    all.push(aws_subnet("far", "vpc-8"));
+    all.push(nat("far", "far", "public"));
+    let found = import(all).stands();
+    found.has("routes: { default: [uncertain(NatGatewayN), uncertain(InternetGatewayG)] }");
+    assert!(out(&found));
+
+    // No flow goes there, until somebody writes the route. That is no drift.
+    let flow = |found: &Imported, more: &str| {
+        let text = format!("extends \"./generated.infra\"\n{more}\nconst Site: Component = {{ label: \"x\", scope: \"external\", attaches: [Internet] }}\nconst Out: Flow = {{ label: \"o\", from: SubnetP, to: Site }}\n");
+        std::fs::write(found.path("intent.infra"), text).unwrap();
+        infracle(&["check", &found.path("intent.infra")]).stdout
+    };
+    let found = import(public()).stands();
+    assert!(flow(&found, "").contains("error[Unreachable]"));
+    let settled = "override SubnetP { routes: { default: NatGatewayN } }";
+    assert!(!flow(&found, settled).contains("error["));
+    for written in [settled, "override SubnetP { routes: {} }"] {
+        let said = drift(&found, written, &found);
+        assert!(!said.contains("[Drift"), "{written}: {said}");
+    }
+    // A hop that the route cannot have is none of them, with the mark as without it.
+    let inner = import([public(), vec![nat("inner", "u", "private")]].concat()).stands();
+    for hop in ["NatGatewayInner", "uncertain(NatGatewayInner)"] {
+        let written = format!("override SubnetP {{ routes: {{ default: {hop} }} }}");
+        let said = drift(&inner, &written, &inner);
+        assert!(said.contains("[DriftMismatch]: `SubnetP`"), "{hop}: {said}");
+    }
+    // The state comes to show the route, or that there is none.
+    for route in [to("nat_gateway_id", "nat-n"), json!([])] {
+        let now = [public(), vec![link("p", "p"), table("p", route)]].concat();
+        let now = import(now).stands();
+        now.lacks("uncertain(NatGatewayN)");
+        let said = drift(&found, "", &now);
+        assert!(said.contains("`SubnetP`"), "{said}");
+        assert!(said.contains("uncertain(`aws_nat_gateway.n`)"), "{said}");
+    }
+
+    // The table is in another state, and so are the gateways: the one of the VPC is declared, once.
+    let mut alone = vec![vpc(), aws_subnet("p", "vpc-9"), aws_subnet("q", "vpc-9")];
+    alone.extend([link("p", "x"), link("q", "x")]);
+    let found = import(alone).stands();
+    found.has("routes: { default: uncertain(OutsideGateway9) }");
+    found.has("attaches: [VpcMain, Internet]");
+    assert_eq!(found.text.matches("const OutsideGateway").count(), 1);
+    let shown = vec![
+        vpc(),
+        aws_subnet("p", "vpc-9"),
+        aws_subnet("q", "vpc-9"),
+        table("x", json!([])),
+    ];
+    let shown = import([shown, vec![link("p", "x"), link("q", "x")]].concat()).stands();
+    let said = drift(&found, "", &shown);
+    assert!(said.contains("[DriftMismatch]: `SubnetP`"), "{said}");
+    assert!(out(&found));
+
+    // The route names a gateway that the state does not hold: that one, and no NAT gateway.
+    let mut named = public();
+    named.extend([link("p", "p"), table("p", to("gateway_id", "igw-7"))]);
+    let found = import(named).stands();
+    found.has("default: uncertain(OutsideGateway9)");
+    found.has("label: \"igw-7\"");
+    assert!(out(&found));
+
+    // Or a NAT gateway that it does not hold: the route is there, and what is on the subnet has no public address.
+    let mut named = public();
+    named.extend([link("p", "p"), table("p", to("nat_gateway_id", "nat-7"))]);
+    let vm = json!({"id": "i-1", "subnet_id": "subnet-p", "availability_zone": "ap-northeast-1a", "region": region});
+    named.push(resource("aws_instance.vm", vm));
+    let found = import(named.clone()).stands();
+    found.has("routes: { default: OutsideNat7 }");
+    found.has("const OutsideNat7: NatGateway = { label: \"nat-7\", in: ApNortheast1, attaches: [VpcMain, uncertain(Internet)]");
+    found.has("attaches: [SubnetP], ");
+    assert!(out(&found));
+    assert!(flow(&found, "").contains("error[Unreachable]"));
+    let settled = "override OutsideNat7 { attaches: [VpcMain, Internet] }";
+    assert!(!flow(&found, settled).contains("error["));
+    let held = json!({"id": "nat-7", "subnet_id": "subnet-u", "region": region});
+    named.push(resource("aws_nat_gateway.held", held));
+    let said = drift(&found, "", &import(named).stands());
+    assert!(
+        said.contains("[DriftUnmodeled]: `aws_nat_gateway.held`"),
+        "{said}"
+    );
+
+    // One of which the state gives neither a subnet nor a VPC may carry nothing.
+    let nowhere = resource(
+        "aws_nat_gateway.z",
+        json!({"id": "nat-z", "subnet_id": null, "region": region}),
+    );
+    let found = import([public(), vec![nowhere]].concat()).stands();
+    found.lacks("uncertain(NatGatewayZ)");
+
+    // A route that the state shows, or a table without one, is no such route.
+    let mut shut = public();
+    shut.extend([link("p", "p"), table("p", json!([]))]);
+    let found = import(shut).stands();
+    found.lacks("uncertain(").lacks("Outside");
+    assert!(!out(&found));
+
+    // Nor does the state hold the VPC.
+    let found = import(vec![aws_subnet("p", "vpc-9")]).stands();
+    found.has("attaches: [OutsideVpc9, Internet]");
+    assert!(out(&found));
 }

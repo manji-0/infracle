@@ -12,6 +12,7 @@ flowchart TB
       SubnetPrivateC{{"SubnetPrivateC<br/>aws_subnet.private[#quot;c#quot;]"}}
     end
     VpcMain{{"VpcMain<br/>aws_vpc.main"}}
+    OutsideGateway0000000000000007e["OutsideGateway0000000000000007e<br/>the internet gateway of vpc-0000000000000007e"]
     LbFrontApplication["LbFrontApplication<br/>aws_lb.front[#quot;application#quot;]<br/>fulfils LbFrontApplicationEntry"]
     LbFrontNetwork["LbFrontNetwork<br/>aws_lb.front[#quot;network#quot;]<br/>fulfils LbFrontNetworkEntry"]
     SnsTopicNews["SnsTopicNews<br/>aws_sns_topic.news<br/>fulfils ApiGatewayRestApiShopOpenReaders"]
@@ -63,41 +64,42 @@ flowchart TB
   SubnetPrivateA ~~~ InstanceAppCaller
   InstanceAppCaller ~~~ InstanceAppClassic
   InstanceAppClassic ~~~ InstanceAppLinked
-  VpcMain ~~~ LbFrontApplication
+  VpcMain ~~~ OutsideGateway0000000000000007e
+  OutsideGateway0000000000000007e ~~~ LbFrontApplication
   LbFrontApplication ~~~ LbFrontNetwork
   LbFrontNetwork ~~~ SnsTopicNews
   SnsTopicNews ~~~ SqsQueueJobs
-  SqsQueueJobs ~~~ LambdaFunctionFnDocIam
+  LambdaFunctionFnDocIam ~~~ LambdaFunctionFnDocOpen
   LambdaFunctionFnDocOpen ~~~ LambdaFunctionFnDocToken
   LambdaFunctionFnDocToken ~~~ LambdaFunctionFnGate
   LambdaFunctionFnGate ~~~ LambdaFunctionFnGone
   LambdaFunctionFnGone ~~~ LambdaFunctionFnGuarded
-  LambdaFunctionFnGuarded ~~~ LambdaFunctionFnIam
+  LambdaFunctionFnIam ~~~ LambdaFunctionFnIdle
   LambdaFunctionFnIdle ~~~ LambdaFunctionFnKeyed
   LambdaFunctionFnKeyed ~~~ LambdaFunctionFnManual
   LambdaFunctionFnManual ~~~ LambdaFunctionFnNews
   LambdaFunctionFnNews ~~~ LambdaFunctionFnOpen
-  LambdaFunctionFnOpen ~~~ LambdaFunctionFnPrivate
+  LambdaFunctionFnPrivate ~~~ LambdaFunctionFnQuick
   LambdaFunctionFnQuick ~~~ LambdaFunctionFnRestGate
   LambdaFunctionFnRestGate ~~~ LambdaFunctionFnRestGuarded
   LambdaFunctionFnRestGuarded ~~~ LambdaFunctionFnRestIam
   LambdaFunctionFnRestIam ~~~ LambdaFunctionFnRestOpen
-  LambdaFunctionFnRestOpen ~~~ LambdaFunctionFnRestPolicy
+  LambdaFunctionFnRestPolicy ~~~ LambdaFunctionFnRestPool
   LambdaFunctionFnRestPool ~~~ LambdaFunctionFnSocket
   LambdaFunctionFnSocket ~~~ LambdaFunctionFnStageBlue
   LambdaFunctionFnStageBlue ~~~ LambdaFunctionFnToken
   LambdaFunctionFnToken ~~~ LambdaFunctionFnWorker
-  LambdaFunctionFnWorker ~~~ LambdaFunctionFnGoneCalls
+  LambdaFunctionFnGoneCalls ~~~ LambdaFunctionFnStageBlueCalls
   LambdaFunctionFnStageBlueCalls ~~~ ApiGatewayRestApiPolicyIam
   ApiGatewayRestApiPolicyIam ~~~ ApiGatewayRestApiPrivateOpen
   ApiGatewayRestApiPrivateOpen ~~~ ApiGatewayRestApiShopOpen
   ApiGatewayRestApiShopOpen ~~~ ApiGatewayRestApiShopIam
-  ApiGatewayRestApiShopIam ~~~ ApiGatewayRestApiShopToken
+  ApiGatewayRestApiShopToken ~~~ Apigatewayv2ApiDocumentOpen
   Apigatewayv2ApiDocumentOpen ~~~ Apigatewayv2ApiDocumentIam
   Apigatewayv2ApiDocumentIam ~~~ Apigatewayv2ApiDocumentToken
   Apigatewayv2ApiDocumentToken ~~~ Apigatewayv2ApiManualIam
   Apigatewayv2ApiManualIam ~~~ Apigatewayv2ApiQuickOpen
-  Apigatewayv2ApiQuickOpen ~~~ Apigatewayv2ApiSocketIam
+  Apigatewayv2ApiSocketIam ~~~ Apigatewayv2ApiWebOpen
   Apigatewayv2ApiWebOpen ~~~ Apigatewayv2ApiWebIam
   Apigatewayv2ApiWebIam ~~~ Apigatewayv2ApiWebToken
   Apigatewayv2ApiWebToken ~~~ Apigatewayv2VpcLinkMain

@@ -109,16 +109,18 @@ fn a_mark_in_a_route_takes_one_name() {
 
 #[test]
 fn a_login_over_a_route_that_may_be_missing_is_not_proven() {
-    let verdict = |routes: &str| {
-        let ask = "const Data: Component = { label: \"d\", type: \"rdbms\", scope: \"global\", attaches: [Internet], guardedBy: [Wall] }\nconst Wall: Firewall = { label: \"w\", allowsAll: true }\nconst Set: PermissionSet = { label: \"set\", trusts: [], allow: [read(Secret)] }\nconst Login: PermissionSet = { label: \"login\", trusts: [], allow: [read(Data)] }\nconst Secret: Component = { label: \"secret\", type: \"secret\", scope: \"global\", unlocks: [Login] }\ncan(Set, \"read\", Data).from(Lan)";
-        let said = verify(routes, ask);
+    let verdict = |routes: &str, during: &str| {
+        let ask = "const Data: Component = { label: \"d\", type: \"rdbms\", scope: \"global\", attaches: [Internet], guardedBy: [Wall] }\nconst Wall: Firewall = { label: \"w\", allowsAll: true }\nconst Set: PermissionSet = { label: \"set\", trusts: [], allow: [read(Secret)] }\nconst Login: PermissionSet = { label: \"login\", trusts: [], allow: [read(Data)] }\nconst Secret: Component = { label: \"secret\", type: \"secret\", scope: \"global\", unlocks: [Login] }\nconst Lost: Scenario = { label: \"l\", fails: [Line] }\ncan(Set, \"read\", Data).from(Lan)";
+        let said = verify(routes, &format!("{ask}{during}"));
         let line = said.lines().find(|l| l.starts_with("can("));
         line.unwrap_or_else(|| panic!("{said}")).to_string()
     };
-    assert!(verdict("default: GwA").ends_with(": met"));
-    for routes in ["default: uncertain(GwA)", "default: [GwA, uncertain(GwB)]"] {
-        let said = verdict(routes);
-        assert!(said.contains(": not decided"), "{routes}: {said}");
+    for during in ["", ".during(Lost)"] {
+        assert!(verdict("default: GwA", during).ends_with(": met"));
+        for routes in ["default: uncertain(GwA)", "default: [GwA, uncertain(GwB)]"] {
+            let said = verdict(routes, during);
+            assert!(said.contains(": not decided"), "{routes}{during}: {said}");
+        }
     }
 }
 

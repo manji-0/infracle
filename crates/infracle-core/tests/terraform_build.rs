@@ -76,12 +76,12 @@ fn the_import_line_names_the_presets_the_declarations_use_and_no_other() {
 }
 
 #[test]
-fn a_subnet_without_a_route_table_association_has_no_routes_and_says_why() {
+fn a_subnet_without_a_route_table_association_may_go_out_by_the_gateway_of_its_vpc_and_says_why() {
     let out = text_of(&state(vec![
         vpc(),
         subnet("aws_subnet.a", "subnet-a", "us-east-1a"),
     ]));
-    assert!(out.contains("const SubnetA: Subnet = { label: \"aws_subnet.a\", in: UsEast1a, partOf: VpcMain, terraform: \"aws_subnet.a\" }"), "{out}");
+    assert!(out.contains("const SubnetA: Subnet = { label: \"aws_subnet.a\", in: UsEast1a, partOf: VpcMain, routes: { default: uncertain(OutsideGateway1) }, terraform: \"aws_subnet.a\" }"), "{out}");
     assert!(
         out.contains("// note: aws_subnet.a: no route table association"),
         "{out}"
