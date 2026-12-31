@@ -774,8 +774,8 @@ pub enum Identity {
     /// A network that the state does not have, by its id: the VPC of a peering or of a subnet, or the subnet of a NAT
     /// gateway.
     Foreign(String),
-    /// A gateway that the state does not have: an internet gateway by the id of its VPC, which has one at most, or a
-    /// NAT gateway by its own.
+    /// A gateway that the state does not have: an internet gateway by the id of its VPC, which has one at most, or
+    /// what else a default route goes to by its own.
     Gateway(String),
     /// One member of a role that the role's resource backs (the primary and the standby of a
     /// Multi-AZ database, a node of a cache), by the suffix of its name in lower case, as its

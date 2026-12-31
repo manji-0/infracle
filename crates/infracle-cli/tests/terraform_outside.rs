@@ -1302,6 +1302,151 @@ fn an_attacker_leaves_a_subnet_whose_default_route_the_state_does_not_show() {
     assert!(out(&found));
 }
 
+/// A default route to a Transit Gateway, a network interface or a VPN gateway that the state does not hold.
+#[test]
+fn an_attacker_goes_on_by_what_the_state_does_not_hold_and_no_flow_does() {
+    let region = json!("ap-northeast-1");
+    let vpc = |n: &str| {
+        let values =
+            json!({"id": format!("vpc-{n}"), "cidr_block": "10.0.0.0/16", "region": region});
+        resource(&format!("aws_vpc.{n}"), values)
+    };
+    let table = |n: &str, cidr: &str, attr: &str, id: &str| {
+        let route = json!([{"cidr_block": cidr, attr: id}]);
+        let values = json!({"id": format!("rtb-{n}"), "vpc_id": format!("vpc-{n}"), "region": region, "route": route});
+        resource(&format!("aws_route_table.{n}"), values)
+    };
+    let link = |n: &str| {
+        let values = json!({"id": n, "subnet_id": format!("subnet-{n}"), "route_table_id": format!("rtb-{n}")});
+        resource(&format!("aws_route_table_association.{n}"), values)
+    };
+    // A subnet in a VPC of its own, by the same name, with a machine that lets everybody in.
+    let site = |n: &str| {
+        let open = json!([{"cidr_blocks": ["0.0.0.0/0"], "security_groups": [], "self": false, "from_port": 0,
+                           "to_port": 0, "protocol": "-1"}]);
+        let group = json!({"id": format!("sg-{n}"), "name": n, "vpc_id": format!("vpc-{n}"), "region": region, "ingress": open});
+        let vm = json!({"id": format!("i-{n}"), "subnet_id": format!("subnet-{n}"), "region": region,
+                        "availability_zone": "ap-northeast-1a", "vpc_security_group_ids": [format!("sg-{n}")]});
+        vec![
+            vpc(n),
+            aws_subnet(n, &format!("vpc-{n}")),
+            link(n),
+            resource(&format!("aws_security_group.{n}"), group),
+            resource(&format!("aws_instance.{n}"), vm),
+        ]
+    };
+    let gets = |found: &Imported, from: &str, to: &str| {
+        let text = format!("extends \"./generated.infra\"\nconst Far: Component = {{ label: \"f\", type: \"vm\", scope: \"global\", attaches: [Internet] }}\nresistsCompromise({to}, 0).from({from})\n");
+        std::fs::write(found.path("intent.infra"), text).unwrap();
+        let said = infracle(&["compromise", &found.path("intent.infra")]).stdout;
+        let (met, unmet) = (format!("from {from}: met"), format!("from {from}: unmet"));
+        assert!(said.contains(&met) != said.contains(&unmet), "{said}");
+        said.contains(&unmet)
+    };
+    let flow = |found: &Imported, more: &str, from: &str, to: &str| {
+        let text = format!("extends \"./generated.infra\"\n{more}\nconst Site: Component = {{ label: \"x\", scope: \"external\", attaches: [Internet] }}\nconst Out: Flow = {{ label: \"o\", from: {from}, to: {to} }}\n");
+        std::fs::write(found.path("intent.infra"), text).unwrap();
+        infracle(&["check", &found.path("intent.infra")]).stdout
+    };
+
+    for (attr, id, name) in [
+        ("transit_gateway_id", "tgw-7", "OutsideTransitGateway7"),
+        ("network_interface_id", "eni-7", "OutsideNetworkInterface7"),
+        ("gateway_id", "vgw-7", "OutsideVpnGateway7"),
+    ] {
+        let all = [site("p"), vec![table("p", "0.0.0.0/0", attr, id)]].concat();
+        let found = import(all).stands();
+        found.has(&format!("routes: {{ default: uncertain({name}) }}"));
+        found.has(&format!(
+            "label: \"{id}\", in: ApNortheast1, attaches: [VpcP, uncertain(Internet)]"
+        ));
+        // What is on the subnet has no public address by it.
+        found.has("attaches: [SubnetP], ");
+        assert!(gets(&found, "SubnetP", "Far"), "{name}");
+        assert!(!gets(&found, "Internet", "InstanceP"), "{name}");
+        assert!(flow(&found, "", "SubnetP", "Site").contains("error[Unreachable]"));
+
+        // Whoever knows where it leads writes that, or that it leads nowhere. Neither is drift.
+        let settled = format!("override SubnetP {{ routes: {{ default: {name} }} }}\noverride {name} {{ attaches: [VpcP, Internet] }}");
+        assert!(!flow(&found, &settled, "SubnetP", "Site").contains("error["));
+        for written in [settled.as_str(), "override SubnetP { routes: {} }"] {
+            let said = drift(&found, written, &found);
+            assert!(!said.contains("[Drift"), "{written}: {said}");
+        }
+        // The state comes to hold the target.
+        let kind = match attr {
+            "transit_gateway_id" => "aws_ec2_transit_gateway",
+            "network_interface_id" => "aws_network_interface",
+            _ => "aws_vpn_gateway",
+        };
+        let values =
+            json!({"id": id, "vpc_id": "vpc-p", "subnet_id": "subnet-p", "region": region});
+        let held = [
+            site("p"),
+            vec![
+                table("p", "0.0.0.0/0", attr, id),
+                resource(&format!("{kind}.held"), values),
+            ],
+        ]
+        .concat();
+        let held = import(held).stands();
+        held.lacks("Outside");
+        let said = drift(&found, "", &held);
+        assert!(said.contains("[DriftMismatch]: `SubnetP`"), "{said}");
+        // The state comes to show that the route goes elsewhere.
+        let gone = [site("p"), vec![table("p", "10.9.0.0/16", attr, id)]].concat();
+        let gone = import(gone).stands();
+        gone.lacks("Outside");
+        gone.lacks("uncertain(");
+        let said = drift(&found, "", &gone);
+        assert!(said.contains("[DriftMismatch]: `SubnetP`"), "{said}");
+    }
+
+    // One Transit Gateway is on each VPC that sends to it or has an attachment to it, and on no other.
+    let to = |n: &str, cidr: &str| table(n, cidr, "transit_gateway_id", "tgw-7");
+    let attachment = json!({"id": "at-r", "vpc_id": "vpc-r", "transit_gateway_id": "tgw-7", "subnet_ids": ["subnet-r"], "region": region});
+    let separate = json!({"id": "r-s", "route_table_id": "rtb-s", "destination_cidr_block": "10.0.0.0/8",
+                          "transit_gateway_id": "tgw-7", "region": region});
+    let bare = |n: &str| {
+        let values = json!({"id": format!("rtb-{n}"), "vpc_id": format!("vpc-{n}"), "region": region, "route": []});
+        resource(&format!("aws_route_table.{n}"), values)
+    };
+    let mut all = ["p", "q", "r", "s", "t", "u"].map(site).concat();
+    all.extend([
+        to("p", "0.0.0.0/0"),
+        to("q", "10.0.0.0/8"),
+        bare("r"),
+        bare("s"),
+        table("t", "0.0.0.0/0", "transit_gateway_id", "tgw-8"),
+    ]);
+    // The table of `u` is in another state, and its route in this one.
+    let apart = json!({"id": "r-u", "route_table_id": "rtb-u", "destination_cidr_block": "0.0.0.0/0",
+                       "transit_gateway_id": "tgw-7", "region": region});
+    all.extend([
+        resource("aws_ec2_transit_gateway_vpc_attachment.r", attachment),
+        resource("aws_route.s", separate),
+        resource("aws_route.u", apart),
+    ]);
+    let found = import(all).stands();
+    assert_eq!(found.text.matches("const OutsideTransitGateway").count(), 2);
+    for n in ["Q", "R", "S", "U"] {
+        assert!(gets(&found, "SubnetP", &format!("Instance{n}")), "{n}");
+    }
+    assert!(!gets(&found, "SubnetP", "InstanceT"));
+    assert!(gets(&found, "SubnetU", "Far"));
+    // Whoever writes the route without the mark says that the gateway sends on to each of them.
+    let written = "override SubnetP { routes: { default: OutsideTransitGateway7 } }";
+    assert!(!flow(&found, written, "SubnetP", "InstanceQ").contains("error["));
+    // Another VPC gets no way to it that a flow could use.
+    for (from, to) in [("SubnetP", "InstanceQ"), ("SubnetU", "InstanceP")] {
+        let said = flow(&found, "", from, to);
+        assert!(
+            said.contains("error[Unreachable]"),
+            "{from} to {to}: {said}"
+        );
+    }
+}
+
 /// Whether `drift` finds nothing in `intent` on top of the import `found`. The zones that it names and that the import
 /// does not declare are declared as the import would.
 fn agrees(found: &Imported, intent: &str) -> bool {
