@@ -12,11 +12,11 @@ const MOVABLE: [&str; 2] = ["EXTERNAL_MANAGED", "INTERNAL_MANAGED"];
 const RULE: &str = "google_compute_global_forwarding_rule";
 
 /// How many of the `count` services behind the backend service have to work, by what the state shows: the load
-/// balancer goes on sending to the others when they fail.
+/// balancer goes on sending to the others when they fail. `alone`: whether the state has the group of each backend.
 pub(super) fn needed<'a>(
     ids: &Ids<'a>,
     backend: &Resource,
-    behind: &[&Group<'a>],
+    (behind, alone): (&[&Group<'a>], bool),
     callees: &[Callee<'a>],
     count: usize,
 ) -> usize {
@@ -27,7 +27,7 @@ pub(super) fn needed<'a>(
         && !is_before_a_classic_one(ids, backend);
     let left = if !movable {
         0
-    } else if behind.iter().all(|g| reports_health(g, callees)) {
+    } else if alone && behind.iter().all(|g| reports_health(g, callees)) {
         count
     } else {
         ejected(backend, count)
@@ -74,7 +74,7 @@ fn reports_health(g: &Group<'_>, callees: &[Callee<'_>]) -> bool {
 }
 
 /// Whether a service has a readiness probe on the container that takes the requests, and an instance to ask at all
-/// times.
+/// times. The state shows them of its newest revision alone.
 fn is_probed(service: &Resource) -> bool {
     let Some(template) = first(&service.attrs, "template") else {
         return false;
@@ -85,7 +85,13 @@ fn is_probed(service: &Resource) -> bool {
         [one] => Some(one),
         _ => containers.into_iter().find(|c| first(c, "ports").is_some()),
     };
+    let is_old = |t: &&Attrs| {
+        let of_one = t.text("type") == Some("TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION");
+        // "This defaults to zero if unspecified."
+        (of_one || t.text("revision").is_some()) && t.int("percent") > Some(0)
+    };
     service.tf_type == SERVICE
+        && !service.attrs.blocks("traffic").iter().any(is_old)
         && (kept(&service.attrs) || kept(template))
         && serving.is_some_and(|c| first(c, "readiness_probe").is_some())
 }

@@ -2939,6 +2939,30 @@ fn a_region_stands_in_for_another_only_where_the_load_balancer_moves() {
     let mut all = two_regions(errors(), none(), none());
     all[3]["values"]["load_balancing_scheme"] = json!("EXTERNAL");
     assert_eq!(survives(&imported(&all), "", &BOTH), ["unmet"; 2]);
+    all[3]["values"]["load_balancing_scheme"] = json!(null);
+    assert_eq!(survives(&imported(&all), "", &BOTH), ["unmet"; 2]);
+    // Nor does one of a region.
+    let mut all = two_regions(errors(), none(), none());
+    all[0]["address"] = json!("google_compute_region_backend_service.web");
+    all[0]["type"] = json!("google_compute_region_backend_service");
+    let note = "google_compute_region_backend_service.web: the state does not show";
+    assert!(imported(&all).contains(note));
+    // What the state shows of a service is of its newest revision, which may not be the one that gets the requests.
+    let served = |percent: i64| {
+        let mut s = with_probe();
+        s["traffic"] = json!([{"type": "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST", "percent": 100 - percent, "revision": ""},
+                              {"type": "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION", "percent": percent, "revision": "old"}]);
+        s
+    };
+    for (percent, want) in [(0, "met"), (10, "unmet")] {
+        let all = two_regions(none(), with_probe(), served(percent));
+        assert_eq!(survives(&imported(&all), "", &BOTH), [want; 2]);
+    }
+    // A backend that the state does not have may be of a service without a probe.
+    let mut all = two_regions(none(), with_probe(), with_probe());
+    let backends = all[0]["values"]["backend"].as_array_mut().unwrap();
+    backends.push(json!({"group": "projects/p/regions/europe-west1/networkEndpointGroups/gone"}));
+    assert_eq!(survives(&imported(&all), "", &BOTH), ["unmet"; 2]);
     // The health of a service is not asked behind a tag.
     let mut all = two_regions(none(), with_probe(), with_probe());
     let neg = all

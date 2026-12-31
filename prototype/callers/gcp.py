@@ -112,6 +112,7 @@ INERT = re.compile(r"google_iam_|google_\w+_iam_|google_service_account$|google_
 DEFAULT = re.compile(r"(\d+)-compute@developer\.gserviceaccount\.com")
 MANAGED = re.compile(r"service-\d+@[\w.-]+\.iam\.gserviceaccount\.com|.+@gcp-sa-[\w-]+\.iam\.gserviceaccount\.com|"
                      r".+@(cloudservices|system|cloudbuild)\.gserviceaccount\.com")
+PINNED, LATEST = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION", "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"
 MESSAGE = "google.cloud.pubsub.topic.v1.messagePublished"
 
 
@@ -1121,8 +1122,69 @@ class Reading:
                             self.forwards[rule["address"], b["address"]] = lets
 
     def needed(self, backend, negs, behind, is_it):
-        """How many of the services behind the backend service have to work."""
-        raise NotImplementedError
+        """How many of the services behind the backend service have to work: all but those whose region the load balancer surely leaves."""
+        v, services = backend["values"], {s.address: s for g in negs for s in behind[g["address"]]}
+        n = len(services)
+
+        def decide(why, needs=n):
+            self.hit("failover: " + why)
+            return needs
+
+        # Whether the load balancer can leave a region at all.
+        if backend["type"] != BACKENDS[0]:
+            return decide("the backend service is of one region")
+        if v.get("load_balancing_scheme") not in ("EXTERNAL_MANAGED", "INTERNAL_MANAGED"):
+            return decide("the backend service is of a classic load balancer")
+        proxies = [r for kind, rs in self.by.items() if re.fullmatch(r"google_compute_target_https?_proxy", kind) for r in rs]
+        for rule in self.by[RULES[0]]:
+            if (rule["values"].get("load_balancing_scheme") or "EXTERNAL") == "EXTERNAL" and any(
+                    is_it(u, backend) for x in proxies if is_it(rule["values"].get("target"), x) for m in self.by["google_compute_url_map"] if is_it(x["values"].get("url_map"), m) for u in texts(m["values"])):
+                return decide("a classic rule leads to it")
+        if first(v.get("iap")).get("enabled") is True:
+            return decide("IAP is on it")
+        # Choice: a group without a region or a project may lead to several services, and leads to one: none stands in for another.
+        if any(len({s.address for s in behind[g["address"]]}) > 1 for g in negs):
+            return decide("a group that may lead to several services")
+
+        silent = self.silent(v, negs, behind, services.values(), is_it)
+        if not silent:
+            return decide("by service health", 1)
+        self.hit("failover: no service health, " + silent)
+
+        outlier = first(v.get("outlier_detection"))
+        if not outlier:
+            return decide("no outlier detection")
+        chances = [outlier.get("enforcing_consecutive_errors"), outlier.get("enforcing_consecutive_gateway_failure")]
+        if chances != [None, None] and not any(x and x > 0 for x in chances):
+            return decide("outlier detection that enforces nothing")
+        share = outlier.get("max_ejection_percent")
+        if share is None:
+            return decide("outlier detection that does not say its share")
+        leaves = min(n * share // 100, n - 1)
+        return decide("outlier detection whose share covers " + ("no region" if not leaves else "all but one" if leaves == n - 1 else "some of the regions"), n - leaves)
+
+    def silent(self, v, negs, behind, services, is_it):
+        """Why Cloud Run service health does not tell of each region that fails, "" where it does."""
+        for what, keys in (("a tag", ("tag", "version")), ("a mask", ("url_mask",))):
+            if any(first(g["values"].get(key)).get(x) for g in negs for key in ("cloud_run", "cloud_function", "serverless_deployment") for x in keys):
+                return what
+        # Choice: a service that the state does not show has no probe that it shows.
+        if any(not behind[g["address"]] for g in negs) or not all(any(is_it(b.get("group"), g) for g in negs) for b in v.get("backend") or []):
+            return "a service that the state does not show"
+        for s in services:
+            if s.fn:
+                return "a function"
+            template = first(s.values.get("template"))
+            boxes = template.get("containers") or []
+            asked = boxes if len(boxes) == 1 else [b for b in boxes if b.get("ports")]
+            if not asked or not all(b.get("readiness_probe") for b in asked):
+                return "no probe" if len(boxes) < 2 else "no probe on the container with ports"
+            if not any((first(x.get("scaling")).get("min_instance_count") or 0) >= 1 for x in (s.values, template)):
+                return "no instance that always runs"
+            # The provider's page: a percent "defaults to zero if unspecified". Choice: a target that names a revision is one of a revision, whatever its type.
+            if any((x.get("type") == PINNED or x.get("revision")) and x.get("percent") for x in s.values.get("traffic") or []):
+                return "traffic to an older revision"
+        return ""
 
     # ---- verdicts
     def reached(self, taken, wide_open):
@@ -1183,9 +1245,9 @@ class Reading:
 # ---- drawing a state -------------------------------------------------------------------------------------
 P, Q, OUT = "shop", "data", "partner"
 NUMBER = {P: "111111111111", Q: "222222222222", OUT: "333333333333"}
-R1, R2 = "asia-northeast1", "us-central1"
+R1, R2, R3 = "asia-northeast1", "us-central1", "us-west1"
 API = "https://www.googleapis.com/compute/v1/"
-SHORT = {R1: "an", R2: "uc"}
+SHORT = {R1: "an", R2: "uc", R3: "uw"}
 
 
 def res(kind, name, /, mode="managed", **values):
@@ -1391,6 +1453,10 @@ class Draw:
         for t in self.topics:
             for _ in range(rng.choice([0, 1, 1, 2]) if not self.calm else rng.choice([0, 0, 1])):
                 self.subscribe(t)
+        if rng.random() < 0.12:
+            self.spread()
+            if self.calm:
+                return
         if self.calm:
             rng.choice([self.held, self.held, self.held, self.opener, self.front, self.front, self.mention, self.mention, self.eventarc, self.grant, self.publish, self.odd, self.push_elsewhere,
                         self.subscribe, self.wide_grant, self.null, self.document, self.dead, self.mapping, self.elevate, self.elevate, self.above, self.rewriter, self.audience])()
@@ -1417,9 +1483,9 @@ class Draw:
             self.add(account(name))
 
     # ---- parts and topics
-    def service(self, name, project=P, account=None):
+    def service(self, name, project=P, account=None, region=None):
         rng = self.rng
-        region = self.odds((R1, 8), (R2, 2))
+        region = region or self.odds((R1, 8), (R2, 2))
         r = service(name, account or self.odds((email("run", P), 9), (email("run-" + name), 6), (None, 1), (f"{NUMBER[P]}-compute@developer.gserviceaccount.com", 1), (email("run", OUT), 0.5)),
                     region, project, self.odds(("INGRESS_TRAFFIC_ALL", 9), ("INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER", 5), ("INGRESS_TRAFFIC_INTERNAL_ONLY", 4), (None, 1),
                                                ("INGRESS_TRAFFIC_NEW", 1)))
@@ -1435,7 +1501,7 @@ class Draw:
         self.services.append(r)
         return self.add(r)
 
-    def function(self, name):
+    def function(self, name, region=None):
         rng = self.rng
         block = None
         if rng.random() < (0.05 if self.calm else 0.3):
@@ -1443,7 +1509,7 @@ class Draw:
                      "pubsub_topic": full_topic(rng.choice(["jobs", "news", "gone"])), "service_account_email": self.odds((email("push"), 2), (email("ci"), 1), (None, 2))}
             if rng.random() < 0.3:
                 block.update(event_type="google.cloud.storage.object.v1.finalized", pubsub_topic=None)
-        r = function(name, self.odds((email("run"), 9), (email("run-" + name), 6), (None, 1)), self.odds((R1, 8), (R2, 2)), P,
+        r = function(name, self.odds((email("run"), 9), (email("run-" + name), 6), (None, 1)), region or self.odds((R1, 8), (R2, 2)), P,
                      self.odds(("ALLOW_ALL", 9), ("ALLOW_INTERNAL_AND_GCLB", 5), ("ALLOW_INTERNAL_ONLY", 4), (None, 1)), block, rng.random() < 0.85)
         if rng.random() < 0.1:
             r["values"]["url"] = None
@@ -1755,11 +1821,18 @@ class Draw:
         if self.rng.random() < 0.8:
             self.balance(r)
 
-    def balance(self, r=None):
+    def spread(self):
+        """One service, or function, in two regions or three behind one load balancer."""
+        if any(r["values"]["name"] == "spread" for r in self.services):
+            return
+        make = self.function if self.rng.random() < 0.15 else self.service
+        self.balance(chosen=[make("spread", region=region) for region in (R1, R2, R3)[:self.rng.choice([2, 2, 3])]])
+
+    def balance(self, r=None, chosen=None):
         rng = self.rng
         inner = r and (r["values"].get("ingress") or first(r["values"].get("service_config")).get("ingress_settings")) in ONLY
         internal = self.networked and rng.random() < (0.8 if inner else 0.4)
-        chosen = [r] if r else rng.sample(self.services, min(len(self.services), rng.choice([1, 1, 2, 2])))
+        chosen = chosen or [r] if chosen or r else rng.sample(self.services, min(len(self.services), rng.choice([1, 1, 2, 2])))
         groups = []
         for r in chosen:
             v = r["values"]
@@ -1772,10 +1845,12 @@ class Draw:
                      ("function" if by_fn else "service"): name if how < 0.85 else None}
             if how > 0.95:
                 block["url_mask"] = None
+            elif how < 0.05:  # beside the name
+                block["url_mask"] = "example.com/<service>" if not by_fn else "example.com/<function>"
             if rng.random() < 0.15:
                 groups.append(self.add(group(self.next(), v["location"], serverless_deployment={"platform": "run.googleapis.com", "resource": name if how < 0.85 else None, "version": None, "url_mask": None})))
                 continue
-            groups.append(self.add(group(self.next(), v["location"], **{"cloud_function" if by_fn else "cloud_run": {**block, **({} if by_fn else {"tag": None})}})))
+            groups.append(self.add(group(self.next(), v["location"], **{"cloud_function" if by_fn else "cloud_run": {**block, **({} if by_fn else {"tag": self.odds((None, 19), ("blue", 1))})}})))
         if groups and rng.random() < 0.9:
             made = balancer(self.next(), groups, internal, self.odds((None, 6), (True, 2), (False, 1)), rng.random() < 0.3)
             self.out += made
@@ -1791,6 +1866,11 @@ class Draw:
                                                        "max_ejection_percent": self.odds((None, 2), (50, 5), (10, 1), (49, 1), (34, 1), (100, 2), (0, 1))}]
         if rng.random() < 0.15:
             made[rng.choice([0, 3])]["values"]["load_balancing_scheme"] = self.odds(("EXTERNAL", 3), (None, 1))
+        elif rng.random() < 0.1 and made[3]["type"] == RULES[0]:  # a classic rule beside the other
+            self.add(res(RULES[0], self.next(), **{**made[3]["values"], "name": "classic", "id": f"projects/{P}/global/forwardingRules/classic", "self_link": None, "load_balancing_scheme": "EXTERNAL"}))
+        elif rng.random() < 0.3 and self.networked and made[3]["type"] == RULES[0]:  # an internal one across regions
+            made[0]["values"]["load_balancing_scheme"] = made[3]["values"]["load_balancing_scheme"] = "INTERNAL_MANAGED"
+            made[3]["values"].update(ip_address="10.0.0.9", network=API + f"projects/{P}/global/networks/net", subnetwork=API + f"projects/{P}/regions/{R1}/subnetworks/sub")
         if rng.random() < 0.6:
             for r in chosen:
                 if r["type"] == RUN:
@@ -1798,8 +1878,12 @@ class Draw:
                     r["values"]["scaling"] = [{"min_instance_count": self.odds((None, 1), (0, 1), (1, 3))}]
                     template["scaling"] = [{"min_instance_count": self.odds((None, 1), (0, 2), (2, 2))}]
                     template["containers"][0]["readiness_probe"] = [{"http_get": [{"path": "/"}]}] if rng.random() < 0.85 else []
+                    if rng.random() < 0.4:
+                        old = self.odds((None, 1), (0, 1), (10, 1), (100, 1))
+                        r["values"]["traffic"] = [{"type": LATEST, "revision": None, "percent": 100 - (old or 0), "tag": None}, {"type": PINNED, "revision": r["values"]["name"] + "-00001-abc", "percent": old, "tag": "old"}][old == 100:]
                     if rng.random() < 0.15:
-                        template["containers"].append({**template["containers"][0], "env": [], "ports": [{"container_port": 80}], "readiness_probe": []})
+                        template["containers"].append({**template["containers"][0], "env": [], "readiness_probe": []})
+                        template["containers"][rng.choice([0, 1])]["ports"] = [{"container_port": 80}]
 
     def mapping(self):
         rng = self.rng
@@ -2592,20 +2676,102 @@ def cases():
     case("a group of a function", behind(function("on_order", email("fn"), ingress="ALLOW_INTERNAL_AND_GCLB"), group("n", cloud_function={"function": "on_order"}), below("allUsers")), want={"lb": "yes"})
 
     # Two regions behind one load balancer: does it leave the one that fails?
-    def regions(near={}, far={}, blocks=({}, {}), classic=None, internal=False, of=service, by=None, **backend):
-        both = [of("api", region=R1, **near), of("api", region=R2, **far)]
+    def regions(near={}, far={}, blocks=({}, {}), classic=None, internal=False, of=service, by=None, third=None, scheme="EXTERNAL", by_path=False, **backend):
+        """`third`: a service in one more region. `classic`: which part of the load balancer has the `scheme`, 0 the backend service, 3 the rule."""
+        each = [near, far] + ([] if third is None else [third])
         key = by or ("cloud_run" if of is service else "cloud_function")
-        negs = [group(f"n{i}", region, **{key: {"service" if key == "cloud_run" else "function": "api", **b}}) for i, (region, b) in enumerate(zip((R1, R2), blocks))]
-        made = balancer("lb", negs, internal, backend.pop("iap", None))
+        negs = [group(f"n{i}", region, **{key: {"service" if key == "cloud_run" else "function": "api", **b}}) for i, (region, b) in enumerate(zip((R1, R2, R3)[:len(each)], [*blocks, {}]))]
+        made = balancer("lb", negs, internal, backend.pop("iap", None), by_path)
         made[0]["values"].update(backend)
         if classic is not None:
-            made[classic]["values"]["load_balancing_scheme"] = "EXTERNAL"
-        return [*both, *negs, *made]
+            made[classic]["values"]["load_balancing_scheme"] = scheme
+        return [*(of("api", region=region, **more) for region, more in zip((R1, R2, R3), each)), *negs, *made]
 
     def told(probe=True, whole=1, revision=0, front=False):
         box = {"image": "gcr.io/x/y:1", "env": [], "readiness_probe": [{"http_get": [{"path": "/"}]}] if probe else []}
         return dict(scaling=[{"min_instance_count": whole}], template=[{"service_account": email("run"), "volumes": [], "scaling": [{"min_instance_count": revision}],
                     "containers": [box, *([{**box, "ports": [{"container_port": 80}], "readiness_probe": []}] if front else [])]}])
+
+    def beside(ports, probe=True):
+        """The first container has the probe, a second one has none. `ports`: which of them has the ports."""
+        more = told(probe, front=True)
+        for i, box in enumerate(more["template"][0]["containers"]):
+            box["ports"] = [{"container_port": 80}] if i == ports else []
+        return more
+
+    def ejects(share=50, errors=100, gateway=0):
+        return dict(outlier_detection=[{"enforcing_consecutive_errors": errors, "enforcing_consecutive_gateway_failure": gateway, "max_ejection_percent": share}])
+
+    well, far_only = dict(near=told(), far=told()), dict(far=told())
+    needs = lambda what, n, resources: case("regions: " + what, resources, want={"needs": str(n)})
+    needs("nothing moves the load balancer", 2, regions())
+    needs("three, and nothing moves it", 3, regions(third={}))
+    # Whether it can leave a region at all, each with what would move it otherwise.
+    for how, moves in (("service health", well), ("outlier detection", ejects())):
+        needs(how, 1, regions(**moves))
+        needs(how + ", across regions and internal", 1, regions(**moves, load_balancing_scheme="INTERNAL_MANAGED"))
+        needs(how + ", a regional backend service", 2, regions(**moves, internal=True))
+        needs(how + ", IAP", 2, regions(**moves, iap=True))
+        needs(how + ", IAP off", 1, regions(**moves, iap=False))
+        for scheme in ("EXTERNAL", None):
+            needs(f"{how}, a backend service of the scheme {scheme}", 2, regions(**moves, classic=0, scheme=scheme))
+            needs(f"{how}, a rule of the scheme {scheme}", 2, regions(**moves, classic=3, scheme=scheme))
+        needs(how + ", a backend service of another scheme", 2, regions(**moves, load_balancing_scheme="INTERNAL_SELF_MANAGED"))
+    old = lambda name: res("google_compute_global_forwarding_rule", "old", name="old", project=P, target=API + f"projects/{P}/global/targetHttpsProxies/{name}", load_balancing_scheme="EXTERNAL")
+    needs("a classic rule beside the other", 2, [*regions(**well), old("lb")])
+    needs("a classic rule that leads elsewhere", 1, [*regions(**well), old("other")])
+    by_path = regions(**well, classic=3, by_path=True)
+    next(r for r in by_path if r["type"] == "google_compute_url_map")["values"]["default_service"] = API + f"projects/{P}/global/backendServices/other"
+    by_path[-3]["values"]["path_matcher"][0]["default_service"] = None
+    needs("a classic rule that leads to it by a path alone", 2, by_path)
+    weighted = regions(**well, classic=3)
+    weighted[-3]["values"].update(default_service=None, default_route_action=[{"weighted_backend_services": [{"backend_service": weighted[-4]["values"]["id"], "weight": 100}]}])
+    needs("a classic rule that leads to it by a weight", 2, weighted)
+    # Cloud Run service health.
+    needs("service health in three", 1, regions(**well, third=told()))
+    needs("service health in two of three", 3, regions(**well, third={}))
+    needs("a probe on one alone", 2, regions(**far_only))
+    needs("no probe, and instances", 2, regions(near=told(probe=False), far=told()))
+    needs("a probe, and no instance that always runs", 2, regions(near=told(whole=0), far=told()))
+    needs("a probe, and a minimum that is null", 2, regions(near=told(whole=None, revision=None), far=told()))
+    needs("the minimum of the revision", 1, regions(near=told(whole=0, revision=1), far=told(whole=None, revision=2)))
+    needs("a probe beside the container with ports", 2, regions(near=beside(1), far=told()))
+    needs("a probe on the container with ports", 1, regions(near=beside(0), far=told()))
+    needs("several containers, and none has ports", 2, regions(near=beside(None), far=told()))
+    newest = lambda percent=100: {"type": LATEST, "revision": None, "percent": percent, "tag": None}
+    older = lambda percent, **more: {"type": PINNED, "revision": "api-00001-abc", "percent": percent, "tag": None, **more}
+    for what, n, traffic in (("to the newest revision alone", 1, [newest()]), ("that is not said", 1, []), ("to an older revision alone", 2, [older(100)]), ("to an older revision in part", 2, [newest(99), older(1)]),
+                             ("to an older revision of 0", 1, [newest(), older(0, tag="old")]), ("to an older revision of null", 1, [newest(), older(None, tag="old")]),
+                             ("to a revision without a name", 2, [older(100, revision=None)])):
+        needs("service health, and traffic " + what, n, regions(near=told(), far={**told(), "traffic": traffic}))
+    needs("outlier detection, and traffic to an older revision", 1, regions(**ejects(), far={"traffic": [older(100)]}))
+    needs("service health, and a tag", 2, regions(**well, blocks=({"tag": "blue"}, {})))
+    needs("service health, and a mask beside the name", 2, regions(**well, blocks=({}, {"url_mask": "x/<service>"})))
+    needs("service health, and an empty tag and mask", 1, regions(**well, blocks=({"tag": "", "url_mask": ""}, {"tag": None})))
+    needs("functions", 2, regions(of=function))
+    needs("the services of functions", 2, regions(of=function, by="cloud_run"))
+    needs("service health, and a third that the state does not show", 2, [r for r in regions(**well, third=told()) if r["address"] != f"{RUN}.api_shop_us_west1"])
+    # Outlier detection. The share covers whole regions alone, and one stays needed.
+    for share, two, three in ((None, 2, 3), (0, 2, 3), (10, 2, 3), (33, 2, 3), (34, 2, 2), (49, 2, 2), (50, 1, 2), (66, 1, 2), (67, 1, 1), (99, 1, 1), (100, 1, 1)):
+        needs(f"outlier detection of {share}", two, regions(**ejects(share)))
+        needs(f"outlier detection of {share}, in three", three, regions(**ejects(share), third={}))
+    for errors, gateway, n in ((None, None, 1), (100, None, 1), (None, 100, 1), (0, 100, 1), (5, 0, 1), (0, 0, 2), (0, None, 2), (None, 0, 2)):
+        needs(f"outlier detection that enforces {errors} and {gateway}", n, regions(**ejects(50, errors, gateway)))
+    needs("outlier detection of functions", 1, regions(**ejects(), of=function))
+    needs("outlier detection, and a tag", 1, regions(**ejects(), blocks=({"tag": "blue"}, {})))
+    needs("outlier detection of 10, and service health", 1, regions(**well, **ejects(10)))
+    needs("outlier detection that enforces nothing, and service health", 1, regions(**well, **ejects(50, 0, 0)))
+    needs("outlier detection of 34 in three, and service health in two", 2, regions(**well, **ejects(34), third={}))
+    needs("outlier detection, and a mask beside the name", 1, regions(**ejects(), blocks=({}, {"url_mask": "x/<service>"})))
+    for how, moves in (("service health", well), ("outlier detection", ejects())):
+        loose = [r for r in regions(**moves) if r["address"] != NEG + ".n1"]
+        next(r for r in loose if r["type"] == NEG)["values"]["region"] = None
+        loose[-4]["values"]["backend"].pop()
+        needs(how + ", one group that does not say its region", 2, loose)
+    # A group that names none beside one that does.
+    masked = ({}, {"service": None, "url_mask": "x/<service>"})
+    needs("a mask beside", "all", regions(blocks=masked))
+    needs("a mask beside, with service health and outlier detection", "all", regions(**well, **ejects(100), blocks=masked))
 
     case("a group with a mask", [api, fn, service("far", email("w"), R2), group("n", cloud_run={"service": None, "url_mask": "x/<service>"})], want={"api": "?", "on_order": "?", "far": "-"})
     case("a group with a name of null", [api, fn, group("n", cloud_function={"function": None, "url_mask": None})], want={"api": "-", "on_order": "?"})
@@ -2669,7 +2835,12 @@ row: who sets the policy of the project|row: who sets the policy of a folder|row
 row: an ID token of an account that may call|row: pubsub.topics.update|row: pubsub.subscriptions.update on the subscription|row: pubsub.subscriptions.update on what it lies in
 entitlement: on a service|entitlement: on a function|entitlement: on a topic|entitlement: on an account that may call|entitlement: does not say its roles or its parent
 load balancer: IAP on the backend service, not open|name: a function of Firebase Hosting|endpoint group: serverless_deployment|endpoint group: serverless_deployment without a name
-push: the audience is another service"""
+push: the audience is another service
+failover: the backend service is of one region|failover: the backend service is of a classic load balancer|failover: a classic rule leads to it|failover: IAP is on it|failover: by service health
+failover: no service health, a tag|failover: no service health, a mask|failover: no service health, a service that the state does not show|failover: no service health, a function|failover: no service health, no probe
+failover: no service health, no probe on the container with ports|failover: no service health, no instance that always runs|failover: no service health, traffic to an older revision|failover: no outlier detection
+failover: outlier detection that enforces nothing|failover: outlier detection that does not say its share|failover: outlier detection whose share covers no region
+failover: outlier detection whose share covers some of the regions|failover: outlier detection whose share covers all but one"""
 WANTED = [row for line in ROWS.splitlines() for row in line.split("|")]
 
 

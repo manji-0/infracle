@@ -236,7 +236,7 @@ impl<'a> Gcp<'a> {
                 }
             }
             backends.push((service, instances));
-            let behind = groups::behind(ids, service, &groups).0;
+            let (behind, alone) = groups::behind(ids, service, &groups);
             let mut members: Vec<Address> = Vec::new();
             for i in behind.iter().flat_map(|g| &g.members) {
                 let address = &callees[*i].of.address;
@@ -245,7 +245,7 @@ impl<'a> Gcp<'a> {
                 }
             }
             let unnamed = behind.iter().filter(|g| g.unnamed);
-            let needed = failover::needed(ids, service, &behind, &callees, members.len());
+            let needed = failover::needed(ids, service, (&behind, alone), &callees, members.len());
             serverless.insert(
                 &service.address,
                 Serverless {
