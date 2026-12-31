@@ -994,7 +994,7 @@ fn a_public_database_whose_subnets_the_state_does_not_hold_is_reached_from_its_v
         on("Primary"),
         "uncertain(SubnetP), uncertain(VpcMain), uncertain(Internet)"
     );
-    assert_eq!(on("Standby"), "SubnetQ, uncertain(Internet)");
+    assert_eq!(on("Standby"), "uncertain(SubnetQ), uncertain(Internet)");
     assert_eq!(verdict(&found, "DbInstanceDbPrimary"), "unmet");
     let left = "override DbInstanceDbStandby { attaches: [SubnetP] }";
     let said = drift(&found, left, &found);
@@ -1375,12 +1375,15 @@ fn the_zone_of_a_standby_that_the_state_does_not_hold_may_be_written() {
             "in: ApNortheast1a, attaches: [SubnetA]",
             "the zone of the primary",
         ),
-        ("in: ApNortheast1e", "the group has no subnet there"),
-        ("in: Osaka1a", "another region"),
-        ("in: ByHand", "no zone of AWS has this name"),
+        (
+            "in: ApNortheast1e, attaches: []",
+            "the group has no subnet there",
+        ),
+        ("in: Osaka1a, attaches: []", "another region"),
+        ("in: ByHand, attaches: []", "no zone of AWS has this name"),
         ("in: []", "it is in the region"),
         (
-            "in: [ApNortheast1c, ApNortheast1d], attaches: [SubnetC, SubnetD]",
+            "in: [ApNortheast1c, ApNortheast1e], attaches: [SubnetC]",
             "it is in one zone",
         ),
     ] {
@@ -1394,7 +1397,7 @@ fn the_zone_of_a_standby_that_the_state_does_not_hold_may_be_written() {
 
     // The state does not show every subnet of the group, so the zone may be one that it does not name.
     let found = database(&["a", "c", "d", "x"], &three);
-    assert!(agrees(&found, &standby("in: ApNortheast1e")));
+    assert!(agrees(&found, &standby("in: ApNortheast1e, attaches: []")));
     assert!(agrees(
         &found,
         &standby("in: ApNortheast1c, attaches: [SubnetC]")
@@ -1404,8 +1407,8 @@ fn the_zone_of_a_standby_that_the_state_does_not_hold_may_be_written() {
         &found,
         &standby("in: ApNortheast1a, attaches: [SubnetA]")
     ));
-    assert!(!agrees(&found, &standby("in: Osaka1a")));
-    assert!(!agrees(&found, &standby("in: ByHand")));
+    assert!(!agrees(&found, &standby("in: Osaka1a, attaches: []")));
+    assert!(!agrees(&found, &standby("in: ByHand, attaches: []")));
     // A subnet that no declaration writes is the one finding of its cause.
     let before = database(&["a", "c", "d", "x"], &three[..1]);
     let zone = "const ApNortheast1d: Zone = { label: \"ap-northeast-1d\", in: ApNortheast1 }\n";
@@ -1417,7 +1420,10 @@ fn the_zone_of_a_standby_that_the_state_does_not_hold_may_be_written() {
     );
     // A member that the model adds is compared as before: the zones are not taken.
     let more = "\nconst More: Component = { label: \"m\", type: \"rdbms\", in: ApNortheast1e, fulfils: [DbInstanceDb] }";
-    assert!(!agrees(&found, &(standby("in: ApNortheast1e") + more)));
+    assert!(!agrees(
+        &found,
+        &(standby("in: ApNortheast1e, attaches: []") + more)
+    ));
 }
 
 #[test]
@@ -1554,4 +1560,97 @@ const Far: Zone = { label: \"us-east1-b\", in: Us }";
         );
     }
     assert!(!agrees(&one, "SqlDatabaseInstanceDb", "Far"));
+}
+
+/// The standby is in a zone of the subnet group, and the state does not say which: the database stops when the zone of
+/// the primary and any zone that may be the standby's are lost.
+#[test]
+fn a_standby_is_read_as_in_each_zone_it_may_be_in() {
+    let import = |named: &[&str], held: &[&str]| {
+        let values = json!({"id": "db", "availability_zone": "ap-northeast-1a", "region": "ap-northeast-1",
+                            "multi_az": true, "db_subnet_group_name": "g", "publicly_accessible": false,
+                            "vpc_security_group_ids": []});
+        let mut all = vec![
+            group_of("aws_db_subnet_group", named),
+            resource("aws_db_instance.db", values),
+            // A zone of another region is none that it may be in.
+            resource(
+                "aws_subnet.far",
+                json!({"id": "subnet-far", "vpc_id": "vpc-8", "availability_zone": "ap-northeast-3a",
+                       "region": "ap-northeast-3"}),
+            ),
+        ];
+        all.extend(
+            held.iter()
+                .map(|z| subnet_in(z, &format!("ap-northeast-1{z}"))),
+        );
+        import(all).stands()
+    };
+    let survives = |found: &Imported, settled: &str, lost: &str| {
+        let zones: String = ["a", "c", "d"]
+            .iter()
+            .filter(|z| !found.text.contains(&format!("const ApNortheast1{z}: Zone")))
+            .map(|z| format!("const ApNortheast1{z}: Zone = {{ label: \"ap-northeast-1{z}\", in: ApNortheast1 }}\n"))
+            .collect();
+        let lost: Vec<String> = lost.chars().map(|z| format!("ApNortheast1{z}")).collect();
+        let lost = lost.join(", ");
+        let said = found.verdict(&format!(
+            "{zones}{settled}\nconst App: Service = {{ label: \"a\", requires: [DbInstanceDb] }}\nconst Lost: Scenario = {{ label: \"l\", fails: [{lost}] }}\nsurvives(App, Lost)\n"
+        ));
+        said.starts_with("met")
+    };
+    let settled = "override DbInstanceDbStandby { in: ApNortheast1c, attaches: [SubnetC] }";
+
+    let three = import(&["a", "c", "d"], &["a", "c", "d"]);
+    three.has(
+        "in: [ApNortheast1c, ApNortheast1d], attaches: [uncertain(SubnetC), uncertain(SubnetD)]",
+    );
+    three.has("the standby is read as in each of ap-northeast-1c, ap-northeast-1d");
+    for (lost, met) in [
+        ("a", true),
+        ("c", true),
+        ("cd", true),
+        ("ac", false),
+        ("ad", false),
+    ] {
+        assert_eq!(survives(&three, "", lost), met, "{lost}");
+    }
+    assert!(survives(&three, settled, "ad") && !survives(&three, settled, "ac"));
+    // A file from before this has the region there.
+    let old = three.text.replace(
+        "in: [ApNortheast1c, ApNortheast1d], attaches: [uncertain(SubnetC), uncertain(SubnetD)]",
+        "in: ApNortheast1",
+    );
+    assert_ne!(old, three.text);
+    std::fs::write(three.path("generated.infra"), &old).unwrap();
+    assert!(drift(&three, "", &three).contains("member zones"));
+
+    // One other zone is there, and one subnet of the group is not: the standby may be in a third zone.
+    let part = import(&["a", "c", "x"], &["a", "c"]);
+    part.has("in: ApNortheast1c, attaches: [uncertain(SubnetC)]");
+    part.has("and has subnets that the state does not hold; the standby is read as in each of ap-northeast-1c");
+    assert!(survives(&part, "", "a") && !survives(&part, "", "ac"));
+    assert!(agrees(
+        &part,
+        "override DbInstanceDbStandby { in: ApNortheast1d, attaches: [] }"
+    ));
+    // A file from before this says the same zone, and stands.
+    let old = part.text.replace("uncertain(SubnetC)", "SubnetC");
+    assert_ne!(old, part.text);
+    std::fs::write(part.path("generated.infra"), &old).unwrap();
+    assert!(!drift(&part, "", &part).contains("[Drift"));
+
+    // That zone is one that the state names elsewhere, by a subnet that is not in the group.
+    let part = import(&["a", "c", "x"], &["a", "c", "d"]);
+    part.has("in: [ApNortheast1c, ApNortheast1d], attaches: [uncertain(SubnetC)]");
+    assert!(survives(&part, "", "a") && !survives(&part, "", "ad"));
+    assert!(survives(&part, settled, "ad"));
+    let none = import(&["x", "y"], &["d"]);
+    none.has("in: ApNortheast1d, fulfils");
+    assert!(!survives(&none, "", "ad"));
+
+    // The whole group is there, and one zone is left.
+    let two = import(&["a", "c"], &["a", "c"]);
+    two.has("in: ApNortheast1c, attaches: [SubnetC]");
+    two.lacks("the standby zone is not in the state");
 }

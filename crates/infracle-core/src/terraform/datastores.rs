@@ -376,7 +376,6 @@ fn primary_in_one_of(
          these zones stops the group; an override of the `in` and the `attaches` of the node settles it",
         r.address
     ));
-    let places: Result<Vec<Place>, BuildError> = known.iter().map(|z| p.zone(r, z)).collect();
     let mut networks = unread.networks;
     if !is_open {
         networks.retain(|z, _| known.contains(z.as_str()));
@@ -384,16 +383,35 @@ fn primary_in_one_of(
     for zone in known {
         networks.entry(zone.to_string()).or_default();
     }
-    let zone = UnreadZone {
-        region: r.attrs.text("region").map(str::to_string),
+    let unread = UnreadZone {
         networks,
         is_one_of_them: !is_open || unread.is_one_of_them,
-        apart_from: None,
         is_one_of_those_written: true,
+        ..UnreadZone::default()
     };
-    let attaches = zone.networks.values().flatten().cloned();
-    let attaches: Vec<Target> = attaches.map(Target::MayBeOn).collect();
-    let mut fields = vec![Field::In(places?), Field::ZoneUnread(zone)];
+    in_each_of(p, r, known, unread)
+}
+
+/// The `in` and the `attaches` of a part of `r` that is in one of `zones`, or in another that `unread` leaves open: it is
+/// in each of `zones`, and may be on the subnets of each zone it may be in. The loss of any of them reaches it, as the
+/// loss of the real one does, and no flow counts on a subnet.
+pub(super) fn in_each_of(
+    p: &mut Pass<'_>,
+    r: &Resource,
+    zones: &BTreeSet<&str>,
+    unread: UnreadZone,
+) -> Result<Vec<Field>, BuildError> {
+    let places: Result<Vec<Place>, BuildError> = zones.iter().map(|z| p.zone(r, z)).collect();
+    let there = unread.networks.iter();
+    let there = there.filter(|(zone, _)| unread.apart_from.as_ref() != Some(*zone));
+    let attaches: Vec<Target> = there
+        .flat_map(|(_, on)| on.iter().cloned().map(Target::MayBeOn))
+        .collect();
+    let unread = UnreadZone {
+        region: r.attrs.text("region").map(str::to_string),
+        ..unread
+    };
+    let mut fields = vec![Field::In(places?), Field::ZoneUnread(unread)];
     if !attaches.is_empty() {
         fields.push(Field::Attaches(attaches));
     }

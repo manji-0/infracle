@@ -1067,6 +1067,17 @@ fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     Ok(())
 }
 
+/// The zones of the region of `r` that some resource of the state is in.
+fn zones_of_region<'a>(r: &Resource, ids: &Ids<'a>) -> BTreeSet<&'a str> {
+    let Some(region) = r.attrs.text("region") else {
+        return BTreeSet::new();
+    };
+    let all = ids.resources().iter();
+    all.filter_map(|o| o.attrs.text("availability_zone"))
+        .filter(|zone| zone.starts_with(region))
+        .collect()
+}
+
 fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let primary_zone = require(r, "availability_zone")?;
     let group = datastores::subnet_group(
@@ -1121,22 +1132,41 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         .iter()
         .filter_map(|s| s.attrs.text("availability_zone"))
         .collect();
-    let others: Vec<&str> = zones
+    let is_whole = !subnets.is_empty() && subnets.len() == named.len();
+    // A subnet of the group that is not there may be in any zone of the region: in each that the state names somewhere.
+    let elsewhere = match is_whole {
+        true => BTreeSet::new(),
+        false => zones_of_region(r, p.ids),
+    };
+    let others: BTreeSet<&str> = zones
         .iter()
         .copied()
+        .chain(elsewhere)
         .filter(|z| *z != primary_zone)
         .collect();
-    let standby_zone = match others.as_slice() {
-        [only] => Some(*only),
-        _ => {
-            p.note(format!(
-                "{}: the standby zone is not in the state; the subnet group spans {}",
-                r.address,
-                zones.iter().copied().collect::<Vec<_>>().join(", ")
-            ));
-            None
-        }
-    };
+    let standby_zone = others
+        .first()
+        .copied()
+        .filter(|_| is_whole && others.len() == 1);
+    if standby_zone.is_none() {
+        let spans = zones.iter().copied().collect::<Vec<_>>().join(", ");
+        let rest = match is_whole {
+            true => "",
+            false => ", and has subnets that the state does not hold",
+        };
+        let read = match others.is_empty() {
+            true => String::new(),
+            false => format!(
+                "; the standby is read as in each of {}, so the loss of any of them with the zone of the primary stops the \
+                 database; an override of its `in` and its `attaches` settles it",
+                others.iter().copied().collect::<Vec<_>>().join(", ")
+            ),
+        };
+        p.note(format!(
+            "{}: the standby zone is not in the state; the subnet group spans {spans}{rest}{read}",
+            r.address
+        ));
+    }
     p.note(format!(
         "{}: switchover 120s is AWS's typical failover time, not an upper bound; \
          meetsRto reads it as one, so replace it with a bound you can stand behind",
@@ -1169,14 +1199,22 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
                 }
             }
             None => {
-                let why = "the state has no zone for the standby";
                 let known = UnreadZone {
                     networks: datastores::by_zone(&subnets),
-                    is_one_of_them: !subnets.is_empty() && subnets.len() == named.len(),
+                    is_one_of_them: is_whole,
                     apart_from: Some(primary_zone.to_string()),
                     ..UnreadZone::default()
                 };
-                fields.extend(p.zone_unknown(r, "standby", why, known));
+                if others.is_empty() {
+                    let why = "the state has no zone for the standby";
+                    fields.extend(p.zone_unknown(r, "standby", why, known));
+                } else {
+                    let mut own = datastores::in_each_of(p, r, &others, known)?;
+                    if let Some(Field::Attaches(on)) = own.last_mut().filter(|_| is_public) {
+                        on.push(Target::Internet(Proof::Assumed));
+                    }
+                    fields.extend(own);
+                }
             }
         }
         fields.push(Field::Fulfils(vec![Fulfil {
