@@ -974,8 +974,143 @@ fn cache_nodes_without_a_preferred_zone_are_in_the_region_with_a_note() {
         );
     }
     assert!(g.text.contains(
-        "preferred_cache_cluster_azs names no zone for node 1, so the node is in the region ap-northeast-1"
+        "the state names no zone for node 1, so the node is in the region ap-northeast-1"
     ));
+}
+
+/// The provider reads the zones of the nodes back into `node_group_configuration`, also for a group without shards.
+/// `preferred_cache_cluster_azs` stays as the configuration wrote it.
+#[test]
+fn the_zones_of_a_cache_without_shards_are_those_the_provider_reads_back() {
+    let group = |primary: &str, replicas: &[&str], count: usize| {
+        let zone = |z: &&str| format!("ap-northeast-1{z}");
+        let primary = if primary.is_empty() {
+            String::new()
+        } else {
+            zone(&primary)
+        };
+        json!([{ "node_group_id": "0001", "slots": "", "replica_count": count, "primary_availability_zone": primary,
+                 "replica_availability_zones": replicas.iter().map(zone).collect::<Vec<_>>(),
+                 "primary_outpost_arn": "", "replica_outpost_arns": [] }])
+    };
+    let import = |failover: bool, asked: Value, held: Value| {
+        let mut s = state(AWS);
+        let v = values(&mut s, CACHE);
+        v["multi_az_enabled"] = json!(false);
+        v["automatic_failover_enabled"] = json!(failover);
+        v["preferred_cache_cluster_azs"] = asked;
+        v["num_node_groups"] = json!(1);
+        v["node_group_configuration"] = held;
+        Generated::new(AWS_SAMPLE, &s)
+    };
+    let node = |g: &Generated, n: usize| {
+        let decl = g.decl(&format!("ElasticacheReplicationGroupMainNode{n}"));
+        let place = decl.split(" in: ").nth(1).unwrap();
+        place.split(", ").next().unwrap().to_string()
+    };
+    let survives = |g: &Generated, zone: &str| {
+        let run = g.verify();
+        verdict(&run, &format!("survives(Orders, Lose{zone})")).starts_with("met")
+    };
+    let both = || json!(["ap-northeast-1a", "ap-northeast-1c"]);
+
+    let g = import(true, json!([]), group("a", &["c"], 1));
+    assert_eq!(
+        (node(&g, 1), node(&g, 2)),
+        ("ApNortheast1a".into(), "ApNortheast1c".into())
+    );
+    assert!(survives(&g, "A"));
+    // Both nodes are in one zone, whatever the configuration asked for.
+    for asked in [json!([]), both()] {
+        let g = import(true, asked, group("a", &["a"], 1));
+        assert_eq!(
+            (node(&g, 1), node(&g, 2)),
+            ("ApNortheast1a".into(), "ApNortheast1a".into())
+        );
+        assert!(!survives(&g, "A"));
+        assert!(survives(&g, "C"));
+    }
+    // A node that the block leaves out is where the configuration asked for it, else in the region.
+    let g = import(true, both(), group("a", &[], 1));
+    assert_eq!(
+        (node(&g, 1), node(&g, 2)),
+        ("ApNortheast1a".into(), "ApNortheast1c".into())
+    );
+    let g = import(true, json!([]), group("a", &[], 1));
+    assert_eq!(
+        (node(&g, 1), node(&g, 2)),
+        ("ApNortheast1a".into(), "ApNortheast1".into())
+    );
+    assert!(
+        g.text.contains("the state names no zone for node 2"),
+        "{}",
+        g.text
+    );
+    let g = import(false, both(), group("", &["c"], 1));
+    assert_eq!(node(&g, 1), "ApNortheast1a");
+
+    // A model of nodes in two zones, and one from before the block was read, differ from a state that names one.
+    let now = import(true, both(), group("a", &["a"], 1));
+    let before = import(true, json!([]), json!([]));
+    for (model, found) in [
+        (
+            import(true, both(), json!([])),
+            "model [`ap-northeast-1a`, `ap-northeast-1c`], state [`ap-northeast-1a`]",
+        ),
+        (
+            before,
+            "model [`ap-northeast-1`], state [`ap-northeast-1a`]",
+        ),
+    ] {
+        let run = infracle(&["drift", &model.intent(), &now.state()]);
+        assert!(
+            run.stdout.contains(&format!("member zones: {found}")),
+            "{}",
+            run.stdout
+        );
+    }
+
+    // Without failover, only the primary counts, and the provider takes the first node for it.
+    let unsure = "does not say which is the primary";
+    let g = import(false, both(), group("c", &["a"], 1));
+    assert_eq!(node(&g, 1), "ApNortheast1c");
+    assert!(!survives(&g, "C"));
+    assert!(g.text.contains(unsure), "{}", g.text);
+    let g = import(false, both(), group("c", &["c"], 1));
+    assert!(!g.text.contains(unsure), "{}", g.text);
+}
+
+/// The block alone gives one node its zone and its type, and the nodes of a Multi-AZ group theirs.
+#[test]
+fn the_block_that_the_provider_reads_back_gives_the_types_of_a_cache() {
+    let with = |count: usize, replicas: Value| {
+        let mut s = state(AWS);
+        let v = values(&mut s, CACHE);
+        v["num_cache_clusters"] = json!(count);
+        v["preferred_cache_cluster_azs"] = Value::Null;
+        v["node_group_configuration"] = json!([{ "node_group_id": "0001", "slots": "", "replica_count": count - 1,
+            "primary_availability_zone": "ap-northeast-1a", "replica_availability_zones": replicas }]);
+        Generated::new(AWS_SAMPLE, &s)
+    };
+    let one = with(1, json!([]));
+    let node = one.decl("ElasticacheReplicationGroupMainNode1");
+    assert!(
+        node.contains(": ElastiCacheSingleAz = ") && node.contains("in: ApNortheast1a"),
+        "{node}"
+    );
+    for (zone, survives) in [("ap-northeast-1c", "met"), ("ap-northeast-1a", "unmet")] {
+        let two = with(2, json!([zone]));
+        assert!(two
+            .decl("ElasticacheReplicationGroupMain")
+            .contains(": ElastiCacheMultiAz = "));
+        let run = two.verify();
+        assert!(
+            verdict(&run, "survives(Orders, LoseA)").starts_with(survives),
+            "{zone}: {}{}",
+            run.stdout,
+            run.stderr
+        );
+    }
 }
 
 /// One node with no zone is a cache in the region, not an `ElastiCacheSingleAz`, which must be in

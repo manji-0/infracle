@@ -260,7 +260,7 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
         .max(1) as usize;
     let automatic = r.attrs.flag("automatic_failover_enabled") == Some(true);
     let failover = nodes >= 2 && automatic;
-    let azs = r.attrs.texts("preferred_cache_cluster_azs");
+    let zones = node_zones(r, nodes);
     let subnets = subnets_of(p, CACHE_SUBNET_GROUP, r, r.attrs.text("subnet_group_name"));
     let unread = node_zone(p, r, &subnets);
     let (ty, fields) = if failover {
@@ -302,10 +302,18 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
         ));
     }
     let members = if failover { nodes } else { 1 };
-    for n in 0..members {
+    let known: BTreeSet<&str> = zones.iter().copied().flatten().collect();
+    if members < nodes && known.len() > 1 {
+        p.note(format!(
+            "{}: the state names {} for its nodes, and does not say which is the primary: the first is read as it, so the \
+             loss of another zone does not reach the group",
+            r.address,
+            known.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    for (n, zone) in zones.into_iter().enumerate().take(members) {
         let mut fields = Vec::new();
         // `ElastiCacheSingleAz` is `in` a zone: a node whose zone is not known is a cache.
-        let zone = azs.get(n);
         let ty = if nodes == 1 && zone.is_some() {
             Ty::Preset(Preset::ElastiCacheSingleAz)
         } else {
@@ -321,10 +329,7 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
                 }
             }
             None => {
-                let why = format!(
-                    "preferred_cache_cluster_azs names no zone for node {}",
-                    n + 1
-                );
+                let why = format!("the state names no zone for node {}", n + 1);
                 fields.extend(p.zone_unknown(r, "node", &why, unread.clone()));
             }
         }
@@ -332,6 +337,23 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
         p.declare_part(&role, &format!("Node{}", n + 1), r, ty, fields);
     }
     Ok(())
+}
+
+/// The zones of the `count` nodes of a group without shards, the primary first. The provider reads
+/// `node_group_configuration` back from every group, and so where its nodes are. `preferred_cache_cluster_azs` is what the
+/// configuration asked for at the creation, and stays as it was written: it counts for a node that the block leaves out.
+fn node_zones(r: &Resource, count: usize) -> Vec<Option<&str>> {
+    let read_back = match r.attrs.blocks("node_group_configuration").len() {
+        1 => shards_of(r, 1).into_iter().flat_map(|s| s.zones).collect(),
+        _ => Vec::new(),
+    };
+    let asked_for = r.attrs.texts("preferred_cache_cluster_azs");
+    (0..count)
+        .map(|n| {
+            let own = read_back.get(n).copied().flatten();
+            own.or(asked_for.get(n).copied())
+        })
+        .collect()
 }
 
 /// The note that a group of a global datastore is declared as its own region's.
