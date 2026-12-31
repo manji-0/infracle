@@ -11,7 +11,8 @@ use super::gcp;
 use super::hybrid;
 use super::position::{Listed, Rest};
 use super::skeleton::{
-    Field, Fulfil, Identity, Place, Preset, Proof, RouteEntry, RouteKey, Target, Ty, Wrap,
+    Field, Fulfil, Identity, Place, Preset, Proof, RouteEntry, RouteKey, Target, Ty, UnreadZone,
+    Wrap,
 };
 use super::state::{Address, Attrs, Resource};
 use super::stores;
@@ -892,28 +893,25 @@ fn nat_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
 /// (`availability_mode = "regional"`): on that subnet, which is declared by its id, or on the VPC. Routes go through
 /// it, so it needs a network that it is on for certain (docs/terraform.md, What a state only names).
 fn nat_gateway_outside(r: &Resource, p: &mut Pass<'_>) -> Vec<Field> {
-    let (id, place, on) = if let Some(id) = r.attrs.text("subnet_id") {
+    let (id, mut fields, on) = if let Some(id) = r.attrs.text("subnet_id") {
         let why = "the state does not hold its subnet";
-        let place = p.zone_unknown(r, "NAT gateway", why);
+        let place = p.zone_unknown(r, "NAT gateway", why, UnreadZone::default());
         (id, place, p.outside_network(id, "OutsideSubnet"))
     } else if let Some(id) = r.attrs.text("vpc_id") {
         let on = match p.resolve(r, "vpc_id", "aws_vpc") {
             Some(vpc) => Target::Resource(vpc.address.clone()),
             None => p.outside_network(id, "OutsideVpc"),
         };
-        (id, p.region(r).ok(), on)
+        let place = p.region(r).ok().map(|region| Field::In(vec![region]));
+        (id, place.into_iter().collect(), on)
     } else {
         return Vec::new();
     };
     let is_public = r.attrs.text("connectivity_type") != Some("private");
     let internet = is_public && on_the_internet(r, &[id], p);
     let internet = internet.then_some(Target::Internet(Proof::Assumed));
-    let attaches = [on].into_iter().chain(internet).collect();
-    let place = place.map(|place| Field::In(vec![place]));
-    place
-        .into_iter()
-        .chain([Field::Attaches(attaches)])
-        .collect()
+    fields.push(Field::Attaches([on].into_iter().chain(internet).collect()));
+    fields
 }
 
 /// The target group is the role of the instances the load balancer sends to; an instance
@@ -1172,9 +1170,13 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
             }
             None => {
                 let why = "the state has no zone for the standby";
-                if let Some(region) = p.zone_unknown(r, "standby", why) {
-                    fields.push(Field::In(vec![region]));
-                }
+                let known = UnreadZone {
+                    networks: datastores::by_zone(&subnets),
+                    is_one_of_them: !subnets.is_empty() && subnets.len() == named.len(),
+                    apart_from: Some(primary_zone.to_string()),
+                    ..UnreadZone::default()
+                };
+                fields.extend(p.zone_unknown(r, "standby", why, known));
             }
         }
         fields.push(Field::Fulfils(vec![Fulfil {

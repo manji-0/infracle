@@ -22,7 +22,7 @@ use super::secrets::{self, Unlocks};
 use super::security;
 use super::skeleton::{
     entry_label, Assumed, Decl, DeclName, Field, Fulfil, Hold, Identity, Kind, NotModeled, Place,
-    Preset, RouteEntry, RouteKey, Skeleton, Stand, Target, Ty, Wrap,
+    Preset, RouteEntry, RouteKey, Skeleton, Stand, Target, Ty, UnreadZone, Wrap,
 };
 use super::state::{is_google_limit, Address, Resource, State};
 use infracle_syntax::escape;
@@ -900,8 +900,14 @@ impl<'a> Pass<'a> {
 
     /// For a part of `r` whose zone the state does not hold: its region, when the state names
     /// it, so that the loss of the region reaches the part (audit C6), with a note. `what` names
-    /// the part, `why` says why its zone is not known.
-    pub(super) fn zone_unknown(&mut self, r: &Resource, what: &str, why: &str) -> Option<Place> {
+    /// the part, `why` says why its zone is not known, and `known` what the state says of it besides the region.
+    pub(super) fn zone_unknown(
+        &mut self,
+        r: &Resource,
+        what: &str,
+        why: &str,
+        known: UnreadZone,
+    ) -> Vec<Field> {
         let region = r.attrs.text("region");
         self.note(match region {
             Some(region) => format!(
@@ -910,9 +916,11 @@ impl<'a> Pass<'a> {
             ),
             None => format!("{}: {why}; the {what} has no `in`", r.address),
         });
-        let region = region?;
-        self.regions.insert(region.to_string());
-        Some(Place::Region(region.to_string()))
+        let region = region.map(str::to_string);
+        let place = region.as_deref().map(|name| self.region_named(name));
+        let unread = Field::ZoneUnread(UnreadZone { region, ..known });
+        let place = place.map(|place| Field::In(vec![place]));
+        place.into_iter().chain([unread]).collect()
     }
 
     /// The Direct Connect location `name`.

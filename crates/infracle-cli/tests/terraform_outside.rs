@@ -1100,8 +1100,21 @@ fn a_nat_gateway_whose_subnet_the_state_does_not_hold_is_on_that_subnet() {
     assert!(said.contains("survives(App, Gone): met"), "{said}");
     let said = without_zone(&settled.replace("{ ", "{ in: ApNortheast1c, "));
     assert!(said.contains("survives(App, Gone): unmet"), "{said}");
-    let said = drift(&found, settled, &found);
-    assert!(!said.contains("[Drift"), "{said}");
+    let zone_1c = "const ApNortheast1c: Zone = { label: \"ap-northeast-1c\", in: ApNortheast1 }\n";
+    let with_zone = format!(
+        "{zone_1c}{}",
+        settled.replace("{ ", "{ in: ApNortheast1c, ")
+    );
+    for written in [settled, &with_zone] {
+        let said = drift(&found, written, &found);
+        assert!(!said.contains("[Drift"), "{said}");
+    }
+    // Once the state holds the subnet, the zone is compared with it: 1a.
+    let said = drift(&found, &with_zone, &here);
+    assert!(
+        said.contains("in: model [`ap-northeast-1c`], state [`ap-northeast-1a`]"),
+        "{said}"
+    );
     // The state comes to hold the subnet.
     let said = drift(&found, "", &here);
     assert!(said.contains("`NatGatewayN`"), "{said}");
@@ -1132,6 +1145,9 @@ fn a_nat_gateway_whose_subnet_the_state_does_not_hold_is_on_that_subnet() {
     let found = behind_a_nat_gateway(regional, vec![]).stands();
     found.has("in: ApNortheast1, attaches: [VpcMain, uncertain(Internet)]");
     assert!(gets_out(&found));
+    // The state says that it is in no one zone.
+    let said = drift(&found, "override NatGatewayN { in: ApNortheast1a }", &found);
+    assert!(said.contains("[DriftMismatch]"), "{said}");
 }
 
 #[test]
@@ -1284,4 +1300,258 @@ fn an_attacker_leaves_a_subnet_whose_default_route_the_state_does_not_show() {
     let found = import(vec![aws_subnet("p", "vpc-9")]).stands();
     found.has("attaches: [OutsideVpc9, Internet]");
     assert!(out(&found));
+}
+
+/// Whether `drift` finds nothing in `intent` on top of the import `found`. The zones that it names and that the import
+/// does not declare are declared as the import would.
+fn agrees(found: &Imported, intent: &str) -> bool {
+    let zones = [
+        ("ApNortheast1a", "ap-northeast-1a", "ApNortheast1"),
+        ("ApNortheast1c", "ap-northeast-1c", "ApNortheast1"),
+        ("ApNortheast1d", "ap-northeast-1d", "ApNortheast1"),
+        ("ApNortheast1e", "ap-northeast-1e", "ApNortheast1"),
+        ("ByHand", "d", "ApNortheast1"),
+        ("Osaka1a", "ap-northeast-3a", "Osaka"),
+    ];
+    let mut text = String::from("const Osaka: Region = { label: \"ap-northeast-3\" }\n");
+    for (name, label, region) in zones {
+        if !found.text.contains(&format!("const {name}: Zone")) {
+            text += &format!("const {name}: Zone = {{ label: \"{label}\", in: {region} }}\n");
+        }
+    }
+    let said = drift(found, &format!("{text}{intent}"), found);
+    let others = said.matches("error[").count() - said.matches("error[Drift").count();
+    assert_eq!(others, 0, "{said}");
+    !said.contains("[Drift")
+}
+
+fn subnet_in(name: &str, zone: &str) -> Value {
+    let values = json!({"id": format!("subnet-{name}"), "vpc_id": "vpc-9", "availability_zone": zone,
+                        "region": "ap-northeast-1", "map_public_ip_on_launch": false});
+    resource(&format!("aws_subnet.{name}"), values)
+}
+
+fn group_of(kind: &str, names: &[&str]) -> Value {
+    let ids: Vec<String> = names.iter().map(|n| format!("subnet-{n}")).collect();
+    let values = json!({"id": "g", "name": "g", "region": "ap-northeast-1", "subnet_ids": ids});
+    resource(&format!("{kind}.g"), values)
+}
+
+#[test]
+fn the_zone_of_a_standby_that_the_state_does_not_hold_may_be_written() {
+    let database = |named: &[&str], held: &[(&str, &str)]| {
+        let values = json!({"id": "db", "availability_zone": "ap-northeast-1a", "region": "ap-northeast-1",
+                            "multi_az": true, "db_subnet_group_name": "g", "publicly_accessible": false,
+                            "vpc_security_group_ids": []});
+        let mut all = vec![
+            group_of("aws_db_subnet_group", named),
+            resource("aws_db_instance.db", values),
+        ];
+        all.extend(held.iter().map(|(n, z)| subnet_in(n, z)));
+        import(all).stands()
+    };
+    let standby = |fields: &str| format!("override DbInstanceDbStandby {{ {fields} }}");
+    let three = [
+        ("a", "ap-northeast-1a"),
+        ("c", "ap-northeast-1c"),
+        ("d", "ap-northeast-1d"),
+    ];
+    let found = database(&["a", "c", "d"], &three);
+    assert!(agrees(
+        &found,
+        &standby("in: ApNortheast1c, attaches: [SubnetC]")
+    ));
+    assert!(agrees(
+        &found,
+        &standby("in: ApNortheast1d, attaches: [SubnetD]")
+    ));
+    for (fields, why) in [
+        ("in: ApNortheast1c", "it is on the subnet of its zone"),
+        (
+            "in: ApNortheast1c, attaches: [SubnetD]",
+            "that subnet is in another zone",
+        ),
+        (
+            "in: ApNortheast1a, attaches: [SubnetA]",
+            "the zone of the primary",
+        ),
+        ("in: ApNortheast1e", "the group has no subnet there"),
+        ("in: Osaka1a", "another region"),
+        ("in: ByHand", "no zone of AWS has this name"),
+        ("in: []", "it is in the region"),
+        (
+            "in: [ApNortheast1c, ApNortheast1d], attaches: [SubnetC, SubnetD]",
+            "it is in one zone",
+        ),
+    ] {
+        assert!(!agrees(&found, &standby(fields)), "{fields}: {why}");
+    }
+    let moved = "override DbInstanceDbPrimary { in: ApNortheast1c, attaches: [SubnetC] }";
+    assert!(
+        !agrees(&found, moved),
+        "the state holds the zone of the primary"
+    );
+
+    // The state does not show every subnet of the group, so the zone may be one that it does not name.
+    let found = database(&["a", "c", "d", "x"], &three);
+    assert!(agrees(&found, &standby("in: ApNortheast1e")));
+    assert!(agrees(
+        &found,
+        &standby("in: ApNortheast1c, attaches: [SubnetC]")
+    ));
+    assert!(!agrees(&found, &standby("in: ApNortheast1c")));
+    assert!(!agrees(
+        &found,
+        &standby("in: ApNortheast1a, attaches: [SubnetA]")
+    ));
+    assert!(!agrees(&found, &standby("in: Osaka1a")));
+    assert!(!agrees(&found, &standby("in: ByHand")));
+    // A subnet that no declaration writes is the one finding of its cause.
+    let before = database(&["a", "c", "d", "x"], &three[..1]);
+    let zone = "const ApNortheast1d: Zone = { label: \"ap-northeast-1d\", in: ApNortheast1 }\n";
+    let intent = format!("{zone}{}", standby("in: ApNortheast1d"));
+    let said = drift(&before, &intent, &found);
+    assert!(
+        said.contains("[DriftUnmodeled]") && !said.contains("[DriftMismatch]"),
+        "{said}"
+    );
+    // A member that the model adds is compared as before: the zones are not taken.
+    let more = "\nconst More: Component = { label: \"m\", type: \"rdbms\", in: ApNortheast1e, fulfils: [DbInstanceDb] }";
+    assert!(!agrees(&found, &(standby("in: ApNortheast1e") + more)));
+}
+
+#[test]
+fn the_zones_of_cache_nodes_that_the_state_does_not_hold_may_be_written() {
+    let cache = |more: Value| {
+        let mut values = json!({"id": "c", "replication_group_id": "c", "region": "ap-northeast-1",
+                                "engine": "redis", "subnet_group_name": "g", "security_group_ids": [],
+                                "automatic_failover_enabled": true, "multi_az_enabled": true});
+        let given = more.as_object().unwrap().clone();
+        values.as_object_mut().unwrap().extend(given);
+        import(vec![
+            subnet_in("a", "ap-northeast-1a"),
+            subnet_in("c", "ap-northeast-1c"),
+            group_of("aws_elasticache_subnet_group", &["a", "c"]),
+            resource("aws_elasticache_replication_group.c", values),
+        ])
+    };
+    let node = |name: &str, fields: &str| {
+        format!("override ElasticacheReplicationGroupC{name} {{ {fields} }}\n")
+    };
+    let (a, c) = (
+        "in: ApNortheast1a, attaches: [SubnetA]",
+        "in: ApNortheast1c, attaches: [SubnetC]",
+    );
+
+    // The switchover, which the state does not hold, has to be written for the check.
+    let stands = |found: &Imported, intent: &str| {
+        let roles = found
+            .text
+            .lines()
+            .filter(|l| l.contains("mode: \"failover\"") || l.contains(": ElastiCacheMultiAz ="));
+        let names = roles.map(|l| l.split([' ', ':']).nth(1).unwrap());
+        let written: String = names
+            .map(|n| format!("override {n} {{ switchover: 30s }}\n"))
+            .collect();
+        agrees(found, &format!("{written}{intent}"))
+    };
+    let found =
+        cache(json!({"num_cache_clusters": 3, "preferred_cache_cluster_azs": ["ap-northeast-1a"]}));
+    assert!(stands(&found, ""));
+    assert!(stands(&found, &node("Node2", c)));
+    // Two nodes may be in one zone.
+    assert!(stands(&found, &(node("Node2", c) + &node("Node3", a))));
+    assert!(stands(&found, &(node("Node2", a) + &node("Node3", a))));
+    assert!(!stands(
+        &found,
+        &(node("Node2", c) + &node("Node3", "in: ApNortheast1d"))
+    ));
+    // The one whose zone the state holds has moved.
+    assert!(!stands(&found, &(node("Node1", c) + &node("Node2", c))));
+
+    // With shards.
+    let shard = |id: &str, zones: Value| json!({"node_group_id": id, "slots": "", "replica_count": 1, "primary_availability_zone": zones[0], "replica_availability_zones": zones[1]});
+    let found = cache(json!({
+        "cluster_mode": "enabled", "num_node_groups": 2, "replicas_per_node_group": 1, "num_cache_clusters": 4,
+        "node_group_configuration": [shard("0001", json!(["ap-northeast-1a", ["ap-northeast-1c"]])), shard("0002", json!(["", []]))]
+    }));
+    assert!(found.text.contains("Shard0002Node1"), "{}", found.text);
+    assert!(stands(&found, ""));
+    let both = node("Shard0002Node1", c) + &node("Shard0002Node2", a);
+    assert!(stands(&found, &both));
+    assert!(stands(&found, &node("Shard0002Node2", a)));
+    // Then no shard of the model has both zones, as one of the state does.
+    let moved = node("Shard0002Node1", c) + &node("Shard0002Node2", c) + &node("Shard0001Node1", c);
+    assert!(!stands(&found, &moved));
+    assert!(!stands(
+        &found,
+        &node("Shard0002Node2", "in: ApNortheast1d")
+    ));
+}
+
+#[test]
+fn the_zone_of_a_google_part_that_the_state_does_not_hold_may_be_written() {
+    let sql = |kind: &str| {
+        let zone = if kind == "ZONAL" {
+            ""
+        } else {
+            "asia-northeast1-a"
+        };
+        let settings = json!([{"availability_type": kind, "tier": "db-f1-micro", "edition": "ENTERPRISE",
+                               "location_preference": [{"zone": zone, "secondary_zone": ""}],
+                               "ip_configuration": []}]);
+        let values =
+            json!({"id": "db", "name": "db", "region": "asia-northeast1", "settings": settings});
+        import(vec![resource("google_sql_database_instance.db", values)])
+    };
+    let redis = |region: Value| {
+        let values = json!({"id": "r", "name": "r", "region": region, "tier": "STANDARD_HA",
+                            "location_id": "asia-northeast1-a", "alternative_location_id": ""});
+        import(vec![resource("google_redis_instance.r", values)])
+    };
+    let agrees = |found: &Imported, part: &str, zone: &str| {
+        let region = match found.text.contains("const AsiaNortheast1: Region") {
+            true => "",
+            false => "const AsiaNortheast1: Region = { label: \"asia-northeast1\" }\n",
+        };
+        let first = match found.text.contains("const AsiaNortheast1A: Zone") {
+            true => "",
+            false => "const AsiaNortheast1A: Zone = { label: \"asia-northeast1-a\", in: AsiaNortheast1 }\n",
+        };
+        let zones = "const B: Zone = { label: \"asia-northeast1-b\", in: AsiaNortheast1 }
+const ByHand: Zone = { label: \"b\", in: AsiaNortheast1 }
+const Us: Region = { label: \"us-east1\" }
+const Far: Zone = { label: \"us-east1-b\", in: Us }";
+        let intent = format!("{region}{first}{zones}\noverride {part} {{ in: {zone} }}");
+        let said = drift(found, &intent, found);
+        let others = said.matches("error[").count() - said.matches("error[Drift").count();
+        assert_eq!(others, 0, "{said}");
+        !said.contains("[Drift")
+    };
+    let one = sql("ZONAL");
+    assert!(agrees(&one, "SqlDatabaseInstanceDb", "AsiaNortheast1A"));
+    let two = sql("REGIONAL");
+    let cache = redis(json!("asia-northeast1"));
+    // The state does not even name the region.
+    let nowhere = redis(Value::Null);
+    for (found, part) in [
+        (&one, "SqlDatabaseInstanceDb"),
+        (&two, "SqlDatabaseInstanceDbStandby"),
+        (&cache, "RedisInstanceRReplica"),
+        (&nowhere, "RedisInstanceRReplica"),
+    ] {
+        assert!(agrees(found, part, "B"), "{part}\n{}", found.text);
+        assert!(!agrees(found, part, "ByHand"), "{part}\n{}", found.text);
+    }
+    for (found, part) in [
+        (&two, "SqlDatabaseInstanceDbStandby"),
+        (&cache, "RedisInstanceRReplica"),
+    ] {
+        assert!(!agrees(found, part, "Far"), "another region: {part}");
+        assert!(
+            !agrees(found, part, "AsiaNortheast1A"),
+            "the zone of the primary: {part}"
+        );
+    }
+    assert!(!agrees(&one, "SqlDatabaseInstanceDb", "Far"));
 }

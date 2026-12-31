@@ -15,7 +15,7 @@ use super::build::{path, require, BuildError, Ids, Pass};
 use super::failover;
 use super::pubsub::{callees::Callee, groups};
 use super::skeleton::{
-    Field, Fulfil, Identity, Preset, Proof, RouteEntry, RouteKey, Target, Ty, Wrap,
+    Field, Fulfil, Identity, Preset, Proof, RouteEntry, RouteKey, Target, Ty, UnreadZone, Wrap,
 };
 use super::state::{Address, Attrs, Resource};
 use crate::check::serves_without_two;
@@ -891,10 +891,16 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
         let mut fields = vec![Field::Type("rdbms")];
         match zone_of("zone") {
             Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
-            None => p.note(format!(
-                "{}: the state has no zone; no `in` is written",
-                r.address
-            )),
+            None => {
+                p.note(format!(
+                    "{}: the state has no zone; no `in` is written",
+                    r.address
+                ));
+                fields.push(Field::ZoneUnread(UnreadZone {
+                    region: r.attrs.text("region").map(str::to_string),
+                    ..UnreadZone::default()
+                }));
+            }
         }
         if !attaches.is_empty() {
             fields.push(Field::Attaches(attaches));
@@ -930,9 +936,13 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
             Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
             None => {
                 let why = format!("the state has no {key}");
-                if let Some(region) = p.zone_unknown(r, &suffix.to_lowercase(), &why) {
-                    fields.push(Field::In(vec![region]));
-                }
+                let part = suffix.to_lowercase();
+                let other = if primary { "secondary_zone" } else { "zone" };
+                let known = UnreadZone {
+                    apart_from: zone_of(other).map(str::to_string),
+                    ..UnreadZone::default()
+                };
+                fields.extend(p.zone_unknown(r, &part, &why, known));
             }
         }
         if !attaches.is_empty() {

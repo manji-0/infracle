@@ -485,12 +485,28 @@ pub enum Origin {
     External(String),
 }
 
+/// What the state says of the zone of a part, where it does not hold the zone itself. A model may write a zone that
+/// agrees with it (docs/terraform.md, A zone that the state does not hold).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnreadZone {
+    /// The region the zone is in, when the state names it.
+    pub region: Option<String>,
+    /// The networks the part is on in each zone whose subnets the state shows.
+    pub networks: BTreeMap<String, BTreeSet<Address>>,
+    /// The state shows every subnet the part may be in, so the zone is one of `networks`.
+    pub is_one_of_them: bool,
+    /// A zone that it is not in: that of the primary for a standby, and the other way round.
+    pub apart_from: Option<String>,
+}
+
 /// One field of a generated declaration, in the order the declaration writes them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Field {
     /// The `type` of a component the generator types with the root `Component`.
     Type(&'static str),
     In(Vec<Place>),
+    /// The state does not hold the zone. Not written; `drift` takes a zone that agrees with it.
+    ZoneUnread(UnreadZone),
     PartOf(Address),
     /// It is part of a VPC that the state does not have ([`Identity::Foreign`]).
     PartOfForeign(String),
@@ -938,6 +954,14 @@ impl Decl {
             })
             .flatten()
             .collect()
+    }
+
+    /// What the state says of the zone, where it does not hold it.
+    pub fn unread_zone(&self) -> Option<&UnreadZone> {
+        self.fields.iter().find_map(|f| match f {
+            Field::ZoneUnread(zone) => Some(zone),
+            _ => None,
+        })
     }
 
     pub fn part_of(&self) -> Option<&Address> {

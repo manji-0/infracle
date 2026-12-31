@@ -24,7 +24,7 @@ use super::given;
 use super::secrets::login_label;
 use super::skeleton::{
     entry_label, Decl, Deed, Field, Grantee, Hold, Identity, KeyNeed, Kind, Origin, Preset, Proof,
-    RouteKey, Skeleton, Target, Ty,
+    RouteKey, Skeleton, Target, Ty, UnreadZone,
 };
 use super::state::{Address, State};
 use crate::diag::Code;
@@ -66,6 +66,83 @@ struct Hops {
     drop: bool,
 }
 
+/// Where a declaration sits: one of its own, or a member of a role that no resource backs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Seat {
+    places: BTreeSet<String>,
+    /// For the model: the regions of its zone, when it sits in one zone and nowhere else.
+    regions: Option<BTreeSet<String>>,
+    /// For the state: what it says of the zone, where it does not hold it.
+    unread: Option<UnreadZone>,
+}
+
+impl Seat {
+    /// The zone that the model writes where this one, of the state, does not hold it, if the two agree.
+    fn settled_by<'m>(&self, model: &'m Seat) -> Option<&'m String> {
+        let (unread, regions) = (self.unread.as_ref()?, model.regions.as_ref()?);
+        let zone = model.places.first()?;
+        // The name of a zone begins with its region's. One of another label is a second zone, which the loss of the real
+        // one does not reach.
+        let named = |r: &String| unread.region.as_ref().is_none_or(|own| own == r);
+        let in_region = regions
+            .iter()
+            .any(|r| named(r) && zone.starts_with(r.as_str()));
+        let among = !unread.is_one_of_them || unread.networks.contains_key(zone);
+        (in_region && among && unread.apart_from.as_ref() != Some(zone)).then_some(zone)
+    }
+
+    fn agrees(&self, model: &Seat) -> bool {
+        self.places == model.places || self.settled_by(model).is_some()
+    }
+}
+
+/// Which of `theirs` each of `ours` goes with, one for one, so that `fits` holds of every pair. `None` when there is no
+/// such pairing.
+fn pairing(ours: usize, theirs: usize, fits: impl Fn(usize, usize) -> bool) -> Option<Vec<usize>> {
+    fn place(
+        one: usize,
+        fits: &dyn Fn(usize, usize) -> bool,
+        taken: &mut [Option<usize>],
+        tried: &mut [bool],
+    ) -> bool {
+        for to in 0..taken.len() {
+            if tried[to] || !fits(one, to) {
+                continue;
+            }
+            tried[to] = true;
+            if taken[to].is_none_or(|other| place(other, fits, taken, tried)) {
+                taken[to] = Some(one);
+                return true;
+            }
+        }
+        false
+    }
+    let mut taken = vec![None; theirs];
+    if ours != theirs
+        || !(0..ours).all(|one| place(one, &fits, &mut taken, &mut vec![false; theirs]))
+    {
+        return None;
+    }
+    let mut out = vec![0; ours];
+    for (to, one) in taken.into_iter().enumerate() {
+        if let Some(one) = one {
+            out[one] = to;
+        }
+    }
+    Some(out)
+}
+
+/// The networks of the members of one role, or of one shard, whose zone the model settles. `None` when the members of
+/// the model do not agree with those of the state, one for one.
+fn settled_networks(state: &[Seat], model: &[Seat]) -> Option<BTreeSet<Address>> {
+    let pairs = pairing(state.len(), model.len(), |s, m| state[s].agrees(&model[m]))?;
+    let networks = state.iter().zip(&pairs).filter_map(|(s, m)| {
+        let zone = s.settled_by(&model[*m])?;
+        s.unread.as_ref()?.networks.get(zone)
+    });
+    Some(networks.flatten().cloned().collect())
+}
+
 /// What is compared of a declaration, whether it is read from the model or from the state.
 /// A reference to a declaration with no address is not part of it: the Internet of the
 /// generated file has none, and a hand-written network cannot be told from the resource.
@@ -73,6 +150,8 @@ struct Hops {
 struct View {
     /// The regions, zones and locations of `in`, by label.
     places: BTreeSet<String>,
+    /// For a component, the same with what a zone that the state does not hold is compared by.
+    seat: Seat,
     part_of: Option<Address>,
     attaches: BTreeSet<Address>,
     /// Whether it attaches to the Internet. `None` when that is not compared: the Internet has
@@ -95,6 +174,8 @@ struct View {
     routes: BTreeMap<RouteKey, Hops>,
     /// For a role: the zones of the members no resource backs. `None` for a role that has none.
     member_zones: Option<BTreeSet<String>>,
+    /// For a role: where each of those members sits. One list, or one for each shard.
+    member_seats: Vec<Vec<Seat>>,
     /// For a shards role, each member's weight: for the state, the slots of each shard of a
     /// cluster-mode cache, when it gives every shard's; for the model, each member's share
     /// (docs/shares.md, P40). `None` for any other role.
@@ -353,6 +434,7 @@ impl View {
     /// `found`, the model, does not have (docs/compute-roles.md, Implemented (P51f)). It has to be in some network and
     /// behind some firewall: without `attaches` or `guardedBy` it would be out of reach, or no source of a firewall.
     fn narrow(&mut self, found: &View, skeleton: &Skeleton, address: &Address) {
+        self.settle_zones(found);
         if let Some(may_go) = skeleton.assumed.networks.get(address) {
             if found.placed {
                 let kept = |a: &Address| !may_go.contains(a) || found.attaches.contains(a);
@@ -384,6 +466,32 @@ impl View {
         own.retain(|k| !may_go.contains(k) || theirs.contains(k));
     }
 
+    /// Reads this view of the state as if it held the zones that `found` writes where it holds none, those that agree
+    /// with what it says of them (docs/terraform.md, A zone that the state does not hold).
+    fn settle_zones(&mut self, found: &View) {
+        if self.seat.settled_by(&found.seat).is_some() {
+            self.places = found.places.clone();
+        }
+        let (ours, theirs) = (&self.member_seats, &found.member_seats);
+        if ours.iter().flatten().all(|s| s.unread.is_none()) {
+            return;
+        }
+        let agree = |s: usize, m: usize| settled_networks(&ours[s], &theirs[m]).is_some();
+        let Some(pairs) = pairing(ours.len(), theirs.len(), agree) else {
+            return;
+        };
+        let networks: BTreeSet<Address> = ours
+            .iter()
+            .zip(pairs)
+            .filter_map(|(s, m)| settled_networks(s, &theirs[m]))
+            .flatten()
+            .collect();
+        self.member_zones = found.member_zones.clone();
+        if let Some((attaches, _)) = &mut self.member_attaches {
+            attaches.extend(networks);
+        }
+    }
+
     /// The references to `apart` are not compared. For the model, `apart` is the addresses the
     /// state does not have: the missing declaration is the one finding of their cause. For the
     /// state, it is the resources no declaration writes: the `DriftUnmodeled` warning is.
@@ -402,6 +510,12 @@ impl View {
         }
         if let Some((attaches, _)) = &mut self.member_attaches {
             attaches.retain(|a| !apart.contains(a));
+        }
+        let seats = self.member_seats.iter_mut().flatten();
+        for unread in seats.filter_map(|s| s.unread.as_mut()) {
+            for networks in unread.networks.values_mut() {
+                networks.retain(|a| !apart.contains(a));
+            }
         }
         if let Some(origins) = &mut self.origins {
             let before = origins.len();
@@ -1343,6 +1457,31 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             (e.key.clone(), hops)
         })
         .collect();
+    let seat = |d: &Decl| Seat {
+        places: d.places().iter().map(|p| p.name().to_string()).collect(),
+        regions: None,
+        unread: d.unread_zone().cloned(),
+    };
+    let mut shard_seats: BTreeMap<&str, Vec<Seat>> = BTreeMap::new();
+    let mut seats: Vec<Seat> = Vec::new();
+    for d in decl
+        .address()
+        .into_iter()
+        .flat_map(|a| skeleton.parts_of(a))
+    {
+        let shard = d.fulfils().into_iter().find_map(|f| match &f.role {
+            Identity::Shard { shard, .. } => Some(shard.as_str()),
+            _ => None,
+        });
+        match shard {
+            Some(shard) => shard_seats.entry(shard).or_default().push(seat(d)),
+            None => seats.push(seat(d)),
+        }
+    }
+    let member_seats: Vec<Vec<Seat>> = match shard_seats.is_empty() {
+        true => vec![seats],
+        false => shard_seats.into_values().collect(),
+    };
     let member_zones = decl.address().and_then(|role| {
         let parts: Vec<&Decl> = skeleton.parts_of(role).collect();
         // The nodes of a cluster-mode cache: the zones of each shard (docs/cluster-mode.md).
@@ -1634,6 +1773,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         member_guarded,
         relay,
         places: decl.places().iter().map(|p| p.name().to_string()).collect(),
+        seat: seat(decl),
         part_of: decl.part_of().cloned(),
         placed: !decl.attaches().is_empty(),
         attaches: addresses(decl.attaches()),
@@ -1658,6 +1798,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .collect(),
         routes,
         member_zones,
+        member_seats,
         shares,
         member_attaches,
         members,
@@ -1807,6 +1948,24 @@ impl ModelView<'_> {
             })
             .map(|d| d.label.clone())
             .collect()
+    }
+
+    fn seat(&self, id: ComponentId) -> Seat {
+        let placed = &self.model.component(id).placed;
+        let regions = match placed.as_slice() {
+            [one] if self.model.domain(*one).level.as_deref() == Some("zone") => {
+                let above = self.model.domain(*one).parents.iter();
+                let above = above.map(|d| self.model.domain(*d));
+                let regions = above.filter(|d| d.level.as_deref() == Some("region"));
+                Some(regions.map(|d| d.label.clone()).collect())
+            }
+            _ => None,
+        };
+        Seat {
+            places: self.places(placed, false),
+            regions,
+            unread: None,
+        }
     }
 
     /// The key of a route table entry as the state writes it: the network by its address, or a
@@ -2100,6 +2259,7 @@ impl ModelView<'_> {
             ),
             channel: Some(self.channel(id)),
             places: self.places(&c.placed, false),
+            seat: self.seat(id),
             attaches: c
                 .attaches
                 .widest()
@@ -2161,7 +2321,22 @@ impl ModelView<'_> {
                 .flat_map(|m| self.places(&self.model.component(*m).placed, false))
                 .collect()
         };
+        let seats_of = |members: &[ComponentId]| -> Vec<Seat> {
+            let parts = members
+                .iter()
+                .filter(|m| self.model.component(**m).terraform.is_none());
+            parts.map(|m| self.seat(*m)).collect()
+        };
         let shard_roles = &self.model.role(id).shard_roles;
+        let member_seats = match shard_roles.is_empty() {
+            true => vec![seats_of(members)],
+            false => {
+                let shards = shard_roles.iter();
+                shards
+                    .map(|&s| seats_of(&self.model.flat_members(s)))
+                    .collect()
+            }
+        };
         let zones = if shard_roles.is_empty() {
             zones_of(members)
         } else {
@@ -2237,6 +2412,7 @@ impl ModelView<'_> {
         View {
             member_guarded: Some(member_guarded),
             member_zones: Some(zones),
+            member_seats,
             shares: role
                 .shards
                 .then(|| role.shard_members().into_iter().map(|(_, w)| w).collect()),

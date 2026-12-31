@@ -336,7 +336,9 @@ fn field(field: &Field, names: &Names) -> Option<String> {
             format!("managedFrom: [{}]", identities_text(accounts, names))
         }
         Field::UnseenIn(accounts) => format!("unseenIn: [{}]", identities_text(accounts, names)),
-        Field::Members(_) | Field::Origins(_) | Field::Slots(_) => return None,
+        Field::Members(_) | Field::Origins(_) | Field::Slots(_) | Field::ZoneUnread(_) => {
+            return None
+        }
     };
     Some(text)
 }

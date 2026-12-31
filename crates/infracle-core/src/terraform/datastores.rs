@@ -6,9 +6,11 @@
 
 use super::build::{require, BuildError, Pass, Piece};
 use super::registry::{may_be_beside, on_the_internet};
-use super::skeleton::{DeclName, Field, Fulfil, Identity, Place, Preset, Proof, Target, Ty, Wrap};
-use super::state::Resource;
-use std::collections::BTreeSet;
+use super::skeleton::{
+    DeclName, Field, Fulfil, Identity, Place, Preset, Proof, Target, Ty, UnreadZone, Wrap,
+};
+use super::state::{Address, Resource};
+use std::collections::{BTreeMap, BTreeSet};
 
 const DB_SUBNET_GROUP: &str = "aws_db_subnet_group";
 const CLUSTER_INSTANCE: &str = "aws_rds_cluster_instance";
@@ -59,6 +61,31 @@ fn subnets_of<'a>(
         .into_iter()
         .filter_map(|id| p.resolve_id(group, "subnet_ids", id, "aws_subnet"))
         .collect()
+}
+
+/// The networks that a part is on in each zone of `subnets`.
+pub(super) fn by_zone(subnets: &[&Resource]) -> BTreeMap<String, BTreeSet<Address>> {
+    let mut zones: BTreeMap<String, BTreeSet<Address>> = BTreeMap::new();
+    for s in subnets {
+        if let Some(zone) = s.attrs.text("availability_zone") {
+            let there = zones.entry(zone.to_string()).or_default();
+            there.insert(s.address.clone());
+        }
+    }
+    zones
+}
+
+/// What the state says of the zone of a node of the cache `r` where it does not hold the zone: `subnets` are those of
+/// its subnet group that are there.
+fn node_zone(p: &Pass<'_>, r: &Resource, subnets: &[&Resource]) -> UnreadZone {
+    let name = r.attrs.text("subnet_group_name");
+    let group = subnet_group(p, CACHE_SUBNET_GROUP, r, name);
+    let all = group.is_some_and(|g| g.attrs.texts("subnet_ids").len() == subnets.len());
+    UnreadZone {
+        networks: by_zone(subnets),
+        is_one_of_them: all && !subnets.is_empty(),
+        ..UnreadZone::default()
+    }
 }
 
 /// The subnets of `subnets` in `zone`: a member's interface is in the subnet of its own zone.
@@ -235,6 +262,7 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
     let failover = nodes >= 2 && automatic;
     let azs = r.attrs.texts("preferred_cache_cluster_azs");
     let subnets = subnets_of(p, CACHE_SUBNET_GROUP, r, r.attrs.text("subnet_group_name"));
+    let unread = node_zone(p, r, &subnets);
     let (ty, fields) = if failover {
         let ty = if r.attrs.flag("multi_az_enabled") == Some(true) {
             Ty::Preset(Preset::ElastiCacheMultiAz)
@@ -297,9 +325,7 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
                     "preferred_cache_cluster_azs names no zone for node {}",
                     n + 1
                 );
-                if let Some(region) = p.zone_unknown(r, "node", &why) {
-                    fields.push(Field::In(vec![region]));
-                }
+                fields.extend(p.zone_unknown(r, "node", &why, unread.clone()));
             }
         }
         fields.push(membership(r, failover && n == 0));
@@ -470,6 +496,7 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
         ));
     }
     let subnets = subnets_of(p, CACHE_SUBNET_GROUP, r, r.attrs.text("subnet_group_name"));
+    let unread = node_zone(p, r, &subnets);
     let mut failover: Vec<DeclName> = Vec::new();
     for (shard, count) in shards.iter().zip(&slots) {
         let pair = shard.zones.len() >= 2;
@@ -507,9 +534,7 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
                         n + 1,
                         shard.id
                     );
-                    if let Some(region) = p.zone_unknown(r, "node", &why) {
-                        fields.push(Field::In(vec![region]));
-                    }
+                    fields.extend(p.zone_unknown(r, "node", &why, unread.clone()));
                 }
             }
             fields.push(Field::Fulfils(vec![Fulfil {
@@ -601,9 +626,16 @@ pub(super) fn memorystore(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
             Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
             None => {
                 let why = format!("the state has no {key}");
-                if let Some(region) = p.zone_unknown(r, &suffix.to_lowercase(), &why) {
-                    fields.push(Field::In(vec![region]));
-                }
+                let part = suffix.to_lowercase();
+                let other = match key {
+                    "location_id" => "alternative_location_id",
+                    _ => "location_id",
+                };
+                let known = UnreadZone {
+                    apart_from: r.attrs.text(other).map(str::to_string),
+                    ..UnreadZone::default()
+                };
+                fields.extend(p.zone_unknown(r, &part, &why, known));
             }
         }
         if !attaches.is_empty() {
