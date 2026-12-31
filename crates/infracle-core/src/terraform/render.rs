@@ -114,14 +114,18 @@ impl Names {
         self.of_identity(Identity::Place(place.clone()))
     }
 
-    fn target(&self, target: &Target) -> &str {
+    fn target(&self, target: &Target) -> String {
         match target {
-            Target::Resource(address) => self.resource(address),
-            Target::Foreign(id) => self.of_identity(Identity::Foreign(id.clone())),
-            Target::Internet => self
-                .internet
-                .as_deref()
-                .expect("the Internet is referenced but not declared"),
+            Target::Resource(address) => self.resource(address).to_string(),
+            Target::Foreign(id) => self.of_identity(Identity::Foreign(id.clone())).to_string(),
+            Target::Internet(proof) => {
+                let name = self.internet.as_deref();
+                let name = name.expect("the Internet is referenced but not declared");
+                match proof {
+                    Proof::Assumed if self.marked => format!("uncertain({name})"),
+                    _ => name.to_string(),
+                }
+            }
         }
     }
 }

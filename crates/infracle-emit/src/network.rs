@@ -85,24 +85,23 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
     let mut edges: Vec<Edge> = Vec::new();
     for (i, c) in model.components.iter().enumerate() {
         let id = ComponentId(i as u32);
-        let mut attaches: Vec<NetworkId> = Vec::new();
-        for &a in &c.attaches {
-            if !attaches.contains(&a) {
-                attaches.push(a);
-            }
-        }
-        if attaches.is_empty() && !used.contains(&id) {
+        if c.attaches.is_unwritten() && !used.contains(&id) {
             continue;
         }
-        let home = match attaches.len() {
-            0 => None,
-            1 => Some(attaches[0]),
-            _ => common(model, &attaches),
+        // Drawn inside what it is on for certain, with a dotted line to what it may be on.
+        let sure = c.attaches.sure();
+        let home = match sure.as_slice() {
+            [] => None,
+            [one] => Some(*one),
+            all => common(model, all),
         };
-        if attaches.len() > 1 {
-            for a in &attaches {
-                edges.push(edge(&c.name, &model.network(*a).name, Arrow::Line, None));
-            }
+        for a in c.attaches.widest() {
+            let arrow = match c.attaches.uncertain().contains(a) {
+                true => Arrow::DottedLine,
+                false if sure.len() > 1 => Arrow::Line,
+                false => continue,
+            };
+            edges.push(edge(&c.name, &model.network(*a).name, arrow, None));
         }
         placed.push(Placed {
             home,

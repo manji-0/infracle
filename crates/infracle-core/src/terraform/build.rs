@@ -693,8 +693,7 @@ impl<'a> Pass<'a> {
         let Some(i) = self.index_of(address) else {
             return;
         };
-        let on_internet =
-            |f: &Field| matches!(f, Field::Attaches(t) if t.contains(&Target::Internet));
+        let on_internet = |f: &Field| matches!(f, Field::Attaches(t) if t.iter().any(|t| matches!(t, Target::Internet(_))));
         let on_internet = self.decls[i].fields.iter().any(on_internet);
         let mut all: BTreeMap<Identity, bool> = BTreeMap::new();
         for (guard, sure) in guards {

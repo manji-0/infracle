@@ -9,7 +9,7 @@
 
 use super::build::Pass;
 use super::gcp_security::Machine;
-use super::skeleton::{Field, Identity, Kind, Stand, Target, Ty};
+use super::skeleton::{Field, Identity, Kind, Proof, Stand, Target, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -200,8 +200,8 @@ impl<'a> Position<'a> {
                 may_go.insert((*network).clone());
             }
         }
-        if at.internet.is_some() {
-            targets.push(Target::Internet);
+        if let Some(sure) = at.internet {
+            targets.push(Target::Internet(Proof::when(sure)));
             p.use_internet();
         }
         if at.internet != Some(false) {

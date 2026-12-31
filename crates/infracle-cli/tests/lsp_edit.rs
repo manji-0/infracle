@@ -342,6 +342,11 @@ fn an_override_body_completes_like_a_body_of_its_type() {
         components
     );
     assert!(label_set(&at("override Web { encryptedWith: [uncertain(§")).is_empty());
+    let networks = label_set(&at("override Web { attaches: [§"));
+    assert_eq!(
+        label_set(&at("override Web { attaches: [uncertain(§")),
+        networks
+    );
     assert!(label_set(&at("override Web { encryptedWith: [soft(caller(§")).is_empty());
     assert_eq!(label_set(&at("override Web { codeFrom: [§")), components);
     let fields = label_set(&at("override Tier { needs: 2, §"));

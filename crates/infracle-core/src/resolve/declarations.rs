@@ -400,7 +400,7 @@ impl Resolver {
                     placed: Vec::new(),
                     requires: Vec::new(),
                     requires_nothing: false,
-                    attaches: Vec::new(),
+                    attaches: Attaches::default(),
                     backup_interval_hours: self.hours(c, "backupInterval", false),
                     max_restore_hours: self.hours(c, "maxRestore", false),
                     retention_hours: self.hours(c, "retention", false),

@@ -261,7 +261,7 @@ const COMPONENT: &[FieldSpec] = &[
     relation("fulfils", &[Root::Role], &["primary", "share"]),
     relation("requires", &[Root::Role, Root::Flow], &["soft", "start"]),
     relation("backsUp", &[Root::Role], &[]),
-    relation("attaches", &[Root::Network], &[]),
+    relation("attaches", &[Root::Network], &["uncertain"]),
     relation("guardedBy", &[Root::Firewall], &[]),
     relation("forwardsTo", &[Root::Role], &[]),
     field("keepsSource", Shape::Flag),

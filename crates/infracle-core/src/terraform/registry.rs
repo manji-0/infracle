@@ -10,7 +10,7 @@ use super::datastores;
 use super::gcp;
 use super::hybrid;
 use super::skeleton::{
-    Field, Fulfil, Identity, Place, Preset, RouteEntry, RouteKey, Target, Ty, Wrap,
+    Field, Fulfil, Identity, Place, Preset, Proof, RouteEntry, RouteKey, Target, Ty, Wrap,
 };
 use super::state::{Address, Attrs, Resource};
 use super::stores;
@@ -490,8 +490,8 @@ pub(super) fn may_be_public(ids: &Ids<'_>, subnet: &Resource) -> bool {
     })
 }
 
-/// Whether `r`, which has an address on the Internet or may have one, is read as there for want of the routes of the
-/// subnets it names by `ids`, which the state may not hold: what is not known is read as reachable
+/// Whether `r`, which has an address on the Internet or may have one, may be there for all that the state shows of the
+/// routes of the subnets it names by `ids`, which the state may not hold. It is then written `uncertain(Internet)`
 /// (docs/terraform.md, Routes that the state does not settle). Says so.
 pub(super) fn on_the_internet(r: &Resource, ids: &[&str], p: &mut Pass<'_>) -> bool {
     let open = ids.iter().filter_map(|id| {
@@ -507,8 +507,8 @@ pub(super) fn on_the_internet(r: &Resource, ids: &[&str], p: &mut Pass<'_>) -> b
     }
     p.use_internet();
     p.note(format!(
-        "{}: the state does not show whether {} has a route to an internet gateway, so it is read as on the Internet \
-         too, also by a flow out of it; an override of its attaches narrows it",
+        "{}: the state does not show whether {} has a route to an internet gateway, so it may be on the \
+         Internet: an attacker reaches it there, and no flow uses it; an override of its attaches settles it",
         r.address,
         open.join(" or ")
     ));
@@ -700,7 +700,7 @@ fn internet_gateway(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
             attaches.push(Target::Foreign(id.to_string()));
         }
     }
-    attaches.push(Target::Internet);
+    attaches.push(Target::Internet(Proof::Proven));
     p.use_internet();
     p.declare(
         r,
@@ -739,7 +739,7 @@ fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     if let Some(id) = r.attrs.text("subnet_id") {
         let subnet = p.resolve_id(r, "subnet_id", id, "aws_subnet");
         let subnet = subnet.map(|s| Target::Resource(s.address.clone()));
-        let internet = on_the_internet(r, &[id], p).then_some(Target::Internet);
+        let internet = on_the_internet(r, &[id], p).then_some(Target::Internet(Proof::Assumed));
         fields.push(Field::Attaches(
             subnet.into_iter().chain(internet).collect(),
         ));
@@ -823,7 +823,7 @@ fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let attaches = subnets
         .iter()
         .map(|s| Target::Resource(s.address.clone()))
-        .chain(is_public.then_some(Target::Internet))
+        .chain(is_public.then_some(Target::Internet(Proof::Assumed)))
         .collect();
     p.declare(
         r,
@@ -862,7 +862,7 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
             .iter()
             .filter(|s| s.attrs.text("availability_zone") == Some(zone))
             .map(|s| Target::Resource(s.address.clone()))
-            .chain(is_public.then_some(Target::Internet))
+            .chain(is_public.then_some(Target::Internet(Proof::Assumed)))
             .collect()
     };
     let primary = p.zone(r, primary_zone)?;

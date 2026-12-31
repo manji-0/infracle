@@ -7,7 +7,7 @@
 use super::build::Pass;
 use super::channels::apis::LINK_V2;
 use super::position::{declare_stands, At, From, Guard};
-use super::skeleton::{Field, Identity, Kind, Stand, Target, Ty};
+use super::skeleton::{Field, Identity, Kind, Proof, Stand, Target, Ty};
 use super::state::{Address, Attrs, Resource};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -64,7 +64,7 @@ pub(super) fn run(p: &mut Pass<'_>) {
             vec![
                 Field::Type("external"),
                 Field::Scope("external"),
-                Field::Attaches(vec![Target::Internet]),
+                Field::Attaches(vec![Target::Internet(Proof::Proven)]),
                 Field::Compromisable(true),
             ],
         );

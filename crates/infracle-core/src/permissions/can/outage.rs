@@ -240,11 +240,21 @@ impl<'m> Ask<'m> {
             return self.f.truth();
         }
         let up = self.up(Node::Component(c));
-        let nets = &self.m.component(c).attaches;
-        if nets.is_empty() {
+        let on = &self.m.component(c).attaches;
+        if on.is_unwritten() {
             return up;
         }
-        let nets = nets.iter().map(|&n| self.up(Node::Network(n))).collect();
+        let mut nets = Vec::new();
+        for &n in on.widest() {
+            let up = self.up(Node::Network(n));
+            nets.push(match on.uncertain().contains(&n) {
+                false => up,
+                true => {
+                    let there = self.settled(Doubt::On(c, n));
+                    self.f.both(up, there)
+                }
+            });
+        }
         let sends = self.f.or(nets);
         self.f.both(up, sends)
     }
@@ -415,12 +425,14 @@ impl<'m> Ask<'m> {
         let (truth, falsity) = (self.f.truth(), self.f.falsity());
         let m = self.m;
         let on = &m.component(c).attaches;
-        if on.is_empty() {
+        if on.is_unwritten() {
             return (truth, truth);
         }
         let (mut up, mut known) = (Vec::new(), false);
-        for &d in on {
-            let found = find_paths(m, Endpoint::Network(n), Endpoint::Network(d));
+        // A way over an attachment that may be missing is not proven ([`Attack::surely_connects`]).
+        for &d in on.widest() {
+            let ends = (Endpoint::Network(n), Endpoint::Network(d));
+            let found = find_paths(m, ends.0, ends.1, Reading::Widest);
             known |= !found.paths.is_empty();
             let mut any = Vec::new();
             for path in &found.paths {

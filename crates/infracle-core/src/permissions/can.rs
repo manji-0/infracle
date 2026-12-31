@@ -95,6 +95,8 @@ enum Doubt {
     Unplaced(PermissionSetId),
     /// A login gets from the place to the component.
     Route(ComponentId),
+    /// `attaches: [uncertain(N)]`: the component is on `N`.
+    On(ComponentId, NetworkId),
     /// What the scenario names, and has no event of its own, is up.
     Eventless(Basic),
     /// What the set needs, which the import cannot know, is up.
@@ -1589,6 +1591,11 @@ impl Doubt {
                     place_names(m, &without.collect::<Vec<_>>())
                 )
             }
+            Doubt::On(c, n) => format!(
+                "whether {} is on {}: its `attaches` says `uncertain({1})`",
+                comp(c),
+                m.network(n).name
+            ),
             Doubt::Eventless(b) => format!(
                 "whether {0} is up: the scenario names it, and it has no event of its own that the scenario could stop",
                 m.basic_name(b)
@@ -1721,7 +1728,7 @@ impl Places {
             let told: Vec<bool> = told.collect();
             let mut enters = |c: &ComponentId| {
                 let comp = m.component(*c);
-                if comp.attaches.is_empty() {
+                if comp.attaches.is_unwritten() {
                     // A generated component on no network the import could name may be behind any.
                     let stores = comp.ty.as_deref().is_some_and(|t| STORES.contains(&t));
                     return stores || !generated(&comp.terraform, comp.marked);

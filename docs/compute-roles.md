@@ -1181,14 +1181,14 @@ The networks and guards follow the same line. What an attribute of the component
 
 - A model has to keep one network and one firewall of its own. `attaches: []` and `guardedBy: []` are differences, because an empty list takes the component out of the search.
 - Where unknown rules are among the guards, a firewall that you write by hand may stand in for them. Where the state gives every guard, it is a difference.
-- `Internet` is compared on both clouds, where the state proves that the component is on it or that it is not. Of the older kinds only those of Google Cloud compare it ([terraform.md](./terraform.md#interpretations-in-t3)).
+- `Internet` is compared on both clouds, where the state proves that the component is on it or that it is not. Where it proves neither, the generated file has to say `uncertain(Internet)`, and an `override` may settle it either way (P62). A file generated before that says `Internet`, which is a difference: import it again. Of the older kinds only those of Google Cloud compare it ([terraform.md](./terraform.md#interpretations-in-t3)).
 
 ### How an unknown network is read
 
 Each attribute below is in the schema of its provider (`hashicorp/aws` 6.75.0, `hashicorp/google`). "Unknown" is null, absent, partial, or a name that the state does not hold, unless the table says otherwise.
 
-- **An unknown subnet** is every subnet of the VPC, the VPC itself and the Internet. The VPC is known by another subnet, by a security group or by `vpc_id`. Without one it is every VPC of the account and Region.
-- **A known subnet without its route table** in the state is on the Internet too, since it has the main table of its VPC. Since P62 so is one whose route goes to an internet gateway that the state does not hold ([terraform.md](./terraform.md#routes-that-the-state-does-not-settle)).
+- **An unknown subnet** is every subnet of the VPC, the VPC itself and `uncertain(Internet)`, which an attacker uses and a flow does not ([network.md](./network.md#attachments-that-may-be-missing)). The VPC is known by another subnet, by a security group or by `vpc_id`. Without one it is every VPC of the account and Region.
+- **A known subnet without its route table** in the state has `uncertain(Internet)`, since it has the main table of its VPC. Since P62 so is one whose route goes to an internet gateway that the state does not hold ([terraform.md](./terraform.md#routes-that-the-state-does-not-settle)).
 - **An unknown security group** is every group of the VPC, and `UnknownRules`, a firewall that admits everybody whom the routes carry.
 - **A component that may be in a network the state does not hold** reaches each other one of that kind, and they reach it.
 - **A rule that admits a private range** admits also the components that may have an address there, in a subnet that the state does not hold. A range of a VPC that the component is surely not in admits nothing more.

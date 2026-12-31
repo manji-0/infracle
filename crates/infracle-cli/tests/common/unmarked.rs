@@ -82,7 +82,14 @@ const MARK: &str = ".uncertain()";
 impl Line {
     fn of(line: &str) -> Line {
         let mut rest = line.replace(", marked: true", "");
-        for wrapped in ["trusts", "runsAs", "unlocks", "codeFrom", "encryptedWith"] {
+        for wrapped in [
+            "trusts",
+            "runsAs",
+            "unlocks",
+            "codeFrom",
+            "encryptedWith",
+            "attaches",
+        ] {
             if let Some(at) = rest.find(&format!(", {wrapped}: [")) {
                 let from = at + wrapped.len() + 5;
                 let to = from + end(&rest[from..]);

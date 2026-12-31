@@ -709,9 +709,10 @@ impl Resolver {
                 }
             }
             (Node::Component(c), "attaches") => {
-                for (target, _) in self.targets(field, items, kinds, constraint, owner) {
+                for (target, item) in self.targets(field, items, kinds, constraint, owner) {
                     if let Node::Network(n) = target {
-                        self.model.components[c.index()].attaches.push(n);
+                        let attaches = &mut self.model.components[c.index()].attaches;
+                        attaches.push(n, item.uncertain);
                     }
                 }
             }

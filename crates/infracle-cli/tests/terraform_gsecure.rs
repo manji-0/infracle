@@ -1107,7 +1107,7 @@ const CASES: &[Case] = &[
         "const InstanceBastion: GceInstance = { label: \"google_compute_instance.bastion\", in: AsiaNortheast1A, attaches: [SubnetworkWeb, Internet], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.bastion\" }",
         "const FirewallAllowFromBastion: Firewall = { label: \"google_compute_firewall.allow_from_bastion\", terraform: \"google_compute_firewall.allow_from_bastion\" }",
         "// note: google_compute_instance.bastion: network https://www.googleapis.com/compute/v1/projects/shop-synthetic/global/networks/default is not in the state",
-        "// note: google_compute_instance.bastion: has an external IP, and its network is not in the state, so it is read as on the Internet",
+        "// note: google_compute_instance.bastion: has an external IP, and its network is not in the state, so it may be on the Internet: an attacker reaches it there, and no flow uses it",
         "// note: google_compute_instance.bastion: its network is not in the state, so the firewall rules that apply are unknown; no guardedBy is written and anyone the routes carry can connect",
     ]),
     ("network with no firewall rule (ops)", &[

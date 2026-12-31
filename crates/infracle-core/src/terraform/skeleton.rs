@@ -376,7 +376,9 @@ impl Place {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Target {
     Resource(Address),
-    Internet,
+    /// `Assumed` is written `uncertain(Internet)`: whether its routes lead there is not in the state
+    /// (docs/terraform.md, Routes that the state does not settle).
+    Internet(Proof),
     /// The VPC of a peering that the state does not have, by its id.
     Foreign(String),
 }

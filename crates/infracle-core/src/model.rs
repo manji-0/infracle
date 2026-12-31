@@ -167,7 +167,7 @@ pub struct Component {
     /// the import wrote (docs/permission-questions.md, Decision 5).
     pub requires_nothing: bool,
     /// The networks the component sends and receives on (`attaches`).
-    pub attaches: Vec<NetworkId>,
+    pub attaches: Attaches,
     /// The longest time between two backups, when the component stores backups of a role.
     pub backup_interval_hours: Option<Ratio>,
     /// The longest time to restore a role's data from this component once it is up
@@ -241,6 +241,59 @@ pub struct Component {
     pub marked: bool,
     /// Where it lives, for the scope of a pattern (`account`, docs/grant-scope.md).
     pub account: Option<AccountId>,
+}
+
+/// The networks of an `attaches`, of which `uncertain(N)` says that the component may not be on `N`. Neither reading
+/// is safe for every question, so whoever asks says which one it wants (docs/network.md, Attachments that may be
+/// missing).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attaches {
+    all: Vec<NetworkId>,
+    uncertain: Vec<NetworkId>,
+}
+
+/// Which networks of an `attaches` count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// Those it is on for certain: what carries a flow.
+    Sure,
+    /// Those it may be on as well: what an attacker may use.
+    Widest,
+}
+
+impl Attaches {
+    pub fn push(&mut self, n: NetworkId, uncertain: bool) {
+        self.all.push(n);
+        self.uncertain.extend(uncertain.then_some(n));
+    }
+
+    /// The networks the component may be on, in the order they are written.
+    pub fn widest(&self) -> &[NetworkId] {
+        &self.all
+    }
+
+    /// The networks the component is on.
+    pub fn sure(&self) -> Vec<NetworkId> {
+        let sure = |n: &NetworkId| !self.uncertain.contains(n);
+        self.all.iter().copied().filter(sure).collect()
+    }
+
+    /// The networks written `uncertain(N)`.
+    pub fn uncertain(&self) -> &[NetworkId] {
+        &self.uncertain
+    }
+
+    pub fn read(&self, reading: Reading) -> Vec<NetworkId> {
+        match reading {
+            Reading::Sure => self.sure(),
+            Reading::Widest => self.all.clone(),
+        }
+    }
+
+    /// The model names no network at all, not even one it may be on.
+    pub fn is_unwritten(&self) -> bool {
+        self.all.is_empty()
+    }
 }
 
 /// The names of a component that may be missing (docs/permission-questions.md, Decision 2).
@@ -1947,9 +2000,9 @@ impl Model {
     }
 
     /// The networks an end of a flow is on.
-    pub fn endpoint_networks(&self, e: Endpoint) -> Vec<NetworkId> {
+    pub fn endpoint_networks(&self, e: Endpoint, reading: Reading) -> Vec<NetworkId> {
         match e {
-            Endpoint::Component(c) => self.component(c).attaches.clone(),
+            Endpoint::Component(c) => self.component(c).attaches.read(reading),
             Endpoint::Network(n) => vec![n],
         }
     }

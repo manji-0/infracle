@@ -115,11 +115,32 @@ fn a_machine_with_an_external_ip_in_a_network_that_the_state_only_names_is_on_th
     for (nic, external) in [
         (both.clone(), true),
         (json!({"subnetwork": subnet}), true),
-        (both, false),
+        (both.clone(), false),
     ] {
         let vm = google_vm(nic.clone(), external);
         let found = import(vec![subnetwork("a", &id), vm]).stands();
         assert_eq!(resists(&found, "InstanceVm"), !external, "{nic}");
+        let marked = found
+            .text
+            .contains("attaches: [SubnetworkA, uncertain(Internet)]");
+        assert_eq!(marked, external, "{nic}");
+    }
+    let state = |external| {
+        import(vec![
+            subnetwork("a", &id),
+            google_vm(both.clone(), external),
+        ])
+    };
+    let (with, without) = (state(true), state(false));
+    // An override settles it, and a file that is out of date is drift.
+    for on in ["SubnetworkA", "SubnetworkA, Internet"] {
+        let intent = format!("override InstanceVm {{ attaches: [{on}] }}");
+        let said = drift(&with, &intent, &with);
+        assert!(!said.contains("[Drift"), "{on}: {said}");
+    }
+    for (model, now) in [(&with, &without), (&without, &with)] {
+        let said = drift(model, "", now);
+        assert!(said.contains("DriftMismatch"), "{said}");
     }
 }
 
@@ -326,28 +347,128 @@ fn a_public_database_whose_subnet_group_the_state_does_not_hold_is_on_the_intern
     }
 }
 
+/// What `drift` says of `intent` on top of the import of `model`, against the state of `now`.
+fn drift(model: &Imported, intent: &str, now: &Imported) -> String {
+    let text = format!("extends \"./generated.infra\"\n{intent}\n");
+    std::fs::write(model.path("intent.infra"), text).unwrap();
+    let run = infracle(&[
+        "drift",
+        &model.path("intent.infra"),
+        &now.path("state.json"),
+    ]);
+    format!("{}{}", run.stdout, run.stderr)
+}
+
 #[test]
-fn an_override_that_takes_the_internet_away_is_no_drift() {
+fn an_override_settles_whether_a_machine_is_on_the_internet_without_drift() {
     let vm = json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": "ap-northeast-1a",
                     "region": "ap-northeast-1", "vpc_security_group_ids": ["sg-77"]});
     let found = import(vec![
         aws_subnet("a", "vpc-9"),
         resource("aws_instance.vm", vm),
     ]);
-    let text = "extends \"./generated.infra\"\noverride InstanceVm { attaches: [SubnetA] }\n";
-    std::fs::write(found.path("intent.infra"), text).unwrap();
-    let run = infracle(&[
-        "drift",
-        &found.path("intent.infra"),
-        &found.path("state.json"),
-    ]);
-    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    found.has("attaches: [SubnetA, uncertain(Internet)]");
+    for on in [
+        "SubnetA",
+        "SubnetA, Internet",
+        "SubnetA, uncertain(Internet)",
+    ] {
+        let intent = format!("override InstanceVm {{ attaches: [{on}] }}");
+        let said = drift(&found, &intent, &found);
+        assert!(!said.contains("[Drift"), "{on}: {said}");
+    }
+    // A generated file from before the mark is out of date: its flows would take the way for certain.
+    let old = found.text.replace("uncertain(Internet)", "Internet");
+    std::fs::write(found.path("generated.infra"), old).unwrap();
+    let said = drift(&found, "", &found);
     assert!(
-        !format!("{}{}", run.stdout, run.stderr).contains("[Drift"),
-        "{}{}",
-        run.stdout,
-        run.stderr
+        said.contains("[DriftMismatch]") && said.contains("uncertain(Internet)"),
+        "{said}"
     );
+    std::fs::write(found.path("generated.infra"), &found.text).unwrap();
+    let said = drift(
+        &found,
+        "override InstanceVm { attaches: [Internet] }",
+        &found,
+    );
+    assert!(said.contains("[DriftMismatch]"), "{said}");
+}
+
+#[test]
+fn a_public_address_that_a_database_loses_or_gets_is_drift() {
+    let region = json!("ap-northeast-1");
+    let group = resource(
+        "aws_db_subnet_group.g",
+        json!({"id": "g", "name": "g", "region": region, "subnet_ids": ["subnet-a"]}),
+    );
+    // One that is a component, and one whose parts are.
+    for multi in [false, true] {
+        let state = |public: bool| {
+            let values = json!({"id": "db", "availability_zone": "ap-northeast-1a", "region": region, "multi_az": multi,
+                                "db_subnet_group_name": "g", "publicly_accessible": public,
+                                "vpc_security_group_ids": ["sg-77"]});
+            import(vec![
+                aws_subnet("a", "vpc-9"),
+                group.clone(),
+                resource("aws_db_instance.db", values),
+            ])
+            .stands()
+        };
+        let (with, without) = (state(true), state(false));
+        for (model, now) in [(&with, &without), (&without, &with)] {
+            let said = drift(model, "", now);
+            assert!(
+                said.contains("DriftMismatch") && said.contains("uncertain(Internet)"),
+                "{multi}: {said}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_flow_needs_the_routes_that_the_state_does_not_settle() {
+    // The attacker is read as let in, and a user is not (docs/terraform.md, Routes that the state does not settle).
+    let region = json!("ap-northeast-1");
+    let arn = "arn:aws:elasticloadbalancing:ap-northeast-1:111111111111:loadbalancer/app/w/1";
+    let balancer = json!({"id": arn, "arn": arn, "name": "w", "internal": false, "region": region,
+                          "load_balancer_type": "application", "subnets": ["subnet-a"], "security_groups": ["sg-77"]});
+    let vm = json!({"id": "i-1", "subnet_id": "subnet-a", "availability_zone": "ap-northeast-1a", "region": region,
+                    "vpc_security_group_ids": ["sg-77"]});
+    let task = "arn:aws:ecs:ap-northeast-1:111111111111:service/c/s";
+    let network =
+        json!([{"subnets": ["subnet-a"], "security_groups": ["sg-77"], "assign_public_ip": true}]);
+    let service = json!({"id": task, "arn": task, "name": "s", "cluster": "c", "launch_type": "FARGATE",
+                         "region": region, "network_configuration": network});
+    let parts = vec![
+        resource("aws_lb.w", balancer),
+        resource("aws_instance.vm", vm),
+        resource("aws_ecs_service.s", service),
+    ];
+    for (what, around, private) in routes() {
+        let found = import([around, parts.clone()].concat()).stands();
+        let ways = [
+            "Internet, to: LbW",
+            "InstanceVm, to: Internet",
+            "EcsServiceS, to: Internet",
+        ];
+        for way in ways {
+            let internet = match found.text.contains("const Internet:") {
+                true => "",
+                false => "const Internet: Network = { label: \"i\" }\n",
+            };
+            let text = format!(
+                "extends \"./generated.infra\"\n{internet}const Way: Flow = {{ label: \"w\", from: {way} }}\n"
+            );
+            std::fs::write(found.path("intent.infra"), text).unwrap();
+            let run = infracle(&["check", &found.path("intent.infra")]);
+            let said = format!("{}{}", run.stdout, run.stderr);
+            let none = ["[Unreachable]", "[NotAttached]"]
+                .iter()
+                .any(|c| said.contains(c));
+            let open = what == "a gateway" && !private;
+            assert_eq!(none, !open, "{what}, {way}: {said}");
+        }
+    }
 }
 
 #[test]

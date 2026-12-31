@@ -14,7 +14,9 @@
 use super::build::{path, require, BuildError, Ids, Pass};
 use super::failover;
 use super::pubsub::{callees::Callee, groups};
-use super::skeleton::{Field, Fulfil, Identity, Preset, RouteEntry, RouteKey, Target, Ty, Wrap};
+use super::skeleton::{
+    Field, Fulfil, Identity, Preset, Proof, RouteEntry, RouteKey, Target, Ty, Wrap,
+};
 use super::state::{Address, Attrs, Resource};
 use crate::check::serves_without_two;
 use std::collections::HashMap;
@@ -357,7 +359,7 @@ fn outside_members(r: &Resource, p: &mut Pass<'_>) -> Vec<Address> {
         let mut fields = vec![
             Field::Type("origin"),
             Field::Scope("external"),
-            Field::Attaches(vec![Target::Internet]),
+            Field::Attaches(vec![Target::Internet(Proof::Proven)]),
             Field::Fulfils(vec![Fulfil::of(&r.address)]),
         ];
         match hosts[..] {
@@ -574,7 +576,7 @@ pub(super) fn router_nat(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
             r.address
         ));
     } else {
-        attaches.push(Target::Internet);
+        attaches.push(Target::Internet(Proof::Proven));
         p.use_internet();
     }
     p.compare_internet(r);
@@ -662,7 +664,7 @@ pub(super) fn backend_bucket(r: &Resource, p: &mut Pass<'_>) -> Result<(), Build
 pub(super) fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let zone = p.zone_named(r, require(r, "zone")?)?;
     let mut attaches = Vec::new();
-    let mut external = false;
+    let mut external: Option<Proof> = None;
     for nic in r.attrs.blocks("network_interface") {
         let subnet = resolve(p, r, nic, "subnetwork", &[SUBNETWORK]);
         match subnet {
@@ -681,23 +683,24 @@ pub(super) fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError>
             None => subnet.and_then(|s| quiet(p.ids, s.attrs.text("network"), &[NETWORK])),
         };
         match net {
-            Some(net) if p.gcp.reaches_internet(net) => external = true,
+            Some(net) if p.gcp.reaches_internet(net) => external = Some(Proof::Proven),
             Some(_) => p.note(format!(
                 "{}: has an external IP, but its network has no default route to the internet gateway",
                 r.address
             )),
-            // Whether its routes carry the Internet is in another state, and what is not known is read as reachable.
+            // Whether its routes carry the Internet is in another state.
             None => {
-                external = true;
+                external = external.or(Some(Proof::Assumed));
                 p.note(format!(
-                    "{}: has an external IP, and its network is not in the state, so it is read as on the Internet",
+                    "{}: has an external IP, and its network is not in the state, so it may be on the Internet: an \
+                     attacker reaches it there, and no flow uses it",
                     r.address
                 ));
             }
         }
     }
-    if external {
-        attaches.push(Target::Internet);
+    if let Some(proof) = external {
+        attaches.push(Target::Internet(proof));
         p.use_internet();
     }
     p.compare_internet(r);
@@ -802,7 +805,7 @@ pub(super) fn forwarding_rule(r: &Resource, p: &mut Pass<'_>) -> Result<(), Buil
     let scheme = r.attrs.text("load_balancing_scheme").unwrap_or("EXTERNAL");
     let mut attaches = Vec::new();
     if EXTERNAL.contains(&scheme) {
-        attaches.push(Target::Internet);
+        attaches.push(Target::Internet(Proof::Proven));
         p.use_internet();
     } else if r.attrs.text("subnetwork").is_some() {
         if let Some(s) = resolve(p, r, &r.attrs, "subnetwork", &[SUBNETWORK]) {
@@ -878,7 +881,7 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
             attaches.push(Target::Resource(net.address.clone()));
         }
         if ip.flag("ipv4_enabled") == Some(true) {
-            attaches.push(Target::Internet);
+            attaches.push(Target::Internet(Proof::Proven));
             p.use_internet();
         }
     }

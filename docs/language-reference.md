@@ -261,7 +261,7 @@ Write relations in fields of the subject declaration. A value is one name or a l
 | `in` | `Network`, `Link` | list of domains | The domains it is placed in. Same as `in` on `Component` |
 | `partOf` | `Network` | one network | The parent network. If the parent stops, this stops. Networks that share a parent reach each other by local routes. A cycle is `PartOfCycle` |
 | `partOf` | `Link` | one network | The link is part of this network: a Transit Gateway attachment is part of its gateway ([tgw-route-tables.md](./tgw-route-tables.md#shape)). The link is not a basic event. It fails exactly when the network fails. The network must be one of the link's ends (`InvalidClause`). A link with `partOf` takes no `sla`, `estimate`, `mtbf` or `mttr` (`InvalidClause`). A scenario that fails or destroys it gives `VacuousScenario`: write the network |
-| `attaches` | `Component` | list of networks | The component sends and receives on those networks. Required for a flow endpoint and for a component that is a path hop |
+| `attaches` | `Component` | list of networks, each `N` or `uncertain(N)` | The component sends and receives on those networks. With `uncertain(N)` it may not be on `N` ([network.md](./network.md#attachments-that-may-be-missing)). Required for a flow endpoint and for a component that is a path hop |
 | `guardedBy` | `Component` | list of firewalls | Rules that accept flows to this part. If any one allows, it is allowed. If absent or an empty list, anyone can connect. [Compromise resistance](#compromise-resistance) |
 | `forwardsTo` | `Component` | list of roles | This part relays requests it receives to the role's members in its own name (a load balancer, a reverse proxy). Also being a path hop is `InvalidClause`. [Compromise resistance](#compromise-resistance) |
 | `deliversTo` | `Component` | list of roles | This part is a channel (a queue, a topic) and delivers messages put into it to the role's members. It does not read the receivers' paths or firewalls. `senders` and `sendersAll` attach to it. Writing it together with `forwardsTo` or `guardedBy` is `InvalidClause`. [Compromise resistance](#compromise-resistance) |
@@ -457,6 +457,7 @@ cannot(Ops, "hold", "*").besides(Viewer)
   | `allow`, a guardrail's `allow`, `admits` | `delete(Db).uncertain()` | The right may be missing | It is there |
   | `deny` | `delete(Db).uncertain()` | The denial may hold | It is not there |
   | `trusts`, `runsAs`, `unlocks`, `codeFrom` | `uncertain(X)` | The name may be missing | It is there |
+  | `attaches` | `uncertain(N)` | The component may not be on `N` | An attacker uses it, and a flow does not ([network.md](./network.md#attachments-that-may-be-missing)) |
   | `encryptedWith` | `uncertain(caller(K))` | The reader may need the key `K` | As `[K]` |
 
   - `.uncertain()` marks the whole statement and comes last, after `.from` and `.notFrom`. A mark in any other place is `InvalidClause`.
@@ -719,7 +720,7 @@ A diagnostic has the form `path:line:col: severity[Code]: message`. If there is 
 | `RequiresCycle` | error | A dependency cycle through `requires`, members, and `in`. Prints the path as `A -> B -> A` |
 | `WithinCycle` | error | A cycle through domain `in` only |
 | `Unreachable` | error | A flow has no path. The message lists the networks where routing ran out and the destination, in name order. A network whose entry for the destination is `drop` is listed as `dropped at` |
-| `NotAttached` | error | A flow endpoint or a path-hop component has no `attaches`. Once per component |
+| `NotAttached` | error | A flow endpoint or a path-hop component has no `attaches`, or none without `uncertain(...)`. Once per component |
 | `LinkNotAttached` | error | A link hop in a routing table is attached to neither that network nor its ancestors. Positioned at that name in the routing table |
 | `RoleHopUnattached` | error | A role hop in a routing table has a member on other networks than the rest, or members on no network. Positioned at that name in the routing table ([transitions.md](./transitions.md#e3-a-role-as-a-hop)) |
 | `PartOfCycle` | error | `partOf` forms a cycle. Prints the path as `A -> B -> A`. Positioned at the first network of the declaration |

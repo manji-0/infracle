@@ -552,9 +552,9 @@ impl<'m> Rules<'m> {
             self.rule(Fact::Held(s.0), &[f], Note::None);
         }
         // One that names no network may be anywhere.
-        let places = match comp.attaches.is_empty() {
+        let places = match comp.attaches.is_unwritten() {
             true => self.places.all(),
-            false => self.places.from(&comp.attaches),
+            false => self.places.from(comp.attaches.widest()),
         };
         for (k, place) in places {
             self.rule(Fact::Place(k), &[f], Note::From(place));
@@ -1359,7 +1359,7 @@ impl<'m> Joined<'m> {
         let all = (0..self.m.components.len() as u32).map(ComponentId);
         all.filter(|&x| {
             let c = self.m.component(x);
-            c.attaches.is_empty()
+            c.attaches.is_unwritten()
                 && !self.rules.attack.is_channel(x)
                 && needs_a_network(c)
                 && (c.compromisable || !c.forwards_to.is_empty() || named.contains(&x))
@@ -1459,7 +1459,7 @@ impl<'m> Joined<'m> {
         let attack = &mut self.rules.attack;
         let mut comps = self.m.components.iter().zip(0..);
         let placed =
-            comps.any(|(c, i)| !c.attaches.is_empty() && !attack.is_channel(ComponentId(i)));
+            comps.any(|(c, i)| !c.attaches.is_unwritten() && !attack.is_channel(ComponentId(i)));
         let Some(origin) = origin else { return false };
         placed
             && !attack

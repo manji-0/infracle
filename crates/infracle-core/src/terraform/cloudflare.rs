@@ -4,7 +4,9 @@
 //! address, or a component of its own when the state has none or more than one.
 
 use super::build::{camel, BuildError, Pass};
-use super::skeleton::{Decl, DeclName, Field, Fulfil, Identity, Origin, Preset, Target, Ty, Wrap};
+use super::skeleton::{
+    Decl, DeclName, Field, Fulfil, Identity, Origin, Preset, Proof, Target, Ty, Wrap,
+};
 use super::state::{Attrs, Resource};
 use crate::check::serves_without_two;
 
@@ -100,7 +102,7 @@ impl Origins {
                 fields: vec![
                     Field::Type("origin"),
                     Field::Scope("external"),
-                    Field::Attaches(vec![Target::Internet]),
+                    Field::Attaches(vec![Target::Internet(Proof::Proven)]),
                     Field::Fulfils(
                         o.roles
                             .into_iter()
@@ -138,7 +140,7 @@ pub(super) fn zone(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     };
     let edge = Identity::Edge(r.address.clone());
     fields.push(Field::Scope("global"));
-    fields.push(Field::Attaches(vec![Target::Internet]));
+    fields.push(Field::Attaches(vec![Target::Internet(Proof::Proven)]));
     fields.push(Field::Fulfils(vec![Fulfil {
         role: edge.clone(),
         wrap: Wrap::Plain,

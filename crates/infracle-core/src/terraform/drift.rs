@@ -23,7 +23,7 @@ use super::gcp_security::implied_deny_label;
 use super::given;
 use super::secrets::login_label;
 use super::skeleton::{
-    entry_label, Decl, Deed, Field, Grantee, Hold, Identity, KeyNeed, Kind, Origin, Preset,
+    entry_label, Decl, Deed, Field, Grantee, Hold, Identity, KeyNeed, Kind, Origin, Preset, Proof,
     RouteKey, Skeleton, Target, Ty,
 };
 use super::state::{Address, State};
@@ -75,6 +75,8 @@ struct View {
     /// no address, and only a Google Cloud declaration's attachment to it is read from the
     /// state (an instance's external IP, a load balancer's scheme).
     internet: Option<bool>,
+    /// It may be on the Internet: `uncertain(Internet)`.
+    may_be_on_internet: bool,
     /// For the model: it attaches to some network, one written by hand among them.
     placed: bool,
     /// The two ends of a link.
@@ -95,6 +97,10 @@ struct View {
     /// attaches to the Internet (`None` when that is not compared). `None` for a role that has
     /// no such member.
     member_attaches: Option<(BTreeSet<Address>, Option<bool>)>,
+    /// For a role: one of those members may be on the Internet, `uncertain(Internet)`.
+    member_may_be_on_internet: bool,
+    /// For a role of the model: how the marks of the `attaches` of those members are compared.
+    member_marks: Marks,
     /// For a role whose members are resources (a backend service): the zones of each member,
     /// by address. `None` when the state does not say which resources fulfil the role.
     members: Option<BTreeMap<Address, BTreeSet<String>>>,
@@ -205,10 +211,11 @@ fn guard_key(terraform: Option<&str>, label: &str) -> String {
 type Grant = (String, String, String, bool);
 
 /// How the statements and the names of a field are compared (docs/permission-questions.md, Decision 2).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Marks {
     /// The declaration has no `marked: true`: a file from before the marks, or a hand-written one. The state is
     /// read as it was then ([`State`]'s `unmarked`), and a mark of the model is left out.
+    #[default]
     None,
     /// Every mark is the state's.
     Written,
@@ -486,13 +493,13 @@ impl View {
                 one(&state.part_of)
             ));
         }
-        // The Internet is compared only where the state says whether a declaration attaches to it.
-        let internet = |v: &View| state.internet.is_some() && v.internet == Some(true);
-        if self.attaches != state.attaches || internet(self) != internet(state) {
+        let on = |v: &View| (v.internet, v.may_be_on_internet);
+        let internet = internet_sides(on(self), on(state), self.marks("attaches"));
+        if self.attaches != state.attaches || internet.0 != internet.1 {
             out.push(format!(
                 "attaches: model {}, state {}",
-                attached(&self.attaches, internet(self)),
-                attached(&state.attaches, internet(state))
+                attached(&self.attaches, internet.0),
+                attached(&state.attaches, internet.1)
             ));
         }
         if self.between != state.between {
@@ -539,12 +546,16 @@ impl View {
         }
         if let Some((expected, expected_internet)) = &state.member_attaches {
             let (found, found_internet) = self.member_attaches.clone().unwrap_or_default();
-            let internet = |i: Option<bool>| expected_internet.is_some() && i == Some(true);
-            if &found != expected || internet(found_internet) != internet(*expected_internet) {
+            let internet = internet_sides(
+                (found_internet, self.member_may_be_on_internet),
+                (*expected_internet, state.member_may_be_on_internet),
+                self.member_marks,
+            );
+            if &found != expected || internet.0 != internet.1 {
                 out.push(format!(
                     "member attaches: model {}, state {}",
-                    attached(&found, internet(found_internet)),
-                    attached(expected, internet(*expected_internet))
+                    attached(&found, internet.0),
+                    attached(expected, internet.1)
                 ));
             }
         }
@@ -1015,13 +1026,49 @@ fn scope_label(key: &str) -> String {
     }
 }
 
-/// The addresses a declaration attaches to, and the Internet when it does.
-fn attached(addresses: &BTreeSet<Address>, internet: bool) -> String {
-    if !internet {
-        return list(addresses);
+/// Whether a declaration of the state attaches to the Internet, and whether the state proves it.
+fn internet_of(decl: &Decl) -> Option<Proof> {
+    decl.attaches().into_iter().find_map(|t| match t {
+        Target::Internet(proof) => Some(*proof),
+        _ => None,
+    })
+}
+
+/// How the model and the state attach to the Internet, as far as that is compared: each side is what its view says
+/// ([`View::internet`]) and whether it only may be there. A state that shows whether a declaration is there is compared
+/// with the model. Where it does not show it, a model that settles the question is right, and so is one with no marks;
+/// what the import wrote has to say the same.
+fn internet_sides(
+    model: (Option<bool>, bool),
+    state: (Option<bool>, bool),
+    marks: Marks,
+) -> (Option<Proof>, Option<Proof>) {
+    let proof = |(on, maybe): (Option<bool>, bool)| match (maybe, on) {
+        (true, _) => Some(Proof::Assumed),
+        (false, Some(true)) => Some(Proof::Proven),
+        _ => None,
+    };
+    let (found, expected) = (proof(model), proof(state));
+    if marks == Marks::Written && (model.1 || state.1) {
+        return (found, expected);
     }
+    if state.0.is_none() || state.1 {
+        return (None, None);
+    }
+    let widest = |p: Option<Proof>| p.map(|_| Proof::Proven);
+    (widest(found), widest(expected))
+}
+
+/// The addresses a declaration attaches to, and the Internet when it does.
+fn attached(addresses: &BTreeSet<Address>, internet: Option<Proof>) -> String {
+    let Some(proof) = internet else {
+        return list(addresses);
+    };
     let mut items: Vec<String> = addresses.iter().map(|a| quoted(a.as_str())).collect();
-    items.push("Internet".to_string());
+    items.push(match proof {
+        Proof::Proven => "Internet".to_string(),
+        Proof::Assumed => "uncertain(Internet)".to_string(),
+    });
     format!("[{}]", items.join(", "))
 }
 
@@ -1308,7 +1355,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .into_iter()
             .filter_map(|t| match t {
                 Target::Resource(a) => Some(a.clone()),
-                Target::Internet | Target::Foreign(_) => None,
+                Target::Internet(_) | Target::Foreign(_) => None,
             })
             .collect()
     };
@@ -1316,18 +1363,21 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         let parts: Vec<&Decl> = skeleton.parts_of(role).collect();
         (!parts.is_empty()).then(|| {
             let attaches = parts.iter().flat_map(|d| addresses(d.attaches())).collect();
-            let internet = skeleton.internet_compared.contains(role).then(|| {
-                parts
-                    .iter()
-                    .any(|d| d.attaches().contains(&&Target::Internet))
-            });
+            let internet = skeleton
+                .internet_compared
+                .contains(role)
+                .then(|| parts.iter().any(|d| internet_of(d).is_some()));
             (attaches, internet)
         })
     });
     let internet = decl
         .address()
         .filter(|a| skeleton.internet_compared.contains(*a))
-        .map(|_| decl.attaches().contains(&&Target::Internet));
+        .map(|_| internet_of(decl).is_some());
+    let may_be = |d: &Decl| internet_of(d) == Some(Proof::Assumed);
+    let member_may_be_on_internet = decl
+        .address()
+        .is_some_and(|role| skeleton.parts_of(role).any(may_be));
     let members = decl.members().map(|members| {
         members
             .iter()
@@ -1555,6 +1605,9 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
         placed: !decl.attaches().is_empty(),
         attaches: addresses(decl.attaches()),
         internet,
+        may_be_on_internet: may_be(decl),
+        member_may_be_on_internet,
+        member_marks: Marks::None,
         between: addresses(decl.between()),
         enters_at: decl
             .enters_at()
@@ -1616,6 +1669,11 @@ struct ModelView<'m> {
 }
 
 impl ModelView<'_> {
+    fn may_be_on_internet(&self, id: ComponentId) -> bool {
+        let uncertain = self.model.component(id).attaches.uncertain();
+        self.internet.is_some_and(|i| uncertain.contains(&i))
+    }
+
     fn address_of_network(&self, id: NetworkId) -> Option<Address> {
         let t = self.model.network(id).terraform.as_ref()?;
         Some(Address::new(&t.address))
@@ -1997,11 +2055,16 @@ impl ModelView<'_> {
             places: self.places(&c.placed, false),
             attaches: c
                 .attaches
+                .widest()
                 .iter()
                 .filter_map(|n| self.address_of_network(*n))
                 .collect(),
-            internet: Some(self.internet.is_some_and(|i| c.attaches.contains(&i))),
-            placed: !c.attaches.is_empty(),
+            internet: Some(
+                self.internet
+                    .is_some_and(|i| c.attaches.widest().contains(&i)),
+            ),
+            may_be_on_internet: self.may_be_on_internet(id),
+            placed: !c.attaches.is_unwritten(),
             guarded: Some(self.guards(id)),
             relay: Some((
                 c.forwards_to.iter().map(|r| self.role_key(*r)).collect(),
@@ -2060,13 +2123,22 @@ impl ModelView<'_> {
             .filter(|m| self.model.component(**m).terraform.is_none());
         let member_attaches = parts
             .clone()
-            .flat_map(|m| self.model.component(*m).attaches.iter())
+            .flat_map(|m| self.model.component(*m).attaches.widest())
             .filter_map(|n| self.address_of_network(*n))
             .collect();
         let member_internet = parts.clone().any(|m| {
             self.internet
-                .is_some_and(|i| self.model.component(*m).attaches.contains(&i))
+                .is_some_and(|i| self.model.component(*m).attaches.widest().contains(&i))
         });
+        let member_may_be_on_internet = parts.clone().any(|m| self.may_be_on_internet(*m));
+        let written = |m: &ComponentId| {
+            let c = self.model.component(*m);
+            c.marked && !self.claimed(c.span).contains("attaches")
+        };
+        let member_marks = match parts.clone().all(written) {
+            true => Marks::Written,
+            false => Marks::None,
+        };
         // The members that are resources; a hand-written one is the model's own.
         let addressed = members
             .iter()
@@ -2116,6 +2188,8 @@ impl ModelView<'_> {
                 .shards
                 .then(|| role.shard_members().into_iter().map(|(_, w)| w).collect()),
             member_attaches: Some((member_attaches, Some(member_internet))),
+            member_may_be_on_internet,
+            member_marks,
             members: Some(addressed),
             needs: Some(role.needs),
             origins: Some(origins),

@@ -192,7 +192,7 @@ pub(super) fn declare_external(
         vec![
             Field::Type("external"),
             Field::Scope("external"),
-            Field::Attaches(vec![Target::Internet]),
+            Field::Attaches(vec![Target::Internet(Proof::Proven)]),
             Field::Compromisable(true),
         ],
     );

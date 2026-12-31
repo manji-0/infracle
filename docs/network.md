@@ -77,14 +77,14 @@ tolerates(LedgerA, 1)
 
 The path of a flow `from → to` starts at the `from` network. It looks up the routing table of each network in turn until it reaches the destination network.
 
-1. **Start and end networks.** If an endpoint is a network, it is that network. If it is a component, it is any network in its `attaches`. The search runs for each pair of start and end networks, and the flow reaches if any pair reaches. This is how a load balancer with nodes in several zones is expressed.
+1. **Start and end networks.** If an endpoint is a network, it is that network. If it is a component, it is any network in its `attaches` that is not marked `uncertain(...)`. The search runs for each pair of start and end networks, and the flow reaches if any pair reaches. This is how a load balancer with nodes in several zones is expressed.
 2. **Arrived?** If the current network is the end network, it has arrived.
 3. **Collect candidates.** For the current network `N` and the end network `D`, collect these candidates.
    - **Local route:** If some network is an ancestor of (or equal to) both `N` and `D` (following `partOf`), take the deepest one, `P`. It is a candidate. The path goes through `P` and reaches `D` directly. Subnets in the same VPC reach each other this way.
    - **Explicit route:** If a key in the `routes` of `N` is an ancestor of (or equal to) `D`, it is a candidate. The key `default` matches any destination.
 4. **Pick the deepest key.** Among candidates, pick the one whose key network is deepest in the `partOf` tree. `default` has depth 0. This is the same idea as longest-prefix-match routing. If there are no candidates, this path does not reach. If the chosen route is `drop`, the path does not reach either: the packet is dropped here and does not fall to a broader key or to `default`. `Unreachable` then says `it is dropped at N`.
 5. **Follow the hops.** Move to the next network for each hop of the chosen route.
-   - If the hop is a component, move to all of its `attaches` except the network we came from.
+   - If the hop is a component, move to all of its `attaches` except the network we came from and those marked `uncertain(...)`.
    - If the hop is a link, move to its opposite end. An end of the link must be `N` or an ancestor of `N`. A dedicated line attached to a VPC can be used from that VPC's subnets. When both ends are `N` or its ancestors (a link from a subnet to its own VPC), the packet is at the end nearest `N` and moves to the other one, whichever end `between` lists first. If the link has `entersAt` entries part of the end reached, the packet lands in each of them instead, as alternatives. A Transit Gateway attachment lands in its route table on the gateway's side and in its subnet on the VPC's side.
    - A packet that crossed a link with `type: "peering"` is delivered in the network it arrived in or by its local route, and takes no other hop: a peering is not transitive and has no edge to edge routing ([forwarding.md](./forwarding.md#n7-a-peering-does-not-forward)). The Terraform import writes peerings this way.
    - A packet that crossed a link with `type: "vpn"` or `type: "directconnect"` is not sent through a hop with `type: "nat"` until it has crossed some other hop. A local route keeps that state. A role hop moves it only through its members that are not NATs, so a role of NATs only is cut. When the role has a NAT member, a path through it also needs `k` of those other members up, `k` the role's quorum, and is written once per set, `Egress[ProxyB]` in `paths`; with fewer than `k` of them the role is cut too ([P43](./edge-to-edge.md#a-role-of-a-nat-and-other-members-p43)). Where a hop is cut, the network is a dead end, which `Unreachable` names. A transit gateway, as a component or as an attachment link, is such another hop ([edge-to-edge.md](./edge-to-edge.md#rule)).
@@ -92,6 +92,23 @@ The path of a flow `from → to` starts at the `from` network. It looks up the r
 6. **Never return to a network already passed.** A path is a path that visits each network at most once (a simple path).
 
 When there are several hops, the flow reaches if any one path reaches. This is the monotonicity in [Policy](#policy). Partial outages, in which equal-cost multipath (ECMP) leaves some paths cut midway, are not expressed.
+
+### Attachments that may be missing
+
+<!-- derived-from ./terraform.md#routes-that-the-state-does-not-settle -->
+
+`attaches: [SubnetA, uncertain(Internet)]` says that the component is on `SubnetA`, and that nobody knows whether it is on `Internet` (P62). Neither answer is safe for every check, so each check takes the one that goes against what it would claim.
+
+| Who reads it | Reading |
+|---|---|
+| A [flow](#how-routes-are-chosen), at its ends and at its hops, and so `verify`, `survives` and the other availability checks | The component is not on `Internet` |
+| [`resistsCompromise`, `cannot`](./compromise.md#approach), `compromise` | It is on `Internet` |
+| [`can`](./language-reference.md#permission-sets) | Not known. A verdict that depends on it is `not decided`, and names it |
+| `diagram --view network` | It is drawn inside the networks that it is on, with a dotted line to `Internet` |
+
+- **To settle it,** write the list without the mark: `override Web { attaches: [SubnetA, Internet] }`, or `[SubnetA]`.
+- A flow whose only path takes such an attachment is `Unreachable`, and the message says that there is one. A flow endpoint or a hop with nothing but marked networks is `NotAttached`.
+- The members of a [role hop](./transitions.md#e3-a-role-as-a-hop) have to agree in the marks as well.
 
 ### When a path is up
 
@@ -158,7 +175,7 @@ const PayA: Flow = { label: "app (1a) → 決済", from: App1, to: PayGw }
 | Diagnostic | Severity | Condition |
 |---|---|---|
 | `Unreachable` | error | A flow has no path. The message lists the networks where routing ran out and the destinations, in name order |
-| `NotAttached` | error | An endpoint of a flow, or a component used as a hop, has no `attaches` |
+| `NotAttached` | error | An endpoint of a flow, or a component used as a hop, has no `attaches`, or none without `uncertain(...)` |
 | `LinkNotAttached` | error | A link used as a hop is attached neither to the current network nor to any of its ancestors. The position is that name in the routing table |
 | `RoleHopUnattached` | error | A role used as a hop has a member on other networks than the rest, or members on no network. The position is that name in the routing table. A role hop is read in [transitions.md](./transitions.md#e3-a-role-as-a-hop) |
 | `InvalidClause` | error | A routing table key is the network itself or one of its ancestors (a local route cannot be overridden). `between` does not have exactly two names. `entersAt` is not part of exactly one end. The same name appears twice |

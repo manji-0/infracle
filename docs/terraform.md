@@ -49,7 +49,7 @@ Before this layout was decided, generation was a one-time skeleton. After that y
 | Addition | Types it applies to | Value | Meaning |
 |---|---|---|---|
 | Field `terraform` | `Network`, `Link`, `Component`, `Role` | String | The address of the Terraform resource this declaration models. Only `drift` reads it |
-| Field `marked` (P52b) | `Component`, `PermissionSet`, `Policy`, `Guardrail` | Boolean | What the state does not prove of the declaration's permissions is marked `.uncertain()` or `uncertain(X)` ([iam-import.md](./iam-import.md#marks-p52b)) |
+| Field `marked` (P52b) | `Component`, `PermissionSet`, `Policy`, `Guardrail` | Boolean | What the state does not prove of the declaration's permissions, and whether it is on `Internet`, is marked `.uncertain()` or `uncertain(X)` ([iam-import.md](./iam-import.md#marks-p52b), [P62](#routes-that-the-state-does-not-settle)) |
 | String escapes `\"` and `\\` | | | To write the address `aws_subnet.private["a"]` as is |
 
 ```ts
@@ -599,7 +599,7 @@ The test state ([make_gcp_state.py](../prototype/terraform/make_gcp_state.py)) u
 - the state does not hold its route table, and shows no route to `0.0.0.0/0` of it, or
 - its route to `0.0.0.0/0` goes to a `gateway_id` that the state does not hold, but for a virtual private gateway (`vgw-`), an endpoint (`vpce-`) and `local`, or gives no target.
 
-A part in such a subnet attaches to `Internet` too, with a `// note:` that names the subnet:
+A part in such a subnet has [`uncertain(Internet)`](./network.md#attachments-that-may-be-missing) in its `attaches`, with a `// note:` that names the subnet. An attacker is read as there, and a flow is not: what stops an attacker and what serves a user both have to be shown.
 
 | Part | Where |
 |---|---|
@@ -608,15 +608,20 @@ A part in such a subnet attaches to `Internet` too, with a `// note:` that names
 | `aws_db_instance`, `aws_rds_cluster_instance` | Where `publicly_accessible` is true. Without it, a database has no public address. A subnet group that the state does not hold counts as such a subnet |
 | The parts of [compute-roles.md](./compute-roles.md) | Always, as before. Since P62 also where the gateway alone is missing |
 
-`drift` does not compare that `Internet`, so an `override` of `attaches` that leaves it out is no drift.
+`drift` takes an `override` of `attaches` at its word, with `Internet` or without it. A declaration that nobody overrides has to say what the import would write, so a database that becomes public, or stops being so, is drift. So is a generated file from before the mark: import it again.
 
-**Measured** on the 36 states of the repository: the import of 3 configurations changes, and one verdict, of an `aws_instance` without a route table and without a security group in the state. No verdict of a hand-written intent changes. `net.py` plants the truth: on 6,000 random states the old import gives a false `met` that no note covers in 83 (seed 7), and the new one in none of 18,000 (seeds 7, 11 and 12).
+**Measured** before the mark, on the 36 states of the repository: the import of 3 configurations changes, and one verdict, of an `aws_instance` without a route table and without a security group in the state. No verdict of a hand-written intent changes. `net.py` plants the truth: on 6,000 random states the old import gives a false `met` that no note covers in 83 (seed 7), and the new one in none of 18,000 (seeds 7, 11 and 12). `net.py` cuts neither the subnets of a load balancer without a note nor a single `aws_route`; for both, see the limits.
+
+The mark changes no verdict about an attacker. On 1,050 random states, each cut from one that shows everything, a flow of a machine, a load balancer or a public database is never judged better than in the whole state. A flow of an ECS service is so where the subnet is missing (see the limits).
 
 **Limits:**
 
 - **An `unmet` may be too wide.** A machine in a private subnet whose route table is elsewhere is read as on the Internet. Write its `attaches` in an `override`.
-- **A flow out of such a part takes that way too,** and no NAT gateway. A flow that was `Unreachable` for want of a route may now be judged. The note says so.
+- **A flow may be `Unreachable` though the way is there,** because its routes are in another state. Write `attaches: [..., Internet]` in an `override`, or the `routes` of the subnet. Before P62 a flow of an ECS service went over the assumed `Internet`, and did not stop with the gateway.
+- **The networks that a part is assumed in have no mark.** One whose subnet the state does not hold is [read as in each subnet of the VPC](./compute-roles.md#how-an-unknown-network-is-read). "In one of these" is not "may not be in this one", and the language has no word for the first. A flow of such a part may take a way that its own subnet does not have.
+- **A load balancer whose subnets the state does not hold is on no network of its VPC,** so an attacker does not get through it to what is behind it.
 - **A machine whose subnet is not in the state is not read as beside the others of that subnet.** An attacker on it who goes on by private addresses is not seen.
+- **A route table in the state is taken to show every route.** Its `route` is an attribute that the provider computes, so a refresh should put the routes of `aws_route` there, also those of another state. This was read from the schema of the provider, and not tried. Until then a route to the gateway is not seen, and the part is read as private.
 - **The main route table is not read,** also where Terraform manages it (`aws_default_route_table`, `aws_main_route_table_association`).
 - An `intent.infra` that declares `Internet` itself fails with `DuplicateDeclaration` once the generated file declares it. Remove the line.
 
@@ -640,14 +645,14 @@ Resources not in the mapping table are listed under `// not modeled:`, as in T1.
 **Rule:**
 
 - **The network of a subnet.** The types `aws.Subnet` and `gcp.Subnetwork` ask for a `partOf`. Where the state does not hold the network, or holds it only as a data source, the import declares `OutsideVpc<id>` or `OutsideNetwork<name>` by the id that the subnet gives, once for all its subnets, with no `terraform`. The peer of a peering is the same declaration. The `// note:` that the network is not in the state stays. Nothing else is read as being there: no route, no firewall, and no implied deny, because the rules of that network are in another state. For the same reason the attributes of the data source are not read. `drift` compares no `partOf` of such a subnet, so it does not see one that moves to another such network.
-- **A public address in such a network.** Whether the routes of the network carry the Internet is in another state, and [what is unknown is read as reachable](./compromise.md#approach). So an instance of Compute Engine with an external IP, also one whose subnetwork the state does not hold, attaches to `Internet`, with a `// note:`. On AWS the [routes of the subnet](#routes-that-the-state-does-not-settle) decide, whether the state holds the VPC or not. The firewall rules and the security groups are read as elsewhere. An internet gateway of the state attaches to such a VPC, so its public subnets are reached as those of any VPC.
+- **A public address in such a network.** Whether the routes of the network carry the Internet is in another state, and [what is unknown is read as reachable](./compromise.md#approach). So an instance of Compute Engine with an external IP, also one whose subnetwork the state does not hold, has `uncertain(Internet)` in its `attaches`, with a `// note:`. On AWS the [routes of the subnet](#routes-that-the-state-does-not-settle) decide, whether the state holds the VPC or not. The firewall rules and the security groups are read as elsewhere. An internet gateway of the state attaches to such a VPC, so its public subnets are reached as those of any VPC.
 - **An address on the Internet behind a backend service.** The endpoint group is one component outside the state, as an [origin of Cloudflare](./cloudflare.md#c2-generation-from-terraform) is, with the `address` of its one endpoint. A group of several endpoints is one component too, with a `// note:`. That errs toward no redundancy. A group of another kind, as `PRIVATE_SERVICE_CONNECT`, stays a `// note:`, and `check` says `RoleUnderfilled`.
 - **A backend bucket.** The load balancer `requires` its role as it does a backend service. It is not in `forwardsTo`: whoever gets to the load balancer reads objects, and does not connect to the bucket. A backend bucket whose bucket is not in the state is listed as not modeled, with a `// note:`.
 
 **Limits:**
 
 - **What else is in such a network is not seen,** nor how it gets in: a machine without a public address there is reached only from what the state holds, and a peering or a VPN of the other state is a way in that no check sees.
-- **The way out of a machine with a public address is taken to work.** A network whose default route was deleted has none. Write `attaches` in an `override` where that is so.
+- **The way out of a machine with a public address is not taken to work,** since P62: the network may have no default route. Write `attaches` with `Internet` in an `override` where it has one.
 - **A copy that Cloud CDN keeps is not counted.** A site that serves most files from the cache is judged as if it read the bucket each time.
 - **The permission checks do not see the way through the load balancer.** Whoever reaches it reads what the backend bucket serves, also where IAM gives them nothing on the bucket. The import says so in a `// note:`.
 

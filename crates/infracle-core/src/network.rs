@@ -127,17 +127,17 @@ impl At {
 /// it to every network it is on but `from`, a role as its members do (they are on the same
 /// networks, which `check_role_hops` makes sure of), and a link to its other end. A link's end is
 /// `from` or a network `from` is part of; `finish` rejects a route through any other link.
-fn next_networks(model: &Model, hop: Hop, from: NetworkId) -> Vec<NetworkId> {
+fn next_networks(model: &Model, hop: Hop, from: NetworkId, reading: Reading) -> Vec<NetworkId> {
     match hop {
         Hop::Component(c) => model
             .component(c)
             .attaches
-            .iter()
-            .copied()
+            .read(reading)
+            .into_iter()
             .filter(|&m| m != from)
             .collect(),
         Hop::Role(r) => match model.flat_members(r).first() {
-            Some(&c) => next_networks(model, Hop::Component(c), from),
+            Some(&c) => next_networks(model, Hop::Component(c), from, reading),
             None => Vec::new(),
         },
         Hop::Link(l) => {
@@ -190,11 +190,14 @@ pub struct Found {
 /// A network is only entered when the destination can be reached from it by some way of
 /// following the route tables, ignoring the networks already crossed. The networks that cannot
 /// are not walked: the ones where routing ends from there are the dead ends.
-pub fn find_paths(model: &Model, from: Endpoint, to: Endpoint) -> Found {
+///
+/// `reading` says which attachments of the ends and of the hops carry the packet.
+pub fn find_paths(model: &Model, from: Endpoint, to: Endpoint, reading: Reading) -> Found {
     let mut walker = Walker {
         model,
         target: NetworkId(0),
         for_paths: true,
+        reading,
         found: Found::default(),
         carried: Vec::new(),
         next: HashMap::new(),
@@ -203,8 +206,8 @@ pub fn find_paths(model: &Model, from: Endpoint, to: Endpoint) -> Found {
         stops: HashMap::new(),
         moves: 0,
     };
-    let targets = model.endpoint_networks(to);
-    for start in model.endpoint_networks(from) {
+    let targets = model.endpoint_networks(to, reading);
+    for start in model.endpoint_networks(from, reading) {
         for &target in &targets {
             walker.aim(target);
             if walker.reaches.contains(&At::fresh(start)) {
@@ -421,6 +424,8 @@ struct Walker<'m> {
     /// The walk finds paths, which need `k` carriers of a role after an edge link; compromise
     /// asks only whether one gets the packet through (docs/edge-to-edge.md, P43).
     for_paths: bool,
+    /// Which attachments of a hop carry a packet on.
+    reading: Reading,
     found: Found,
     /// The carriers each step of the path walked so far needs, beside its `steps`.
     carried: Vec<Vec<ComponentId>>,
@@ -446,6 +451,7 @@ impl Walker<'_> {
             model,
             target,
             for_paths: false,
+            reading: Reading::Widest,
             found: Found::default(),
             carried: Vec::new(),
             next: HashMap::new(),
@@ -524,7 +530,7 @@ impl Walker<'_> {
                     let step = Step::Hop(rh.hop);
                     let over_peering = peering(model, &step);
                     let edge = edge_link(model, &step);
-                    for m in next_networks(model, rh.hop, at.network) {
+                    for m in next_networks(model, rh.hop, at.network, self.reading) {
                         if !over_peering || delivers(model, target, m) {
                             let to = At { network: m, edge };
                             successors.extend(carried.iter().map(|&nat| (to, nat)));
@@ -634,7 +640,7 @@ impl Walker<'_> {
                     let (pool, k) =
                         needed_carriers(self.model, rh.hop, came_over_edge).unwrap_or_default();
                     let edge = edge_link(self.model, &Step::Hop(rh.hop));
-                    for next in next_networks(self.model, rh.hop, at) {
+                    for next in next_networks(self.model, rh.hop, at, self.reading) {
                         if networks.contains(&next) {
                             continue;
                         }
@@ -691,7 +697,7 @@ pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: boo
         let (Some(from), Some(to)) = (flow.from, flow.to) else {
             continue;
         };
-        let found = find_paths(model, from, to);
+        let found = find_paths(model, from, to, Reading::Sure);
         let flow = &model.flows[f];
         if found.over_limit {
             diags.push(Diagnostic::new(
@@ -723,7 +729,7 @@ pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: boo
                 names.join(", ")
             };
             // A dead end whose entry for the destination is `drop` dropped the packet.
-            let targets = model.endpoint_networks(to);
+            let targets = model.endpoint_networks(to, Reading::Sure);
             let (dropped, stuck): (Vec<NetworkId>, Vec<NetworkId>) =
                 found.dead_ends.iter().partition(|&&n| {
                     targets
@@ -740,11 +746,16 @@ pub(crate) fn finish(model: &mut Model, diags: &mut Vec<Diagnostic>, broken: boo
                     named(dropped)
                 ),
             };
+            let wide = find_paths(model, from, to, Reading::Widest);
+            let hint = match wide.paths.is_empty() {
+                true => "",
+                false => "; there is one over an `attaches` that is `uncertain(...)`, which carries no flow: write the name without the mark if the component is on that network",
+            };
             diags.push(Diagnostic::new(
                 Code::Unreachable,
                 flow.span,
                 format!(
-                    "flow `{}` has no path: {why} on the way to {dest}",
+                    "flow `{}` has no path: {why} on the way to {dest}{hint}",
                     flow.name
                 ),
             ));
@@ -966,14 +977,16 @@ fn role_hop_attached(
     let role = model.role(r);
     let members = model.flat_members(r);
     let networks = |c: ComponentId| {
-        let mut on: Vec<NetworkId> = model.component(c).attaches.clone();
+        let attaches = &model.component(c).attaches;
+        let (mut on, mut may_be_on) = (attaches.sure(), attaches.uncertain().to_vec());
         on.sort();
-        on
+        may_be_on.sort();
+        (on, may_be_on)
     };
     let first = members.first().map(|&c| networks(c));
     let sound = first
         .as_ref()
-        .is_some_and(|first| !first.is_empty() && members.iter().all(|&c| networks(c) == *first));
+        .is_some_and(|first| !first.0.is_empty() && members.iter().all(|&c| networks(c) == *first));
     if !sound {
         let net = &model.network(net).name;
         diags.push(Diagnostic::new(
@@ -995,12 +1008,16 @@ fn check_attached(model: &Model, diags: &mut Vec<Diagnostic>) -> bool {
     let mut sound = true;
     let mut report = |c: ComponentId, span| {
         let comp = model.component(c);
-        if comp.attaches.is_empty() && reported.insert(c) {
+        if comp.attaches.sure().is_empty() && reported.insert(c) {
+            let why = match comp.attaches.is_unwritten() {
+                true => "is on no network: it has no `attaches`",
+                false => "may be on no network: its `attaches` has nothing but `uncertain(...)`",
+            };
             diags.push(Diagnostic::new(
                 Code::NotAttached,
                 span,
                 format!(
-                    "component `{}` is on no network: it has no `attaches`, so no route reaches or leaves it",
+                    "component `{}` {why}, so no route reaches or leaves it",
                     comp.name
                 ),
             ));

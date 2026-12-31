@@ -6,7 +6,7 @@
 
 use super::build::{require, BuildError, Pass, Piece};
 use super::registry::on_the_internet;
-use super::skeleton::{DeclName, Field, Fulfil, Identity, Place, Preset, Target, Ty, Wrap};
+use super::skeleton::{DeclName, Field, Fulfil, Identity, Place, Preset, Proof, Target, Ty, Wrap};
 use super::state::Resource;
 use std::collections::BTreeSet;
 
@@ -201,7 +201,7 @@ pub(super) fn aurora(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         if i.attrs.flag("publicly_accessible") == Some(true)
             && on_the_internet(i, &database_subnets(p, r), p)
         {
-            own.push(Target::Internet);
+            own.push(Target::Internet(Proof::Assumed));
         }
         if !own.is_empty() {
             fields.push(Field::Attaches(own));

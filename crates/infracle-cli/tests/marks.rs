@@ -50,7 +50,7 @@ const Wall: Guardrail = {
 const Repo: Component = { label: "r", type: "registry", scope: "global" }
 const Host: Component = {
   label: "h", type: "vm", scope: "global", marked: true, runsAs: [uncertain(App)], unlocks: [uncertain(Other)],
-  codeFrom: [uncertain(Repo)], encryptedWith: [uncertain(caller(Key))], admits: [read(App).uncertain()]
+  codeFrom: [uncertain(Repo)], attaches: [uncertain(Lan)], encryptedWith: [uncertain(caller(Key))], admits: [read(App).uncertain()]
 }"#;
     assert_eq!(of(text), none);
 }
@@ -69,7 +69,7 @@ fn a_mark_where_it_means_nothing_is_an_error() {
         ),
         (
             r#"const S: PermissionSet = { label: "s", trusts: [], allow: [read(uncertain(Db))] }"#,
-            "InvalidClause: `uncertain(...)` marks a name of `trusts`, `runsAs`, `unlocks`, `codeFrom` or `caller(K)`; a statement is marked whole, as in `read(X).uncertain()`",
+            "InvalidClause: `uncertain(...)` marks a name of `trusts`, `runsAs`, `unlocks`, `codeFrom`, `attaches` or `caller(K)`; a statement is marked whole, as in `read(X).uncertain()`",
         ),
         (
             r#"const S: Component = { label: "s", type: "s3", scope: "global", encryptedWith: [uncertain(Key)] }"#,
@@ -84,8 +84,8 @@ fn a_mark_where_it_means_nothing_is_an_error() {
             "InvalidClause: `uncertain` takes one name, as in `uncertain(Name)`",
         ),
         (
-            r#"const S: Component = { label: "s", type: "vm", scope: "global", attaches: [uncertain(Lan)] }"#,
-            "InvalidClause: `attaches` takes a name, or a list of them, as in `attaches: [A, B]`",
+            r#"const S: Component = { label: "s", type: "vm", scope: "global", forwardsTo: [uncertain(Lan)] }"#,
+            "InvalidClause: `forwardsTo` takes a name, or a list of them, as in `forwardsTo: [A, B]`",
         ),
         (
             r#"const S: PermissionSet = { label: "s", trusts: [], account: uncertain(Prod) }"#,

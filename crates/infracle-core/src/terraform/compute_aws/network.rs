@@ -146,7 +146,7 @@ impl<'a> Reader<'a> {
             out.on_internet(false);
             out.say(format!(
                 "the state does not show whether {} has a route to an internet gateway; it is \
-                 read as on the Internet too; {NARROW_ATTACHES}",
+                 written as uncertain(Internet) too, which an attacker uses and no flow does; {NARROW_ATTACHES}",
                 joined(&open_routes, "or")
             ));
         }

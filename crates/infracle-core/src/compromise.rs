@@ -256,7 +256,7 @@ impl<'m> Attack<'m> {
     /// Whether a relay that forwards to `x` is on no network, so that nobody knows who gets to it.
     fn is_behind_the_unknown(&self, x: ComponentId) -> bool {
         let mut relays = self.behind.iter();
-        relays.any(|(&r, to)| to.contains(&x) && self.model.component(r).attaches.is_empty())
+        relays.any(|(&r, to)| to.contains(&x) && self.model.component(r).attaches.is_unwritten())
     }
 
     /// Whether the messages of a channel are all that gets to `x`, by what the model says: somebody wrote it, a
@@ -316,7 +316,7 @@ impl<'m> Attack<'m> {
         // member of a role some channel delivers to (docs/compromise.md, Additions to S3a). Whoever calls a function is
         // another doubt, which names it, or the model says that it holds them all.
         let silent = members.iter().all(|&m| {
-            model.component(m).attaches.is_empty() && !self.is_channel(m) && !self.is_fed(m)
+            model.component(m).attaches.is_unwritten() && !self.is_channel(m) && !self.is_fed(m)
         });
         let called = |&m: &ComponentId| self.called.contains(&m) && !self.is_behind_the_unknown(m);
         if silent
@@ -425,7 +425,7 @@ impl<'m> Attack<'m> {
     /// Whether `x` is a relay on no network that a message gets to: the model speaks of who uses it, and not of where it is.
     fn is_sent_astray(&self, x: ComponentId, to: &HashSet<ComponentId>) -> bool {
         let comp = self.model.component(x);
-        comp.attaches.is_empty()
+        comp.attaches.is_unwritten()
             && !self.is_channel(x)
             && crate::permissions::join::needs_a_network(comp)
             && (self.is_fed(x) || self.called.contains(&x))
@@ -801,7 +801,7 @@ impl<'m> Attack<'m> {
                 let c = model.component(x);
                 let entered = by_message.contains(&x)
                     || self.called.contains(&x) && c.guarded_by.is_empty();
-                c.attaches.is_empty() && !self.is_channel(x) && (!entered || astray(x))
+                c.attaches.is_unwritten() && !self.is_channel(x) && (!entered || astray(x))
             })
             .map(|x| {
                 let comp = model.component(x);
@@ -1201,7 +1201,7 @@ impl<'m> Attack<'m> {
     pub(crate) fn admits_started(&self, x: ComponentId) -> bool {
         let model = self.model;
         let comp = model.component(x);
-        let placed = match comp.attaches.is_empty() {
+        let placed = match comp.attaches.is_unwritten() {
             true => self.loose.contains(&x) && self.may_enter(x),
             false => true,
         };
@@ -1290,7 +1290,7 @@ impl<'m> Attack<'m> {
         match actor {
             Actor::Network(n) => vec![n],
             Actor::Component(c) if self.loose.contains(&c) => self.every_network(),
-            Actor::Component(c) => self.model.component(c).attaches.clone(),
+            Actor::Component(c) => self.model.component(c).attaches.widest().to_vec(),
             Actor::Unsaid => Vec::new(),
         }
     }
@@ -1305,7 +1305,7 @@ impl<'m> Attack<'m> {
         let on = match self.loose.contains(&x) {
             true if !self.may_enter(x) => Vec::new(),
             true => self.every_network(),
-            false => model.component(x).attaches.clone(),
+            false => model.component(x).attaches.widest().to_vec(),
         };
         // In a model without a network, what may be anywhere reaches what may be.
         if let Actor::Component(c) = actor {
@@ -1340,7 +1340,7 @@ impl<'m> Attack<'m> {
         };
         let part = |c: ComponentId| {
             let c = model.component(c);
-            c.terraform.is_some() || c.marked
+            c.terraform.is_some() || c.marked || !c.attaches.uncertain().is_empty()
         };
         let carried = |hop: Hop| match hop {
             Hop::Component(c) => part(c),
@@ -1355,10 +1355,10 @@ impl<'m> Attack<'m> {
             .filter(|&g| model.firewall(g).terraform.is_none())
             .collect();
         let on = &model.component(x).attaches;
-        if on.is_empty() {
+        if on.sure().is_empty() {
             return false;
         }
-        on.iter().all(|&d| {
+        on.widest().iter().all(|&d| {
             let reach = self.reach.entry(d).or_insert_with(|| arrivals(model, d));
             let shown = reach.get(&from).cloned().unwrap_or_default();
             // Nor does a network, a link or a hop that the import wrote, wherever it is on the way.
