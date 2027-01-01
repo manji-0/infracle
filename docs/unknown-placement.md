@@ -3,7 +3,7 @@
 <!-- derived-from ./terraform.md#a-part-whose-zone-the-state-does-not-hold -->
 <!-- derived-from ./terraform.md#the-primary-after-a-failover -->
 
-Status: design, with a prototype. Nothing is implemented. The [Decisions](#decisions) are open.
+Status: design, with a prototype. Nothing is implemented. The user took the recommended option of each of the six [Decisions](#decisions) on 2027-01-02.
 
 This document proposes a way to write "this part is in one of these zones, and not in that of the other", and says what a check answers when it depends on which zone that is.
 
@@ -102,6 +102,8 @@ Each placement is a model with one place for each part, and every rule reads it 
 | Written zones that break `apart` | An error at the role |
 
 ## Decisions
+
+Taken on 2027-01-02, each as recommended: 1a, 2a, 3a, 4b, 5a, 6a.
 
 ### Decision 1: the verdict where placements disagree
 
