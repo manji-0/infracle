@@ -87,6 +87,7 @@ On 2026-12-03 the operator decided the following.
 | P75 | So does a route to a firewall endpoint, a core network and the other targets, and to a target that the state holds without showing where it sends on | P73, P74 | `docs/terraform.md`, `crates/infracle-core/src/terraform/registry.rs`, `crates/infracle-core/src/terraform/hybrid.rs` |
 | P76 | A part of Cloud SQL, ElastiCache or Memorystore whose zone the state does not name stops with each zone it may be in | P70, P71, P72 | `docs/terraform.md`, `crates/infracle-core/src/terraform/datastores.rs`, `crates/infracle-core/src/terraform/gcp.rs` |
 | P77 | The primary of Memorystore is where it serves from after a failover | P76 | `docs/terraform.md`, `crates/infracle-core/src/terraform/datastores.rs` |
+| P78 | A part in one of several zones, and apart from the others of its role: design, Decisions open | P76, P77 | `docs/unknown-placement.md`, `prototype/placement/` |
 
 P1 and P2 are independent and proceed in parallel. P3 and P4 build on P1.
 
