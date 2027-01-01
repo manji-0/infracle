@@ -14,6 +14,15 @@ The user confirmed on the same day what stage 1 added to the design:
 - `can(...).during(S)` takes the place of each part as not known, without regard to `apart`, so it may be `not decided` where the placements would settle it.
 - A diagram does not mark a single point of failure for a service that needs a part with a `oneOf`, and says so.
 
+The user confirmed on the same day what stage 2 added to the design:
+
+- A zone that the model does not declare has no figures, so it is left out of the range, and the output says so. Then `slo` and `maxOutages` are `not decided` (`ZoneNotDeclared`), and `avail` and `cost` exit with 2 even without an `slo`. `oneOf(Tokyo)` always does this. A list of zones does not.
+- `slo` and `maxOutages` are decided for each placement, and are `met` or `unmet` only where all the placements agree.
+- `cuts` lists the sets that stop the service in every placement apart from those that stop it in some. It names no zone that is not declared.
+- Each column of `impact` is a range, and the rows are in the order of the highest importance.
+- The total of `cost` adds all the services in the same placement, and then takes the range, so it can be narrower than the sum of the ranges.
+- Over 4,096 placements the answer is `not decided` (`TooManyPlacements`). The total of `cost` counts the services that share a store together.
+
 This document describes a way to write "this part is in one of these zones, and not in that of the other", and says what a check answers when it depends on which zone that is.
 
 ## The problem
