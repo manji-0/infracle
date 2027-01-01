@@ -12,10 +12,10 @@ const SubnetEgressPublicA: Subnet = { label: "aws_subnet.egress_public[\"a\"]", 
 const SubnetEgressPublicC: Subnet = { label: "aws_subnet.egress_public[\"c\"]", in: ApNortheast1c, partOf: VpcEgress, routes: { default: InternetGatewayEgress, VpcSpokeApp1: Ec2TransitGatewayHub, VpcSpokeApp2: Ec2TransitGatewayHub }, terraform: "aws_subnet.egress_public[\"c\"]" }
 const SubnetEgressTgwA: Subnet = { label: "aws_subnet.egress_tgw[\"a\"]", in: ApNortheast1a, partOf: VpcEgress, routes: { default: NatGatewayEgressA }, terraform: "aws_subnet.egress_tgw[\"a\"]" }
 const SubnetEgressTgwC: Subnet = { label: "aws_subnet.egress_tgw[\"c\"]", in: ApNortheast1c, partOf: VpcEgress, routes: { default: NatGatewayEgressC }, terraform: "aws_subnet.egress_tgw[\"c\"]" }
-const SubnetSpokeApp1A: Subnet = { label: "aws_subnet.spoke[\"app1-a\"]", in: ApNortheast1a, partOf: VpcSpokeApp1, terraform: "aws_subnet.spoke[\"app1-a\"]" }
-const SubnetSpokeApp1C: Subnet = { label: "aws_subnet.spoke[\"app1-c\"]", in: ApNortheast1c, partOf: VpcSpokeApp1, terraform: "aws_subnet.spoke[\"app1-c\"]" }
-const SubnetSpokeApp2A: Subnet = { label: "aws_subnet.spoke[\"app2-a\"]", in: ApNortheast1a, partOf: VpcSpokeApp2, terraform: "aws_subnet.spoke[\"app2-a\"]" }
-const SubnetSpokeApp2C: Subnet = { label: "aws_subnet.spoke[\"app2-c\"]", in: ApNortheast1c, partOf: VpcSpokeApp2, terraform: "aws_subnet.spoke[\"app2-c\"]" }
+const SubnetSpokeApp1A: Subnet = { label: "aws_subnet.spoke[\"app1-a\"]", in: ApNortheast1a, partOf: VpcSpokeApp1, routes: { VpcEgress: Ec2TransitGatewayHub, VpcSpokeApp2: Ec2TransitGatewayHub }, terraform: "aws_subnet.spoke[\"app1-a\"]" }
+const SubnetSpokeApp1C: Subnet = { label: "aws_subnet.spoke[\"app1-c\"]", in: ApNortheast1c, partOf: VpcSpokeApp1, routes: { VpcEgress: Ec2TransitGatewayHub, VpcSpokeApp2: Ec2TransitGatewayHub }, terraform: "aws_subnet.spoke[\"app1-c\"]" }
+const SubnetSpokeApp2A: Subnet = { label: "aws_subnet.spoke[\"app2-a\"]", in: ApNortheast1a, partOf: VpcSpokeApp2, routes: { VpcEgress: Ec2TransitGatewayHub, VpcSpokeApp1: Ec2TransitGatewayHub }, terraform: "aws_subnet.spoke[\"app2-a\"]" }
+const SubnetSpokeApp2C: Subnet = { label: "aws_subnet.spoke[\"app2-c\"]", in: ApNortheast1c, partOf: VpcSpokeApp2, routes: { VpcEgress: Ec2TransitGatewayHub, VpcSpokeApp1: Ec2TransitGatewayHub }, terraform: "aws_subnet.spoke[\"app2-c\"]" }
 const InternetGatewayEgress: InternetGateway = { label: "aws_internet_gateway.egress", in: ApNortheast1, attaches: [VpcEgress, Internet], account: AwsAccount111111111111, marked: true, terraform: "aws_internet_gateway.egress" }
 const NatGatewayEgressA: NatGateway = { label: "aws_nat_gateway.egress[\"a\"]", in: ApNortheast1a, attaches: [SubnetEgressPublicA], marked: true, terraform: "aws_nat_gateway.egress[\"a\"]" }
 const NatGatewayEgressC: NatGateway = { label: "aws_nat_gateway.egress[\"c\"]", in: ApNortheast1c, attaches: [SubnetEgressPublicC], marked: true, terraform: "aws_nat_gateway.egress[\"c\"]" }
@@ -28,7 +28,7 @@ const AwsAccount111111111111: Account = { label: "111111111111" }
 
 // note: aws_vpn_connection.onprem: ends on a Transit Gateway, not on a VPC; not modeled yet
 // note: aws_customer_gateway.onprem: no VPN connection ends on a VPC through it; no network is written
-// note: aws_subnet.spoke["app1-a"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: 0.0.0.0/0 is not the CIDR of one network of another attached VPC in the state
-// note: aws_subnet.spoke["app1-c"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: 0.0.0.0/0 is not the CIDR of one network of another attached VPC in the state
-// note: aws_subnet.spoke["app2-a"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: 0.0.0.0/0 is not the CIDR of one network of another attached VPC in the state
-// note: aws_subnet.spoke["app2-c"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: 0.0.0.0/0 is not the CIDR of one network of another attached VPC in the state
+// note: aws_subnet.spoke["app1-a"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: its default route table sends to each attached VPC; a route of it to other addresses is not in the state
+// note: aws_subnet.spoke["app1-c"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: its default route table sends to each attached VPC; a route of it to other addresses is not in the state
+// note: aws_subnet.spoke["app2-a"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: its default route table sends to each attached VPC; a route of it to other addresses is not in the state
+// note: aws_subnet.spoke["app2-c"]: route 0.0.0.0/0 -> aws_ec2_transit_gateway.hub: its default route table sends to each attached VPC; a route of it to other addresses is not in the state

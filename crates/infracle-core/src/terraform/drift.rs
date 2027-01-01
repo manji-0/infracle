@@ -614,7 +614,8 @@ impl View {
                     _ => None,
                 };
                 let state = state.routes.get(*key).or(propagated).unwrap_or(&none);
-                model.drop != state.drop
+                // That the route goes nowhere is the user's word where the state does not show it.
+                (model.drop != state.drop && !(model.drop && state.unread))
                     || !(state.proven.is_subset(&model.proven)
                         && model.proven.is_subset(&(&state.proven | &state.may_add)))
                     // A mark where the state settles the route, or on what cannot carry it.

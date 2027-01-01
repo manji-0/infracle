@@ -1013,12 +1013,13 @@ fn fs_import(path: &std::path::Path) -> String {
 }
 
 /// A Transit Gateway whose route tables the state cannot read keeps the component form: it is
-/// declared and attached, no route names it, a note on it says why, and each subnet route that
+/// declared and attached, no flow goes by it, a note on it says why, and each subnet route that
 /// names it has a note of its own (docs/tgw-route-tables.md, Notes).
 fn assert_transit_gateway_blocked(state: &Value, why: &str) {
     let out = import_of(state);
     let baseline = import_of(&hybrid_state());
     for line in out.lines().filter(|l| l.starts_with("const Subnet")) {
+        let line = line.replace("uncertain(UnreadEc2TransitGatewayHub)", "");
         assert!(!line.contains("Ec2TransitGatewayHub"), "{why}: {line}");
     }
     assert!(decl_line(&out, "Ec2TransitGatewayHub")
@@ -1042,8 +1043,8 @@ fn assert_transit_gateway_blocked(state: &Value, why: &str) {
     assert_eq!(per_route.len(), 3, "{why}: {out}");
     assert_eq!(
         notes(&out).len(),
-        notes(&baseline).len() + 4,
-        "{why}: one note on the gateway and one per route, no other"
+        notes(&baseline).len() + 7,
+        "{why}: one note on the gateway, and two per route: why no flow goes by it, and that an attacker may"
     );
 }
 
@@ -1246,7 +1247,7 @@ fn the_hub_spoke_state_is_written_as_networks_whose_paths_are_the_expected_ones(
     assert!(decl_line(&out, "Ec2TransitGatewayHubDefaultTableA").contains(
         "routes: { default: Ec2TransitGatewayVpcAttachmentEgressA, VpcSpokeApp1: Ec2TransitGatewayVpcAttachmentSpokeApp1A, VpcSpokeApp2: Ec2TransitGatewayVpcAttachmentSpokeApp2A }"
     ));
-    assert!(notes(&out).contains(&"// note: aws_ec2_transit_gateway_route.onprem: 192.168.0.0/16 -> ymqg2fm1: an attachment the import does not model; a network it is the longest prefix for is dropped"), "{out}");
+    assert!(notes(&out).contains(&"// note: aws_ec2_transit_gateway_route.onprem: 192.168.0.0/16 -> ymqg2fm1: an attachment the import does not model; no flow goes to a network it is the longest prefix for"), "{out}");
 }
 
 #[test]
@@ -1320,10 +1321,10 @@ fn a_static_route_beats_a_propagated_one() {
     ), "{out}");
 }
 
-/// A network whose longest prefix goes to an attachment the import does not model is dropped,
+/// A network whose longest prefix goes to an attachment the import does not model has a key that no flow goes by,
 /// never left to a broader key, and a note says why.
 #[test]
-fn a_route_the_import_cannot_write_drops_the_network_with_a_note() {
+fn a_route_the_import_cannot_write_gives_no_flow_a_way_with_a_note() {
     let out = isolated_with(|s| {
         resources(s).push(tgw_route(
             "vpn",
@@ -1334,22 +1335,23 @@ fn a_route_the_import_cannot_write_drops_the_network_with_a_note() {
     });
     assert!(
         decl_line(&out, "Ec2TransitGatewayRouteTableEgressA").contains(
-            "routes: { VpcSpokeApp1: drop, VpcSpokeApp2: Ec2TransitGatewayVpcAttachmentSpokeApp2A }"
+            "routes: { VpcSpokeApp1: uncertain(UnreadEc2TransitGatewayHub), VpcSpokeApp2: Ec2TransitGatewayVpcAttachmentSpokeApp2A }"
         ),
         "{out}"
     );
     let all = notes(&out);
-    assert!(all.contains(&"// note: aws_ec2_transit_gateway_route.vpn: 10.1.0.0/16 -> tgw-attach-vpn: an attachment the import does not model; a network it is the longest prefix for is dropped"), "{out}");
-    assert!(all.contains(&"// note: aws_ec2_transit_gateway_route_table.egress: aws_vpc.spoke[\"app1\"]: its longest prefix goes to an attachment the import does not model; it is dropped"), "{out}");
-    // A route that covers only part of a network drops the network too.
+    assert!(all.contains(&"// note: aws_ec2_transit_gateway_route.vpn: 10.1.0.0/16 -> tgw-attach-vpn: an attachment the import does not model; no flow goes to a network it is the longest prefix for"), "{out}");
+    assert!(all.contains(&"// note: aws_ec2_transit_gateway_route_table.egress: aws_vpc.spoke[\"app1\"]: its longest prefix goes to an attachment the import does not model; no flow goes there, and an attacker may"), "{out}");
+    // So does a route that covers only part of a network.
     let out = isolated_with(|s| {
         resources(s).push(tgw_route("part", "gl0np97f", "10.1.200.0/24", "s0pgry7j"));
     });
     assert!(
-        decl_line(&out, "Ec2TransitGatewayRouteTableEgressA").contains("VpcSpokeApp1: drop"),
+        decl_line(&out, "Ec2TransitGatewayRouteTableEgressA")
+            .contains("VpcSpokeApp1: uncertain(UnreadEc2TransitGatewayHub)"),
         "{out}"
     );
-    assert!(notes(&out).contains(&"// note: aws_ec2_transit_gateway_route_table.egress: aws_vpc.spoke[\"app1\"]: a route covers only part of it; it is dropped"), "{out}");
+    assert!(notes(&out).contains(&"// note: aws_ec2_transit_gateway_route_table.egress: aws_vpc.spoke[\"app1\"]: a route covers only part of it; no flow goes there, and an attacker may"), "{out}");
 }
 
 /// An attachment in appliance mode has no zone affinity: one declaration with no suffix that
@@ -1647,7 +1649,7 @@ fn a_destination_no_connection_is_proven_to_carry_is_a_routes_mismatch_on_each_s
         assert!(
             line.contains("error[DriftMismatch]")
                 && line.contains(&format!("`{subnet}`"))
-                && line.contains("routes: model { 172.16.0.0/12 behind `aws_vpn_gateway.vgw`: `aws_vpn_connection.osaka` }, state { 172.16.0.0/12 behind `aws_vpn_gateway.vgw`: none }"),
+                && line.contains("routes: model { 172.16.0.0/12 behind `aws_vpn_gateway.vgw`: `aws_vpn_connection.osaka` }, state { 172.16.0.0/12 behind `aws_vpn_gateway.vgw`: not known }"),
             "{line}"
         );
         assert!(

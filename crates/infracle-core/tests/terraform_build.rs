@@ -328,7 +328,11 @@ fn a_lone_dedicated_line_is_no_hop_because_the_document_names_a_bgp_vpn_only() {
         out.contains("const DxConnectionD: DirectConnect = "),
         "{out}"
     );
-    assert!(!subnet_line(&out).contains("routes"), "{out}");
+    // An attacker may go by it, and no flow does.
+    assert!(
+        subnet_line(&out).contains("routes: { Cidr192_168_0_0_16: uncertain(DxConnectionD) }"),
+        "{out}"
+    );
     assert!(out.contains("no connection is proven to carry it"), "{out}");
 }
 

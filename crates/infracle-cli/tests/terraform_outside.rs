@@ -176,6 +176,24 @@ fn routes() -> Vec<(&'static str, Vec<Value>, bool)> {
     };
     let subnet = aws_subnet("a", "vpc-9");
     let with = |more: Vec<Value>| [vec![vpc.clone(), subnet.clone(), link.clone()], more].concat();
+    // The firewall is in a subnet of its own, which goes on by `by`. Its endpoint is an attribute of it alone.
+    let firewalled = |by: &str, id: &str| {
+        let link = json!({"id": "f", "subnet_id": "subnet-f", "route_table_id": "rtb-f"});
+        let beyond = json!({"id": "rtb-f", "vpc_id": "vpc-9", "route": [{"cidr_block": "0.0.0.0/0", by: id}]});
+        let at = json!([{"endpoint_id": "vpce-9", "subnet_id": "subnet-f"}]);
+        let status =
+            json!([{"sync_states": [{"availability_zone": "ap-northeast-1a", "attachment": at}]}]);
+        vec![
+            table(to("vpc_endpoint_id", "vpce-9")),
+            aws_subnet("f", "vpc-9"),
+            resource("aws_route_table_association.f", link),
+            resource("aws_route_table.f", beyond),
+            resource(
+                "aws_networkfirewall_firewall.f",
+                json!({"id": "f", "firewall_status": status}),
+            ),
+        ]
+    };
     vec![
         ("no subnet", vec![], false),
         ("no VPC and no route", vec![subnet.clone()], false),
@@ -203,7 +221,7 @@ fn routes() -> Vec<(&'static str, Vec<Value>, bool)> {
         ),
         (
             "a gateway",
-            with(vec![gateway, table(to("gateway_id", "igw-1"))]),
+            with(vec![gateway.clone(), table(to("gateway_id", "igw-1"))]),
             false,
         ),
         ("no default route", with(vec![table(json!([]))]), true),
@@ -220,6 +238,52 @@ fn routes() -> Vec<(&'static str, Vec<Value>, bool)> {
         (
             "an endpoint",
             with(vec![table(to("vpc_endpoint_id", "vpce-9"))]),
+            false,
+        ),
+        (
+            "an endpoint before a gateway",
+            with(firewalled("gateway_id", "igw-9")),
+            false,
+        ),
+        (
+            "an endpoint before a NAT gateway",
+            with(firewalled("nat_gateway_id", "nat-9")),
+            true,
+        ),
+        (
+            "an endpoint before nothing",
+            with(firewalled("gateway_id", "local")),
+            true,
+        ),
+        (
+            "an endpoint before a transit gateway",
+            with(firewalled("transit_gateway_id", "tgw-9")),
+            true,
+        ),
+        (
+            "an endpoint before another",
+            with(firewalled("vpc_endpoint_id", "vpce-8")),
+            false,
+        ),
+        (
+            "an endpoint before a gateway of the state",
+            with([firewalled("gateway_id", "igw-1"), vec![gateway.clone()]].concat()),
+            false,
+        ),
+        (
+            "an endpoint in a subnet whose routes are not there",
+            with(
+                firewalled("gateway_id", "igw-9")
+                    .into_iter()
+                    .take(3)
+                    .chain(firewalled("gateway_id", "igw-9").into_iter().skip(4))
+                    .collect(),
+            ),
+            false,
+        ),
+        (
+            "a carrier gateway",
+            with(vec![table(to("carrier_gateway_id", "cagw-9"))]),
             true,
         ),
     ]
@@ -1349,10 +1413,40 @@ fn an_attacker_goes_on_by_what_the_state_does_not_hold_and_no_flow_does() {
         infracle(&["check", &found.path("intent.infra")]).stdout
     };
 
-    for (attr, id, name) in [
-        ("transit_gateway_id", "tgw-7", "OutsideTransitGateway7"),
-        ("network_interface_id", "eni-7", "OutsideNetworkInterface7"),
-        ("gateway_id", "vgw-7", "OutsideVpnGateway7"),
+    let core = "arn:aws:networkmanager::111111111111:core-network/core-network-7";
+    for (attr, id, name, kind) in [
+        (
+            "transit_gateway_id",
+            "tgw-7",
+            "OutsideTransitGateway7",
+            Some("aws_ec2_transit_gateway"),
+        ),
+        (
+            "network_interface_id",
+            "eni-7",
+            "OutsideNetworkInterface7",
+            Some("aws_network_interface"),
+        ),
+        (
+            "gateway_id",
+            "vgw-7",
+            "OutsideVpnGateway7",
+            Some("aws_vpn_gateway"),
+        ),
+        (
+            "vpc_endpoint_id",
+            "vpce-7",
+            "OutsideEndpoint7",
+            Some("aws_vpc_endpoint"),
+        ),
+        ("core_network_arn", core, "OutsideCoreNetwork7", None),
+        (
+            "carrier_gateway_id",
+            "cagw-7",
+            "OutsideCarrierGateway7",
+            None,
+        ),
+        ("local_gateway_id", "lgw-7", "OutsideLocalGateway7", None),
     ] {
         let all = [site("p"), vec![table("p", "0.0.0.0/0", attr, id)]].concat();
         let found = import(all).stands();
@@ -1360,10 +1454,10 @@ fn an_attacker_goes_on_by_what_the_state_does_not_hold_and_no_flow_does() {
         found.has(&format!(
             "label: \"{id}\", in: ApNortheast1, attaches: [VpcP, uncertain(Internet)]"
         ));
-        // What is on the subnet has no public address by it.
-        found.has("attaches: [SubnetP], ");
+        // What is on the subnet has no public address by it, unless it is a firewall before an internet gateway.
         assert!(gets(&found, "SubnetP", "Far"), "{name}");
-        assert!(!gets(&found, "Internet", "InstanceP"), "{name}");
+        let public = attr == "vpc_endpoint_id";
+        assert_eq!(gets(&found, "Internet", "InstanceP"), public, "{name}");
         assert!(flow(&found, "", "SubnetP", "Site").contains("error[Unreachable]"));
 
         // Whoever knows where it leads writes that, or that it leads nowhere. Neither is drift.
@@ -1373,11 +1467,9 @@ fn an_attacker_goes_on_by_what_the_state_does_not_hold_and_no_flow_does() {
             let said = drift(&found, written, &found);
             assert!(!said.contains("[Drift"), "{written}: {said}");
         }
-        // The state comes to hold the target.
-        let kind = match attr {
-            "transit_gateway_id" => "aws_ec2_transit_gateway",
-            "network_interface_id" => "aws_network_interface",
-            _ => "aws_vpn_gateway",
+        // The state comes to hold the target, which does not show where it sends on.
+        let Some(kind) = kind else {
+            continue;
         };
         let values =
             json!({"id": id, "vpc_id": "vpc-p", "subnet_id": "subnet-p", "region": region});
@@ -1391,8 +1483,11 @@ fn an_attacker_goes_on_by_what_the_state_does_not_hold_and_no_flow_does() {
         .concat();
         let held = import(held).stands();
         held.lacks("Outside");
+        held.has("routes: { default: uncertain(Unread");
+        assert!(gets(&held, "SubnetP", "Far"), "{name}");
+        assert!(flow(&held, "", "SubnetP", "Site").contains("error[Unreachable]"));
         let said = drift(&found, "", &held);
-        assert!(said.contains("[DriftMismatch]: `SubnetP`"), "{said}");
+        assert!(!said.contains("[DriftMismatch]"), "{said}");
         // The state comes to show that the route goes elsewhere.
         let gone = [site("p"), vec![table("p", "10.9.0.0/16", attr, id)]].concat();
         let gone = import(gone).stands();
@@ -1583,13 +1678,24 @@ fn an_attacker_goes_on_by_a_route_for_a_part_of_the_addresses() {
     inside.extend([vpc("t", "10.0.64.0/24"), attached("t", one)]);
     let only_q = format!("routes: {{ VpcQ: {to_one} }}");
     assert_eq!(routes_of_p(&import(inside).stands()), only_q);
-    // The state holds the gateway.
+    // The state holds the gateway, and not its attachments.
     let mut held = around(&[("10.0.0.0/8", by, one)]);
     held.push(resource(
         "aws_ec2_transit_gateway.held",
         json!({"id": one, "region": region}),
     ));
-    import(held).stands().lacks("OutsideTransitGateway");
+    let held = import(held).stands();
+    held.lacks("OutsideTransitGateway");
+    let unread = "routes: { VpcQ: uncertain(UnreadEc2TransitGatewayHeld) }";
+    assert_eq!(routes_of_p(&held), unread);
+    // A core network is read alike. Its attachment names the VPC by its ARN.
+    let core = "arn:aws:networkmanager::111111111111:core-network/core-network-1";
+    let mut all = around(&[("10.0.0.0/8", "core_network_arn", core)]);
+    let link = json!({"id": "at-s", "core_network_id": "core-network-1", "region": region,
+                      "vpc_arn": "arn:aws:ec2:ap-northeast-1:111111111111:vpc/vpc-s"});
+    all.push(resource("aws_networkmanager_vpc_attachment.s", link));
+    let only_s = "routes: { VpcS: uncertain(OutsideCoreNetwork1) }";
+    assert_eq!(routes_of_p(&import(all).stands()), only_s);
     // The note is that of the default route alone.
     let found = import(around(&[("0.0.0.0/0", by, one)])).stands();
     found.lacks("aws_subnet.p: the state does not hold tgw-1, where a route of it goes");
@@ -1635,6 +1741,175 @@ fn an_attacker_goes_on_by_a_route_for_a_part_of_the_addresses() {
     let gone = import(around(&[])).stands();
     let said = drift(&found, "", &gone);
     assert!(said.contains("[DriftMismatch]: `SubnetP`"), "{said}");
+}
+
+/// A Transit Gateway that the state holds, whose attachments, associations or targets it may not hold.
+#[test]
+fn a_held_gateway_closes_only_what_the_state_shows_it_to_close() {
+    let region = json!("ap-northeast-1");
+    let hub = |kind: &str, name: &str, values: Value| {
+        let mut values = values;
+        values["region"] = region.clone();
+        resource(&format!("aws_ec2_transit_gateway{kind}.{name}"), values)
+    };
+    // Three VPCs that send everything to the gateway.
+    let site = |i: usize, n: &str| {
+        let values = json!({"id": format!("vpc-{n}"), "cidr_block": format!("10.{i}.0.0/16"), "region": region});
+        let subnet = json!({"id": format!("subnet-{n}"), "vpc_id": format!("vpc-{n}"), "cidr_block": format!("10.{i}.1.0/24"),
+                            "availability_zone": "ap-northeast-1a", "region": region});
+        let link = json!({"id": n, "subnet_id": format!("subnet-{n}"), "route_table_id": format!("rtb-{n}")});
+        let route = json!([{"cidr_block": "0.0.0.0/0", "transit_gateway_id": "tgw-1"}]);
+        let table = json!({"id": format!("rtb-{n}"), "vpc_id": format!("vpc-{n}"), "region": region, "route": route});
+        vec![
+            resource(&format!("aws_vpc.{n}"), values),
+            resource(&format!("aws_subnet.{n}"), subnet),
+            resource(&format!("aws_route_table_association.{n}"), link),
+            resource(&format!("aws_route_table.{n}"), table),
+        ]
+    };
+    let sites = || [site(0, "p"), site(1, "q"), site(2, "r")].concat();
+    let gateway = || {
+        let on = "enable";
+        hub(
+            "",
+            "hub",
+            json!({"id": "tgw-1", "default_route_table_association": on, "default_route_table_propagation": on,
+                   "association_default_route_table_id": "rt-0", "propagation_default_route_table_id": "rt-0"}),
+        )
+    };
+    let attached_by = |n: &str, subnet: &str, default: bool| {
+        let values = json!({"id": format!("at-{n}"), "vpc_id": format!("vpc-{n}"), "transit_gateway_id": "tgw-1",
+                            "subnet_ids": [subnet], "transit_gateway_default_route_table_association": default,
+                            "transit_gateway_default_route_table_propagation": default});
+        hub("_vpc_attachment", n, values)
+    };
+    let attached = |n: &str| attached_by(n, &format!("subnet-{n}"), true);
+    let sends = |name: &str, to: &str, by: Option<&str>| {
+        let values = json!({"id": name, "destination_cidr_block": to, "transit_gateway_route_table_id": "rt-0",
+                            "transit_gateway_attachment_id": by, "blackhole": by.is_none()});
+        hub("_route", name, values)
+    };
+    let with = |more: Vec<Value>| import([sites(), vec![gateway()], more].concat()).stands();
+    let line = |found: &Imported, name: &str| {
+        let start = format!("const {name}:");
+        let mut lines = found.text.lines();
+        lines.find(|l| l.starts_with(&start)).unwrap().to_string()
+    };
+    // Who gets from `p` to `q`, to `r` and to the Internet: an attacker, and a flow.
+    let reached = |found: &Imported| {
+        let parts = "const Q: Component = { label: \"q\", type: \"vm\", scope: \"global\", attaches: [SubnetQ] }\nconst R: Component = { label: \"r\", type: \"vm\", scope: \"global\", attaches: [SubnetR] }\n";
+        let net = match found.text.contains("const Internet:") {
+            true => "",
+            false => "const Internet: Network = { label: \"i\" }\n",
+        };
+        let ask = |far: &str, more: &str, command: &str| {
+            let text = format!("extends \"./generated.infra\"\n{net}{parts}const Far: Component = {{ label: \"f\", {far}, attaches: [Internet] }}\n{more}\n");
+            std::fs::write(found.path("intent.infra"), text).unwrap();
+            infracle(&[command, &found.path("intent.infra")]).stdout
+        };
+        ["Q", "R", "Far"].map(|to| {
+            let asked = format!("resistsCompromise({to}, 0).from(SubnetP)");
+            let said = ask("type: \"vm\", scope: \"global\"", &asked, "compromise");
+            let taken = said.contains("from SubnetP: unmet");
+            assert!(taken != said.contains("from SubnetP: met"), "{said}");
+            let way = format!("const Way: Flow = {{ label: \"w\", from: SubnetP, to: {to} }}");
+            let said = ask("scope: \"external\"", &way, "check");
+            (taken, !said.contains("error[Unreachable]"))
+        })
+    };
+    let (yes, no, maybe) = ((true, true), (false, false), (true, false));
+
+    // Its default route table, which the state shows, sends to each attached VPC and nowhere else.
+    let all = || vec![attached("p"), attached("q"), attached("r")];
+    let found = with(all());
+    let way = "routes: { VpcQ: Ec2TransitGatewayHub, VpcR: Ec2TransitGatewayHub }";
+    assert!(line(&found, "SubnetP").contains(way), "{}", found.text);
+    assert_eq!(reached(&found), [yes, yes, no]);
+    // `q` sends to the gateway, so it has an attachment, which the state does not hold.
+    let found = with(vec![attached("p"), attached("r")]);
+    assert_eq!(reached(&found), [maybe, yes, no]);
+    let found = with(vec![
+        attached("p"),
+        attached("r"),
+        sends("x", "10.9.0.0/16", Some("at-r")),
+    ]);
+    let table = line(&found, "Ec2TransitGatewayHubDefaultTableA");
+    assert!(
+        table.contains("VpcQ: uncertain(UnreadEc2TransitGatewayHub)"),
+        "{table}"
+    );
+    assert_eq!(reached(&found), [maybe, yes, no]);
+    // A route for a part of the addresses beside the default one changes nothing.
+    let inner = json!({"id": "r-p", "route_table_id": "rtb-p", "destination_cidr_block": "10.0.0.0/8",
+                       "transit_gateway_id": "tgw-1", "region": region});
+    let found = with(vec![
+        attached("p"),
+        attached("r"),
+        resource("aws_route.p", inner),
+    ]);
+    assert_eq!(reached(&found), [maybe, yes, no]);
+    // A static route for all of `q` comes before what its attachment propagates.
+    let found = with(vec![
+        attached("p"),
+        attached("r"),
+        sends("x", "10.1.0.0/16", None),
+    ]);
+    assert_eq!(reached(&found), [no, yes, no]);
+    // One for more than that does not.
+    let found = with(vec![
+        attached("p"),
+        attached("r"),
+        sends("x", "10.0.0.0/8", None),
+    ]);
+    assert_eq!(reached(&found), [maybe, yes, no]);
+
+    // The attachment of `p` itself is not there, nor is any, or it is with no table.
+    for more in [
+        vec![attached("q"), attached("r")],
+        vec![],
+        vec![attached_by("p", "subnet-p", false), attached("q")],
+        // Its tables are written, and `p` is not seen to be on one.
+        vec![
+            attached("q"),
+            attached("r"),
+            sends("x", "10.9.0.0/16", Some("at-r")),
+        ],
+    ] {
+        let found = with(more);
+        let way = "routes: { default: uncertain(UnreadEc2TransitGatewayHub) }";
+        assert!(line(&found, "SubnetP").contains(way), "{}", found.text);
+        assert_eq!(reached(&found), [maybe; 3]);
+    }
+    // It has no subnet in the zone of `p`, so the gateway takes nothing from there, or one that the state does not hold.
+    let other = json!({"id": "subnet-c", "vpc_id": "vpc-p", "cidr_block": "10.0.2.0/24",
+                       "availability_zone": "ap-northeast-1c", "region": region});
+    let apart = |subnet: &str| {
+        let links = vec![attached_by("p", subnet, true), attached("q"), attached("r")];
+        with([vec![resource("aws_subnet.c", other.clone())], links].concat())
+    };
+    assert_eq!(reached(&apart("subnet-c")), [no; 3]);
+    assert_eq!(reached(&apart("subnet-x")), [maybe; 3]);
+
+    // The default route of the table goes to an attachment that the import does not write, such as a VPN.
+    let found = with([all(), vec![sends("x", "0.0.0.0/0", Some("at-vpn"))]].concat());
+    assert_eq!(reached(&found), [yes, yes, maybe]);
+    // That nothing gets on by it, as a file from before says, is the word of the user.
+    let table = "Ec2TransitGatewayHubDefaultTableA";
+    let routes = line(&found, table);
+    let routes = &routes[routes.find("routes: {").unwrap()..];
+    let routes = &routes[..routes.find('}').unwrap() + 1];
+    let dropped = routes.replace("uncertain(UnreadEc2TransitGatewayHub)", "drop");
+    assert!(routes != dropped, "{routes}");
+    let said = drift(&found, &format!("override {table} {{ {dropped} }}"), &found);
+    assert!(!said.contains("[Drift"), "{said}");
+    // A route to a blackhole is no such route, and a way by it is drift.
+    let shut = with([all(), vec![sends("x", "0.0.0.0/0", None)]].concat());
+    assert_eq!(reached(&shut), [yes, yes, no]);
+    let said = drift(&found, "", &shut);
+    assert!(
+        said.contains(&format!("[DriftMismatch]: `{table}`")),
+        "{said}"
+    );
 }
 
 /// Whether `drift` finds nothing in `intent` on top of the import `found`. The zones that it names and that the import

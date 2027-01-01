@@ -652,9 +652,7 @@ pub(super) fn route(
                 Some(Form::Network(tables)) => {
                     tgw::subnet_routes(p, subnet, cidr, target, tables, table)
                 }
-                _ => via_transit_gateway(p, subnet, cidr, target)
-                    .into_iter()
-                    .collect(),
+                _ => via_transit_gateway(p, subnet, cidr, target, table),
             }
         }
     }
@@ -665,6 +663,45 @@ fn skipped(p: &mut Pass<'_>, subnet: &Resource, cidr: &str, target: &Resource, w
         "{}: route {cidr} -> {}: {why}",
         subnet.address, target.address
     ));
+}
+
+/// What the state shows of the traffic that the routes of a subnet send to a Transit Gateway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Taken {
+    /// It goes on by tables that the state shows: in the component form to each attached VPC.
+    Component,
+    /// By the tables of the network form.
+    Network,
+    /// The gateway does not take it: its attachment to the VPC has no subnet in that zone.
+    Not,
+    Unread,
+}
+
+/// What becomes of the traffic of `subnet` that its routes send to `id`.
+pub(super) fn taken_by(p: &Pass<'_>, subnet: &Resource, id: &str) -> Taken {
+    let (ids, hy) = (p.ids, p.hybrid);
+    let Some(gateway) = ids.by_id(id).and_then(|r| hy.tgw(r)) else {
+        return Taken::Unread;
+    };
+    let own = subnet.attrs.text("vpc_id");
+    let links = ids.of_type("aws_ec2_transit_gateway_vpc_attachment").iter();
+    let links = links
+        .filter(|a| a.attrs.text("transit_gateway_id") == Some(id))
+        .filter(|a| own.is_some() && a.attrs.text("vpc_id") == own);
+    let on: Vec<&str> = links.flat_map(|a| a.attrs.texts("subnet_ids")).collect();
+    let zone_of = |s: &str| ids.by_id(s)?.attrs.text("availability_zone");
+    let zone = subnet.attrs.text("availability_zone");
+    if on.iter().any(|s| zone.is_some() && zone_of(s) == zone) {
+        return match gateway.form {
+            Form::Proven => Taken::Component,
+            Form::Network(_) => Taken::Network,
+            Form::Blocked(_) => Taken::Unread,
+        };
+    }
+    match !on.is_empty() && on.iter().all(|s| zone_of(s).is_some()) {
+        true => Taken::Not,
+        false => Taken::Unread,
+    }
 }
 
 fn via_gateway(
@@ -698,6 +735,7 @@ fn via_gateway(
         .filter(|c| c.carries_statically(cidr))
         .collect();
     let mut may_add: Vec<&Conn> = conns.iter().copied().filter(|c| c.is_dynamic()).collect();
+    let mut unread = false;
     if hops.is_empty() {
         match conns.as_slice() {
             // The gateway's only connection, and a BGP one: traffic for the route can leave the
@@ -724,13 +762,18 @@ fn via_gateway(
                     ),
                 );
             }
-            _ => skipped(
-                p,
-                subnet,
-                cidr,
-                target,
-                "no connection is proven to carry it".into(),
-            ),
+            _ => {
+                skipped(
+                    p,
+                    subnet,
+                    cidr,
+                    target,
+                    "no connection is proven to carry it".into(),
+                );
+                // An attacker goes by each that may.
+                hops = std::mem::take(&mut may_add);
+                unread = !hops.is_empty();
+            }
         }
     }
     let addresses = |cs: &[&Conn]| cs.iter().map(|c| c.resource.address.clone()).collect();
@@ -745,7 +788,7 @@ fn via_gateway(
             .collect(),
         drop: false,
         may_add: addresses(&may_add),
-        unread: false,
+        unread,
     })
 }
 
@@ -806,79 +849,68 @@ fn via_peering(
     }
 }
 
+/// The entries for a Transit Gateway in the component form, whose default route table sends to each attached VPC and
+/// nowhere else: a key for each VPC or subnet that the route is the longest prefix for, and no `default`.
 fn via_transit_gateway(
     p: &mut Pass<'_>,
     subnet: &Resource,
     cidr: &str,
     target: &Resource,
-) -> Option<RouteEntry> {
-    let hy = p.hybrid;
+    table: &[(&str, Option<&str>)],
+) -> Vec<RouteEntry> {
     let ids = p.ids;
-    let t = hy.tgw(target)?;
+    let Some(t) = p.hybrid.tgw(target) else {
+        return Vec::new();
+    };
+    let Some(net) = tgw::V4::parse(cidr) else {
+        skipped(p, subnet, cidr, target, "not an IPv4 CIDR".into());
+        return Vec::new();
+    };
     let own = subnet.attrs.text("vpc_id");
-    let others: Vec<&str> = t
-        .per_vpc
-        .iter()
-        .map(|(v, _)| *v)
-        .filter(|v| Some(*v) != own)
-        .collect();
-    let found = exact(ids, cidr, &others);
-    let key = match found.as_slice() {
-        [only] => Some(RouteKey::Network(only.address.clone())),
-        _ => None,
-    };
-    // Why no hop is proven, when none is. A Transit Gateway that proves nothing has said so in
-    // a note of its own.
-    let blocked: Option<Option<String>> = if matches!(t.form, Form::Blocked(_)) {
-        Some(Some(
-            "the Transit Gateway's route tables cannot be read; its note says why".to_string(),
-        ))
-    } else {
-        match t.per_vpc.iter().find(|(v, _)| Some(*v) == own) {
-            None => Some(Some("the subnet's VPC has no attachment".to_string())),
-            Some((_, attached)) => {
-                let zone = subnet.attrs.text("availability_zone");
-                (!attached
-                    .iter()
-                    .any(|s| s.attrs.text("availability_zone") == zone && zone.is_some()))
-                .then(|| {
-                    Some(format!(
-                        "no attachment subnet in {}, so traffic from this subnet cannot reach it",
-                        zone.unwrap_or("its zone")
-                    ))
-                })
-            }
+    let vpcs = tgw::OnGateway::each(ids, t.per_vpc.iter().map(|(v, _)| *v));
+    let routes = tgw::routes_by(ids, subnet, target, table);
+    let (keys, decides) = tgw::keys_of(own, net, &routes, &vpcs, false);
+    // Why no hop is proven, when none is.
+    let zone = subnet.attrs.text("availability_zone");
+    let in_zone = |s: &&Resource| zone.is_some() && s.attrs.text("availability_zone") == zone;
+    let blocked = match t.per_vpc.iter().find(|(v, _)| Some(*v) == own) {
+        // It has said so in a note of its own.
+        _ if matches!(t.form, Form::Blocked(_)) => {
+            Some("the Transit Gateway's route tables cannot be read; its note says why".to_string())
         }
-    };
-    if let Some(Some(why)) = &blocked {
-        skipped(p, subnet, cidr, target, why.clone());
-    }
-    match (key, blocked) {
-        (Some(key), blocked) => Some(RouteEntry {
-            key,
-            hops: if blocked.is_some() {
-                Vec::new()
-            } else {
-                vec![Identity::Resource(target.address.clone())]
-            },
-            drop: false,
-            may_add: Vec::new(),
-            unread: false,
+        None => Some("the subnet's VPC has no attachment".to_string()),
+        Some((_, attached)) => (!attached.iter().any(in_zone)).then(|| {
+            format!(
+                "no attachment subnet in {}, so traffic from this subnet cannot reach it",
+                zone.unwrap_or("its zone")
+            )
         }),
-        (None, Some(_)) => None,
-        (None, None) => {
-            skipped(
-                p,
-                subnet,
-                cidr,
-                target,
-                format!(
-                    "{cidr} is not the CIDR of one network of another attached VPC in the state"
-                ),
-            );
-            None
-        }
+    };
+    let hops = match &blocked {
+        Some(_) => Vec::new(),
+        None => vec![Identity::Resource(target.address.clone())],
+    };
+    let why = match blocked {
+        Some(why) => Some(why),
+        None if net.is_everything() => Some(
+            "its default route table sends to each attached VPC; a route of it to other addresses is not in the state"
+                .to_string(),
+        ),
+        None => (keys.is_empty() && !decides).then(|| {
+            format!("{cidr} is the longest prefix of no network of another attached VPC in the state")
+        }),
+    };
+    if let Some(why) = why {
+        skipped(p, subnet, cidr, target, why);
     }
+    let entry = |key| RouteEntry {
+        key,
+        hops: hops.clone(),
+        drop: false,
+        may_add: Vec::new(),
+        unread: false,
+    };
+    keys.into_iter().map(entry).collect()
 }
 
 /// The VPCs and the subnets of the VPCs `vpcs` whose CIDR is exactly `cidr`.

@@ -9,6 +9,7 @@
 //! routes of a subnet that names the gateway.
 
 use super::build::{base_name, Ids, Pass};
+use super::registry::{on_gateway, onward, Onward};
 use super::skeleton::{Field, Identity, Preset, RouteEntry, RouteKey, Target, Ty};
 use super::state::{Address, Resource};
 use std::collections::BTreeSet;
@@ -78,7 +79,7 @@ enum To {
     Att(usize),
     /// A blackhole.
     Drop,
-    /// Sends it somewhere the import does not write; the reason is in a note.
+    /// Sends it somewhere the import does not write; the reason is in a note. An attacker may go there.
     Unwritable,
 }
 
@@ -87,6 +88,13 @@ struct Entry {
     /// A static route; else a propagated one.
     fixed: bool,
     to: To,
+}
+
+impl Entry {
+    /// Whether it decides before a propagated route of the length `len` for the same addresses.
+    fn beats(&self, len: u8) -> bool {
+        self.net.len > len || (self.fixed && self.net.len == len)
+    }
 }
 
 enum Which<'a> {
@@ -350,8 +358,8 @@ pub(super) fn analyze<'a>(
                 Some(i) => To::Att(i),
                 None => {
                     notes.push(format!(
-                        "{}: {cidr} -> {}: an attachment the import does not model; a network it \
-                         is the longest prefix for is dropped",
+                        "{}: {cidr} -> {}: an attachment the import does not model; no flow goes \
+                         to a network it is the longest prefix for",
                         r.address,
                         aid.unwrap_or("(no attachment)")
                     ));
@@ -417,6 +425,8 @@ struct Keyable {
     parent: Option<usize>,
     /// How notes name it.
     shown: String,
+    /// The state does not hold the attachment that leads there, which may propagate a route of this length to any table.
+    unshown: Option<u8>,
 }
 
 /// What a table does with a packet bound for a network or for every destination.
@@ -425,6 +435,8 @@ enum Decision {
     None,
     Hop(usize),
     Drop,
+    /// Somewhere that the import does not write.
+    Unread,
 }
 
 /// The entry that decides for `net`: among those whose prefix covers it, the longest; a static
@@ -446,7 +458,8 @@ fn longest(entries: &[Entry], net: V4) -> Result<Option<&Entry>, ()> {
 fn decision(to: &To) -> Decision {
     match to {
         To::Att(i) => Decision::Hop(*i),
-        To::Drop | To::Unwritable => Decision::Drop,
+        To::Drop => Decision::Drop,
+        To::Unwritable => Decision::Unread,
     }
 }
 
@@ -493,6 +506,7 @@ pub(super) fn declare(
             net,
             parent: None,
             shown: vpc.address.to_string(),
+            unshown: None,
         });
         for s in p.ids.of_type("aws_subnet") {
             if s.attrs.text("vpc_id").is_some() && s.attrs.text("vpc_id") == vpc.id() {
@@ -502,6 +516,7 @@ pub(super) fn declare(
                         net,
                         parent: Some(at),
                         shown: s.address.to_string(),
+                        unshown: None,
                     });
                 }
             }
@@ -517,8 +532,35 @@ pub(super) fn declare(
                 net,
                 parent: None,
                 shown: format!("{cidr} behind {far}"),
+                unshown: None,
             });
         }
+    }
+    let on = match t.gateway.id() {
+        Some(id) => on_gateway(Onward::TransitGateway, id, p),
+        None => Vec::new().into(),
+    };
+    for vpc in without_attachment(p.ids, t.gateway.id().unwrap_or_default(), &on) {
+        p.note(format!(
+            "{gateway}: {} sends to it, and the state does not hold its attachment: an attacker may get there by each \
+             table of the gateway, and no flow does",
+            vpc.id
+        ));
+        let held = vpc.held.as_ref();
+        // No route is longer than that of a VPC whose addresses the state does not show.
+        let len = held.and_then(|(_, net)| *net).map_or(33, |net| net.len);
+        let keyed = |address: &Address, net: V4, parent| Keyable {
+            key: RouteKey::Network(address.clone()),
+            net,
+            parent,
+            shown: address.to_string(),
+            unshown: Some(len),
+        };
+        let whole = held.and_then(|(a, net)| Some(keyed(a, (*net)?, None)));
+        let parent = whole.is_some().then_some(keyable.len());
+        keyable.extend(whole);
+        let inside = vpc.subnets.iter();
+        keyable.extend(inside.map(|(a, net)| keyed(a, *net, parent)));
     }
 
     let zones_of_table = |ti: usize| -> BTreeSet<&str> {
@@ -564,12 +606,18 @@ pub(super) fn declare(
                 dropped.push(
                     "every destination: two routes of 0.0.0.0/0 go to different attachments".into(),
                 );
-                Decision::Drop
+                Decision::Unread
             }
         };
         let mut decided: Vec<Decision> = Vec::new();
         for (ki, k) in keyable.iter().enumerate() {
             let mut d = match longest(&table.entries, k.net) {
+                Ok(e)
+                    if k.unshown
+                        .is_some_and(|len| !e.is_some_and(|e| e.beats(len))) =>
+                {
+                    Decision::Unread
+                }
                 Ok(Some(e)) => {
                     if e.to == To::Unwritable {
                         dropped.push(format!("{}: its longest prefix goes to an attachment the import does not model", k.shown));
@@ -582,7 +630,7 @@ pub(super) fn declare(
                         "{}: two routes of one prefix go to different attachments",
                         k.shown
                     ));
-                    Decision::Drop
+                    Decision::Unread
                 }
             };
             // A route inside the network that no network part of it stands for, and that sends
@@ -595,15 +643,20 @@ pub(super) fn declare(
                         di != ki && descends(&keyable, di, ki) && dk.net.covers(e.net)
                     })
             });
-            if partial && d != Decision::Drop {
+            if partial && d != Decision::Unread {
                 dropped.push(format!("{}: a route covers only part of it", k.shown));
-                d = Decision::Drop;
+                d = Decision::Unread;
             }
             decided.push(d);
         }
         for why in dropped {
-            p.note(format!("{shown}: {why}; it is dropped"));
+            p.note(format!(
+                "{shown}: {why}; no flow goes there, and an attacker may"
+            ));
         }
+        let is_open = default == Decision::Unread || decided.contains(&Decision::Unread);
+        let beyond = t.gateway.id().filter(|_| is_open);
+        let beyond = beyond.map(|id| onward(t.gateway, Onward::TransitGateway, id, p));
 
         let label_zone = |z: &str| match table.which {
             Which::Default => format!("{gateway} default route table ({z})"),
@@ -623,6 +676,13 @@ pub(super) fn declare(
                         drop: true,
                         may_add: Vec::new(),
                         unread: false,
+                    }),
+                    Decision::Unread => Some(RouteEntry {
+                        key: RouteKey::Default,
+                        hops: beyond.iter().cloned().collect(),
+                        drop: false,
+                        may_add: Vec::new(),
+                        unread: true,
                     }),
                     Decision::Hop(i) => Some(RouteEntry {
                         key: RouteKey::Default,
@@ -719,8 +779,23 @@ fn descends(keyable: &[Keyable], d: usize, k: usize) -> bool {
     false
 }
 
+/// Those of `on`, the VPCs on the Transit Gateway `id`, whose attachment the state does not hold: their routes show that
+/// there is one.
+pub(super) fn without_attachment<'v>(
+    ids: &Ids<'_>,
+    id: &str,
+    on: &'v [OnGateway],
+) -> impl Iterator<Item = &'v OnGateway> {
+    let links = ids.of_type("aws_ec2_transit_gateway_vpc_attachment").iter();
+    let links = links.filter(|a| a.attrs.text("transit_gateway_id") == Some(id));
+    let held: BTreeSet<String> = links
+        .filter_map(|a| a.attrs.text("vpc_id").map(str::to_string))
+        .collect();
+    on.iter().filter(move |v| !held.contains(&v.id))
+}
+
 /// A VPC on a Transit Gateway, with what a route can name in it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct OnGateway {
     pub id: String,
     /// Its address and its addresses, where the state holds it.
@@ -759,12 +834,14 @@ impl OnGateway {
 
 /// What the route to `net`, one of `routes` of a table in the VPC `own`, decides by longest prefix: `default` for
 /// `0.0.0.0/0`, and each of `vpcs` and their subnets that no broader key of the same gateway says. And whether it decides
-/// for any network, even where a broader key already says the same. `routes` has whether each goes to that gateway.
+/// for any network, even where a broader key already says the same. `routes` has whether each goes to that gateway, and
+/// `by_default` whether `default` may be a key of it.
 pub(super) fn keys_of(
     own: Option<&str>,
     net: V4,
     routes: &[(V4, bool)],
     vpcs: &[OnGateway],
+    by_default: bool,
 ) -> (Vec<RouteKey>, bool) {
     // Whether the longest prefix of `n` goes to the gateway, and is this route.
     let via = |n: V4| -> (bool, bool) {
@@ -775,10 +852,10 @@ pub(super) fn keys_of(
         }
     };
     let mut keys: Vec<RouteKey> = Vec::new();
-    if net.len == 0 {
+    if by_default && net.len == 0 {
         keys.push(RouteKey::Default);
     }
-    let default_via = routes.iter().any(|(r, g)| r.len == 0 && *g);
+    let default_via = by_default && routes.iter().any(|(r, g)| r.len == 0 && *g);
     let mut decides = net.len == 0;
     for vpc in vpcs.iter().filter(|v| Some(v.id.as_str()) != own) {
         let vpc_via = match &vpc.held {
@@ -803,6 +880,24 @@ pub(super) fn keys_of(
         }
     }
     (keys, decides)
+}
+
+/// The IPv4 routes `table` of `subnet`, with the local route of its VPC, and whether each goes to `gateway`.
+pub(super) fn routes_by(
+    ids: &Ids<'_>,
+    subnet: &Resource,
+    gateway: &Resource,
+    table: &[(&str, Option<&str>)],
+) -> Vec<(V4, bool)> {
+    let own = subnet.attrs.text("vpc_id").and_then(|v| ids.by_id(v));
+    let local = own
+        .and_then(|v| v.attrs.text("cidr_block"))
+        .and_then(V4::parse);
+    table
+        .iter()
+        .filter_map(|(c, to)| Some((V4::parse(c)?, to.is_some() && *to == gateway.id())))
+        .chain(local.map(|net| (net, false)))
+        .collect()
 }
 
 /// The entries of the route table of `subnet` for its route `cidr -> gateway` when the gateway
@@ -830,22 +925,13 @@ pub(super) fn subnet_routes(
     };
     let own = subnet.attrs.text("vpc_id");
     let ids = p.ids;
-    // The routes of the table, with the local route of the subnet's VPC; whether each goes to
-    // this gateway.
+    let routes = routes_by(ids, subnet, target, table);
     let gateway_id = target.id();
-    let mut routes: Vec<(V4, bool)> = table
-        .iter()
-        .filter_map(|(c, to)| Some((V4::parse(c)?, to.is_some() && *to == gateway_id)))
-        .collect();
-    if let Some(local) = own
-        .and_then(|v| ids.by_id(v))
-        .and_then(|v| v.attrs.text("cidr_block"))
-        .and_then(V4::parse)
-    {
-        routes.push((local, false));
-    }
-    let vpcs = OnGateway::each(ids, t.atts.iter().filter_map(|a| a.vpc.id()));
-    let (keys, decides) = keys_of(own, net, &routes, &vpcs);
+    let vpcs = match gateway_id {
+        Some(id) => on_gateway(Onward::TransitGateway, id, p),
+        None => Vec::new().into(),
+    };
+    let (keys, decides) = keys_of(own, net, &routes, &vpcs, true);
     if keys.is_empty() {
         if decides {
             return Vec::new();

@@ -2,13 +2,13 @@
 //! is the one place that says what the generator does with a type. A type that is not in it is
 //! not modeled. Adding a type is adding an entry and its rule.
 
-use super::build::{camel, require, BuildError, Ids, Pass};
+use super::build::{base_name, camel, require, BuildError, Ids, Pass};
 use super::cloudflare;
 use super::compute_aws::{self, may_hold};
 use super::compute_gcp;
 use super::datastores;
 use super::gcp;
-use super::hybrid;
+use super::hybrid::{self, Taken};
 use super::position::{Listed, Rest};
 use super::skeleton::{
     Field, Fulfil, Identity, Place, Preset, Proof, RouteEntry, RouteKey, Target, Ty, UnreadZone,
@@ -446,10 +446,17 @@ fn subnet(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         ));
     }
     let mut entries = routes_of(r, p);
-    if !entries.iter().any(|e| e.key == RouteKey::Default) {
-        entries.extend(unread_default(r, p));
+    let leads = |e: &RouteEntry| e.drop || !e.hops.is_empty();
+    let mut unread: Vec<RouteEntry> = Vec::new();
+    if !entries
+        .iter()
+        .any(|e| e.key == RouteKey::Default && leads(e))
+    {
+        unread.extend(unread_default(r, p));
     }
-    entries.extend(by_outside_transit_gateways(r, p));
+    unread.extend(by_unread_gateways(r, p));
+    // These come after a key without a hop, which is one that the state does not prove, and take its place.
+    entries.extend(unread);
     if !entries.is_empty() {
         fields.push(Field::Routes(entries));
     }
@@ -467,29 +474,79 @@ enum DefaultRoute<'a> {
     Gateway(&'a str),
     /// It goes to this NAT gateway, which the state does not hold: what is in the subnet has no public address.
     Nat(&'a str),
-    /// It goes to this one, which the state does not hold, nor where that sends it on.
+    /// It goes to this one, of which the state may not show where it sends that on.
     Onward(Onward, &'a str),
 }
 
 /// What sends the traffic of a VPC on to where its own configuration says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Onward {
+pub(super) enum Onward {
     TransitGateway,
+    CoreNetwork,
     NetworkInterface,
     VpnGateway,
+    /// Of a firewall, which hands back to the subnet of the endpoint what it lets through.
+    Endpoint,
+    CarrierGateway,
+    LocalGateway,
+    OdbNetwork,
 }
 
 impl Onward {
-    /// The type of its declaration, the start of the name, and the start of its id.
+    /// What the route `r` goes to by, with its id. One attribute names an internet gateway, a virtual private gateway and
+    /// an endpoint.
+    fn of(r: &Attrs) -> Option<(Onward, &str)> {
+        const BY: [(&str, &str, Onward); 9] = [
+            ("gateway_id", "vgw-", Onward::VpnGateway),
+            ("gateway_id", "vpce-", Onward::Endpoint),
+            ("transit_gateway_id", "", Onward::TransitGateway),
+            ("network_interface_id", "", Onward::NetworkInterface),
+            ("vpc_endpoint_id", "", Onward::Endpoint),
+            ("core_network_arn", "", Onward::CoreNetwork),
+            ("carrier_gateway_id", "", Onward::CarrierGateway),
+            ("local_gateway_id", "", Onward::LocalGateway),
+            ("odb_network_arn", "", Onward::OdbNetwork),
+        ];
+        let to = route_of(r).1?;
+        let mut all = BY.iter();
+        let is_it = |(by, prefix, _): &&(&str, &str, Onward)| {
+            r.text(by) == Some(to) && to.starts_with(prefix)
+        };
+        all.find(is_it).map(|(.., kind)| (*kind, to))
+    }
+
+    /// The type of its declaration, its word in the name, and the start of its id.
     fn declared_as(self) -> (Ty, &'static str, &'static str) {
+        let gateway = Ty::Preset(Preset::TransitGateway);
         match self {
-            Onward::TransitGateway => {
-                let ty = Ty::Preset(Preset::TransitGateway);
-                (ty, "OutsideTransitGateway", "tgw-")
-            }
-            Onward::NetworkInterface => (Ty::Component, "OutsideNetworkInterface", "eni-"),
-            Onward::VpnGateway => (Ty::Component, "OutsideVpnGateway", "vgw-"),
+            Onward::TransitGateway => (gateway, "TransitGateway", "tgw-"),
+            Onward::CoreNetwork => (Ty::Component, "CoreNetwork", "core-network-"),
+            Onward::NetworkInterface => (Ty::Component, "NetworkInterface", "eni-"),
+            Onward::VpnGateway => (Ty::Component, "VpnGateway", "vgw-"),
+            Onward::Endpoint => (Ty::Component, "Endpoint", "vpce-"),
+            Onward::CarrierGateway => (Ty::Component, "CarrierGateway", "cagw-"),
+            Onward::LocalGateway => (Ty::Component, "LocalGateway", "lgw-"),
+            Onward::OdbNetwork => (Ty::Component, "OdbNetwork", "odbnet_"),
         }
+    }
+
+    /// Whether it connects VPCs to each other.
+    fn is_hub(self) -> bool {
+        matches!(self, Onward::TransitGateway | Onward::CoreNetwork)
+    }
+}
+
+/// What the state holds of `id`, an id or an ARN that ends with one.
+fn held<'a>(ids: &Ids<'a>, id: &str) -> Option<&'a Resource> {
+    let own = id.rsplit('/').next().unwrap_or(id);
+    ids.by_id(id).or_else(|| ids.by_id(own))
+}
+
+/// That the state does not show where `id` sends on, for a note.
+fn not_shown(ids: &Ids<'_>, id: &str) -> String {
+    match held(ids, id) {
+        Some(r) => format!("the state does not show where {} sends on", r.address),
+        None => format!("the state does not hold {id}"),
     }
 }
 
@@ -498,8 +555,45 @@ impl Onward {
 pub(super) fn may_be_public(ids: &Ids<'_>, subnet: &Resource) -> bool {
     match default_route(ids, subnet) {
         DefaultRoute::Unread | DefaultRoute::Gateway(_) => true,
+        // The machines behind a firewall keep their public addresses where it is between them and an internet gateway.
+        DefaultRoute::Onward(Onward::Endpoint, id) => {
+            let on = subnets_of_endpoint(ids, id);
+            let may_lead_out = |s: &&str| {
+                let Some(s) = ids.by_id(s).filter(|s| s.tf_type == "aws_subnet") else {
+                    return true;
+                };
+                match default_route(ids, s) {
+                    DefaultRoute::Nat(_) => false,
+                    DefaultRoute::Shown => routes_from(ids, s).iter().any(|r| {
+                        let (to, target) = route_of(r);
+                        let target = target.and_then(|t| ids.by_id(t));
+                        to.text == "0.0.0.0/0"
+                            && target.is_some_and(|t| t.tf_type == "aws_internet_gateway")
+                    }),
+                    DefaultRoute::Onward(kind, _) => kind == Onward::Endpoint,
+                    DefaultRoute::Unread | DefaultRoute::Gateway(_) => true,
+                }
+            };
+            on.is_empty() || on.iter().any(may_lead_out)
+        }
         DefaultRoute::Shown | DefaultRoute::Nat(_) | DefaultRoute::Onward(..) => false,
     }
+}
+
+/// The ids of the subnets that the endpoint `id` is in, where the state shows them. That of a Network Firewall is an
+/// attribute of the firewall alone.
+fn subnets_of_endpoint<'a>(ids: &Ids<'a>, id: &str) -> Vec<&'a str> {
+    if let Some(endpoint) = ids.by_id(id) {
+        return endpoint.attrs.texts("subnet_ids");
+    }
+    let firewalls = ids.of_type("aws_networkfirewall_firewall").iter();
+    let status = firewalls.flat_map(|f| f.attrs.blocks("firewall_status"));
+    let synced = status.flat_map(|s| s.blocks("sync_states"));
+    let links = synced.flat_map(|s| s.blocks("attachment"));
+    links
+        .filter(|a| a.text("endpoint_id") == Some(id))
+        .filter_map(|a| a.text("subnet_id"))
+        .collect()
 }
 
 /// The default route of a subnet whose table the state does not show: `uncertain(...)` through each NAT gateway of its
@@ -514,7 +608,10 @@ fn unread_default(subnet: &Resource, p: &mut Pass<'_>) -> Option<RouteEntry> {
         DefaultRoute::Gateway(id) => Some(id),
         DefaultRoute::Unread => None,
         DefaultRoute::Nat(id) => return Some(by_outside_nat(subnet, id, p)),
-        DefaultRoute::Onward(kind, id) => return Some(by_onward(subnet, kind, id, p)),
+        DefaultRoute::Onward(kind, id) => {
+            let is_open = hybrid::taken_by(p, subnet, id) == Taken::Unread;
+            return is_open.then(|| by_onward(subnet, kind, id, p));
+        }
     };
     if named.is_none() {
         let may_carry = |n: &&&Resource| {
@@ -581,30 +678,30 @@ fn by_outside_nat(subnet: &Resource, id: &str, p: &mut Pass<'_>) -> RouteEntry {
     }
 }
 
-/// The default route of `subnet` through `id`, which the state does not hold. Nobody knows what it sends on, so the hop
-/// has the mark.
+/// The default route of `subnet` through `id`. The state does not show what that sends on, so the hop has the mark.
 fn by_onward(subnet: &Resource, kind: Onward, id: &str, p: &mut Pass<'_>) -> RouteEntry {
     let hop = onward(subnet, kind, id, p);
     p.note(format!(
-        "{}: the state does not hold {id}, where its default route goes: an attacker there goes on to the Internet and \
-         to each VPC that {id} is on, and no flow does; an override of the routes and of the attaches settles it",
-        subnet.address
+        "{}: {}, where its default route goes: an attacker there goes on to the Internet and to each VPC that {id} is \
+         on, and no flow does; an override of the routes and of the attaches settles it",
+        subnet.address,
+        not_shown(p.ids, id)
     ));
     may_go_by(RouteKey::Default, hop)
 }
 
-/// The routes of `subnet` to other destinations than `0.0.0.0/0` through Transit Gateways that the state does not hold:
-/// one to each VPC of the state on that gateway, or subnet of it, that the route is the longest prefix for.
-fn by_outside_transit_gateways(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
+/// The routes of `subnet` to other destinations than `0.0.0.0/0` through Transit Gateways and core networks of which the
+/// state does not show where they send on: one to each VPC of the state on that gateway, or subnet of it, that the route
+/// is the longest prefix for.
+fn by_unread_gateways(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
     let ids = p.ids;
     let own = subnet.attrs.text("vpc_id");
-    let read = |r: &Attrs| {
-        let (to, target) = route_of(r);
-        let id = r.text("transit_gateway_id");
-        let id = id.filter(|id| target == Some(*id) && ids.by_id(id).is_none());
-        Some((V4::parse(to.text)?, id.map(str::to_string)))
+    let read = |r: &'_ Attrs| {
+        let to = Onward::of(r).filter(|(kind, _)| kind.is_hub());
+        let net = V4::parse(route_of(r).0.text)?;
+        Some((net, to.map(|(kind, id)| (kind, id.to_string()))))
     };
-    let mut table: Vec<(V4, Option<String>)> = routes_from(ids, subnet)
+    let mut table: Vec<(V4, Option<(Onward, String)>)> = routes_from(ids, subnet)
         .into_iter()
         .filter_map(read)
         .collect();
@@ -612,27 +709,34 @@ fn by_outside_transit_gateways(subnet: &Resource, p: &mut Pass<'_>) -> Vec<Route
     table.extend(local.and_then(V4::parse).map(|net| (net, None)));
 
     let mut out: Vec<RouteEntry> = Vec::new();
-    for (i, (net, id)) in table.iter().enumerate() {
+    for (i, (net, to)) in table.iter().enumerate() {
         // The state may hold a route twice: in its table and as an `aws_route`.
         if table[..i].iter().any(|(n, _)| n == net) {
             continue;
         }
-        let Some(id) = id.as_deref().filter(|_| !net.is_everything()) else {
+        let Some((kind, id)) = to else {
             continue;
         };
-        let routes: Vec<(V4, bool)> = table
-            .iter()
-            .map(|(n, to)| (*n, to.as_deref() == Some(id)))
-            .collect();
-        let (keys, _) = tgw::keys_of(own, *net, &routes, &on_gateway(id, p));
+        let on = on_gateway(*kind, id, p);
+        let taken = hybrid::taken_by(p, subnet, id);
+        let on: Vec<tgw::OnGateway> = match taken {
+            // Its `default` is that of `unread_default`.
+            Taken::Unread if !net.is_everything() => on.to_vec(),
+            // The tables of the gateway say so themselves.
+            Taken::Unread | Taken::Network | Taken::Not => continue,
+            Taken::Component => tgw::without_attachment(ids, id, &on).cloned().collect(),
+        };
+        let routes: Vec<(V4, bool)> = table.iter().map(|(n, t)| (*n, t == to)).collect();
+        let (keys, _) = tgw::keys_of(own, *net, &routes, &on, taken == Taken::Unread);
         if keys.is_empty() {
             continue;
         }
-        let hop = onward(subnet, Onward::TransitGateway, id, p);
+        let hop = onward(subnet, *kind, id, p);
         p.note(format!(
-            "{}: the state does not hold {id}, where a route of it goes: an attacker there goes on to each VPC that the \
-             route is for and that {id} is on, and no flow does; an override of its routes settles it",
-            subnet.address
+            "{}: {}, where a route of it goes: an attacker there goes on to each VPC that the route is for and that {id} \
+             is on, and no flow does; an override of its routes settles it",
+            subnet.address,
+            not_shown(ids, id)
         ));
         out.extend(keys.into_iter().map(|key| may_go_by(key, hop.clone())));
     }
@@ -649,35 +753,42 @@ fn may_go_by(key: RouteKey, hop: Identity) -> RouteEntry {
     }
 }
 
-/// What `subnet` sends to by `id`, which the state does not hold, declared once: on each VPC that sends to it or is
-/// attached to it, and maybe on the way to the Internet.
-fn onward(subnet: &Resource, kind: Onward, id: &str, p: &mut Pass<'_>) -> Identity {
+/// What `from`, a subnet or the gateway `id` itself, sends to by `id`, of which the state does not show where it sends on.
+/// Declared once: on each VPC that sends to it or is attached to it, and maybe on the way to the Internet.
+pub(super) fn onward(from: &Resource, kind: Onward, id: &str, p: &mut Pass<'_>) -> Identity {
     let identity = Identity::Gateway(id.to_string());
     if !p.has_identity(&identity) {
-        let (ty, base, prefix) = kind.declared_as();
-        let base = format!("{base}{}", camel(id.strip_prefix(prefix).unwrap_or(id)));
-        let mut on: Vec<Target> = vpc_of(subnet, p.ids).into_iter().collect();
-        if kind == Onward::TransitGateway {
-            for vpc in on_gateway(id, p).iter().map(|v| vpc_by_id(&v.id, p.ids)) {
+        let (ty, word, prefix) = kind.declared_as();
+        let own = id.rsplit('/').next().unwrap_or(id);
+        let base = match held(p.ids, id) {
+            Some(r) => format!("Unread{}", base_name(r)),
+            None => format!(
+                "Outside{word}{}",
+                camel(own.strip_prefix(prefix).unwrap_or(own))
+            ),
+        };
+        let mut on: Vec<Target> = vpc_of(from, p.ids).into_iter().collect();
+        if kind.is_hub() {
+            let there = on_gateway(kind, id, p);
+            for vpc in there.iter().map(|v| vpc_by_id(&v.id, p.ids)) {
                 if !on.contains(&vpc) {
                     on.push(vpc);
                 }
             }
         }
         on.push(Target::Internet(Proof::Assumed));
-        declare_outside(identity.clone(), base, id, ty, on, subnet, p);
+        declare_outside(identity.clone(), base, id, ty, on, from, p);
     }
     identity
 }
 
-/// The VPCs on the Transit Gateway `id`, which the state does not hold: a route to one is taken only in a VPC that is
-/// attached to it.
-fn on_gateway(id: &str, p: &mut Pass<'_>) -> Rc<[tgw::OnGateway]> {
+/// The VPCs on the Transit Gateway or core network `id`: a route to one is taken only in a VPC that is attached to it.
+pub(super) fn on_gateway(kind: Onward, id: &str, p: &mut Pass<'_>) -> Rc<[tgw::OnGateway]> {
     if let Some(known) = p.on_gateways.get(id) {
         return known.clone();
     }
     let ids = p.ids;
-    let names_it = |r: &&Attrs| r.text("transit_gateway_id") == Some(id);
+    let names_it = |r: &&Attrs| Onward::of(r) == Some((kind, id));
     let separate = ids.of_type("aws_route").iter().map(|r| &r.attrs);
     let by_route: BTreeSet<&str> = separate
         .filter(names_it)
@@ -686,14 +797,21 @@ fn on_gateway(id: &str, p: &mut Pass<'_>) -> Rc<[tgw::OnGateway]> {
     let tables = ids.of_type("aws_route_table").iter().filter(|t| {
         t.attrs.blocks("route").iter().any(names_it) || t.id().is_some_and(|t| by_route.contains(t))
     });
-    let links = ids.of_type("aws_ec2_transit_gateway_vpc_attachment").iter();
-    let links = links.filter(|l| names_it(&&l.attrs));
     // The table of a subnet may be in another state, and its route in this one.
     let subnets = ids.of_type("aws_subnet").iter();
     let subnets = subnets.filter(|s| table_of(ids, s).is_some_and(|t| by_route.contains(t)));
-    let named = tables.chain(links).chain(subnets);
-    let vpcs = named.filter_map(|r| r.attrs.text("vpc_id"));
-    let found: Rc<[tgw::OnGateway]> = tgw::OnGateway::each(ids, vpcs).into();
+    let links = ids.of_type("aws_ec2_transit_gateway_vpc_attachment").iter();
+    let links = links.filter(|l| l.attrs.text("transit_gateway_id") == Some(id));
+    let links = links.filter_map(|l| l.attrs.text("vpc_id"));
+    // An attachment to a core network names it by its id and the VPC by its ARN.
+    let core = ids.of_type("aws_networkmanager_vpc_attachment").iter();
+    let core = core.filter(|l| l.attrs.text("core_network_id") == id.rsplit('/').next());
+    let core = core.filter_map(|l| l.attrs.text("vpc_arn")?.rsplit('/').next());
+    let by_table = tables.filter_map(|t| t.attrs.text("vpc_id"));
+    let by_subnet = subnets.filter_map(|s| s.attrs.text("vpc_id"));
+    let vpcs = by_table.chain(links).chain(core).chain(by_subnet);
+    let found = tgw::OnGateway::each(ids, vpcs);
+    let found: Rc<[tgw::OnGateway]> = found.into();
     p.on_gateways.insert(id.to_string(), found.clone());
     found
 }
@@ -710,18 +828,18 @@ fn vpc_by_id(id: &str, ids: &Ids<'_>) -> Target {
     }
 }
 
-/// Declares what `subnet` sends to and the state does not hold, on the networks `on`.
+/// Declares what `from` sends to and the state does not show, on the networks `on`.
 fn declare_outside(
     identity: Identity,
     base: String,
     label: &str,
     ty: Ty,
     on: impl IntoIterator<Item = Target>,
-    subnet: &Resource,
+    from: &Resource,
     p: &mut Pass<'_>,
 ) {
     let attaches = Field::Attaches(on.into_iter().collect());
-    let place = p.region(subnet).ok().map(|region| Field::In(vec![region]));
+    let place = p.region(from).ok().map(|region| Field::In(vec![region]));
     let fields = place.into_iter().chain([attaches]).collect();
     p.use_internet();
     p.declare_identity(identity, base, ty, label.to_string(), fields);
@@ -779,15 +897,6 @@ fn routes_from<'a>(ids: &Ids<'a>, subnet: &Resource) -> Vec<&'a Attrs> {
 
 /// A subnet without an association has the main table of its VPC, which is not read.
 fn default_route<'a>(ids: &Ids<'a>, subnet: &Resource) -> DefaultRoute<'a> {
-    /// The targets of a route that [`route_of`] does not read, none of which is an internet gateway.
-    const OTHERS: [&str; 6] = [
-        "carrier_gateway_id",
-        "core_network_arn",
-        "egress_only_gateway_id",
-        "local_gateway_id",
-        "odb_network_arn",
-        "vpc_endpoint_id",
-    ];
     let Some(id) = table_of(ids, subnet) else {
         return DefaultRoute::Unread;
     };
@@ -800,24 +909,18 @@ fn default_route<'a>(ids: &Ids<'a>, subnet: &Resource) -> DefaultRoute<'a> {
             false => DefaultRoute::Shown,
         };
     }
-    let unread = defaults.find_map(|r| match route_of(r).1 {
-        None => (!OTHERS.iter().any(|a| r.is_set(a))).then_some(DefaultRoute::Unread),
-        // One attribute names an internet gateway, a virtual private gateway and an endpoint.
-        Some(to) => {
-            let by = |attribute| r.text(attribute) == Some(to) && ids.by_id(to).is_none();
-            if by("nat_gateway_id") {
-                Some(DefaultRoute::Nat(to))
-            } else if by("transit_gateway_id") {
-                Some(DefaultRoute::Onward(Onward::TransitGateway, to))
-            } else if by("network_interface_id") {
-                Some(DefaultRoute::Onward(Onward::NetworkInterface, to))
-            } else if by("gateway_id") && to.starts_with("vgw-") {
-                Some(DefaultRoute::Onward(Onward::VpnGateway, to))
-            } else {
-                let is_gateway = by("gateway_id") && to != "local" && !to.starts_with("vpce-");
-                is_gateway.then_some(DefaultRoute::Gateway(to))
-            }
+    let unread = defaults.find_map(|r| {
+        let Some(to) = route_of(r).1 else {
+            return Some(DefaultRoute::Unread);
+        };
+        if let Some((kind, id)) = Onward::of(r) {
+            return Some(DefaultRoute::Onward(kind, id));
         }
+        let by = |attribute| r.text(attribute) == Some(to) && ids.by_id(to).is_none();
+        if by("nat_gateway_id") {
+            return Some(DefaultRoute::Nat(to));
+        }
+        (by("gateway_id") && to != "local").then_some(DefaultRoute::Gateway(to))
     });
     unread.unwrap_or(DefaultRoute::Shown)
 }
@@ -1001,12 +1104,17 @@ impl std::fmt::Display for Destination<'_> {
 fn route_of(route: &Attrs) -> (Destination<'_>, Option<&str>) {
     const IPV4: [&str; 2] = ["cidr_block", "destination_cidr_block"];
     const IPV6: [&str; 2] = ["ipv6_cidr_block", "destination_ipv6_cidr_block"];
-    const TARGETS: [&str; 5] = [
+    const TARGETS: [&str; 10] = [
         "gateway_id",
         "nat_gateway_id",
         "transit_gateway_id",
         "vpc_peering_connection_id",
         "network_interface_id",
+        "vpc_endpoint_id",
+        "core_network_arn",
+        "carrier_gateway_id",
+        "local_gateway_id",
+        "odb_network_arn",
     ];
     let destination = match IPV4.iter().find_map(|a| route.text(a)) {
         Some(text) => Destination { text, ipv4: true },
