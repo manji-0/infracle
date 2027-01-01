@@ -1393,45 +1393,26 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
         p.declare(r, Ty::Preset(Preset::RdsSingleAz), fields);
         return Ok(());
     }
-    let zones: BTreeSet<&str> = subnets
-        .iter()
-        .filter_map(|s| s.attrs.text("availability_zone"))
-        .collect();
-    let is_whole = !subnets.is_empty() && subnets.len() == named.len();
-    // A subnet of the group that is not there may be in any zone of the region: in each that the state names somewhere.
-    let elsewhere = match is_whole {
-        true => BTreeSet::new(),
-        false => datastores::zones_of_region(r, p.ids),
+    // The zone of the standby is in no attribute. The group shows it where it has one other zone.
+    let unread = UnreadZone {
+        apart_from: Some(primary_zone.to_string()),
+        is_apart: true,
+        ..datastores::zone_on(&subnets, named.len())
     };
-    let others: BTreeSet<&str> = zones
-        .iter()
-        .copied()
-        .chain(elsewhere)
+    let others: Vec<&String> = unread
+        .networks
+        .keys()
         .filter(|z| *z != primary_zone)
         .collect();
-    let standby_zone = others
-        .first()
-        .copied()
-        .filter(|_| is_whole && others.len() == 1);
-    if standby_zone.is_none() {
-        let spans = zones.iter().copied().collect::<Vec<_>>().join(", ");
-        let rest = match is_whole {
-            true => "",
-            false => ", and has subnets that the state does not hold",
-        };
-        let read = match others.is_empty() {
-            true => String::new(),
-            false => format!(
-                "; the standby is read as in each of {}, so the loss of any of them with the zone of the primary stops the \
-                 database; an override of its `in` and its `attaches` settles it",
-                others.iter().copied().collect::<Vec<_>>().join(", ")
-            ),
-        };
-        p.note(format!(
-            "{}: the standby zone is not in the state; the subnet group spans {spans}{rest}{read}",
-            r.address
-        ));
-    }
+    let standby_zone = match others[..] {
+        [one] if unread.is_one_of_them => Some(one.clone()),
+        _ => None,
+    };
+    // RDS takes no group of one zone, so the state does not show all of it.
+    let unread = UnreadZone {
+        is_one_of_them: unread.is_one_of_them && !others.is_empty(),
+        ..unread
+    };
     p.note(format!(
         "{}: switchover 120s is AWS's typical failover time, not an upper bound; \
          meetsRto reads it as one, so replace it with a bound you can stand behind",
@@ -1447,11 +1428,14 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
             Field::Needs(1),
             Field::Switchover("120s"),
             Field::Replication("sync"),
-        ],
+        ]
+        .into_iter()
+        .chain(standby_zone.is_none().then_some(Field::Apart))
+        .collect(),
     );
     for (suffix, zone, primary_member) in [
         ("Primary", Some(primary_zone), true),
-        ("Standby", standby_zone, false),
+        ("Standby", standby_zone.as_deref(), false),
     ] {
         let mut fields = vec![Field::Type("rdbms")];
         match zone {
@@ -1464,22 +1448,12 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
                 }
             }
             None => {
-                let known = UnreadZone {
-                    networks: datastores::by_zone(&subnets),
-                    is_one_of_them: is_whole,
-                    apart_from: Some(primary_zone.to_string()),
-                    ..UnreadZone::default()
-                };
-                if others.is_empty() {
-                    let why = "the state has no zone for the standby";
-                    fields.extend(p.zone_unknown(r, "standby", why, known));
-                } else {
-                    let mut own = datastores::in_each_of(p, r, &others, known)?;
-                    if let Some(Field::Attaches(on)) = own.last_mut().filter(|_| is_public) {
-                        on.push(Target::Internet(Proof::Assumed));
-                    }
-                    fields.extend(own);
+                let why = "the standby zone is not in the state";
+                let mut own = datastores::unplaced(p, r, ("standby", why), unread.clone())?;
+                if let Some(Field::Attaches(on)) = own.last_mut().filter(|_| is_public) {
+                    on.push(Target::Internet(Proof::Assumed));
                 }
+                fields.extend(own);
             }
         }
         fields.push(Field::Fulfils(vec![Fulfil {

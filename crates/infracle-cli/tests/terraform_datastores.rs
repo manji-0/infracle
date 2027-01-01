@@ -458,16 +458,14 @@ fn replicas_without_automatic_failover_take_no_writes_and_are_left_in_a_note() {
         "const ElasticacheReplicationGroupMain: Role = { label: \"aws_elasticache_replication_group.main\", needs: 1, replication: \"none\", terraform:"
     ));
     assert!(g.decl("ElasticacheReplicationGroupMainNode1").starts_with(
-        "const ElasticacheReplicationGroupMainNode1: Component = { label: \"aws_elasticache_replication_group.main (node1)\", type: \"cache\", in: [ApNortheast1a, ApNortheast1c],"
+        "const ElasticacheReplicationGroupMainNode1: Component = { label: \"aws_elasticache_replication_group.main (node1)\", type: \"cache\", in: oneOf(ApNortheast1a, ApNortheast1c),"
     ));
     assert!(!g.text.contains("ElasticacheReplicationGroupMainNode2"));
     assert!(g.text.contains(
         "// note: aws_elasticache_replication_group.main: automatic failover is off, so its 1 replica(s) take no writes and are not members"
     ));
-    assert_eq!(
-        verdict(&g.verify(), "survives(Orders, LoseA)"),
-        "unmet  [down]"
-    );
+    assert!(verdict(&g.verify(), "survives(Orders, LoseA)")
+        .starts_with("not decided (PlacementsDisagree"));
 }
 
 #[test]
@@ -615,7 +613,7 @@ fn drift_reports_a_shard_added_to_the_group() {
 }
 
 #[test]
-fn cluster_mode_without_node_group_configuration_places_its_nodes_in_each_zone() {
+fn cluster_mode_without_node_group_configuration_leaves_open_where_its_nodes_are() {
     let mut s = state(AWS);
     cluster_mode(&mut s);
     values(&mut s, CACHE)["node_group_configuration"] = json!([]);
@@ -627,9 +625,9 @@ fn cluster_mode_without_node_group_configuration_places_its_nodes_in_each_zone()
         .contains(r#"needs: 1, replication: "none""#));
     assert!(g
         .decl("ElasticacheReplicationGroupMainShard0001Node1")
-        .contains("in: [ApNortheast1a, ApNortheast1c],"));
+        .contains("in: oneOf(ApNortheast1a, ApNortheast1c),"));
     assert!(g.text.contains(
-        "node_group_configuration names no zone for node 1 of shard 0001, so the node is read as in each of ap-northeast-1a, ap-northeast-1c"
+        "node_group_configuration names no zone for node 1 of shard 0001, so the node is in one of ap-northeast-1a, ap-northeast-1c, and a check that"
     ));
     assert!(!g.text.contains("no switchover is written"));
 }
@@ -1018,12 +1016,12 @@ fn an_aurora_cluster_without_instances_is_a_role_with_no_member_and_no_guard() {
 /// A node whose zone the state does not hold may be in each zone of its subnet group. Multi-AZ keeps the nodes out of one
 /// zone, so the loss of one leaves the last of them, which is in the region.
 #[test]
-fn cache_nodes_without_a_preferred_zone_are_in_each_zone_they_may_be_in() {
+fn cache_nodes_without_a_preferred_zone_are_in_one_of_the_zones_they_may_be_in() {
     let mut s = state(AWS);
     set(&mut s, CACHE, "preferred_cache_cluster_azs", json!([]));
     let g = Generated::new(AWS_SAMPLE, &s);
     const SUBNETS: &str = "attaches: [SubnetPrivateA, SubnetPrivateC]";
-    const EACH: &str = " in: [ApNortheast1a, ApNortheast1c],";
+    const OPEN: &str = " in: oneOf(ApNortheast1a, ApNortheast1c),";
     let node = |g: &Generated, n: usize| {
         g.decl(&format!("ElasticacheReplicationGroupMainNode{n}"))
             .to_string()
@@ -1033,12 +1031,12 @@ fn cache_nodes_without_a_preferred_zone_are_in_each_zone_they_may_be_in() {
         verdict(&run, &format!("survives(Orders, Lose{zone})")).starts_with("met")
     };
     assert!(
-        node(&g, 1).contains(&format!("{EACH} {SUBNETS}")),
+        node(&g, 1).contains(&format!("{OPEN} {SUBNETS}")),
         "{}",
         node(&g, 1)
     );
     assert!(
-        node(&g, 2).contains(&format!(" in: ApNortheast1, {SUBNETS}")),
+        node(&g, 2).contains(&format!("{OPEN} {SUBNETS}")),
         "{}",
         node(&g, 2)
     );
@@ -1046,20 +1044,29 @@ fn cache_nodes_without_a_preferred_zone_are_in_each_zone_they_may_be_in() {
     let marks = "attaches: [uncertain(SubnetPrivateA), uncertain(SubnetPrivateC)]";
     assert_eq!(written.matches(marks).count(), 2, "{written}");
     for note in [
-        "the state names no zone for node 1, so the node is read as in each of ap-northeast-1a, ap-northeast-1c",
-        "the state names no zone for node 2, so the node is in the region ap-northeast-1: it is not in the zone of every",
+        "the state names no zone for node 1, so the node is in one of ap-northeast-1a, ap-northeast-1c, and a check that",
+        "the state names no zone for node 2, so the node is in one of ap-northeast-1a, ap-northeast-1c, and a check that",
     ] {
         assert!(g.text.contains(note), "{}", g.text);
     }
+    let role = |g: &Generated| g.decl("ElasticacheReplicationGroupMain").to_string();
+    assert!(role(&g).contains(r#"apart: "zone""#));
     assert!(survives(&g, "A") && survives(&g, "C"));
 
     // Nothing keeps the nodes apart without Multi-AZ.
     set(&mut s, CACHE, "multi_az_enabled", json!(false));
     let g = Generated::new(AWS_SAMPLE, &s);
-    assert!(node(&g, 1).contains(EACH) && node(&g, 2).contains(EACH));
-    assert!(!survives(&g, "A") && !survives(&g, "C"));
+    assert!(node(&g, 1).contains(OPEN) && node(&g, 2).contains(OPEN));
+    assert!(!role(&g).contains("apart"));
+    for zone in ["A", "C"] {
+        let said = verdict(&g.verify(), &format!("survives(Orders, Lose{zone})")).to_string();
+        assert!(
+            said.starts_with("not decided (PlacementsDisagree"),
+            "{said}"
+        );
+    }
 
-    // With Multi-AZ, the second node is not in the one zone that is known; of two more, one may be.
+    // With Multi-AZ, the second node is not in the one zone that is known. Of two more one may be, and not both.
     set(&mut s, CACHE, "multi_az_enabled", json!(true));
     set(
         &mut s,
@@ -1076,11 +1083,11 @@ fn cache_nodes_without_a_preferred_zone_are_in_each_zone_they_may_be_in() {
     );
     std::fs::write(g.intent(), apart).unwrap();
     let run = infracle(&["drift", &g.intent(), &g.state()]);
-    assert!(run.stdout.contains("member zones"), "{}", run.stdout);
+    assert!(run.stdout.contains("ApartBroken"), "{}", run.stdout);
     set(&mut s, CACHE, "num_cache_clusters", json!(3));
     let g = Generated::new(AWS_SAMPLE, &s);
-    assert!(node(&g, 2).contains(EACH));
-    assert!(node(&g, 3).contains(" in: ApNortheast1c, attaches: ["));
+    assert!(node(&g, 2).contains(OPEN));
+    assert!(node(&g, 3).contains(OPEN));
     assert!(survives(&g, "A") && survives(&g, "C"));
 }
 
@@ -1136,7 +1143,7 @@ fn the_zones_of_a_cache_without_shards_are_those_the_provider_reads_back() {
         assert!(!survives(&g, "A"));
         assert!(survives(&g, "C"));
     }
-    // A node that the block leaves out is where the configuration asked for it, else in each zone that it may be in.
+    // A node that the block leaves out is where the configuration asked for it, else in one of those that it may be in.
     let g = import(true, both(), group("a", &[], 1));
     assert_eq!(
         (node(&g, 1), node(&g, 2)),
@@ -1147,7 +1154,7 @@ fn the_zones_of_a_cache_without_shards_are_those_the_provider_reads_back() {
         (node(&g, 1), node(&g, 2)),
         (
             "ApNortheast1a".into(),
-            "[ApNortheast1a, ApNortheast1c]".into()
+            "oneOf(ApNortheast1a, ApNortheast1c)".into()
         )
     );
     assert!(
@@ -1166,7 +1173,7 @@ fn the_zones_of_a_cache_without_shards_are_those_the_provider_reads_back() {
         ),
         (
             before,
-            "model [`ap-northeast-1a`, `ap-northeast-1c`], state [`ap-northeast-1a`]",
+            "model [`oneOf(ap-northeast-1a, ap-northeast-1c)`], state [`ap-northeast-1a`]",
         ),
     ] {
         let run = infracle(&["drift", &model.intent(), &now.state()]);
@@ -1180,7 +1187,7 @@ fn the_zones_of_a_cache_without_shards_are_those_the_provider_reads_back() {
 
 /// Without automatic failover only the primary takes writes, and the state does not say which node that is.
 #[test]
-fn a_cache_without_failover_stops_with_the_zone_of_any_node_that_may_be_the_primary() {
+fn a_cache_without_failover_is_in_the_zone_of_any_node_that_may_be_the_primary() {
     let import = |primary: &str, replicas: Value| {
         let mut s = state(AWS);
         let v = values(&mut s, CACHE);
@@ -1194,7 +1201,9 @@ fn a_cache_without_failover_stops_with_the_zone_of_any_node_that_may_be_the_prim
     };
     let survives = |g: &Generated, zone: &str| {
         let run = g.verify();
-        verdict(&run, &format!("survives(Orders, Lose{zone})")).starts_with("met")
+        let said = verdict(&run, &format!("survives(Orders, Lose{zone})"));
+        let end = said.find("  ").or(said.find(" (")).unwrap_or(said.len());
+        said[..end].to_string()
     };
     let intent = read(
         &repo_root()
@@ -1222,43 +1231,48 @@ fn a_cache_without_failover_stops_with_the_zone_of_any_node_that_may_be_the_prim
     let g = import("ap-northeast-1a", json!(["ap-northeast-1c"]));
     let node = g.decl("ElasticacheReplicationGroupMainNode1");
     assert!(
-        node.contains("in: [ApNortheast1a, ApNortheast1c], attaches: ["),
+        node.contains("in: oneOf(ApNortheast1a, ApNortheast1c), attaches: ["),
         "{node}"
     );
     let written = read(&g.dir.path().join("generated.infra"));
-    let both = "in: [ApNortheast1a, ApNortheast1c], attaches: [uncertain(SubnetPrivateA), uncertain(SubnetPrivateC)]";
+    let both = "in: oneOf(ApNortheast1a, ApNortheast1c), attaches: [uncertain(SubnetPrivateA), uncertain(SubnetPrivateC)]";
     assert!(written.contains(both), "{written}");
     assert!(g.text.contains(DOUBT));
     assert!(settle(&g, ""));
-    assert!(!survives(&g, "A") && !survives(&g, "C"));
+    assert_eq!([survives(&g, "A"), survives(&g, "C")], ["not decided"; 2]);
     // Whoever knows the primary writes its zone and its subnet.
     assert!(settle(&g, "in: ApNortheast1c, attaches: [SubnetPrivateC]"));
-    assert!(survives(&g, "A") && !survives(&g, "C"));
+    assert_eq!([survives(&g, "A"), survives(&g, "C")], ["met", "unmet"]);
     assert!(!settle(&g, "in: ApNortheast1c"));
     assert!(!settle(&g, "in: ApNortheast1"));
     assert!(!settle(&g, "in: ApNortheast1a, attaches: [SubnetPrivateC]"));
 
-    // A file from before the doubt was written says one zone, which nobody knew.
-    std::fs::write(
-        g.dir.path().join("generated.infra"),
-        written.replace(both, "in: ApNortheast1a, attaches: [SubnetPrivateA]"),
-    )
-    .unwrap();
-    assert!(!settle(&g, ""));
+    // To know less than the state shows is no answer.
+    assert!(!settle(&g, "in: oneOf(ApNortheast1)"));
+
+    // A file from before the doubt was written says one zone, which nobody knew, or both.
+    for old in [
+        "in: ApNortheast1a, attaches: [SubnetPrivateA]",
+        "in: [ApNortheast1a, ApNortheast1c], attaches: [uncertain(SubnetPrivateA), uncertain(SubnetPrivateC)]",
+    ] {
+        let path = g.dir.path().join("generated.infra");
+        std::fs::write(path, written.replace(both, old)).unwrap();
+        assert!(!settle(&g, ""));
+    }
 
     // The zone of one node is not there: it may be in each of the subnet group.
     let g = import("ap-northeast-1a", json!([]));
     assert!(g
         .decl("ElasticacheReplicationGroupMainNode1")
-        .contains("in: [ApNortheast1a, ApNortheast1c],"));
-    assert!(g.text.contains("or for where those without a zone may be"));
-    assert!(!survives(&g, "A") && !survives(&g, "C"));
+        .contains("in: oneOf(ApNortheast1a, ApNortheast1c),"));
+    assert!(g.text.contains(DOUBT));
+    assert_eq!([survives(&g, "A"), survives(&g, "C")], ["not decided"; 2]);
     assert!(settle(&g, "in: ApNortheast1c, attaches: [SubnetPrivateC]"));
 
     // Where every node is in one zone, there is no doubt.
     let g = import("ap-northeast-1c", json!(["ap-northeast-1c"]));
     assert!(!g.text.contains(DOUBT));
-    assert!(survives(&g, "A") && !survives(&g, "C"));
+    assert_eq!([survives(&g, "A"), survives(&g, "C")], ["met", "unmet"]);
     assert!(!settle(&g, "in: ApNortheast1a, attaches: [SubnetPrivateA]"));
 }
 
@@ -1408,13 +1422,13 @@ fn the_block_that_the_provider_reads_back_gives_the_types_of_a_cache() {
 /// One node with no zone is a cache in each zone of its subnet group, not an `ElastiCacheSingleAz`, which must be in
 /// a zone: the generated file checks with no `ConstraintViolation` (since P29, A5).
 #[test]
-fn a_single_node_without_a_preferred_zone_is_a_cache_in_each_zone_it_may_be_in() {
+fn a_single_node_without_a_preferred_zone_is_a_cache_in_one_of_the_zones_it_may_be_in() {
     let mut s = state(AWS);
     set(&mut s, CACHE, "num_cache_clusters", json!(1));
     set(&mut s, CACHE, "preferred_cache_cluster_azs", json!([]));
     let g = Generated::new(AWS_SAMPLE, &s);
     assert!(g.decl("ElasticacheReplicationGroupMainNode1").starts_with(
-        "const ElasticacheReplicationGroupMainNode1: Component = { label: \"aws_elasticache_replication_group.main (node1)\", type: \"cache\", in: [ApNortheast1a, ApNortheast1c],"
+        "const ElasticacheReplicationGroupMainNode1: Component = { label: \"aws_elasticache_replication_group.main (node1)\", type: \"cache\", in: oneOf(ApNortheast1a, ApNortheast1c),"
     ));
     let run = infracle(&["check", &g.intent()]);
     assert!(

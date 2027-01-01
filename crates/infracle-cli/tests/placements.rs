@@ -364,7 +364,7 @@ fn what_can_be_done_during_an_outage_depends_on_the_place() {
 }
 
 #[test]
-fn a_diagram_draws_the_part_once_and_says_what_it_does_not_mark() {
+fn a_diagram_draws_the_part_once_and_marks_what_stops_a_service_in_every_placement() {
     let out = run(
         &["diagram", "--view", "placement"],
         &format!("{PAIR}{LONE}"),
@@ -378,8 +378,36 @@ fn a_diagram_draws_the_part_once_and_says_what_it_does_not_mark() {
         .contains("Lone[\"Lone<br/>l<br/>in a zone of Tokyo<br/>"));
     assert!(out
         .stdout
-        .contains("%% single points of failure not decided: Fast, Slow, Solo"));
+        .contains("%% there may be more single points of failure: Solo"));
     assert!(!out.stdout.contains("-.-"), "{}", out.stdout);
+
+    // A zone that may be one of two, and a zone that the model does not declare.
+    for place in ["oneOf(ZoneA, ZoneB)", "oneOf(Nagoya)"] {
+        let text = format!(
+            "const Nagoya: Region = {{ label: \"n\" }}\nconst Own: Role = {{ label: \"o\", needs: 1 }}\nconst Part: Component = {{ label: \"p\", type: \"vm\", in: {place}, fulfils: [Own] }}\nconst Small: Service = {{ label: \"s\", requires: [Own] }}\n"
+        );
+        let out = run(&["diagram", "--view", "placement"], &text);
+        assert!(
+            out.stdout.contains("more single points of failure: Small"),
+            "{place}: {}",
+            out.stdout
+        );
+    }
+
+    // Too many placements to try: nothing of that service is marked, and the diagram says so.
+    let many: String = (0..13)
+        .map(|n| format!("const M{n}: Component = {{ label: \"m\", type: \"vm\", in: oneOf(ZoneA, ZoneB), fulfils: [Many] }}\n"))
+        .collect();
+    let out = run(
+        &["diagram", "--view", "placement"],
+        &format!("{many}const Many: Role = {{ label: \"m\", needs: 1 }}\nconst Large: Service = {{ label: \"l\", requires: [Many] }}\n"),
+    );
+    assert_eq!(out.code, 0);
+    assert!(
+        out.stdout.contains("more single points of failure: Large"),
+        "{}",
+        out.stdout
+    );
 }
 
 /// A member of a ring is in one zone in each placement, and a ring that keeps its copies in distinct

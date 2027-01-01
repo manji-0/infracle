@@ -375,22 +375,22 @@ class Gen:
         fields = [("needs", "1")]
         if ty == "CloudSqlEnterprisePlusHa":
             fields.append(("mode", '"failover"'))
-        fields += [("switchover", "60s"), ("replication", '"sync"')]
+        fields += [("switchover", "60s"), ("replication", '"sync"'), ("apart", '"zone"')]
         self.decl(r, ty, fields, name=role)
         self.notes.append(f"{r['address']}: switchover 60s is Google's typical failover time, "
                           "not an upper bound; meetsRto reads it as one, so replace it with a "
                           "bound you can stand behind")
-        if loc.get("zone") or loc.get("secondary_zone"):
-            self.notes.append(f"{r['address']}: location_preference is the zones that were asked for; after a "
-                              "failover the primary is in the other one, and the state does not show it; an "
-                              "override of the `in` of both parts settles it")
-        for part, zone_key, ful in [("primary", "zone", f"primary({role})"),
-                                    ("standby", "secondary_zone", role)]:
-            f = [("type", '"rdbms"')]
-            if loc.get(zone_key):
-                f.append(("in", [self.zone(loc[zone_key])]))
-            else:
-                self.notes.append(f"{r['address']}: the state has no {zone_key}; the {part} has no `in`")
+        zones = [z for z in (loc.get("zone"), loc.get("secondary_zone")) if z]
+        if len(set(zones)) == 2:
+            places, said = [self.zone(z) for z in sorted(zones)], "one of " + ", ".join(sorted(zones))
+        else:
+            places, said = [self.region(v["region"])], f"one zone of the region {v['region']}"
+        why = ("a failover swaps the zones of `location_preference`, and the state does not show it" if zones
+               else "the state names no zone")
+        self.notes.append(f"{r['address']}: {why}, so the primary and the standby are each in {said}, and a check "
+                          "that depends on which is `not decided`; an override of the `in` of both settles it")
+        for part, ful in [("primary", f"primary({role})"), ("standby", role)]:
+            f = [("type", '"rdbms"'), ("oneOf", places)]
             f += [("attaches", attaches), ("fulfils", [ful])]
             self.decls.append((role + camel(part), "Component", f, None, f"{r['address']} ({part})"))
 
@@ -432,6 +432,8 @@ class Gen:
             return "routes: { " + ", ".join(
                 f"{key}: " + (self.ref(h[0]) if len(h) == 1 else "[" + ", ".join(map(self.ref, h)) + "]")
                 for key, h in val) + " }"
+        if k == "oneOf":
+            return "in: oneOf(" + ", ".join(map(self.ref, val)) + ")"
         if isinstance(val, list):
             items = [self.ref(x) for x in val]
             return f"{k}: " + (items[0] if len(items) == 1 and k == "in" else "[" + ", ".join(items) + "]")

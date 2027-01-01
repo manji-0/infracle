@@ -10,7 +10,7 @@ mod network;
 mod placement;
 mod spof;
 
-pub use spof::{unmarked, Cut, Spofs};
+pub use spof::{Cut, Spofs};
 
 use infracle_core::{Checked, NotDecided};
 
@@ -115,8 +115,6 @@ pub struct Edge {
 pub struct Diagram {
     pub view: View,
     pub spofs: Spofs,
-    /// The services and flows that `spofs` says nothing of ([`unmarked`]).
-    pub unmarked: Vec<String>,
     pub items: Vec<Item>,
     pub edges: Vec<Edge>,
     /// Nodes drawn in red, in declaration order.
@@ -132,9 +130,9 @@ pub struct Diagram {
     pub service_nodes: Vec<String>,
 }
 
-/// The diagram of a checked model as Mermaid text.
-pub fn diagram(checked: &Checked, view: View) -> Result<String, NotDecided> {
-    let mut diagram = match view {
+/// The diagram of a checked model as Mermaid text, and the single points of failure it marks.
+pub fn diagram(checked: &Checked, view: View) -> Result<(String, Spofs), NotDecided> {
+    let diagram = match view {
         View::Placement => placement::build(checked.model, Spofs::of(checked, Cut::Services)?),
         View::Network => network::build(checked.model, Spofs::of(checked, Cut::Flows)?),
         View::Architecture => {
@@ -142,11 +140,7 @@ pub fn diagram(checked: &Checked, view: View) -> Result<String, NotDecided> {
             architecture::build(checked.model, strong, weak)
         }
     };
-    diagram.unmarked = unmarked(checked.model, view)
-        .into_iter()
-        .map(|(subject, _)| subject)
-        .collect();
-    Ok(mermaid::render(&diagram))
+    Ok((mermaid::render(&diagram), diagram.spofs))
 }
 
 #[cfg(test)]
@@ -161,7 +155,7 @@ mod tests {
             .collect();
         let (model, diags) = load(sources);
         let checked = Checked::new(&model, diags).unwrap_or_else(|d| panic!("{d:?}"));
-        diagram(&checked, view).unwrap()
+        diagram(&checked, view).unwrap().0
     }
 
     fn body(text: &str) -> Vec<&str> {

@@ -163,11 +163,12 @@ pub(crate) fn render(d: &Diagram) -> String {
         )
         .unwrap();
     }
-    if !d.unmarked.is_empty() {
+    let more: Vec<&str> = d.spofs.more().map(|(subject, _)| subject).collect();
+    if !more.is_empty() {
         writeln!(
             out,
-            "  %% single points of failure not decided: {}",
-            d.unmarked.join(", ")
+            "  %% there may be more single points of failure: {}",
+            more.join(", ")
         )
         .unwrap();
     }
@@ -240,7 +241,6 @@ mod tests {
         Diagram {
             view: View::Placement,
             spofs: Spofs::default(),
-            unmarked: Vec::new(),
             items,
             edges,
             marked_nodes: Vec::new(),

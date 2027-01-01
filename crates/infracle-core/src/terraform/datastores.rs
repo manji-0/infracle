@@ -4,12 +4,12 @@
 //! from its resource, whatever its configuration, so a service that requires it resolves against
 //! any state of it; the configuration decides its type, its `mode` and its members.
 
-use super::build::{require, BuildError, Ids, Pass, Piece};
+use super::build::{require, BuildError, Pass, Piece};
 use super::registry::{may_be_beside, on_the_internet};
 use super::skeleton::{
     DeclName, Field, Fulfil, Identity, Place, Preset, Proof, Target, Ty, UnreadZone, Wrap,
 };
-use super::state::{Address, Attr, Resource};
+use super::state::{Address, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DB_SUBNET_GROUP: &str = "aws_db_subnet_group";
@@ -64,7 +64,7 @@ fn subnets_of<'a>(
 }
 
 /// The networks that a part is on in each zone of `subnets`.
-pub(super) fn by_zone(subnets: &[&Resource]) -> BTreeMap<String, BTreeSet<Address>> {
+fn by_zone(subnets: &[&Resource]) -> BTreeMap<String, BTreeSet<Address>> {
     let mut zones: BTreeMap<String, BTreeSet<Address>> = BTreeMap::new();
     for s in subnets {
         if let Some(zone) = s.attrs.text("availability_zone") {
@@ -75,153 +75,128 @@ pub(super) fn by_zone(subnets: &[&Resource]) -> BTreeMap<String, BTreeSet<Addres
     zones
 }
 
-/// What the state says of the zone of a node of the cache `r` where it does not hold the zone: `subnets` are those of
-/// its subnet group that are there.
-fn node_zone(p: &Pass<'_>, r: &Resource, subnets: &[&Resource]) -> UnreadZone {
-    let name = r.attrs.text("subnet_group_name");
-    let group = subnet_group(p, CACHE_SUBNET_GROUP, r, name);
-    let all = group.is_some_and(|g| g.attrs.texts("subnet_ids").len() == subnets.len());
+/// What the state says of the zone of a part that is on one of `subnets`, which are those of the group of `count` that
+/// are there.
+pub(super) fn zone_on(subnets: &[&Resource], count: usize) -> UnreadZone {
     UnreadZone {
         networks: by_zone(subnets),
-        is_one_of_them: all && !subnets.is_empty(),
+        is_one_of_them: !subnets.is_empty() && subnets.len() == count,
         ..UnreadZone::default()
     }
 }
 
-/// The zones of the region of `r` that the state names somewhere.
-pub(super) fn zones_of_region<'a>(r: &Resource, ids: &Ids<'a>) -> BTreeSet<&'a str> {
-    fn zones_in<'a>(value: &'a Attr, region: &str, found: &mut BTreeSet<&'a str>) {
-        match value {
-            Attr::Text(text) => {
-                // The URL of a resource has its zone as a segment.
-                found.extend(text.split('/').filter(|name| {
-                    let letter = name.strip_prefix(region);
-                    let letter = letter.map(|l| l.strip_prefix('-').unwrap_or(l).as_bytes());
-                    matches!(letter, Some([b'a'..=b'z']))
-                }));
-            }
-            Attr::List(items) => items.iter().for_each(|i| zones_in(i, region, found)),
-            Attr::Block(block) => block.iter().for_each(|(_, v)| zones_in(v, region, found)),
-            Attr::Flag(_) | Attr::Int(_) => {}
-        }
-    }
-    let mut found = BTreeSet::new();
-    let Some(region) = r.attrs.text("region") else {
-        return found;
-    };
-    for other in ids.resources() {
-        // The name of a Local Zone has more than a letter after the region.
-        let own = other.attrs.text("availability_zone");
-        found.extend(own.filter(|zone| zone.starts_with(region)));
-        for (_, value) in other.attrs.iter() {
-            zones_in(value, region, &mut found);
-        }
-    }
-    found
+/// [`zone_on`] for a node of the cache `r`, of whose subnet group `subnets` are there.
+fn node_zone(p: &Pass<'_>, r: &Resource, subnets: &[&Resource]) -> UnreadZone {
+    let name = r.attrs.text("subnet_group_name");
+    let group = subnet_group(p, CACHE_SUBNET_GROUP, r, name);
+    zone_on(
+        subnets,
+        group.map_or(0, |g| g.attrs.texts("subnet_ids").len()),
+    )
 }
 
-/// The zones that a node of the cache `r` may be in, as far as the state names them: those of its subnet group, and all
-/// of the region where a part of the group is not there.
-fn zones_for_nodes<'a>(
-    p: &Pass<'a>,
-    r: &Resource,
-    subnets: &[&'a Resource],
-    unread: &UnreadZone,
-) -> BTreeSet<&'a str> {
-    let own = subnets
-        .iter()
-        .filter_map(|s| s.attrs.text("availability_zone"));
-    let elsewhere = match unread.is_one_of_them {
-        true => BTreeSet::new(),
-        false => zones_of_region(r, p.ids),
-    };
-    own.chain(elsewhere).collect()
-}
-
-/// Where a part of a store is read to be (docs/terraform.md, T5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a part of a store is (docs/terraform.md, T5).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Seat<'z> {
     /// The state names its zone.
     In(&'z str),
-    /// In any zone but `but`, which holds every other part. `is_proven` says that this part cannot be there.
-    AnyZone {
-        but: Option<&'z str>,
-        is_proven: bool,
-    },
-    /// The zone of no part is known, and they are not all in one: this is the part that the loss of one zone leaves.
-    Survivor,
+    /// In one of several zones, of which the state says this.
+    Open(UnreadZone),
 }
 
-/// Where each part of a store is, of which the state names the zones `zones`, the primary first. `are_apart` says that
-/// the vendor does not put all of them in one zone.
-pub(super) fn seats<'z>(zones: &[Option<&'z str>], are_apart: bool) -> Vec<Seat<'z>> {
+/// Where each part of a store is, of which the state names the zones `zones` and says `unread` of the others, and
+/// whether its role is `apart`. `keeps_apart` says that the vendor does not put all of them in one zone. That is left out
+/// where the zones that the state names show it, and where its subnets leave no room for it.
+pub(super) fn seats<'z>(
+    zones: &[Option<&'z str>],
+    unread: &UnreadZone,
+    keeps_apart: bool,
+) -> (Vec<Seat<'z>>, bool) {
     let known: BTreeSet<&str> = zones.iter().copied().flatten().collect();
     let open = zones.iter().filter(|z| z.is_none()).count();
-    // The last one is not the primary, unless it is the only one: the loss of the primary counts for the recovery.
-    let last = zones.iter().rposition(Option::is_none);
-    let keeps_apart = are_apart && zones.len() >= 2 && known.len() < 2;
-    let seat = |(n, zone): (usize, &Option<&'z str>)| match zone {
-        Some(zone) => Seat::In(zone),
-        None if keeps_apart && Some(n) == last => match known.first() {
-            Some(zone) => Seat::AnyZone {
-                but: Some(zone),
-                is_proven: open == 1,
-            },
-            None => Seat::Survivor,
-        },
-        None => Seat::AnyZone {
-            but: None,
-            is_proven: false,
-        },
+    let is_apart = keeps_apart && zones.len() >= 2 && open > 0 && known.len() < 2;
+    let mut unread = UnreadZone {
+        is_apart,
+        ..unread.clone()
     };
-    zones.iter().enumerate().map(seat).collect()
+    if is_apart {
+        // The only part without a zone is not where all the others are.
+        unread.apart_from = known.first().filter(|_| open == 1).map(|z| z.to_string());
+        let named = unread.networks.keys().map(String::as_str);
+        let may_be_in: BTreeSet<&str> = named.chain(known).collect();
+        // The vendor takes no such group, so the state does not show all of it.
+        unread.is_one_of_them &= may_be_in.len() >= 2;
+    }
+    let seat = |zone: &Option<&'z str>| match zone {
+        Some(zone) => Seat::In(zone),
+        None => Seat::Open(unread.clone()),
+    };
+    (zones.iter().map(seat).collect(), is_apart)
 }
 
-/// The `in`, and the `attaches` where `known` has networks by zone, of the part `what` of `r` whose zone the state does
-/// not hold, for the reason `why`. `zones` are those it may be in. In each of them it stops with the loss of any.
+/// The `in`, and the `attaches` where `unread` has networks by zone, of the part `what` of `r` whose zone the state does
+/// not hold, for the reason `why`: in one of the zones that it may be in, or of the region where the state does not show
+/// them all. It may be on the subnets of each, and no flow counts on one.
 pub(super) fn unplaced(
     p: &mut Pass<'_>,
     r: &Resource,
     (what, why): (&str, &str),
-    seat: Seat<'_>,
-    zones: &BTreeSet<&str>,
-    known: UnreadZone,
+    unread: UnreadZone,
 ) -> Result<Vec<Field>, BuildError> {
-    let (but, is_proven) = match seat {
-        Seat::AnyZone { but, is_proven } => (but, is_proven),
-        Seat::In(_) | Seat::Survivor => (None, false),
-    };
-    let known = UnreadZone {
-        apart_from: but.filter(|_| is_proven).map(str::to_string),
-        ..known
-    };
-    let mut zones = zones.clone();
-    zones.retain(|z| Some(*z) != but);
-    if zones.is_empty() {
-        return Ok(p.zone_unknown(r, what, why, known));
+    if r.attrs.text("region").is_none() {
+        return Ok(p.zone_unknown(r, what, why, unread));
     }
-    let names = zones.iter().copied().collect::<Vec<_>>().join(", ");
-    let fields = match known.networks.is_empty() {
-        true => "its `in`",
-        false => "its `in` and its `attaches`",
+    let (fields, said) = open_place(p, r, unread)?;
+    let settles = match fields.iter().any(|f| matches!(f, Field::Attaches(_))) {
+        true => "its `in` and its `attaches`",
+        false => "its `in`",
     };
-    if seat == Seat::Survivor {
-        let region = r.attrs.text("region").unwrap_or_default();
-        p.note(format!(
-            "{}: {why}, so the {what} is in the region {region}: it is not in the zone of every other part, so the loss of \
-             one zone leaves it, and the loss of two that stops it is not seen; an override of {fields} settles it",
-            r.address
-        ));
-        let mut own = in_each_of(p, r, &zones, known)?;
-        own[0] = Field::In(vec![p.region(r)?]);
-        return Ok(own);
-    }
     p.note(format!(
-        "{}: {why}, so the {what} is read as in each of {names}, and the loss of any of them stops it; an override of \
-         {fields} settles it",
+        "{}: {why}, so the {what} is in {said}, and a check that depends on which is `not decided`; an override of \
+         {settles} settles it",
         r.address
     ));
-    in_each_of(p, r, &zones, known)
+    Ok(fields)
+}
+
+/// The fields of [`unplaced`], and the zones in words.
+pub(super) fn open_place(
+    p: &mut Pass<'_>,
+    r: &Resource,
+    unread: UnreadZone,
+) -> Result<(Vec<Field>, String), BuildError> {
+    let may_be_in = |zone: &String| unread.apart_from.as_ref() != Some(zone);
+    let networks = unread.networks.iter().filter(|(zone, _)| may_be_in(zone));
+    let attaches: Vec<Target> = networks
+        .clone()
+        .flat_map(|(_, on)| on.iter().cloned().map(Target::MayBeOn))
+        .collect();
+    let region = match unread.region.clone() {
+        Some(region) => region,
+        None => require(r, "region")?.to_string(),
+    };
+    let (places, said) = if unread.is_one_of_them {
+        let zones: Vec<&str> = networks.map(|(zone, _)| zone.as_str()).collect();
+        let said = format!("one of {}", zones.join(", "));
+        let places = zones.iter().map(|z| p.zone_in(&region, z)).collect();
+        (places, said)
+    } else {
+        let said = format!("one zone of the region {region}");
+        (vec![p.region_named(&region)], said)
+    };
+    let place = match places.len() {
+        1 if unread.is_one_of_them => Field::In(places),
+        _ => Field::InOneOf(places),
+    };
+    let unread = UnreadZone {
+        region: Some(region),
+        ..unread
+    };
+    let mut fields = vec![place, Field::ZoneUnread(unread)];
+    if !attaches.is_empty() {
+        fields.push(Field::Attaches(attaches));
+    }
+    Ok((fields, said))
 }
 
 /// The subnets of `subnets` in `zone`: a member's interface is in the subnet of its own zone.
@@ -399,8 +374,11 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
     let zones = node_zones(r, nodes);
     let subnets = subnets_of(p, CACHE_SUBNET_GROUP, r, r.attrs.text("subnet_group_name"));
     let unread = node_zone(p, r, &subnets);
-    let (ty, fields) = if failover {
-        let ty = if r.attrs.flag("multi_az_enabled") == Some(true) {
+    let multi_az = r.attrs.flag("multi_az_enabled") == Some(true);
+    let members = if failover { nodes } else { 1 };
+    let (places, is_apart) = seats(&zones[..members], &unread, multi_az);
+    let (ty, mut fields) = if failover {
+        let ty = if multi_az {
             Ty::Preset(Preset::ElastiCacheMultiAz)
         } else {
             Ty::Role
@@ -416,6 +394,7 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
     } else {
         (Ty::Role, vec![Field::Needs(1), Field::Replication("none")])
     };
+    fields.extend(is_apart.then_some(Field::Apart));
     let role = p.declare(r, ty, fields);
     if failover {
         p.note_pieces(vec![
@@ -437,23 +416,17 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
             nodes - 1
         ));
     }
-    let may_be_in = zones_for_nodes(p, r, &subnets, &unread);
-    let members = if failover { nodes } else { 1 };
-    let known: BTreeSet<&str> = zones.iter().copied().flatten().collect();
-    let is_open = zones.contains(&None);
-    if members < nodes && (known.len() > 1 || (known.len() == 1 && is_open)) {
+    let known = zones.iter().flatten().collect::<BTreeSet<_>>().len();
+    if members < nodes && (known > 1 || (known == 1 && zones.contains(&None))) {
+        let why = "the state does not say which node is the primary";
+        let unread = zone_of_any(&zones, unread);
         let mut fields = vec![Field::Type("cache")];
-        let zones = match is_open {
-            true => known.union(&may_be_in).copied().collect(),
-            false => known,
-        };
-        fields.extend(primary_in_one_of(p, r, &zones, is_open, unread)?);
+        fields.extend(unplaced(p, r, ("node", why), unread)?);
         fields.push(membership(r, false));
         p.declare_part(&role, "Node1", r, Ty::Component, fields);
         return Ok(());
     }
-    let multi_az = r.attrs.flag("multi_az_enabled") == Some(true);
-    for (n, seat) in seats(&zones[..members], multi_az).into_iter().enumerate() {
+    for (n, seat) in places.into_iter().enumerate() {
         let mut fields = Vec::new();
         // `ElastiCacheSingleAz` is `in` a zone: a node whose zone is not known is a cache.
         let ty = if nodes == 1 && matches!(seat, Seat::In(_)) {
@@ -470,10 +443,9 @@ pub(super) fn elasticache(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
                     fields.push(Field::Attaches(own));
                 }
             }
-            open => {
+            Seat::Open(unread) => {
                 let why = format!("the state names no zone for node {}", n + 1);
-                let about = ("node", why.as_str());
-                fields.extend(unplaced(p, r, about, open, &may_be_in, unread.clone())?);
+                fields.extend(unplaced(p, r, ("node", &why), unread)?);
             }
         }
         fields.push(membership(r, failover && n == 0));
@@ -499,66 +471,21 @@ fn node_zones(r: &Resource, count: usize) -> Vec<Option<&str>> {
         .collect()
 }
 
-/// Where the primary of a group without automatic failover is, whose nodes are in the zones `known`, or, where `is_open`,
-/// may be in them: the state does not say which node it is (docs/terraform.md, T5). It is in each of the zones, so that the
-/// loss of any stops it, as the loss of the real one does. It may be on the subnets of each, and no flow counts on one.
-fn primary_in_one_of(
-    p: &mut Pass<'_>,
-    r: &Resource,
-    known: &BTreeSet<&str>,
-    is_open: bool,
-    unread: UnreadZone,
-) -> Result<Vec<Field>, BuildError> {
-    let names = known.iter().copied().collect::<Vec<_>>().join(", ");
-    let rest = match is_open {
-        true => ", or for where those without a zone may be",
-        false => "",
-    };
-    p.note(format!(
-        "{}: the state names {names} for its nodes{rest}, and does not say which node is the primary: the loss of any of \
-         these zones stops the group; an override of the `in` and the `attaches` of the node settles it",
-        r.address
-    ));
+/// What the state says of the zone of the primary of a group without automatic failover, whose nodes are in `zones`: it
+/// does not say which node that is (docs/terraform.md, T5).
+fn zone_of_any(zones: &[Option<&str>], unread: UnreadZone) -> UnreadZone {
+    let known: BTreeSet<&str> = zones.iter().copied().flatten().collect();
+    let is_open = zones.contains(&None);
     let mut networks = unread.networks;
-    if !is_open {
-        networks.retain(|z, _| known.contains(z.as_str()));
-    }
+    networks.retain(|z, _| is_open || known.contains(z.as_str()));
     for zone in known {
         networks.entry(zone.to_string()).or_default();
     }
-    let unread = UnreadZone {
+    UnreadZone {
         networks,
         is_one_of_them: !is_open || unread.is_one_of_them,
-        is_one_of_those_written: true,
         ..UnreadZone::default()
-    };
-    in_each_of(p, r, known, unread)
-}
-
-/// The `in` and the `attaches` of a part of `r` that is in one of `zones`, or in another that `unread` leaves open: it is
-/// in each of `zones`, and may be on the subnets of each zone it may be in. The loss of any of them reaches it, as the
-/// loss of the real one does, and no flow counts on a subnet.
-pub(super) fn in_each_of(
-    p: &mut Pass<'_>,
-    r: &Resource,
-    zones: &BTreeSet<&str>,
-    unread: UnreadZone,
-) -> Result<Vec<Field>, BuildError> {
-    let places: Result<Vec<Place>, BuildError> = zones.iter().map(|z| p.zone(r, z)).collect();
-    let there = unread.networks.iter();
-    let there = there.filter(|(zone, _)| unread.apart_from.as_ref() != Some(*zone));
-    let attaches: Vec<Target> = there
-        .flat_map(|(_, on)| on.iter().cloned().map(Target::MayBeOn))
-        .collect();
-    let unread = UnreadZone {
-        region: r.attrs.text("region").map(str::to_string),
-        ..unread
-    };
-    let mut fields = vec![Field::In(places?), Field::ZoneUnread(unread)];
-    if !attaches.is_empty() {
-        fields.push(Field::Attaches(attaches));
     }
-    Ok(fields)
 }
 
 /// The note that a group of a global datastore is declared as its own region's.
@@ -724,7 +651,6 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
     }
     let subnets = subnets_of(p, CACHE_SUBNET_GROUP, r, r.attrs.text("subnet_group_name"));
     let unread = node_zone(p, r, &subnets);
-    let may_be_in = zones_for_nodes(p, r, &subnets, &unread);
     let multi_az = r.attrs.flag("multi_az_enabled") == Some(true);
     let mut failover: Vec<DeclName> = Vec::new();
     for (shard, count) in shards.iter().zip(&slots) {
@@ -746,8 +672,10 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
             },
         }]));
         fields.extend(count.map(Field::Slots));
+        let (places, is_apart) = seats(&shard.zones, &unread, multi_az);
+        fields.extend(is_apart.then_some(Field::Apart));
         let name = p.declare_shard(&role, &shard.id, r, fields);
-        for (n, seat) in seats(&shard.zones, multi_az).into_iter().enumerate() {
+        for (n, seat) in places.into_iter().enumerate() {
             let mut fields = vec![Field::Type("cache")];
             match seat {
                 Seat::In(zone) => {
@@ -757,14 +685,13 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
                         fields.push(Field::Attaches(own));
                     }
                 }
-                open => {
+                Seat::Open(unread) => {
                     let why = format!(
                         "node_group_configuration names no zone for node {} of shard {}",
                         n + 1,
                         shard.id
                     );
-                    let about = ("node", why.as_str());
-                    fields.extend(unplaced(p, r, about, open, &may_be_in, unread.clone())?);
+                    fields.extend(unplaced(p, r, ("node", &why), unread)?);
                 }
             }
             fields.push(Field::Fulfils(vec![Fulfil {
@@ -809,16 +736,32 @@ pub(super) fn memorystore(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
             attaches.push(Target::Resource(net.address.clone()));
         }
     }
+    // A failover moves the primary and changes neither `location_id` nor `alternative_location_id`, in which a node stays.
+    let placed = ["location_id", "alternative_location_id"].map(|key| r.attrs.text(key));
+    let (primary, replica) = match r.attrs.text("current_location_id") {
+        Some(now) => {
+            let other = placed.into_iter().flatten().find(|zone| *zone != now);
+            (Some(now), other)
+        }
+        None => (placed[0], placed[1]),
+    };
+    let parts: &[(&str, bool)] = if standard {
+        &[("Primary", true), ("Replica", false)]
+    } else {
+        &[("Primary", false)]
+    };
+    let zones = &[primary, replica][..parts.len()];
+    let (places, is_apart) = seats(zones, &UnreadZone::default(), true);
+    // A part that no region is named for has no `in`.
+    let is_apart = is_apart && r.attrs.text("region").is_some();
     let role = if standard {
-        let role = p.declare(
-            r,
-            Ty::Preset(Preset::MemorystoreRedisStandardHa),
-            vec![
-                Field::Needs(1),
-                Field::Switchover("30s"),
-                Field::Replication("async"),
-            ],
-        );
+        let mut fields = vec![
+            Field::Needs(1),
+            Field::Switchover("30s"),
+            Field::Replication("async"),
+        ];
+        fields.extend(is_apart.then_some(Field::Apart));
+        let role = p.declare(r, Ty::Preset(Preset::MemorystoreRedisStandardHa), fields);
         p.note(format!(
             "{}: switchover 30s is Google's average unavailability during an automated repair, \
              not an upper bound; meetsRto reads it as one, so replace it with a bound you can \
@@ -842,31 +785,14 @@ pub(super) fn memorystore(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
             vec![Field::Needs(1), Field::Replication("none")],
         )
     };
-    // A failover moves the primary and changes neither `location_id` nor `alternative_location_id`, in which a node stays.
-    let placed = ["location_id", "alternative_location_id"].map(|key| r.attrs.text(key));
-    let (primary, replica) = match r.attrs.text("current_location_id") {
-        Some(now) => {
-            let other = placed.into_iter().flatten().find(|zone| *zone != now);
-            (Some(now), other)
-        }
-        None => (placed[0], placed[1]),
-    };
-    let parts: &[(&str, bool)] = if standard {
-        &[("Primary", true), ("Replica", false)]
-    } else {
-        &[("Primary", false)]
-    };
-    let may_be_in = zones_of_region(r, p.ids);
-    for (&(suffix, primary), seat) in parts.iter().zip(seats(&[primary, replica], true)) {
+    for (&(suffix, primary), seat) in parts.iter().zip(places) {
         let mut fields = vec![Field::Type("cache")];
         match seat {
             Seat::In(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
-            open => {
+            Seat::Open(unread) => {
                 let part = suffix.to_lowercase();
                 let why = format!("the state has no zone for the {part}");
-                let about = (part.as_str(), why.as_str());
-                let known = UnreadZone::default();
-                fields.extend(unplaced(p, r, about, open, &may_be_in, known)?);
+                fields.extend(unplaced(p, r, (&part, &why), unread)?);
             }
         }
         if !attaches.is_empty() {

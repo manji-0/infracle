@@ -485,7 +485,15 @@ pub enum Origin {
     External(String),
 }
 
-/// What the state says of the zone of a part, where it does not hold the zone itself. A model may write a zone that
+/// A `oneOf` of these places, as `drift` compares and reports it.
+pub fn one_of(names: BTreeSet<String>) -> String {
+    format!(
+        "oneOf({})",
+        names.into_iter().collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// What the state says of the zone of a part, where it does not hold the zone itself. An `override` may write a zone that
 /// agrees with it (docs/terraform.md, A zone that the state does not hold).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnreadZone {
@@ -493,13 +501,14 @@ pub struct UnreadZone {
     pub region: Option<String>,
     /// The networks the part is on in each zone whose subnets the state shows.
     pub networks: BTreeMap<String, BTreeSet<Address>>,
-    /// The state shows every subnet the part may be in, so the zone is one of `networks`.
+    /// The state shows every zone the part may be in: those of `networks`.
     pub is_one_of_them: bool,
     /// A zone that it is not in: that of the primary for a standby, and the other way round.
     pub apart_from: Option<String>,
-    /// The import writes several zones, of which it is in one. An earlier import wrote one of them without knowing, so
-    /// only an `override` settles it.
-    pub is_one_of_those_written: bool,
+    /// The parts of its role are not all in one zone.
+    pub is_apart: bool,
+    /// A zone that this part or another of its role is in, and the state does not say which of them.
+    pub one_is_in: Option<String>,
 }
 
 /// One field of a generated declaration, in the order the declaration writes them.
@@ -508,6 +517,10 @@ pub enum Field {
     /// The `type` of a component the generator types with the root `Component`.
     Type(&'static str),
     In(Vec<Place>),
+    /// `in: oneOf(...)`: in one of these, and the state does not say which (docs/unknown-placement.md).
+    InOneOf(Vec<Place>),
+    /// `apart: "zone"`: the vendor does not put all the members of the role in one zone.
+    Apart,
     /// The state does not hold the zone. Not written; `drift` takes a zone that agrees with it.
     ZoneUnread(UnreadZone),
     PartOf(Address),
@@ -948,15 +961,21 @@ impl Decl {
             .collect()
     }
 
-    pub fn places(&self) -> Vec<&Place> {
+    /// The names of the places in `in`, as [`one_of`] writes those of a `oneOf`.
+    pub fn places(&self) -> BTreeSet<String> {
+        let names = |places: &[Place]| places.iter().map(|p| p.name().to_string()).collect();
         self.fields
             .iter()
-            .filter_map(|f| match f {
-                Field::In(places) => Some(places.iter()),
-                _ => None,
+            .flat_map(|f| match f {
+                Field::In(places) => names(places),
+                Field::InOneOf(places) => BTreeSet::from([one_of(names(places))]),
+                _ => BTreeSet::new(),
             })
-            .flatten()
             .collect()
+    }
+
+    pub fn is_apart(&self) -> bool {
+        self.fields.contains(&Field::Apart)
     }
 
     /// What the state says of the zone, where it does not hold it.

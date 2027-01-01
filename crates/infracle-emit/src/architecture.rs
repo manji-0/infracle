@@ -492,7 +492,6 @@ pub(crate) fn build(model: &Model, strong: Spofs, weak: Spofs) -> Diagram {
         view: View::Architecture,
         items,
         spofs: strong,
-        unmarked: Vec::new(),
         edges: all,
         marked_nodes,
         marked_groups,
@@ -510,7 +509,7 @@ mod tests {
     fn edges(model: &str) -> Vec<String> {
         let (m, diags) = load(vec![("m.infra".to_string(), model.to_string())]);
         let checked = Checked::new(&m, diags).unwrap_or_else(|d| panic!("{d:?}"));
-        let text = diagram(&checked, View::Architecture).unwrap();
+        let text = diagram(&checked, View::Architecture).unwrap().0;
         text.lines()
             .filter(|l| !l.trim().starts_with("%%") && (l.contains("--") || l.contains("-.-")))
             .map(|l| l.trim().to_string())
@@ -729,7 +728,7 @@ const S: Service = { label: "s", slo: 99, requires: [App] }
     fn text(model: &str) -> String {
         let (m, diags) = load(vec![("m.infra".to_string(), model.to_string())]);
         let checked = Checked::new(&m, diags).unwrap_or_else(|d| panic!("{d:?}"));
-        diagram(&checked, View::Architecture).unwrap()
+        diagram(&checked, View::Architecture).unwrap().0
     }
 
     const EGRESS: &str = r#"const Z: Zone = { label: "z", estimate: 99 }

@@ -5,18 +5,18 @@ flowchart TB
     subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
       InstanceAppA["InstanceAppA<br/>google_compute_instance.app[#quot;a#quot;]<br/>fulfils BackendServiceApp"]
       InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
-      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)<br/>fulfils SqlDatabaseInstanceOrders (primary)"]
       BatchA["BatchA<br/>batch (マネージドグループのインスタンス)<br/>fulfils RegionBackendServiceBatch"]
     end
     subgraph AsiaNortheast1B["AsiaNortheast1B<br/>asia-northeast1-b"]
       InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]<br/>fulfils BackendServiceApp"]
       SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
-      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)<br/>fulfils SqlDatabaseInstanceOrders"]
     end
     SubnetworkApp{{"SubnetworkApp<br/>google_compute_subnetwork.app"}}
     SubnetworkWeb{{"SubnetworkWeb<br/>google_compute_subnetwork.web"}}
     RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
     ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch<br/>fulfils ForwardingRuleBatchEntry"]
+    SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)<br/>in one of AsiaNortheast1A, AsiaNortheast1B<br/>fulfils SqlDatabaseInstanceOrders (primary)"]
+    SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)<br/>in one of AsiaNortheast1A, AsiaNortheast1B<br/>fulfils SqlDatabaseInstanceOrders"]
     RegionInstanceGroupManagerBatch["RegionInstanceGroupManagerBatch<br/>google_compute_region_instance_group_manager.batch"]
   end
   Internet{{"Internet<br/>インターネット"}}
@@ -26,14 +26,13 @@ flowchart TB
   CfOriginShopAlb123ApNortheast1ElbAmazonawsCom["CfOriginShopAlb123ApNortheast1ElbAmazonawsCom<br/>shop-alb-123.ap-northeast-1.elb.amazonaws.com<br/>fulfils CfLoadBalancerWww"]
   PayGw["PayGw<br/>payment gateway"]
   InstanceAppA ~~~ InstanceBastion
-  InstanceBastion ~~~ SqlDatabaseInstanceOrdersPrimary
-  SqlDatabaseInstanceOrdersPrimary ~~~ BatchA
+  InstanceBastion ~~~ BatchA
   InstanceAppB ~~~ SqlDatabaseInstanceCache
-  SqlDatabaseInstanceCache ~~~ SqlDatabaseInstanceOrdersStandby
   SubnetworkApp ~~~ SubnetworkWeb
   SubnetworkWeb ~~~ RouterNatNat
   RouterNatNat ~~~ ForwardingRuleBatch
-  ForwardingRuleBatch ~~~ RegionInstanceGroupManagerBatch
+  ForwardingRuleBatch ~~~ SqlDatabaseInstanceOrdersPrimary
+  SqlDatabaseInstanceOrdersPrimary ~~~ SqlDatabaseInstanceOrdersStandby
   Internet ~~~ NetworkShop
   NetworkShop ~~~ GlobalForwardingRuleApp
   GlobalForwardingRuleApp ~~~ CfZoneShop

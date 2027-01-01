@@ -1,6 +1,5 @@
 //! The single points of failure a diagram marks: the size-1 minimal cut sets of `cuts`.
 
-use crate::View;
 use infracle_core::ids::{ComponentId, FlowId, RoleId};
 use infracle_core::model::{Dep, Node, Target};
 use infracle_core::placements::{open_below, Cut as CutSet};
@@ -19,12 +18,16 @@ pub enum Cut {
 /// Each basic event that alone stops a service or a flow, with what it stops. Both are in name
 /// order, which is the order `cuts` lists them in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Spofs(BTreeMap<String, BTreeSet<String>>);
+pub struct Spofs {
+    marked: BTreeMap<String, BTreeSet<String>>,
+    /// The services and flows that may have more: it depends on where these components with `oneOf` are.
+    more: BTreeMap<String, Vec<String>>,
+}
 
 impl Spofs {
     /// The size-1 cut sets, from the same computation as `infracle cuts --max-cut 1`. The
-    /// structure function does not read figures, so the basis does not matter. None for a service
-    /// or flow that reaches a component with `oneOf`, which the caller says ([`unmarked`]).
+    /// structure function does not read figures, so the basis does not matter. With a `oneOf`, those
+    /// that stop it wherever the component is (docs/unknown-placement.md).
     pub fn of(checked: &Checked, cut: Cut) -> Result<Self, NotDecided> {
         let bounds = Bounds {
             max_cut: 1,
@@ -32,31 +35,36 @@ impl Spofs {
         };
         let analysis = Analysis::new(checked, Basis::Estimate, bounds);
         let model = checked.model;
-        let mut found = Spofs::default();
-        let mut add = |cuts: Vec<CutSet>, subject: &str| {
-            for cut in cuts.into_iter().filter(|c| c.events.len() == 1) {
-                found
-                    .0
-                    .entry(model.basic_name(cut.events[0]).to_string())
-                    .or_default()
-                    .insert(subject.to_string());
-            }
+        let nodes: Vec<Node> = match cut {
+            Cut::Services => model.service_ids().map(Node::Service).collect(),
+            Cut::Flows => model.flow_ids().map(Node::Flow).collect(),
         };
-        match cut {
-            Cut::Services => {
-                for s in model.service_ids() {
-                    if !open_below(model, Node::Service(s)).is_empty() {
-                        continue;
-                    }
-                    add(analysis.cuts(s)?.sure, &model.service(s).name);
+        let mut found = Spofs::default();
+        for node in nodes {
+            let cuts = match node {
+                Node::Flow(f) => analysis.flow_cuts(f),
+                Node::Service(s) => analysis.cuts(s),
+                _ => unreachable!("a service or a flow"),
+            };
+            let (sure, may_have_more) = match cuts {
+                Ok(cuts) => {
+                    let one = |c: &CutSet| c.events.len() == 1;
+                    let more = cuts.possible.iter().any(one) || !cuts.nowhere.is_empty();
+                    (cuts.sure, more)
                 }
+                Err(NotDecided::TooManyPlacements { .. }) => (Vec::new(), true),
+                Err(why) => return Err(why),
+            };
+            let subject = model.node_name(node).to_string();
+            if may_have_more {
+                let open = open_below(model, node).into_iter();
+                let open = open.map(|c| model.component(c).name.clone());
+                found.more.insert(subject.clone(), open.collect());
             }
-            Cut::Flows => {
-                for f in model.flow_ids() {
-                    if !open_below(model, Node::Flow(f)).is_empty() {
-                        continue;
-                    }
-                    add(analysis.flow_cuts(f)?.sure, &model.flow(f).name);
+            for cut in sure {
+                if let [event] = cut.events[..] {
+                    let stops = found.marked.entry(model.basic_name(event).to_string());
+                    stops.or_default().insert(subject.clone());
                 }
             }
         }
@@ -78,11 +86,12 @@ impl Spofs {
             .collect();
         let mut strong = services;
         let mut weak = Spofs::default();
-        for (event, stops) in flows.0 {
+        strong.more.extend(flows.more);
+        for (event, stops) in flows.marked {
             if strong.contains(&event) || !stops.iter().all(|f| served.contains(f.as_str())) {
-                strong.0.entry(event).or_default().extend(stops);
+                strong.marked.entry(event).or_default().extend(stops);
             } else {
-                weak.0.insert(event, stops);
+                weak.marked.insert(event, stops);
             }
         }
         Ok((strong, weak))
@@ -90,41 +99,26 @@ impl Spofs {
 
     /// What `event` stops, by name, or `None` when it is not in the set.
     pub fn stops(&self, event: &str) -> Option<Vec<&str>> {
-        self.0
+        self.marked
             .get(event)
             .map(|s| s.iter().map(String::as_str).collect())
     }
 
+    /// The services and flows that may have more, each with the components it depends on the place of.
+    pub fn more(&self) -> impl Iterator<Item = (&str, &[String])> {
+        self.more.iter().map(|(s, open)| (s.as_str(), &open[..]))
+    }
+
     pub fn contains(&self, event: &str) -> bool {
-        self.0.contains_key(event)
+        self.marked.contains_key(event)
     }
 
     /// Event and what it stops, by event name, each list by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, impl Iterator<Item = &str>)> {
-        self.0
+        self.marked
             .iter()
             .map(|(e, stops)| (e.as_str(), stops.iter().map(String::as_str)))
     }
-}
-
-/// The services and flows whose single points of failure `view` does not mark, since they depend
-/// on where a component with `oneOf` is, each with those components (docs/unknown-placement.md).
-pub fn unmarked(model: &Model, view: View) -> Vec<(String, Vec<String>)> {
-    let services = model.service_ids().map(Node::Service);
-    let flows = model.flow_ids().map(Node::Flow);
-    let subjects: Vec<Node> = match view {
-        View::Placement => services.collect(),
-        View::Network => flows.collect(),
-        View::Architecture => services.chain(flows).collect(),
-    };
-    subjects
-        .into_iter()
-        .filter_map(|n| {
-            let open = open_below(model, n);
-            let names = open.iter().map(|&c| model.component(c).name.clone());
-            (!open.is_empty()).then(|| (model.node_name(n).to_string(), names.collect()))
-        })
-        .collect()
 }
 
 /// The flows some component, role or service requires.

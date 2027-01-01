@@ -3,7 +3,7 @@
 <!-- derived-from ./terraform.md#a-part-whose-zone-the-state-does-not-hold -->
 <!-- derived-from ./terraform.md#the-primary-after-a-failover -->
 
-Status: stages 1 and 2 of the three [stages](#stages) are implemented: the language, the checks on failures, and the [figures](#figures). The import writes neither `oneOf` nor `apart` yet. The user took the recommended option of each of the six [Decisions](#decisions) on 2027-01-02.
+Status: the three [stages](#stages) are implemented: the language, the checks on failures, the [figures](#figures), and the [import](#the-import). The user took the recommended option of each of the six [Decisions](#decisions) on 2027-01-02.
 
 The user confirmed on the same day what stage 1 added to the design:
 
@@ -27,9 +27,9 @@ This document describes a way to write "this part is in one of these zones, and 
 
 ## The problem
 
-`in: [ZoneA, ZoneB]` says that both zones must be up. It is the only way to name two zones, so the import writes a part whose zone it does not know as if it were in every zone it may be in, or as if it were in the region. Both are approximations, and each is wrong somewhere.
+`in: [ZoneA, ZoneB]` says that both zones must be up. It was the only way to name two zones, so until stage 3 the import wrote a part whose zone it does not know as if it were in every zone it may be in, or as if it were in the region. Both are approximations, and each is wrong somewhere.
 
-| What the state leaves open | What the import writes | What is wrong |
+| What the state leaves open | What the import wrote | What was wrong |
 |---|---|---|
 | The zones of a pair that the vendor keeps apart (P76) | The primary in each zone, the standby in the region | The loss of two zones is a false `met` |
 | Which part of a Cloud SQL instance is the primary after a failover (P77) | The zones that were asked for, and a note | `meetsRto` of the loss of the other zone is a false `met` |
@@ -163,8 +163,8 @@ Each placement is a model with one place for each part, and every rule reads it 
 | `can(...).during(S)` | Where the part is counts as not known, if the scenario stops some of its places and not the others. Each part by itself, so `apart` decides nothing here |
 | Figures, `cuts`, `impact`, `cost` | A range over the placements ([Figures](#figures)) |
 | `resistsCompromise`, `cannot` | No change: they do not read `in` |
-| The diagrams | The part is drawn once, in the domain that holds all its places, with its zones in the label. No single point of failure is marked for a service that needs it, and the diagram says which those are |
-| `drift` | Compares every zone that the part may be in, as if it were in all of them. It is a difference unless the state gives the same zones, until stage 3 |
+| The diagrams | The part is drawn once, in the domain that holds all its places, with its zones in the label. The single points of failure that are marked hold in every placement, and the diagram says which services may have more |
+| `drift` | Takes a `oneOf` that the state gives too, and one of an `override` whose places the state all allows ([The import](#the-import)) |
 | `in: [X, oneOf(...)]` | `InvalidClause`: `oneOf` stands alone |
 | Written zones that break `apart` | An error at the role |
 
@@ -210,9 +210,24 @@ A cache node in zone A is on the subnets of zone A. The import writes each subne
 
 1. **The language, and the checks on failures,** with an oracle that tries every placement. Done. Written by hand only: the import does not change, so no verdict of an existing model does.
 2. **The figures,** with an oracle of the same kind. Done.
-3. **The import** writes `oneOf` and `apart` in place of what P71, P72 and P76 write. `drift` takes a zone that is one of them. Each file with such a part is drift, and has to be imported again.
+3. **The import** writes `oneOf` and `apart` in place of what P71, P72 and P76 wrote. `drift` takes a zone that is one of them. Each file with such a part is drift, and has to be imported again. Done.
 
 The import comes last because a model with a `oneOf` would have lost its figures until stage 2.
+
+## The import
+
+What it writes is in [terraform.md](./terraform.md#a-part-whose-zone-the-state-does-not-hold). What came out otherwise than the [table of the design](#measured) says, or was left open there:
+
+- **A Cloud SQL instance with one zone named** is `oneOf` the region for both parts. That one of the two is in the named zone cannot be written, so the loss of two other zones is `not decided`. The table counts it as decided.
+- **`drift` reads the parts of a role together:** an `override` that puts all of them in one zone, or none in the zone that the state names for one of the two, is a difference. It takes a zone only from an `override`, and not from a generated file, as an earlier import wrote zones that it did not know.
+- **A zone that only a URL or another resource names is no longer declared** for the sake of a store: `oneOf(<region>)` holds it. An `override` that names it has to declare it.
+- **A diagram marks the single points of failure that hold in every placement,** which changes what stage 1 added. With none marked, each model with a Cloud SQL `REGIONAL` would have lost its marks.
+- **A single cache node without a zone** stays a `Component` with `type: "cache"`. `ElastiCacheSingleAz` takes a `oneOf` too, and would give the node that SLA.
+- **A store of which only the region is known has no verdict on a figure** (`ZoneNotDeclared`), by Decision 2. That is each Cloud SQL `REGIONAL` without a `location_preference`. An `override` with the zones of the region in the `oneOf` settles it.
+
+On 4,900 random stores no verdict of `survives` is false, and those of `meetsRto` and `meetsRpo` that are false are of the primary of a cache ([Decision 4](#decision-4-the-primary-of-elasticache)).
+
+None of the tracked states lacks the zone of a store. Seven have a Cloud SQL `REGIONAL`, one each. No verdict and no exit code of the tracked models changed, and the `cuts` of four of them are now in two lists.
 
 ## Not covered
 

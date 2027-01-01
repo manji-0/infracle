@@ -12,7 +12,7 @@
 //! rules share (the default route of each network, the instances of each backend service).
 
 use super::build::{path, require, BuildError, Ids, Pass};
-use super::datastores::{self, Seat};
+use super::datastores;
 use super::failover;
 use super::pubsub::{callees::Callee, groups};
 use super::skeleton::{
@@ -20,7 +20,7 @@ use super::skeleton::{
 };
 use super::state::{Address, Attrs, Resource};
 use crate::check::serves_without_two;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 const NETWORK: &str = "google_compute_network";
 const SUBNETWORK: &str = "google_compute_subnetwork";
@@ -893,11 +893,8 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
         match zone_of("zone") {
             Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
             None => {
-                let open = datastores::seats(&[None], false)[0];
-                let zones = datastores::zones_of_region(r, p.ids);
                 let about = ("instance", "the state has no zone");
-                let known = UnreadZone::default();
-                fields.extend(datastores::unplaced(p, r, about, open, &zones, known)?);
+                fields.extend(datastores::unplaced(p, r, about, UnreadZone::default())?);
             }
         }
         if !attaches.is_empty() {
@@ -919,37 +916,55 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
     // seconds; the state holds neither.
     fields.push(Field::Switchover("60s"));
     fields.push(Field::Replication("sync"));
+    // A failover swaps the two zones, and no attribute shows it.
+    let asked_for: Vec<&str> = ["zone", "secondary_zone"]
+        .into_iter()
+        .filter_map(zone_of)
+        .collect();
+    // The name of a zone is that of its region and a letter.
+    let region_of = |z: &&str| z.rsplit_once('-').map(|(region, _)| region.to_string());
+    let region = r.attrs.text("region").map(str::to_string);
+    let region = region.or_else(|| asked_for.first().and_then(region_of));
+    // A part that no region is named for has no `in`.
+    fields.extend(region.is_some().then_some(Field::Apart));
     let role = p.declare(r, Ty::Preset(preset), fields);
     p.note(format!(
         "{}: switchover 60s is Google's typical failover time, not an upper bound; \
          meetsRto reads it as one, so replace it with a bound you can stand behind",
         r.address
     ));
-    if location.is_some_and(|l| l.text("zone").or(l.text("secondary_zone")).is_some()) {
+    let why = match asked_for.is_empty() {
+        true => "the state names no zone",
+        false => {
+            "a failover swaps the zones of `location_preference`, and the state does not show it"
+        }
+    };
+    let is_placed = region.is_some();
+    let unread = UnreadZone {
+        region,
+        networks: asked_for
+            .iter()
+            .map(|z| (z.to_string(), BTreeSet::new()))
+            .collect(),
+        is_one_of_them: asked_for.len() == 2 && asked_for[0] != asked_for[1],
+        is_apart: true,
+        one_is_in: asked_for.first().map(|z| z.to_string()),
+        ..UnreadZone::default()
+    };
+    let places = if is_placed {
+        let (places, said) = datastores::open_place(p, r, unread)?;
         p.note(format!(
-            "{}: location_preference is the zones that were asked for; after a failover the primary is in the other one, \
-             and the state does not show it; an override of the `in` of both parts settles it",
+            "{}: {why}, so the primary and the standby are each in {said}, and a check that depends on which is `not \
+             decided`; an override of the `in` of both settles it",
             r.address
         ));
-    }
-    let parts = [
-        ("Primary", "zone", true),
-        ("Standby", "secondary_zone", false),
-    ];
-    let seats = datastores::seats(&parts.map(|(_, key, _)| zone_of(key)), true);
-    let zones = datastores::zones_of_region(r, p.ids);
-    for ((suffix, key, primary), seat) in parts.into_iter().zip(seats) {
+        places
+    } else {
+        p.zone_unknown(r, "primary and the standby", why, unread)
+    };
+    for (suffix, primary) in [("Primary", true), ("Standby", false)] {
         let mut fields = vec![Field::Type("rdbms")];
-        match seat {
-            Seat::In(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
-            open => {
-                let why = format!("the state has no {key}");
-                let part = suffix.to_lowercase();
-                let about = (part.as_str(), why.as_str());
-                let known = UnreadZone::default();
-                fields.extend(datastores::unplaced(p, r, about, open, &zones, known)?);
-            }
-        }
+        fields.extend(places.iter().cloned());
         if !attaches.is_empty() {
             fields.push(Field::Attaches(attaches.clone()));
         }

@@ -292,7 +292,6 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
         view: View::Placement,
         items: laid.items,
         spofs,
-        unmarked: Vec::new(),
         edges,
         marked_nodes,
         marked_groups,

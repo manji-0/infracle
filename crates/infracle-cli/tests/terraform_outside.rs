@@ -1930,6 +1930,10 @@ fn agrees(found: &Imported, intent: &str) -> bool {
         }
     }
     let said = drift(found, &format!("{text}{intent}"), found);
+    // The role says that its members are apart, and these zones say that they are not.
+    if said.contains("error[ApartBroken]") {
+        return false;
+    }
     let others = said.matches("error[").count() - said.matches("error[Drift").count();
     assert_eq!(others, 0, "{said}");
     !said.contains("[Drift")
@@ -2075,9 +2079,9 @@ fn the_zones_of_cache_nodes_that_the_state_does_not_hold_may_be_written() {
         cache(json!({"num_cache_clusters": 3, "preferred_cache_cluster_azs": ["ap-northeast-1a"]}));
     assert!(stands(&found, ""));
     assert!(stands(&found, &node("Node2", c)));
-    // Two nodes may be in one zone.
+    // Two nodes may be in one zone, and with Multi-AZ not all three.
     assert!(stands(&found, &(node("Node2", c) + &node("Node3", a))));
-    assert!(stands(&found, &(node("Node2", a) + &node("Node3", a))));
+    assert!(!stands(&found, &(node("Node2", a) + &node("Node3", a))));
     assert!(!stands(
         &found,
         &(node("Node2", c) + &node("Node3", "in: ApNortheast1d"))
@@ -2099,6 +2103,16 @@ fn the_zones_of_cache_nodes_that_the_state_does_not_hold_may_be_written() {
     // Then no shard of the model has both zones, as one of the state does.
     let moved = node("Shard0002Node1", c) + &node("Shard0002Node2", c) + &node("Shard0001Node1", c);
     assert!(!stands(&found, &moved));
+    // Here one has, and the other is then the one without zones: Multi-AZ does not put both of its nodes in one.
+    let shard = |id: &str, first: &str, last: &str| {
+        node(&format!("Shard{id}Node1"), first) + &node(&format!("Shard{id}Node2"), last)
+    };
+    assert!(stands(
+        &found,
+        &(shard("0001", c, a) + &shard("0002", a, c))
+    ));
+    let swapped = shard("0001", c, c) + &shard("0002", a, c);
+    assert!(!stands(&found, &swapped));
     assert!(!stands(
         &found,
         &node("Shard0002Node2", "in: ApNortheast1d")
@@ -2108,7 +2122,7 @@ fn the_zones_of_cache_nodes_that_the_state_does_not_hold_may_be_written() {
 /// A node without a zone is in each zone of its subnet group, and in each that the state names where a part of the group
 /// is not there. Multi-AZ keeps the nodes of a group, and of each shard, out of one zone.
 #[test]
-fn a_cache_node_is_read_as_in_each_zone_it_may_be_in() {
+fn a_cache_node_is_in_one_of_the_zones_it_may_be_in() {
     let cache = |named: &[&str], held: &[(&str, &str)], more: Value| {
         let mut values = json!({"id": "c", "replication_group_id": "c", "region": "ap-northeast-1",
                                 "engine": "redis", "subnet_group_name": "g", "security_group_ids": [],
@@ -2141,15 +2155,28 @@ fn a_cache_node_is_read_as_in_each_zone_it_may_be_in() {
         &[A, C],
         nodes(&["ap-northeast-1a", "ap-northeast-1c"]),
     );
-    assert_eq!(place(&known, "Node3"), "[ApNortheast1a, ApNortheast1c]");
-    // A zone outside the group counts only where a part of the group is not there.
-    let whole = cache(&["a", "c"], &[A, C, D], nodes(&[]));
-    assert_eq!(place(&whole, "Node1"), "[ApNortheast1a, ApNortheast1c]");
-    let part = cache(&["a", "x"], &[A, D, LOCAL], nodes(&[]));
     assert_eq!(
-        place(&part, "Node1"),
-        "[ApNortheast1Tpe1a, ApNortheast1a, ApNortheast1d]"
+        place(&known, "Node3"),
+        "oneOf(ApNortheast1a, ApNortheast1c)"
     );
+    // Where a part of the group is not there, it may be in any zone of the region.
+    let whole = cache(&["a", "c"], &[A, C, D], nodes(&[]));
+    assert_eq!(
+        place(&whole, "Node1"),
+        "oneOf(ApNortheast1a, ApNortheast1c)"
+    );
+    let part = cache(&["a", "x"], &[A, D, LOCAL], nodes(&[]));
+    assert_eq!(place(&part, "Node1"), "oneOf(ApNortheast1)");
+
+    // Multi-AZ takes no group of one zone, so what the state shows of it is not all.
+    let one = cache(&["a"], &[A], nodes(&[]));
+    let said = drift(
+        &one,
+        "override ElasticacheReplicationGroupC { switchover: 30s }",
+        &one,
+    );
+    assert!(!said.contains("error["), "{said}");
+    assert_eq!(place(&one, "Node1"), "oneOf(ApNortheast1)");
 
     let shards = |multi_az: bool| {
         cache(
@@ -2162,9 +2189,30 @@ fn a_cache_node_is_read_as_in_each_zone_it_may_be_in() {
     for shard in ["0001", "0002"] {
         let (first, last) = (format!("Shard{shard}Node1"), format!("Shard{shard}Node2"));
         let (apart, free) = (shards(true), shards(false));
-        assert_eq!(place(&apart, &first), "[ApNortheast1a, ApNortheast1c]");
-        assert_eq!(place(&apart, &last), "ApNortheast1");
-        assert_eq!(place(&free, &last), "[ApNortheast1a, ApNortheast1c]");
+        assert_eq!(place(&apart, &first), "oneOf(ApNortheast1a, ApNortheast1c)");
+        assert_eq!(place(&apart, &last), "oneOf(ApNortheast1a, ApNortheast1c)");
+        for (found, is_apart) in [(&apart, true), (&free, false)] {
+            let start = format!("const ElasticacheReplicationGroupCShard{shard}: ");
+            let role = found.text.lines().find(|l| l.starts_with(&start)).unwrap();
+            assert_eq!(role.contains("apart: \"zone\""), is_apart, "{role}");
+        }
+        assert_eq!(place(&free, &last), "oneOf(ApNortheast1a, ApNortheast1c)");
+    }
+
+    // Without Multi-AZ nothing keeps the nodes apart, and a file that says so is out of date.
+    let switchover: String = ["0001", "0002"]
+        .iter()
+        .map(|s| format!("override ElasticacheReplicationGroupCShard{s} {{ switchover: 30s }}\n"))
+        .collect();
+    let (apart, free) = (shards(true), shards(false));
+    let said = drift(&apart, &switchover, &free);
+    assert!(
+        said.contains("[DriftMismatch]") && said.contains("apart: model \"zone\", state none"),
+        "{said}"
+    );
+    for (model, state) in [(&apart, &apart), (&free, &free), (&free, &apart)] {
+        let said = drift(model, &switchover, state);
+        assert!(!said.contains("error["), "{said}");
     }
 }
 
@@ -2198,11 +2246,15 @@ fn the_zone_of_a_google_part_that_the_state_does_not_hold_may_be_written() {
             false => "const AsiaNortheast1A: Zone = { label: \"asia-northeast1-a\", in: AsiaNortheast1 }\n",
         };
         let zones = "const B: Zone = { label: \"asia-northeast1-b\", in: AsiaNortheast1 }
+const C: Zone = { label: \"asia-northeast1-c\", in: AsiaNortheast1 }
 const ByHand: Zone = { label: \"b\", in: AsiaNortheast1 }
 const Us: Region = { label: \"us-east1\" }
 const Far: Zone = { label: \"us-east1-b\", in: Us }";
         let intent = format!("{region}{first}{zones}\noverride {part} {{ in: {zone} }}");
         let said = drift(found, &intent, found);
+        if said.contains("error[ApartBroken]") {
+            return false;
+        }
         let others = said.matches("error[").count() - said.matches("error[Drift").count();
         assert_eq!(others, 0, "{said}");
         !said.contains("[Drift")
@@ -2227,18 +2279,45 @@ const Far: Zone = { label: \"us-east1-b\", in: Us }";
         (&cache, "RedisInstanceRReplica"),
     ] {
         assert!(!agrees(found, part, "Far"), "another region: {part}");
-        assert!(
-            !agrees(found, part, "AsiaNortheast1A"),
-            "the zone of the primary: {part}"
-        );
     }
+    assert!(
+        !agrees(&cache, "RedisInstanceRReplica", "AsiaNortheast1A"),
+        "the zone of the primary"
+    );
+    // A failover may have swapped the two, but one of them is in the zone that `location_preference` names.
+    assert!(agrees(
+        &two,
+        "SqlDatabaseInstanceDbStandby",
+        "AsiaNortheast1A"
+    ));
+    let both = |primary: &str, standby: &str| {
+        let other = format!("{standby} }}\noverride SqlDatabaseInstanceDbPrimary {{ in: {primary}");
+        agrees(&two, "SqlDatabaseInstanceDbStandby", &other)
+    };
+    assert!(both("AsiaNortheast1A", "B") && both("B", "AsiaNortheast1A"));
+    assert!(!both("B", "C") && !both("B", "B"));
+    assert!(both("oneOf(AsiaNortheast1A, B)", "B") && !both("B", "oneOf(B, C)"));
+
+    // Without a `region` the zones tell it. With neither, no part has an `in`, and its role is not `apart`.
+    let nameless = |zones: Value| {
+        let settings = json!([{"availability_type": "REGIONAL", "tier": "db-f1-micro", "edition": "ENTERPRISE",
+                               "location_preference": [zones], "ip_configuration": []}]);
+        let values = json!({"id": "db", "name": "db", "settings": settings});
+        import(vec![resource("google_sql_database_instance.db", values)]).stands()
+    };
+    nameless(json!({"zone": "asia-northeast1-a", "secondary_zone": "asia-northeast1-b"}))
+        .has("in: oneOf(AsiaNortheast1A, AsiaNortheast1B)");
+    nameless(json!({"zone": "asia-northeast1-a", "secondary_zone": ""}))
+        .has("in: oneOf(AsiaNortheast1)");
+    nameless(json!({"zone": "", "secondary_zone": ""})).lacks("apart:");
+    nowhere.stands().lacks("apart:");
     assert!(!agrees(&one, "SqlDatabaseInstanceDb", "Far"));
 }
 
 /// The standby is in a zone of the subnet group, and the state does not say which: the database stops when the zone of
 /// the primary and any zone that may be the standby's are lost.
 #[test]
-fn a_standby_is_read_as_in_each_zone_it_may_be_in() {
+fn a_standby_is_in_one_of_the_zones_it_may_be_in() {
     let import = |named: &[&str], held: &[&str]| {
         let values = json!({"id": "db", "availability_zone": "ap-northeast-1a", "region": "ap-northeast-1",
                             "multi_az": true, "db_subnet_group_name": "g", "publicly_accessible": false,
@@ -2270,57 +2349,72 @@ fn a_standby_is_read_as_in_each_zone_it_may_be_in() {
         let said = found.verdict(&format!(
             "{zones}{settled}\nconst App: Service = {{ label: \"a\", requires: [DbInstanceDb] }}\nconst Lost: Scenario = {{ label: \"l\", fails: [{lost}] }}\nsurvives(App, Lost)\n"
         ));
-        said.starts_with("met")
+        let end = said.find("  ").or(said.find(" (")).unwrap_or(said.len());
+        said[..end].to_string()
     };
     let settled = "override DbInstanceDbStandby { in: ApNortheast1c, attaches: [SubnetC] }";
 
     let three = import(&["a", "c", "d"], &["a", "c", "d"]);
     three.has(
-        "in: [ApNortheast1c, ApNortheast1d], attaches: [uncertain(SubnetC), uncertain(SubnetD)]",
+        "in: oneOf(ApNortheast1c, ApNortheast1d), attaches: [uncertain(SubnetC), uncertain(SubnetD)]",
     );
-    three.has("the standby is read as in each of ap-northeast-1c, ap-northeast-1d");
+    three.has("so the standby is in one of ap-northeast-1c, ap-northeast-1d");
     for (lost, met) in [
-        ("a", true),
-        ("c", true),
-        ("cd", true),
-        ("ac", false),
-        ("ad", false),
+        ("a", "met"),
+        ("c", "met"),
+        ("cd", "met"),
+        ("ac", "not decided"),
+        ("ad", "not decided"),
+        ("acd", "unmet"),
     ] {
         assert_eq!(survives(&three, "", lost), met, "{lost}");
     }
-    assert!(survives(&three, settled, "ad") && !survives(&three, settled, "ac"));
-    // A file from before this has the region there.
-    let old = three.text.replace(
-        "in: [ApNortheast1c, ApNortheast1d], attaches: [uncertain(SubnetC), uncertain(SubnetD)]",
+    assert!(survives(&three, settled, "ad") == "met" && survives(&three, settled, "ac") == "unmet");
+    // A file from before this has the region there, or both zones.
+    for old in [
         "in: ApNortheast1",
-    );
-    assert_ne!(old, three.text);
-    std::fs::write(three.path("generated.infra"), &old).unwrap();
-    assert!(drift(&three, "", &three).contains("member zones"));
+        "in: [ApNortheast1c, ApNortheast1d], attaches: [uncertain(SubnetC), uncertain(SubnetD)]",
+    ] {
+        let open = "in: oneOf(ApNortheast1c, ApNortheast1d), attaches: [uncertain(SubnetC), uncertain(SubnetD)]";
+        let old = three.text.replace(open, old);
+        assert_ne!(old, three.text);
+        std::fs::write(three.path("generated.infra"), &old).unwrap();
+        assert!(drift(&three, "", &three).contains("member zones"));
+    }
 
-    // One other zone is there, and one subnet of the group is not: the standby may be in a third zone.
+    // One subnet of the group is not there: the standby may be in any other zone of the region.
     let part = import(&["a", "c", "x"], &["a", "c"]);
-    part.has("in: ApNortheast1c, attaches: [uncertain(SubnetC)]");
-    part.has("and has subnets that the state does not hold; the standby is read as in each of ap-northeast-1c");
-    assert!(survives(&part, "", "a") && !survives(&part, "", "ac"));
+    part.has("in: oneOf(ApNortheast1), attaches: [uncertain(SubnetC)]");
+    part.has("apart: \"zone\"");
+    part.has(
+        "so the standby is in one zone of the region ap-northeast-1, and a check that depends on",
+    );
+    for (lost, verdict) in [("a", "met"), ("c", "met"), ("ac", "not decided")] {
+        assert_eq!(survives(&part, "", lost), verdict, "{lost}");
+    }
     assert!(agrees(
         &part,
         "override DbInstanceDbStandby { in: ApNortheast1d, attaches: [] }"
     ));
-    // A file from before this says the same zone, and stands.
-    let old = part.text.replace("uncertain(SubnetC)", "SubnetC");
+    assert!(agrees(
+        &part,
+        "override DbInstanceDbStandby { in: oneOf(ApNortheast1c, ApNortheast1d), attaches: [uncertain(SubnetC)] }"
+    ));
+    assert!(!agrees(
+        &part,
+        "override DbInstanceDbStandby { in: oneOf(ApNortheast1c, Osaka1a), attaches: [uncertain(SubnetC)] }"
+    ));
+    // A file from before this says the one other zone that the state names, which nobody knew.
+    let old = part.text.replace(
+        "in: oneOf(ApNortheast1), attaches",
+        "in: ApNortheast1c, attaches",
+    );
     assert_ne!(old, part.text);
     std::fs::write(part.path("generated.infra"), &old).unwrap();
-    assert!(!drift(&part, "", &part).contains("[Drift"));
-
-    // That zone is one that the state names elsewhere, by a subnet that is not in the group.
-    let part = import(&["a", "c", "x"], &["a", "c", "d"]);
-    part.has("in: [ApNortheast1c, ApNortheast1d], attaches: [uncertain(SubnetC)]");
-    assert!(survives(&part, "", "a") && !survives(&part, "", "ad"));
-    assert!(survives(&part, settled, "ad"));
+    assert!(drift(&part, "", &part).contains("member zones"));
     let none = import(&["x", "y"], &["d"]);
-    none.has("in: ApNortheast1d, fulfils");
-    assert!(!survives(&none, "", "ad"));
+    none.has("in: oneOf(ApNortheast1), fulfils");
+    assert_eq!(survives(&none, "", "a"), "met");
 
     // The whole group is there, and one zone is left.
     let two = import(&["a", "c"], &["a", "c"]);

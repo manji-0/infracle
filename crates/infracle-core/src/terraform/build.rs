@@ -999,11 +999,16 @@ impl<'a> Pass<'a> {
 
     /// The availability zone `zone`, in the region of `r`.
     pub fn zone(&mut self, r: &Resource, zone: &str) -> Result<Place, BuildError> {
-        let Place::Region(region) = self.region(r)? else {
-            unreachable!("region() gives a region")
-        };
+        let region = require(r, "region")?;
+        Ok(self.zone_in(region, zone))
+    }
+
+    /// The zone `zone` of the region `region`.
+    pub(super) fn zone_in(&mut self, region: &str, zone: &str) -> Place {
+        self.region_named(region);
+        let region = region.to_string();
         self.zones.entry(zone.to_string()).or_insert(region);
-        Ok(Place::Zone(zone.to_string()))
+        Place::Zone(zone.to_string())
     }
 
     /// The Google Cloud zone `zone`, in the region its name gives: the name without its last

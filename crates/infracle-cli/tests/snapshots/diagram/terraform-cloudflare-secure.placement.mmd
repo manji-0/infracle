@@ -15,14 +15,12 @@ flowchart TB
       InstanceBastion["InstanceBastion<br/>google_compute_instance.bastion"]
       InstanceReports["InstanceReports<br/>google_compute_instance.reports<br/>fulfils BackendServiceReports, RegionBackendServiceAdmin"]
       InstancePortal["InstancePortal<br/>google_compute_instance.portal"]
-      SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)<br/>fulfils SqlDatabaseInstanceOrders (primary)"]
       BatchA["BatchA<br/>batch (マネージドグループのインスタンス)<br/>fulfils RegionBackendServiceBatch"]
     end
     subgraph AsiaNortheast1B["AsiaNortheast1B<br/>asia-northeast1-b"]
       InstanceAppB["InstanceAppB<br/>google_compute_instance.app[#quot;b#quot;]<br/>fulfils BackendServiceApp"]
       InstanceMetrics["InstanceMetrics<br/>google_compute_instance.metrics"]
       SqlDatabaseInstanceCache["SqlDatabaseInstanceCache<br/>google_sql_database_instance.cache"]
-      SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)<br/>fulfils SqlDatabaseInstanceOrders"]
     end
     SubnetworkApp{{"SubnetworkApp<br/>google_compute_subnetwork.app"}}
     SubnetworkOps{{"SubnetworkOps<br/>google_compute_subnetwork.ops"}}
@@ -31,6 +29,8 @@ flowchart TB
     RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
     ForwardingRuleAdmin["ForwardingRuleAdmin<br/>google_compute_forwarding_rule.admin<br/>fulfils ForwardingRuleAdminEntry"]
     ForwardingRuleBatch["ForwardingRuleBatch<br/>google_compute_forwarding_rule.batch<br/>fulfils ForwardingRuleBatchEntry"]
+    SqlDatabaseInstanceOrdersPrimary["SqlDatabaseInstanceOrdersPrimary<br/>google_sql_database_instance.orders (primary)<br/>in one of AsiaNortheast1A, AsiaNortheast1B<br/>fulfils SqlDatabaseInstanceOrders (primary)"]
+    SqlDatabaseInstanceOrdersStandby["SqlDatabaseInstanceOrdersStandby<br/>google_sql_database_instance.orders (standby)<br/>in one of AsiaNortheast1A, AsiaNortheast1B<br/>fulfils SqlDatabaseInstanceOrders"]
     RegionInstanceGroupManagerBatch["RegionInstanceGroupManagerBatch<br/>google_compute_region_instance_group_manager.batch"]
   end
   Internet{{"Internet<br/>インターネット"}}
@@ -45,17 +45,17 @@ flowchart TB
   InstanceAppA ~~~ InstanceBastion
   InstanceBastion ~~~ InstanceReports
   InstanceReports ~~~ InstancePortal
-  InstancePortal ~~~ SqlDatabaseInstanceOrdersPrimary
-  SqlDatabaseInstanceOrdersPrimary ~~~ BatchA
+  InstancePortal ~~~ BatchA
   InstanceAppB ~~~ InstanceMetrics
   InstanceMetrics ~~~ SqlDatabaseInstanceCache
-  SqlDatabaseInstanceCache ~~~ SqlDatabaseInstanceOrdersStandby
   SubnetworkApp ~~~ SubnetworkOps
   SubnetworkOps ~~~ SubnetworkProxy
   SubnetworkProxy ~~~ SubnetworkWeb
   SubnetworkWeb ~~~ RouterNatNat
   RouterNatNat ~~~ ForwardingRuleAdmin
-  ForwardingRuleBatch ~~~ RegionInstanceGroupManagerBatch
+  ForwardingRuleBatch ~~~ SqlDatabaseInstanceOrdersPrimary
+  SqlDatabaseInstanceOrdersPrimary ~~~ SqlDatabaseInstanceOrdersStandby
+  SqlDatabaseInstanceOrdersStandby ~~~ RegionInstanceGroupManagerBatch
   Internet ~~~ NetworkOps
   NetworkOps ~~~ NetworkShop
   NetworkShop ~~~ GlobalForwardingRuleApp

@@ -2846,7 +2846,13 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
     #[test]
     fn every_bdd_node_of_every_sample_is_monotone() {
         let (mut functions, mut flows) = (0, 0);
-        for (name, model) in sample_models() {
+        for (name, mut model) in sample_models() {
+            // One placement of each: the parts of a store in zones of their own.
+            for (n, c) in model.components.iter_mut().enumerate() {
+                if let Some(places) = c.one_of.take() {
+                    c.placed = vec![places.written[n % places.written.len()]];
+                }
+            }
             for basis in [Basis::Estimate, Basis::Sla] {
                 let checked = Checked::new(&model, Vec::new()).unwrap();
                 let a = Analysis::new(&checked, basis, Bounds::default());

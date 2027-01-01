@@ -4,14 +4,14 @@ flowchart LR
   %% single points of failure of required flows only: none
   subgraph AsiaNortheast1["AsiaNortheast1<br/>asia-northeast1<br/>SPOF"]
     subgraph AsiaNortheast1A["AsiaNortheast1A<br/>asia-northeast1-a"]
-      SqlDatabaseInstanceMainPrimary["SqlDatabaseInstanceMainPrimary<br/>google_sql_database_instance.main (primary)"]
       RedisInstanceCachePrimary["RedisInstanceCachePrimary<br/>google_redis_instance.cache (primary)"]
     end
     subgraph AsiaNortheast1C["AsiaNortheast1C<br/>asia-northeast1-c"]
-      SqlDatabaseInstanceMainStandby["SqlDatabaseInstanceMainStandby<br/>google_sql_database_instance.main (standby)"]
       RedisInstanceCacheReplica["RedisInstanceCacheReplica<br/>google_redis_instance.cache (replica)"]
     end
     RouterNatNat["RouterNatNat<br/>google_compute_router_nat.nat"]
+    SqlDatabaseInstanceMainPrimary["SqlDatabaseInstanceMainPrimary<br/>google_sql_database_instance.main (primary)<br/>in one of AsiaNortheast1A, AsiaNortheast1C"]
+    SqlDatabaseInstanceMainStandby["SqlDatabaseInstanceMainStandby<br/>google_sql_database_instance.main (standby)<br/>in one of AsiaNortheast1A, AsiaNortheast1C"]
     CloudRunV2ServiceApi["CloudRunV2ServiceApi<br/>google_cloud_run_v2_service.api<br/>SPOF"]
   end
   GlobalForwardingRuleApi["GlobalForwardingRuleApi<br/>google_compute_global_forwarding_rule.api<br/>SPOF"]

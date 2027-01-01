@@ -160,6 +160,11 @@ fn field(field: &Field, names: &Names) -> Option<String> {
             "in: {}",
             one_or_list(places.iter().map(|p| names.place(p).to_string()).collect())
         ),
+        Field::InOneOf(places) => {
+            let places: Vec<&str> = places.iter().map(|p| names.place(p)).collect();
+            format!("in: oneOf({})", places.join(", "))
+        }
+        Field::Apart => "apart: \"zone\"".to_string(),
         Field::PartOf(parent) => format!("partOf: {}", names.resource(parent)),
         Field::PartOfForeign(id) => {
             format!(
