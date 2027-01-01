@@ -216,7 +216,7 @@ The import comes last because a model with a `oneOf` would have lost its figures
 
 ## The import
 
-What it writes is in [terraform.md](./terraform.md#a-part-whose-zone-the-state-does-not-hold). What came out otherwise than the [table of the design](#measured) says, or was left open there:
+What it writes is in [terraform.md](./terraform.md#a-part-whose-zone-the-state-does-not-hold). What came out otherwise than the [table of the design](#measured) says, or was left open there, and the user confirmed on 2027-01-02:
 
 - **A Cloud SQL instance with one zone named** is `oneOf` the region for both parts. That one of the two is in the named zone cannot be written, so the loss of two other zones is `not decided`. The table counts it as decided.
 - **`drift` reads the parts of a role together:** an `override` that puts all of them in one zone, or none in the zone that the state names for one of the two, is a difference. It takes a zone only from an `override`, and not from a generated file, as an earlier import wrote zones that it did not know.
