@@ -60,6 +60,8 @@ pub enum PropertyVerdict {
     NotDecided {
         state_cap: usize,
     },
+    /// The nodes it reads depend on components whose `oneOf` leaves open where they are.
+    PlacementOpen(Vec<ComponentId>),
     /// The search was given up (`Stop`) without finding a counterexample.
     Stopped,
     /// A counterexample failed its self-check. The search is wrong, not the model.
@@ -101,6 +103,19 @@ impl<'m> Temporal<'m> {
 
     pub fn verify(&self, index: usize, config: Config) -> PropertyReport {
         let prop = &self.model.properties[index];
+        let mut open: Vec<ComponentId> = read_by(&prop.form)
+            .into_iter()
+            .flat_map(|n| crate::placements::open_below(self.model, n))
+            .collect();
+        open.sort();
+        open.dedup();
+        if !open.is_empty() {
+            return PropertyReport {
+                property: index,
+                states: 0,
+                verdict: PropertyVerdict::PlacementOpen(open),
+            };
+        }
         let sys = System::new(
             self.model,
             &self.circuit,
@@ -124,11 +139,8 @@ impl<'m> Temporal<'m> {
     }
 }
 
-/// The events the property of `form` cannot see: those of a component that no other gate reads
-/// and the property does not name, and of a domain that holds nothing but such components. Their
-/// failure changes no answer and only multiplies the states, as a data store that nothing
-/// requires does (docs/data-policies.md, Decision 1).
-fn unread(model: &Model, circuit: &Circuit, form: &Form) -> HashSet<EventId> {
+/// The nodes the property of `form` names.
+fn read_by(form: &Form) -> Vec<Node> {
     fn named(c: &Cond, out: &mut Vec<Node>) {
         match c {
             Cond::Up(n) | Cond::Down(n) => out.push(*n),
@@ -141,10 +153,19 @@ fn unread(model: &Model, circuit: &Circuit, form: &Form) -> HashSet<EventId> {
     }
     let mut nodes = Vec::new();
     match form {
-        Form::SingleActive(_) => {}
+        Form::SingleActive(role) => nodes.push(Node::Role(*role)),
         Form::Always(cond) => named(cond, &mut nodes),
         Form::Recovers(node) => nodes.push(*node),
     }
+    nodes
+}
+
+/// The events the property of `form` cannot see: those of a component that no other gate reads
+/// and the property does not name, and of a domain that holds nothing but such components. Their
+/// failure changes no answer and only multiplies the states, as a data store that nothing
+/// requires does (docs/data-policies.md, Decision 1).
+fn unread(model: &Model, circuit: &Circuit, form: &Form) -> HashSet<EventId> {
+    let nodes = read_by(form);
     let mut read: HashSet<EventId> = HashSet::new();
     for (&node, &gate) in circuit.roots() {
         if !matches!(node, Node::Component(_) | Node::Domain(_)) || nodes.contains(&node) {

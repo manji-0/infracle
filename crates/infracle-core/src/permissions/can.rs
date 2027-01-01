@@ -101,6 +101,8 @@ enum Doubt {
     Eventless(Basic),
     /// What the set needs, which the import cannot know, is up.
     Requires(PermissionSetId),
+    /// The component is in a place of its `oneOf` that the scenario does not stop.
+    Placed(ComponentId),
     /// What the component needs, of which the import knows a part at best, is up.
     Needs(ComponentId),
     /// The component, which is down, serves a read or a write by the API of the provider.
@@ -1606,6 +1608,10 @@ impl Doubt {
             ),
             Doubt::Needs(c) => format!(
                 "what {} requires, which the state does not show in full; write it as `requires` in an `override`",
+                comp(c)
+            ),
+            Doubt::Placed(c) => format!(
+                "where {} is, which its `oneOf` leaves open: the scenario stops some of those places",
                 comp(c)
             ),
             Doubt::Answers(c) => format!(

@@ -15,6 +15,7 @@ pub mod model;
 pub mod network;
 pub mod num;
 pub mod permissions;
+pub mod placements;
 pub mod presets;
 pub mod recovery;
 pub mod render;

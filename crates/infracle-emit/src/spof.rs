@@ -1,7 +1,9 @@
 //! The single points of failure a diagram marks: the size-1 minimal cut sets of `cuts`.
 
+use crate::View;
 use infracle_core::ids::{ComponentId, FlowId, RoleId};
-use infracle_core::model::{Dep, Target};
+use infracle_core::model::{Dep, Node, Target};
+use infracle_core::placements::open_below;
 use infracle_core::{Analysis, Basis, Bounds, Checked, Model, NotDecided};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,7 +23,8 @@ pub struct Spofs(BTreeMap<String, BTreeSet<String>>);
 
 impl Spofs {
     /// The size-1 cut sets, from the same computation as `infracle cuts --max-cut 1`. The
-    /// structure function does not read figures, so the basis does not matter.
+    /// structure function does not read figures, so the basis does not matter. None for a service
+    /// or flow that reaches a component with `oneOf`, which the caller says ([`unmarked`]).
     pub fn of(checked: &Checked, cut: Cut) -> Result<Self, NotDecided> {
         let bounds = Bounds {
             max_cut: 1,
@@ -42,11 +45,17 @@ impl Spofs {
         match cut {
             Cut::Services => {
                 for s in model.service_ids() {
+                    if !open_below(model, Node::Service(s)).is_empty() {
+                        continue;
+                    }
                     add(analysis.cuts(s)?, &model.service(s).name);
                 }
             }
             Cut::Flows => {
                 for f in model.flow_ids() {
+                    if !open_below(model, Node::Flow(f)).is_empty() {
+                        continue;
+                    }
                     add(analysis.flow_cuts(f)?, &model.flow(f).name);
                 }
             }
@@ -96,6 +105,26 @@ impl Spofs {
             .iter()
             .map(|(e, stops)| (e.as_str(), stops.iter().map(String::as_str)))
     }
+}
+
+/// The services and flows whose single points of failure `view` does not mark, since they depend
+/// on where a component with `oneOf` is, each with those components (docs/unknown-placement.md).
+pub fn unmarked(model: &Model, view: View) -> Vec<(String, Vec<String>)> {
+    let services = model.service_ids().map(Node::Service);
+    let flows = model.flow_ids().map(Node::Flow);
+    let subjects: Vec<Node> = match view {
+        View::Placement => services.collect(),
+        View::Network => flows.collect(),
+        View::Architecture => services.chain(flows).collect(),
+    };
+    subjects
+        .into_iter()
+        .filter_map(|n| {
+            let open = open_below(model, n);
+            let names = open.iter().map(|&c| model.component(c).name.clone());
+            (!open.is_empty()).then(|| (model.node_name(n).to_string(), names.collect()))
+        })
+        .collect()
 }
 
 /// The flows some component, role or service requires.

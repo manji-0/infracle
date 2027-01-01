@@ -9,6 +9,9 @@ use infracle_syntax::{Arg, Const, Ident, Predicate, Span, Value, ValueKind};
 use num_traits::Zero;
 use std::collections::HashSet;
 
+/// `in: oneOf(A, B)`.
+const ONE_OF: &str = "oneOf";
+
 /// One name in a relation field, with the word that wraps it (`primary(Db)`, `soft(Net)`).
 struct RelItem {
     name: Ident,
@@ -356,6 +359,7 @@ impl Resolver {
             ValueKind::List(vs) => vs.iter().collect(),
             _ => vec![value],
         };
+        let alone = list.len() == 1;
         for v in list {
             match &v.kind {
                 ValueKind::Name(n) => out.push(RelItem {
@@ -376,6 +380,13 @@ impl Resolver {
                         && words.contains(&UNCERTAIN) =>
                 {
                     out.extend(self.uncertain_item(field, p, words));
+                }
+                ValueKind::Call(p)
+                    if p.chain.is_empty()
+                        && p.call.name.name == ONE_OF
+                        && words.contains(&ONE_OF) =>
+                {
+                    out.extend(self.one_of_items(field, p, alone));
                 }
                 ValueKind::Call(p)
                     if p.chain.is_empty()
@@ -440,6 +451,7 @@ impl Resolver {
                         .iter()
                         .map(|&w| match w {
                             "share" => " or `share(Name, 2)`".to_string(),
+                            ONE_OF => " or `oneOf(A, B)`".to_string(),
                             UNCERTAIN if words.contains(&"caller") => {
                                 " or `uncertain(caller(Name))`".to_string()
                             }
@@ -458,6 +470,74 @@ impl Resolver {
             }
         }
         out
+    }
+
+    /// The names of `oneOf(A, B)`, which says all there is about where the component is: nothing
+    /// stands beside it (docs/unknown-placement.md).
+    fn one_of_items(&mut self, field: &Ident, p: &Predicate, alone: bool) -> Vec<RelItem> {
+        if !alone {
+            let message = format!(
+                "`oneOf` stands alone in `{}`: it says that the component is in one of these and nowhere else",
+                field.name
+            );
+            self.err(Code::InvalidClause, p.span, message);
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for arg in &p.call.args {
+            let Arg::Ident(name) = arg else {
+                out.clear();
+                break;
+            };
+            out.push(RelItem {
+                name: name.clone(),
+                word: Some(p.call.name.clone()),
+                uncertain: false,
+                grace: None,
+                at: None,
+                weight: None,
+                span: p.span,
+            });
+        }
+        if out.is_empty() {
+            let message = "`oneOf` takes one or more names, as in `oneOf(ZoneA, ZoneB)`";
+            self.err(Code::InvalidClause, p.span, message);
+        }
+        out
+    }
+
+    /// Works out the places of each component with `oneOf` once every domain has its parents: a
+    /// region stands for each zone in it that the model declares, and for one that it does not.
+    pub(super) fn settle_one_of(&mut self) {
+        let model = &mut self.model;
+        for i in 0..model.components.len() {
+            let Some(one_of) = &model.components[i].one_of else {
+                continue;
+            };
+            let mut placed = one_of.written.clone();
+            let mut spots = Vec::new();
+            for &d in &one_of.written {
+                if model.domain(d).level.as_deref() != Some("region") {
+                    spots.push(Spot::In(d));
+                    continue;
+                }
+                for z in (0..model.domains.len() as u32).map(DomainId) {
+                    let zone = model.domain(z).level.as_deref() == Some("zone");
+                    if zone && model.domain_and_above(z).contains(&d) {
+                        spots.push(Spot::In(z));
+                        placed.push(z);
+                    }
+                }
+                spots.push(Spot::Unnamed(d));
+            }
+            let mut seen = HashSet::new();
+            spots.retain(|s| seen.insert(*s));
+            placed.sort();
+            placed.dedup();
+            let comp = &mut model.components[i];
+            comp.placed = placed;
+            comp.one_of.as_mut().expect("read above").spots = spots;
+        }
     }
 
     /// `uncertain(X)` in a field that takes the mark, or `uncertain(caller(K))` where what may hold is
@@ -532,7 +612,16 @@ impl Resolver {
             };
             if let Some(want) = constraint.and_then(|c| c.named.as_deref()) {
                 let have = &self.model.types[&item.name.name];
-                if !self.registry.is_a(have, want) {
+                let region = match node {
+                    Node::Domain(d) => self.model.domain(d).level.as_deref() == Some("region"),
+                    _ => false,
+                };
+                // In `oneOf` a region stands for a zone in it.
+                let fits = match &item.word {
+                    Some(w) if w.name == ONE_OF && region => want == "Zone",
+                    _ => self.registry.is_a(have, want),
+                };
+                if !fits {
                     let message = format!(
                         "`{}` is a {}, but `{}` of `{owner}` asks for a {}",
                         item.name.name,
@@ -566,11 +655,19 @@ impl Resolver {
                 }
             }
             (Node::Component(c), "in") => {
+                let mut written = Vec::new();
                 for (target, _) in self.targets(field, items, kinds, constraint, owner) {
                     if let Node::Domain(domain) = target {
-                        self.model.components[c.index()].placed.push(domain);
+                        written.push(domain);
                     }
                 }
+                let comp = &mut self.model.components[c.index()];
+                comp.placed = written.clone();
+                // `settle_one_of` finds the places, once each domain has its parents.
+                comp.one_of = items.iter().any(|i| i.word.is_some()).then_some(OneOf {
+                    written,
+                    spots: Vec::new(),
+                });
             }
             (Node::Component(c), "fulfils") => {
                 for (target, item) in self.targets(field, items, kinds, constraint, owner) {

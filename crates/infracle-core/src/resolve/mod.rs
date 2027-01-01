@@ -142,6 +142,7 @@ pub fn load_reading(
         r.context = format!("`{}`", c.id.name);
         r.relations(c);
     }
+    r.settle_one_of();
     r.check_keeps_source();
     r.check_layers();
     r.settle_unseen();

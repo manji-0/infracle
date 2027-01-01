@@ -398,6 +398,7 @@ impl Resolver {
                     scope,
                     figures: self.figures(c, true),
                     placed: Vec::new(),
+                    one_of: None,
                     requires: Vec::new(),
                     requires_nothing: false,
                     attaches: Attaches::default(),
@@ -466,6 +467,7 @@ impl Resolver {
                         "interchangeable",
                         "sla",
                         "slaAcross",
+                        "apart",
                     ];
                     for field in fields {
                         if let Some(slot) = c.get(field) {
@@ -575,6 +577,7 @@ impl Resolver {
                     failback_hours: self.hours(c, "failback", false),
                     sla,
                     sla_across,
+                    apart: self.word(c, "apart", None),
                     fencing: fencing == Some(true),
                     blocks_without_standby: failover && without_standby.as_deref() == Some("block"),
                     members: Vec::new(),

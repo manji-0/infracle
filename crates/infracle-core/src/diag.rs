@@ -44,6 +44,9 @@ pub enum Code {
     RoleUnderfilled,
     /// A member of a role with `spreadOver` is not in exactly one domain of that level.
     SpreadUnplaced,
+    /// No placement of the members keeps them in two domains, as the role's `apart` says
+    /// (docs/unknown-placement.md).
+    ApartBroken,
     /// A role with no `replicas` or `mode` needs two or more of its members, and at most half: any
     /// `needs` of them serve, which a store that keeps copies does not do (docs/replicas.md).
     QuorumUnstated,

@@ -485,10 +485,11 @@ fn relation(
     let want = entry.constraint(field).and_then(|c| c.named.as_deref());
     let fits = |name: &str| {
         want.is_none_or(|want| {
-            model
-                .types
-                .get(name)
-                .is_some_and(|have| model.registry.is_a(have, want))
+            model.types.get(name).is_some_and(|have| {
+                // In `oneOf` a region stands for a zone in it (docs/unknown-placement.md).
+                let zone_of = wrap == Some("oneOf") && want == "Zone";
+                model.registry.is_a(have, want) || (zone_of && model.registry.is_a(have, "Region"))
+            })
         })
     };
     model

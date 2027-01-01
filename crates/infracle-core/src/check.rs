@@ -6,7 +6,7 @@ use crate::ids::*;
 use crate::loss::stopped_events;
 use crate::model::{
     Access, Aim, Asset, Data, Endpoint, Figures, Grantee, Hold, Hop, Model, Node, Replicas,
-    Replication, Role, Sender, Senders, SlaShortfall, Source,
+    Replication, Role, Sender, Senders, SlaShortfall, Source, Spot,
 };
 use std::collections::HashSet;
 
@@ -83,6 +83,7 @@ pub fn diagnose(model: &Model, diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
 pub fn check(model: &Model) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     out.extend(cycles(model));
+    out.extend(crate::placements::apart_broken(model));
     for (r, role) in model.role_ids().zip(&model.roles) {
         match &role.replicas {
             None => {
@@ -542,9 +543,32 @@ fn replicas_fit(model: &Model, r: RoleId, replicas: &Replicas) -> Vec<Diagnostic
             return out;
         }
         for &c in &role.members {
+            let comp = model.component(c);
+            // Each place of a `oneOf` is one domain of the level, or the member fits nowhere.
+            if let Some(one_of) = &comp.one_of {
+                let fits = |spot: &Spot| match spot {
+                    Spot::In(d) => {
+                        let at = model.domain_and_above(*d).into_iter();
+                        at.filter(|&d| model.domain(d).level.as_ref() == Some(level))
+                            .count()
+                            == 1
+                    }
+                    Spot::Unnamed(_) => false,
+                };
+                if !one_of.spots.iter().all(fits) {
+                    out.push(Diagnostic::new(
+                        Code::SpreadUnplaced,
+                        comp.span,
+                        format!(
+                            "`{}` is a member of role `{}`, which spreads over \"{level}\", and its `oneOf` has a place that is not one declared domain of that level",
+                            comp.name, role.name
+                        ),
+                    ));
+                }
+                continue;
+            }
             let at = model.domains_at(c, level);
             if at.len() != 1 {
-                let comp = model.component(c);
                 let found = if at.is_empty() {
                     "none".to_string()
                 } else {

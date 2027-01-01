@@ -12,6 +12,7 @@ use crate::ids::*;
 use crate::loss::{service_loss, stopped_events, Loss, ServiceLoss};
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
+use crate::placements::{self, Disagreement, Extreme, Seat};
 use crate::recovery::{judge_at, Judgement, Recovery};
 use crate::stop::{Stop, Stopped};
 use crate::twins::{self, Orbit};
@@ -68,6 +69,12 @@ pub enum NotDecided {
         /// The recovery time from `mttr`, when every event it needs has one.
         mean: Option<Ratio>,
     },
+    /// The check is met in one placement and not in another (docs/unknown-placement.md).
+    PlacementsDisagree(Disagreement),
+    /// A figure or a property depends on components whose `oneOf` leaves open where they are.
+    PlacementOpen(Vec<ComponentId>),
+    /// These components can be in more places together than [`placements::MAX_PLACEMENTS`].
+    TooManyPlacements(Vec<ComponentId>),
     /// A price is missing: a component or link without `monthlyCost`, or a service without
     /// `downtimeCost`. The names are the parts first, then the services.
     CostMissing(Vec<String>),
@@ -124,6 +131,9 @@ pub enum Counterexample {
     NotFullyUp,
     /// The service is back, but after the objective.
     RecoversLate,
+    /// Some events stop the service in each placement, and not the same ones in all: the names of
+    /// those of one placement, and where the components they stop are in it.
+    CutSetPlaced { cut: Vec<String>, seats: Vec<Seat> },
     /// The expected downtime exceeds the error budget.
     ExceedsBudget,
     /// The service stops more often per year than `maxOutages`.
@@ -273,6 +283,24 @@ pub struct AssertionReport {
     pub recovery: Option<RecoveryReport>,
     /// For `meetsRpo`, how much data is lost and by what.
     pub loss: Option<LossReport>,
+    /// The placements agree on the verdict and not on the rest of the report, which is of this
+    /// end of them (docs/unknown-placement.md).
+    pub extreme: Option<Extreme>,
+}
+
+impl AssertionReport {
+    /// A verdict with nothing beside it.
+    pub(crate) fn only(assertion: usize, verdict: Verdict) -> Self {
+        AssertionReport {
+            assertion,
+            verdict,
+            level: None,
+            users_down: None,
+            recovery: None,
+            loss: None,
+            extreme: None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -812,6 +840,7 @@ impl<'m> Analysis<'m> {
     /// The function of `node` (a service, or a flow or link) in `mode`, as a BDD.
     fn function(&self, node: Node, mode: Mode) -> Result<(Bdd, Ref), NotDecided> {
         self.stop.check()?;
+        self.placed(node)?;
         let circuit = &self.circuit;
         let mut bdd = Bdd::new(self.bounds.bdd_nodes).with_stop(self.stop.clone());
         let root = bdd.from_gate(circuit, mode, circuit.root(node))?;
@@ -826,6 +855,7 @@ impl<'m> Analysis<'m> {
     /// The availability of `node` in `mode` read from this analysis's circuit: for every user at
     /// once in the analysis of the model.
     fn exact_all(&self, node: Node, mode: Mode) -> Result<Ratio, NotDecided> {
+        self.placed(node)?;
         let circuit = &self.circuit;
         let support = circuit.support(circuit.root(node), mode);
         let missing: Vec<EventId> = support
@@ -893,6 +923,7 @@ impl<'m> Analysis<'m> {
     /// two serving members of a role counts once for it. A switchover another branch rides
     /// out costs nothing (audit P1).
     fn failover_rows(&self, s: ServiceId, figure: Figure) -> Result<Vec<FailoverRow>, NotDecided> {
+        self.placed(Node::Service(s))?;
         if let Some(rows) = self.switchovers.borrow().get(&(s, figure)) {
             return rows.clone();
         }
@@ -916,7 +947,7 @@ impl<'m> Analysis<'m> {
     /// which reads both: the switchover term and, on the estimate basis, the outages. The
     /// readers of one figure (`impact`, `cost`) read only theirs.
     fn read_both_switchovers(&self, s: ServiceId) {
-        if self.basis != Basis::Estimate {
+        if self.basis != Basis::Estimate || self.placed(Node::Service(s)).is_err() {
             return;
         }
         let readers: Vec<&Analysis<'m>> = match self.users() {
@@ -1545,6 +1576,7 @@ impl<'m> Analysis<'m> {
         if self.basis == Basis::Sla {
             return Err(NotDecided::NoRatesUnderSla);
         }
+        self.placed(Node::Service(s))?;
         let c = &self.circuit;
         let support = c.support(c.root(Node::Service(s)), Mode::Core);
         let missing: Vec<EventId> = support
@@ -1965,7 +1997,10 @@ impl<'m> Analysis<'m> {
                     .iter()
                     .map(|(s, hidden)| {
                         let hit = hidden.iter().find(|h| h.event == event);
+                        let mut open = placements::open_below(self.model, Node::Service(*s));
+                        open.retain(|&c| placements::tells_apart(self.model, c, &[event]));
                         let level = match hit {
+                            _ if !open.is_empty() => Err(NotDecided::PlacementOpen(open)),
                             Some(hit) => Err(NotDecided::VacuousUnderSla(vec![hit.clone()])),
                             None => Ok(self.level_failing(Node::Service(*s), &[event])),
                         };
@@ -1977,7 +2012,29 @@ impl<'m> Analysis<'m> {
         BlastRadius { rows }
     }
 
+    /// The verdict of check `index`, over every placement where the model leaves one open
+    /// (docs/unknown-placement.md).
     pub fn assertion(&self, index: usize) -> AssertionReport {
+        placements::judge(self, index).unwrap_or_else(|| self.settled_assertion(index))
+    }
+
+    pub(crate) fn stop(&self) -> &Stop {
+        &self.stop
+    }
+
+    /// `NotDecided` when `node` reaches a component whose place is open: a figure is of one
+    /// placement.
+    fn placed(&self, node: Node) -> Result<(), NotDecided> {
+        let open = placements::open_below(self.model, node);
+        if open.is_empty() {
+            Ok(())
+        } else {
+            Err(NotDecided::PlacementOpen(open))
+        }
+    }
+
+    /// [`Analysis::assertion`] of a check that reaches no component with `oneOf`.
+    pub(crate) fn settled_assertion(&self, index: usize) -> AssertionReport {
         match &self.model.assertions[index] {
             Assertion::Survives {
                 subject,
@@ -1994,14 +2051,7 @@ impl<'m> Analysis<'m> {
                             .flatten()
                     });
                 if let Some(reason) = hidden {
-                    return AssertionReport {
-                        assertion: index,
-                        verdict: Verdict::NotDecided { reason },
-                        level: None,
-                        users_down: None,
-                        recovery: None,
-                        loss: None,
-                    };
+                    return AssertionReport::only(index, Verdict::NotDecided { reason });
                 }
                 let level = self.level_failing(subject.node(), &stopped);
                 let verdict = match level {
@@ -2014,12 +2064,9 @@ impl<'m> Analysis<'m> {
                     Level::Degraded | Level::Up => Verdict::Met,
                 };
                 AssertionReport {
-                    assertion: index,
-                    verdict,
                     level: Some(level),
                     users_down: self.users_down(subject.node(), &stopped),
-                    recovery: None,
-                    loss: None,
+                    ..AssertionReport::only(index, verdict)
                 }
             }
             Assertion::Tolerates {
@@ -2043,14 +2090,7 @@ impl<'m> Analysis<'m> {
                         .flatten()
                 });
                 if let Some(reason) = hidden {
-                    return AssertionReport {
-                        assertion: index,
-                        verdict: Verdict::NotDecided { reason },
-                        level: None,
-                        users_down: None,
-                        recovery: None,
-                        loss: None,
-                    };
+                    return AssertionReport::only(index, Verdict::NotDecided { reason });
                 }
                 let verdict = match self.first_cut(subject.node(), mode, &in_level) {
                     Ok(Some(cut)) if cut.len() <= *n as usize => Verdict::Unmet {
@@ -2059,124 +2099,120 @@ impl<'m> Analysis<'m> {
                     Ok(_) => Verdict::Met,
                     Err(reason) => Verdict::NotDecided { reason },
                 };
-                AssertionReport {
-                    assertion: index,
-                    verdict,
-                    level: None,
-                    users_down: None,
-                    recovery: None,
-                    loss: None,
-                }
+                AssertionReport::only(index, verdict)
             }
-            Assertion::MeetsRto {
-                service, scenario, ..
-            } => {
-                let objective = self
-                    .model
-                    .service(*service)
-                    .rto_hours
-                    .clone()
-                    .expect("resolve rejects `meetsRto` on a service without `rto`");
-                let sc = self.model.scenario(*scenario);
-                let judged = judge_at(
-                    self.model,
-                    *service,
-                    &sc.fails,
-                    &|b| sc.time_of(b),
-                    &sc.destroys,
-                    sc.corruption(),
-                    &objective,
-                );
-                let (verdict, recovery) = match judged {
-                    Judgement::Met { recovery, exact } => (
-                        Verdict::Met,
-                        Some(RecoveryReport {
-                            recovery,
-                            objective,
-                            precision: if exact {
-                                Precision::Exact
-                            } else {
-                                Precision::Latest
-                            },
-                        }),
-                    ),
-                    Judgement::Unmet { recovery, exact } => (
-                        Verdict::Unmet {
-                            counterexample: Counterexample::RecoversLate,
-                        },
-                        Some(RecoveryReport {
-                            recovery,
-                            objective,
-                            precision: if exact {
-                                Precision::Exact
-                            } else {
-                                Precision::Earliest
-                            },
-                        }),
-                    ),
-                    Judgement::Waiting { events, mean } => (
-                        Verdict::NotDecided {
-                            reason: NotDecided::RepairUnbounded { events, mean },
-                        },
-                        None,
-                    ),
-                };
-                AssertionReport {
-                    assertion: index,
-                    verdict,
-                    level: None,
-                    users_down: None,
-                    recovery,
-                    loss: None,
-                }
-            }
-            Assertion::MeetsRpo {
-                service, scenario, ..
-            } => {
-                let objective = self
-                    .model
-                    .service(*service)
-                    .rpo_hours
-                    .clone()
-                    .expect("resolve rejects `meetsRpo` on a service without `rpo`");
-                let sc = self.model.scenario(*scenario);
-                let loss = service_loss(
-                    self.model,
-                    *service,
-                    &sc.fails,
-                    &|b| sc.time_of(b),
-                    &sc.destroys,
-                    sc.corruption(),
-                );
-                // A loss over the objective is unmet whatever the unknown lags add to it.
-                let verdict = if loss.loss > Loss::Bounded(objective.clone()) {
-                    Verdict::Unmet {
-                        counterexample: Counterexample::DataLost,
-                    }
-                } else if !loss.lag_unknown.is_empty() {
-                    Verdict::NotDecided {
-                        reason: NotDecided::MaxLagMissing(loss.lag_unknown.clone()),
-                    }
-                } else if loss.cause.is_none() {
-                    Verdict::NotDecided {
-                        reason: NotDecided::NoDataRole,
-                    }
-                } else {
-                    Verdict::Met
-                };
-                // A loss that is not decided is not reported as one.
-                let reported =
-                    loss.cause.is_some() && !matches!(verdict, Verdict::NotDecided { .. });
-                AssertionReport {
-                    assertion: index,
-                    verdict,
-                    level: None,
-                    users_down: None,
-                    recovery: None,
-                    loss: reported.then_some(LossReport { loss, objective }),
-                }
-            }
+            Assertion::MeetsRto { .. } => meets_rto(self.model, index),
+            Assertion::MeetsRpo { .. } => meets_rpo(self.model, index),
         }
+    }
+}
+
+/// `meetsRto`, check `index` of a model that says where every component is.
+pub(crate) fn meets_rto(model: &Model, index: usize) -> AssertionReport {
+    let Assertion::MeetsRto {
+        service, scenario, ..
+    } = &model.assertions[index]
+    else {
+        unreachable!("the caller matched it")
+    };
+    let objective = model
+        .service(*service)
+        .rto_hours
+        .clone()
+        .expect("resolve rejects `meetsRto` on a service without `rto`");
+    let sc = model.scenario(*scenario);
+    let judged = judge_at(
+        model,
+        *service,
+        &sc.fails,
+        &|b| sc.time_of(b),
+        &sc.destroys,
+        sc.corruption(),
+        &objective,
+    );
+    let (verdict, recovery) = match judged {
+        Judgement::Met { recovery, exact } => (
+            Verdict::Met,
+            Some(RecoveryReport {
+                recovery,
+                objective,
+                precision: if exact {
+                    Precision::Exact
+                } else {
+                    Precision::Latest
+                },
+            }),
+        ),
+        Judgement::Unmet { recovery, exact } => (
+            Verdict::Unmet {
+                counterexample: Counterexample::RecoversLate,
+            },
+            Some(RecoveryReport {
+                recovery,
+                objective,
+                precision: if exact {
+                    Precision::Exact
+                } else {
+                    Precision::Earliest
+                },
+            }),
+        ),
+        Judgement::Waiting { events, mean } => (
+            Verdict::NotDecided {
+                reason: NotDecided::RepairUnbounded { events, mean },
+            },
+            None,
+        ),
+    };
+    AssertionReport {
+        recovery,
+        ..AssertionReport::only(index, verdict)
+    }
+}
+
+/// `meetsRpo`, check `index` of a model that says where every component is.
+pub(crate) fn meets_rpo(model: &Model, index: usize) -> AssertionReport {
+    let Assertion::MeetsRpo {
+        service, scenario, ..
+    } = &model.assertions[index]
+    else {
+        unreachable!("the caller matched it")
+    };
+    let objective = model
+        .service(*service)
+        .rpo_hours
+        .clone()
+        .expect("resolve rejects `meetsRpo` on a service without `rpo`");
+    let sc = model.scenario(*scenario);
+    let loss = service_loss(
+        model,
+        *service,
+        &sc.fails,
+        &|b| sc.time_of(b),
+        &sc.destroys,
+        sc.corruption(),
+    );
+    // A loss over the objective is unmet whatever the unknown lags add to it.
+    let verdict = if loss.loss > Loss::Bounded(objective.clone()) {
+        Verdict::Unmet {
+            counterexample: Counterexample::DataLost,
+        }
+    } else if !loss.lag_unknown.is_empty() {
+        Verdict::NotDecided {
+            reason: NotDecided::MaxLagMissing(loss.lag_unknown.clone()),
+        }
+    } else if loss.cause.is_none() {
+        Verdict::NotDecided {
+            reason: NotDecided::NoDataRole,
+        }
+    } else {
+        Verdict::Met
+    };
+    // A loss that is not decided is not reported as one.
+    let reported = loss.cause.is_some() && !matches!(verdict, Verdict::NotDecided { .. });
+    AssertionReport {
+        loss: reported.then_some(LossReport { loss, objective }),
+        ..AssertionReport::only(index, verdict)
     }
 }
 

@@ -3,6 +3,7 @@
 use crate::{Arrow, Diagram, Edge, Group, Item, Node, Shape, Spofs, View};
 use infracle_core::ids::*;
 use infracle_core::model::Role;
+use infracle_core::placements::sure_domains;
 use infracle_core::Model;
 use infracle_syntax::Span;
 use std::collections::HashSet;
@@ -200,6 +201,27 @@ fn stack(items: &[Item], out: &mut Vec<Edge>) {
     }
 }
 
+/// Where a component with `oneOf` may be, `in one of ZoneA, ZoneB`: it is drawn in the domains
+/// that hold every one of those places (docs/unknown-placement.md).
+pub(crate) fn one_of_line(model: &Model, c: ComponentId) -> Option<String> {
+    let one_of = model.component(c).one_of.as_ref()?;
+    let names: Vec<String> = one_of
+        .written
+        .iter()
+        .map(|&d| {
+            let domain = model.domain(d);
+            match domain.level.as_deref() {
+                Some("region") => format!("a zone of {}", domain.name),
+                _ => domain.name.clone(),
+            }
+        })
+        .collect();
+    Some(match names.as_slice() {
+        [one] => format!("in {one}"),
+        many => format!("in one of {}", many.join(", ")),
+    })
+}
+
 /// The last line of a component: the roles it fulfils, `fulfils Database (primary), Cache`.
 fn fulfils_line(model: &Model, c: ComponentId) -> Option<String> {
     let roles: Vec<String> = model
@@ -237,8 +259,11 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
     let mut tree = Tree::new(model);
     for (i, c) in model.components.iter().enumerate() {
         let mut lines = vec![c.label.clone()];
-        lines.extend(fulfils_line(model, ComponentId(i as u32)));
-        tree.put(node(&c.name, lines, Shape::Rect), c.span, &c.placed);
+        let id = ComponentId(i as u32);
+        lines.extend(one_of_line(model, id));
+        lines.extend(fulfils_line(model, id));
+        let at = sure_domains(model, id);
+        tree.put(node(&c.name, lines, Shape::Rect), c.span, &at);
     }
     for n in &model.networks {
         let leaf = node(&n.name, vec![n.label.clone()], Shape::Hexagon);
@@ -267,6 +292,7 @@ pub(crate) fn build(model: &Model, spofs: Spofs) -> Diagram {
         view: View::Placement,
         items: laid.items,
         spofs,
+        unmarked: Vec::new(),
         edges,
         marked_nodes,
         marked_groups,

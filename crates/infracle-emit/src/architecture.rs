@@ -1,11 +1,12 @@
 //! The architecture diagram: the placement of the parts that can fail, joined in the order a
 //! request goes, with the single points of failure marked where they are drawn.
 
-use crate::placement::{ancestors, node, role_line, Tree};
+use crate::placement::{ancestors, node, one_of_line, role_line, Tree};
 use crate::spof::required_flows;
 use crate::{Arrow, Diagram, Edge, Group, Item, Shape, Spofs, View};
 use infracle_core::ids::*;
 use infracle_core::model::{Dep, Endpoint, Hop, Step, Target};
+use infracle_core::placements::sure_domains;
 use infracle_core::Model;
 use infracle_syntax::Span;
 use std::collections::{HashMap, HashSet};
@@ -92,7 +93,7 @@ fn folding(model: &Model) -> HashMap<String, RoleId> {
 fn common_domain(model: &Model, r: RoleId) -> Vec<DomainId> {
     let within = |c: ComponentId| -> HashSet<DomainId> {
         let mut all = HashSet::new();
-        for &d in &model.component(c).placed {
+        for d in sure_domains(model, c) {
             all.insert(d);
             all.extend(ancestors(model, d));
         }
@@ -313,13 +314,20 @@ pub(crate) fn build(model: &Model, strong: Spofs, weak: Spofs) -> Diagram {
     };
     let into = folding(model);
     let mut tree = Tree::new(model);
-    for c in model
+    for (i, c) in model
         .components
         .iter()
-        .filter(|c| !into.contains_key(&c.name))
+        .enumerate()
+        .filter(|(_, c)| !into.contains_key(&c.name))
     {
-        let n = node(&c.name, marked(&c.name, &c.label), Shape::Rect);
-        tree.put(n, c.span, &c.placed);
+        let id = ComponentId(i as u32);
+        let mut lines = marked(&c.name, &c.label);
+        lines.extend(one_of_line(model, id));
+        tree.put(
+            node(&c.name, lines, Shape::Rect),
+            c.span,
+            &sure_domains(model, id),
+        );
     }
     let mut folded_strong = Vec::new();
     let mut folded_weak = Vec::new();
@@ -484,6 +492,7 @@ pub(crate) fn build(model: &Model, strong: Spofs, weak: Spofs) -> Diagram {
         view: View::Architecture,
         items,
         spofs: strong,
+        unmarked: Vec::new(),
         edges: all,
         marked_nodes,
         marked_groups,

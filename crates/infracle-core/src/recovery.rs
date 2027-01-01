@@ -10,7 +10,7 @@
 
 use crate::ids::*;
 use crate::loss::{data_members, destroyed_components, majority_lost, usable_backups};
-use crate::model::{Corruption, Dep, Hold, Model, Node, Replication};
+use crate::model::{Corruption, Dep, Hold, Model, Node, Replication, Scenario};
 use crate::num::Ratio;
 use num_traits::Zero;
 use std::collections::{HashMap, HashSet};
@@ -1109,6 +1109,31 @@ pub fn judge_at(
         Time::Never => None,
     };
     Judgement::Waiting { events, mean }
+}
+
+/// When `node` is back after `scenario`, whose events all happen at the start: with every event
+/// without `maxRepair`, and every backup without `maxRestore`, never done, and with each done at
+/// once. The two runs that [`judge_at`] bounds a service by.
+pub(crate) fn node_bounds(model: &Model, node: Node, scenario: &Scenario) -> (Time, Time) {
+    let destroyed = destroyed_components(model, &scenario.destroys);
+    let run = |unbounded: Time| {
+        let or = |h: Option<Ratio>| h.map_or_else(|| unbounded.clone(), Time::At);
+        let repair = |b: Basic| match scenario.fails.contains(&b) {
+            true => or(model.basic_figures(b).max_repair_hours),
+            false => Time::zero(),
+        };
+        let restore_time = |c: ComponentId| or(model.component(c).max_restore_hours.clone());
+        let start = |b: Basic| scenario.fails.contains(&b).then(Ratio::zero);
+        let restore = Restore {
+            destroyed: &destroyed,
+            corruption: scenario.corruption(),
+            time: &restore_time,
+        };
+        Solver::new(model, &repair, &start, Some(&restore))
+            .solve(node)
+            .0
+    };
+    (run(Time::Never), run(Time::zero()))
 }
 
 fn run_with_mttr(

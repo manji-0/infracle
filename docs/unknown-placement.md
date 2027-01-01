@@ -3,9 +3,9 @@
 <!-- derived-from ./terraform.md#a-part-whose-zone-the-state-does-not-hold -->
 <!-- derived-from ./terraform.md#the-primary-after-a-failover -->
 
-Status: design, with a prototype. Nothing is implemented. The user took the recommended option of each of the six [Decisions](#decisions) on 2027-01-02.
+Status: stage 1 of the three [stages](#stages) is implemented: the language, and the checks on failures. No figure is given yet, and the import writes neither `oneOf` nor `apart`. The user took the recommended option of each of the six [Decisions](#decisions) on 2027-01-02.
 
-This document proposes a way to write "this part is in one of these zones, and not in that of the other", and says what a check answers when it depends on which zone that is.
+This document describes a way to write "this part is in one of these zones, and not in that of the other", and says what a check answers when it depends on which zone that is.
 
 ## The problem
 
@@ -18,9 +18,7 @@ This document proposes a way to write "this part is in one of these zones, and n
 | The zone of one part (P71, P72, P76) | The part in each zone | The loss of a zone that it is not in is a false `unmet` |
 | A zone that the state does not name | Nothing | The loss of that zone is a false `met` |
 
-## The proposal
-
-**In the language:**
+## The language
 
 ```text
 const Orders: CloudSqlEnterpriseHa = { needs: 1, switchover: 60s, replication: "sync", apart: "zone" }
@@ -34,14 +32,22 @@ const OrdersStandby: Component = { type: "rdbms", in: oneOf(ZoneA, ZoneB), fulfi
 
 Nothing is needed for "either may be the primary". The two parts of a Cloud SQL instance are alike but for their zones, so a primary in A or B and a standby in the other are the two ways it can be.
 
-**In a check:** a **placement** is one choice for every `oneOf` that satisfies every `apart`. A check is `met` when it is met in every placement, `unmet` when it is unmet in every one, and else `not decided`:
+What `check` refuses: `oneOf` beside another name or on anything but a component (`InvalidClause`); an `apart` that no placement satisfies, or whose level no domain has (`ApartBroken`); a region in the `oneOf` of a member of a role with `spreadOver` (`SpreadUnplaced`). A type that asks for a zone (`RdsSingleAz`) takes a region in `oneOf`, and one that asks for a region (`DynamoDb`) does not.
+
+## The checks
+
+A **placement** is one choice for every `oneOf` that satisfies every `apart`. A check is `met` when it is met in every placement, `unmet` when it is unmet in every one, and else `not decided`:
 
 ```text
 survives(App, LoseZoneB): met
-meetsRto(App, LoseZoneB): not decided  (depends on where OrdersPrimary is: unmet with it in ZoneB)
+meetsRto(App, LoseZoneB): not decided (PlacementsDisagree: depends on where OrdersPrimary and OrdersStandby are; unmet with OrdersPrimary in ZoneB and OrdersStandby in ZoneA)
 ```
 
 The loss of one zone leaves one of the two parts in every placement, so `survives` is `met`. Whether it takes the primary is open.
+
+- **Where the placements agree and a time or a loss differs,** the report shows the worst of them for `met` and the best for `unmet`, and says so: `(in the worst placement)`. Where only what sets the figure differs, it says `(in one of the placements)`. The path of a recovery leaves out the zone that such a part is in.
+- **A placement that is itself `not decided`,** for want of a `maxRepair` say, leaves the check `not decided`.
+- **`tolerates(...).over("zone")`** counts a zone that the model does not declare too, so one part `in: oneOf(Tokyo)` does not tolerate the loss of a zone, whatever zones are declared. Where each placement has a counterexample of its own, the check is `unmet in every placement`, with one of them.
 
 `can` treats what a state does not prove the same way ([permission-questions.md](./permission-questions.md#decision-2-how-an-assumption-reaches-the-verdict)).
 
@@ -82,10 +88,19 @@ The loss of one zone leaves one of the two parts in every placement, so `survive
 
 ## Cost
 
-The placements of a model multiply: a pair with neither zone known in three zones has 6, three pairs have 216, and ten have 6^10. A cache of three shards with three nodes each had 262,144. One `verify` of ten pairs takes 0.01 s, so a few thousand placements can be tried one by one, and ten pairs cannot.
+The placements of a model multiply: a pair with neither zone known in three zones has 6, three pairs have 216, and ten have 6^10. [`placements.rs`](../crates/infracle-core/src/placements.rs) tries far fewer, without a change of any verdict:
 
-- **Checks on one failure set** (`survives`, `tolerates`, `meetsRto`, `meetsRpo`) do not seem to need the product. The worst and the best placement of each role, found for a service that needs that role alone, give the worst and the best of the model. [`prototype/placement/apart.py`](../prototype/placement/apart.py) compares this with all placements on 2,000 random models of two or three failover roles that share zones, behind another role and `soft` edges, with lost parts and repair times. The three checks agree on all of them (78,177 placements). The worst has to be taken by how long the role is down, and not only by whether it is: a first try that did not differed on one model, with a `soft(X, 1m)`. Each shard is a role of its own, so a sharded cache is tried shard by shard. This is a measurement and no proof. Stage 1 repeats it in an oracle for the other modes. Parts that share a role, or that something else requires, are tried together up to a limit, and past it the check is `not decided`.
-- **Figures** (`avail`, `cuts`, `impact`, `cost`) do not split like that, because stores in one zone fail together. A decision diagram that takes the worst branch at each choice gives a lower bound, and the best branch an upper one. How tight they are is not measured.
+- **Places that the scenario does not tell apart are one.** Only which of the domains that a scenario names a part is in counts.
+- **Stores are judged one by one.** Where the rest of the model sees some parts through one role alone, `survives`, `meetsRto` and `meetsRpo` only need that role's worst and its best: each of them gets no better for a service when a role it needs does worse. The worst is by how long the role is down, and not only by whether it is.
+- **`tolerates(...).over(L)`** asks the same of each set of `n` domains.
+
+Parts are tried together, up to 4,096 placements, where this does not hold: parts that two roles share or that something else names, a store below another store, a role with `mode: "shards"`, a scenario with `after`, a `soft(X, 1h)` on the way for `survives` and `tolerates`, `tolerates` without `.over`, and everything under `--basis sla`. Past the limit the check is `not decided` (`TooManyPlacements`). That also goes for a `tolerates(...).over(L)` that some placement fails and no one set of domains fails in all of them.
+
+`verify` of 40 pairs in one service, with five checks, takes 0.3 s.
+
+[`prototype/placement/oracle.py`](../prototype/placement/oracle.py) writes out every placement of random models, asks the binary about each, and compares the fold with the one answer. Its models have failover, plain, ring, consensus and shards roles, `apart` and `spreadOver`, parts in two roles, backups, stores below stores, graces, scenarios with `after`, `destroys` and `corrupts`, and both bases. No verdict, outage length or loss differed on 2,445 models with 55,351 placements. Flows are not among them: the tests have two by hand.
+
+**Figures** (`avail`, `cuts`, `impact`, `cost`) do not split like that, because stores in one zone fail together. A decision diagram that takes the worst branch at each choice gives a lower bound, and the best branch an upper one. How tight they are is not measured.
 
 ## The other readers of `in`
 
@@ -94,10 +109,13 @@ Each placement is a model with one place for each part, and every rule reads it 
 | Reader | With a `oneOf` |
 |---|---|
 | `slaAcross`, `--basis sla` | The role folds into its `sla` where the condition holds in every placement. `apart: "zone"` makes it hold. `slaAcross` itself does not say that the parts are apart: it is the condition of a contract, and a model may break it |
-| `spreadOver` | Each placement puts the member in one zone. A region in the `oneOf` is `SpreadUnplaced` |
-| Temporal properties, `can(...).during(S)` | `not decided` in stage 1, where a part with a `oneOf` matters |
+| `spreadOver` | Each placement puts the member in one zone, and the members are in enough zones to hold the copies. A region in the `oneOf` is `SpreadUnplaced` |
+| Temporal properties | `not decided` (`PlacementOpen`) where what the property names needs a part with a `oneOf` |
+| `can(...).during(S)` | Where the part is counts as not known, if the scenario stops some of its places and not the others. Each part by itself, so `apart` decides nothing here |
+| Figures, `cuts`, `impact` | `not decided` (`PlacementOpen`) for a service that needs such a part, until stage 2. The blast radius only for a failure that stops some of the places and not the others |
 | `resistsCompromise`, `cannot` | No change: they do not read `in` |
-| The placement diagram | The part is drawn once, in the region, with its zones in the label |
+| The diagrams | The part is drawn once, in the domain that holds all its places, with its zones in the label. No single point of failure is marked for a service that needs it, and the diagram says which those are |
+| `drift` | Compares every zone that the part may be in, as if it were in all of them. It is a difference unless the state gives the same zones, until stage 3 |
 | `in: [X, oneOf(...)]` | `InvalidClause`: `oneOf` stands alone |
 | Written zones that break `apart` | An error at the role |
 
@@ -141,7 +159,7 @@ A cache node in zone A is on the subnets of zone A. The import writes each subne
 
 ## Stages
 
-1. **The language, and the checks on one failure set,** with an oracle that tries every placement. Written by hand only: the import does not change, so no verdict of an existing model does.
+1. **The language, and the checks on failures,** with an oracle that tries every placement. Done. Written by hand only: the import does not change, so no verdict of an existing model does.
 2. **The figures,** by the same oracle on small models.
 3. **The import** writes `oneOf` and `apart` in place of what P71, P72 and P76 write. `drift` takes a zone that is one of them. Each file with such a part is drift, and has to be imported again.
 

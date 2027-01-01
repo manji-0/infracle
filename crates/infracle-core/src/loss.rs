@@ -455,6 +455,27 @@ impl Rule {
     }
 }
 
+/// What role `r` loses in `scenario`, as far as it is known, and whether a failover with no
+/// `maxLag` may add to it. `None` for a role without `replication`.
+pub(crate) fn role_outcome(model: &Model, r: RoleId, scenario: &Scenario) -> (Option<Loss>, bool) {
+    let Some(clause) = &model.role(r).replication else {
+        return (None, false);
+    };
+    let at = |b: Basic| scenario.time_of(b);
+    let timeline = Timeline {
+        model,
+        fails: &scenario.fails,
+        at: &at,
+    };
+    let destroyed = destroyed_components(model, &scenario.destroys);
+    let corruption = scenario.corruption();
+    let members = role_rule(model, r, &clause.mode, &timeline, &destroyed, corruption);
+    let rules = [Some(members), flush_rule(model, r, &destroyed)];
+    let losses: Vec<Option<Loss>> = rules.iter().flatten().map(|x| x.loss(model)).collect();
+    let unknown = losses.iter().any(Option::is_none);
+    (losses.into_iter().flatten().max(), unknown)
+}
+
 /// What `service` loses when the events of `fails` stop, each `at(b)` hours after the start,
 /// those of `destroys` lose their data and `corruption` corrupts its roles. The worst role wins;
 /// of equal ones the first declared.

@@ -3,12 +3,13 @@
 
 use crate::analysis::unavailability;
 use crate::compromise::{Attack, CompromiseReport, CompromiseVerdict};
-use crate::ids::{Basic, FlowId, ServiceId};
+use crate::ids::{Basic, ComponentId, FlowId, ServiceId};
 use crate::loss::{data_members, Loss, Rule};
 use crate::model::{
     Assertion, Asset, Attackers, Form, Holder, Hop, Node, Property, Replication, Step,
 };
 use crate::num::{duration, exact, fixed, percent, Ratio};
+use crate::placements::{Extreme, Seat};
 use crate::recovery::{End, Time};
 use crate::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
 use crate::{
@@ -249,7 +250,9 @@ pub fn verdicts(
         let report = temporal.verify(i, config);
         let judged = match report.verdict {
             PropertyVerdict::Met => Judged::Met,
-            PropertyVerdict::NotDecided { .. } | PropertyVerdict::Stopped => Judged::NotDecided,
+            PropertyVerdict::NotDecided { .. }
+            | PropertyVerdict::PlacementOpen(_)
+            | PropertyVerdict::Stopped => Judged::NotDecided,
             PropertyVerdict::Unmet(_) | PropertyVerdict::ToolBug(_) => Judged::Unmet,
         };
         let mut text = String::new();
@@ -339,9 +342,9 @@ pub fn analysis(
             let report = temporal.verify(i, config);
             match report.verdict {
                 PropertyVerdict::Met => {}
-                PropertyVerdict::NotDecided { .. } | PropertyVerdict::Stopped => {
-                    outcome.undecided = true
-                }
+                PropertyVerdict::NotDecided { .. }
+                | PropertyVerdict::PlacementOpen(_)
+                | PropertyVerdict::Stopped => outcome.undecided = true,
                 PropertyVerdict::Unmet(_) | PropertyVerdict::ToolBug(_) => outcome.unmet = true,
             }
             property_lines(a.model, &report, out);
@@ -357,8 +360,56 @@ fn names(model: &Model, set: &[Basic]) -> String {
         .join(", ")
 }
 
+/// `where P is`, `where P and S are`.
+fn where_are(model: &Model, of: &[ComponentId]) -> String {
+    let names: Vec<&str> = of
+        .iter()
+        .map(|&c| model.component(c).name.as_str())
+        .collect();
+    match names.as_slice() {
+        [one] => format!("where {one} is"),
+        [rest @ .., last] => format!("where {} and {last} are", rest.join(", ")),
+        [] => unreachable!("something is open"),
+    }
+}
+
+fn placement_open(model: &Model, open: &[ComponentId]) -> String {
+    format!(
+        "PlacementOpen: `oneOf` leaves open {}",
+        where_are(model, open)
+    )
+}
+
+/// `OrdersPrimary in ZoneB and OrdersStandby in ZoneC`.
+fn seats_text(model: &Model, seats: &[Seat]) -> String {
+    let all: Vec<String> = seats
+        .iter()
+        .map(|s| format!("{} in {}", model.component(s.component).name, s.place))
+        .collect();
+    all.join(" and ")
+}
+
 pub fn reason(model: &Model, r: &NotDecided) -> String {
     match r {
+        NotDecided::PlacementsDisagree(d) => {
+            let parts: Vec<ComponentId> = d.seats.iter().map(|s| s.component).collect();
+            let how = if d.unmet { "unmet" } else { "not decided" };
+            let when = match d.cut.as_slice() {
+                [] => String::new(),
+                cut => format!(" when {} fails", cut.join(", ")),
+            };
+            format!(
+                "PlacementsDisagree: depends on {}; {how}{when} with {}",
+                where_are(model, &parts),
+                seats_text(model, &d.seats)
+            )
+        }
+        NotDecided::PlacementOpen(open) => placement_open(model, open),
+        NotDecided::TooManyPlacements(parts) => format!(
+            "TooManyPlacements: `oneOf` leaves open {}, in over {} combinations",
+            where_are(model, parts),
+            crate::placements::MAX_PLACEMENTS
+        ),
         NotDecided::NoFigure(events) => format!("no figure for {}", names(model, events)),
         NotDecided::FailoverRateMissing(pairs) => {
             let list: Vec<String> = pairs
@@ -1128,13 +1179,34 @@ fn assertion_lines(model: &Model, r: &AssertionReport, out: &mut String) {
                 writeln!(out, "  {} declared at {at}", model.basic_name(b)).unwrap();
             }
         }
+        Verdict::Unmet {
+            counterexample: Counterexample::CutSetPlaced { cut, seats },
+        } => {
+            let at = match seats.as_slice() {
+                [] => String::new(),
+                seats => format!(" with {}", seats_text(model, seats)),
+            };
+            writeln!(
+                out,
+                "{head}: {word} in every placement  counterexample {{{}}}{at}",
+                cut.join(", ")
+            )
+            .unwrap();
+            writeln!(out, "  asserted at {}", model.sources.location(span)).unwrap();
+        }
         _ => {
             let detail = match (&r.recovery, &r.loss) {
                 (Some(r), _) => format!("  ({})", recovery_text(model, r)),
                 (None, Some(l)) => format!("  ({})", loss_text(model, l)),
                 (None, None) => String::new(),
             };
-            writeln!(out, "{head}: {word}{level}{detail}").unwrap();
+            let extreme = match r.extreme {
+                None => "",
+                Some(Extreme::Worst) => "  (in the worst placement)",
+                Some(Extreme::Best) => "  (in the best placement)",
+                Some(Extreme::One) => "  (in one of the placements)",
+            };
+            writeln!(out, "{head}: {word}{level}{detail}{extreme}").unwrap();
             if matches!(r.verdict, Verdict::Unmet { .. }) {
                 writeln!(out, "  asserted at {}", model.sources.location(span)).unwrap();
             }
@@ -1402,6 +1474,9 @@ fn property_lines(model: &Model, r: &PropertyReport, out: &mut String) {
         PropertyVerdict::NotDecided { state_cap } => {
             format!("not decided (state cap {state_cap} reached)")
         }
+        PropertyVerdict::PlacementOpen(open) => {
+            format!("not decided ({})", placement_open(model, open))
+        }
         PropertyVerdict::Stopped => {
             "not decided (Stopped: given up at the deadline or on a cancel)".to_string()
         }
@@ -1447,7 +1522,10 @@ fn property_lines(model: &Model, r: &PropertyReport, out: &mut String) {
             )
             .unwrap();
         }
-        PropertyVerdict::Met | PropertyVerdict::NotDecided { .. } | PropertyVerdict::Stopped => {}
+        PropertyVerdict::Met
+        | PropertyVerdict::NotDecided { .. }
+        | PropertyVerdict::PlacementOpen(_)
+        | PropertyVerdict::Stopped => {}
     }
 }
 

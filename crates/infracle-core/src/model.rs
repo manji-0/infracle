@@ -153,6 +153,24 @@ pub enum Scope {
     External,
 }
 
+/// `in: oneOf(...)`: the component is in exactly one place, and the model does not say which
+/// (docs/unknown-placement.md).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OneOf {
+    /// The domains as they are written.
+    pub written: Vec<DomainId>,
+    /// The places it may be in: each written domain, and for a region each zone in it.
+    pub spots: Vec<Spot>,
+}
+
+/// A place a component with `oneOf` may be in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Spot {
+    In(DomainId),
+    /// A zone of this region that the model does not declare.
+    Unnamed(DomainId),
+}
+
 #[derive(Clone, Debug)]
 pub struct Component {
     pub name: String,
@@ -161,7 +179,11 @@ pub struct Component {
     pub ty: Option<String>,
     pub scope: Option<Scope>,
     pub figures: Figures,
+    /// The domains it is in, and stops with. With [`Component::one_of`], every domain it may be in:
+    /// it is in one of them, and only [`crate::placements`] gives a verdict on such a component.
     pub placed: Vec<DomainId>,
+    /// `in: oneOf(A, B)` (docs/unknown-placement.md).
+    pub one_of: Option<OneOf>,
     pub requires: Vec<Dep>,
     /// `requires: []` is written: it needs nothing, where the absence of the field says nothing of one that
     /// the import wrote (docs/permission-questions.md, Decision 5).
@@ -1064,6 +1086,8 @@ pub struct Role {
     /// `slaAcross`: the `sla` holds only for members in two or more domains of this level,
     /// and only while one of them answers (docs/presets.md).
     pub sla_across: Option<String>,
+    /// `apart`: no one domain of this level holds every member (docs/unknown-placement.md).
+    pub apart: Option<String>,
     /// A promotion revokes the old primary, even one the monitor cannot see.
     pub fencing: bool,
     /// `withoutStandby: "block"` on a sync failover role: writes wait while the member that
@@ -1668,6 +1692,18 @@ impl Model {
         found
     }
 
+    /// `d` and every domain it is within.
+    pub fn domain_and_above(&self, d: DomainId) -> BTreeSet<DomainId> {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![d];
+        while let Some(d) = stack.pop() {
+            if seen.insert(d) {
+                stack.extend(self.domain(d).parents.iter().copied());
+            }
+        }
+        seen
+    }
+
     /// The components of role `r` and, through the roles that are members of a shards role, of
     /// those roles, each once, in order (docs/cluster-mode.md).
     /// A cycle of such roles, which `check` reports, is read once.
@@ -1748,7 +1784,7 @@ impl Model {
         let mut shared: Option<BTreeSet<DomainId>> = None;
         for &c in &role.members {
             let at = self.domains_at(c, level);
-            if at.is_empty() {
+            if at.is_empty() || self.component(c).one_of.is_some() {
                 return None;
             }
             shared = Some(match shared {

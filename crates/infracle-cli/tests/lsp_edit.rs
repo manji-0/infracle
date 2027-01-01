@@ -258,6 +258,8 @@ fn a_relation_field_offers_the_declarations_of_the_kinds_it_accepts() {
         label_set(&items)
     };
     assert_eq!(at(&mut server, "in: §"), set(&["Tokyo", "Az1"]));
+    assert_eq!(at(&mut server, "in: oneOf(§"), set(&["Tokyo", "Az1"]));
+    assert_eq!(at(&mut server, "in: oneOf(Az1, §"), set(&["Tokyo", "Az1"]));
     assert_eq!(at(&mut server, "fulfils: §"), set(&["Tier"]));
     assert_eq!(at(&mut server, "fulfils: [Tier, §"), set(&["Tier"]));
     assert_eq!(at(&mut server, "fulfils: [§"), set(&["Tier"]));

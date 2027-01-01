@@ -3,7 +3,7 @@
 use crate::load;
 use infracle_core::render;
 use infracle_core::Checked;
-use infracle_emit::View;
+use infracle_emit::{unmarked, View};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -26,6 +26,12 @@ pub fn run(path: &Path, view: View) -> ExitCode {
         }
     };
     eprint!("{}", render::diagnostics(&model, &checked.warnings));
+    for (subject, open) in unmarked(&model, view) {
+        eprintln!(
+            "warning: the single points of failure of `{subject}` are not marked: `oneOf` leaves open where {} may be",
+            open.join(" and ")
+        );
+    }
     match infracle_emit::diagram(&checked, view) {
         Ok(text) => {
             print!("{text}");

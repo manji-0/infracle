@@ -40,14 +40,17 @@ impl Plans {
         let plan = self.0.entry(scenario).or_insert_with(|| {
             let is = m.scenario(scenario);
             let all = (0..m.components.len() as u32).map(ComponentId);
+            let stopped = stopped_events(m, is);
+            let apart = |&c: &ComponentId| crate::placements::tells_apart(m, c, &stopped);
             let during = During {
                 named: is.eventless.clone(),
-                unseen: all.filter(|&c| needs_unseen(m, c)).collect(),
+                unseen: all.clone().filter(|&c| needs_unseen(m, c)).collect(),
+                scattered: all.filter(apart).collect(),
             };
             Rc::new(Plan {
                 scenario,
                 circuit: Circuit::build_during(m, &during),
-                stopped: stopped_events(m, is),
+                stopped,
                 eventless: is.eventless.clone(),
             })
         });
@@ -129,6 +132,9 @@ impl ReadCore for Leaves<'_, '_> {
         if let Some(c) = self.plan.circuit.unseen(e) {
             return self.ask.settled(Doubt::Needs(c));
         }
+        if let Some(c) = self.plan.circuit.scattered(e) {
+            return self.ask.settled(Doubt::Placed(c));
+        }
         let b = self.plan.circuit.event_node(e);
         let standing = self.ask.outage.as_ref().map(|o| &o.standing);
         if standing.is_some_and(|all| all.contains(&b)) {
@@ -167,8 +173,10 @@ impl<'m> Ask<'m> {
         if let Some(o) = &mut self.outage {
             let c = &o.plan.circuit;
             let support = c.support(c.root(n), Mode::Core).into_iter();
-            let named = support.map(|e| c.event_node(e));
-            o.read.extend(named.filter(|&b| o.plan.names(b)));
+            // Where such a component is decides whether the scenario stops it.
+            let touched = |&e: &EventId| o.plan.names(c.event_node(e)) || c.scattered(e).is_some();
+            o.read
+                .extend(support.filter(touched).map(|e| c.event_node(e)));
         }
     }
 

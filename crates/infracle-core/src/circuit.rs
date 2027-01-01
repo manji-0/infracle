@@ -126,6 +126,8 @@ pub struct Circuit {
     roots: HashMap<Node, GateId>,
     /// See [`During::unseen`].
     unseen: HashMap<EventId, ComponentId>,
+    /// See [`During::scattered`].
+    scattered: HashMap<EventId, ComponentId>,
 }
 
 /// What a circuit that is read while a scenario lasts has besides.
@@ -137,6 +139,9 @@ pub(crate) struct During {
     /// Components of which nobody says all that they need. What is not said is one more event of each: it does
     /// not come back with the component's own `maxRepair`.
     pub unseen: HashSet<ComponentId>,
+    /// Components that the scenario stops in some places of their `oneOf` and not in others. Where
+    /// each is, is one more event of it, in place of the domains that not every place is in.
+    pub scattered: HashSet<ComponentId>,
 }
 
 impl Circuit {
@@ -188,6 +193,7 @@ impl Circuit {
             event_ids: b.arena.event_ids,
             roots: b.roots,
             unseen: b.arena.unseen,
+            scattered: b.arena.scattered,
         }
     }
 
@@ -210,6 +216,7 @@ impl Circuit {
             events,
             roots: HashMap::new(),
             unseen: HashMap::new(),
+            scattered: HashMap::new(),
         }
     }
 
@@ -233,6 +240,11 @@ impl Circuit {
     /// The component of which `e` stands for what nobody says that it needs.
     pub(crate) fn unseen(&self, e: EventId) -> Option<ComponentId> {
         self.unseen.get(&e).copied()
+    }
+
+    /// The component that `e` says the place of.
+    pub(crate) fn scattered(&self, e: EventId) -> Option<ComponentId> {
+        self.scattered.get(&e).copied()
     }
 
     pub fn event_of(&self, b: Basic) -> Option<EventId> {
@@ -530,11 +542,19 @@ struct Arena {
     dedupe: HashMap<Gate, GateId>,
     events: Vec<Basic>,
     event_ids: HashMap<Basic, EventId>,
+    scattered: HashMap<EventId, ComponentId>,
     unseen: HashMap<EventId, ComponentId>,
 }
 
 impl Arena {
     /// The event that what nobody says of the needs of `c` is down.
+    fn scattered(&mut self, c: ComponentId) -> GateId {
+        let e = EventId(self.events.len() as u32);
+        self.events.push(Basic::Component(c));
+        self.scattered.insert(e, c);
+        self.intern(Gate::Event(e))
+    }
+
     fn unseen(&mut self, c: ComponentId) -> GateId {
         let e = EventId(self.events.len() as u32);
         self.events.push(Basic::Component(c));
@@ -692,9 +712,17 @@ impl Builder<'_> {
                 if self.during.unseen.contains(&c) {
                     of.push(Edge::hard(self.arena.unseen(c)));
                 }
+                let scattered = self.during.scattered.contains(&c);
+                if scattered {
+                    of.push(Edge::hard(self.arena.scattered(c)));
+                }
                 if !collapsed {
+                    let placed = match scattered {
+                        true => crate::placements::sure_domains(model, c),
+                        false => comp.placed.clone(),
+                    };
                     of.extend(
-                        comp.placed
+                        placed
                             .iter()
                             .map(|&d| Edge::hard(self.at(Node::Domain(d), at))),
                     );

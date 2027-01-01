@@ -3156,6 +3156,7 @@ mod tests {
                 "acks",
                 "interchangeable",
                 "slaAcross",
+                "apart",
                 "mode",
                 "switchover",
                 "failback",

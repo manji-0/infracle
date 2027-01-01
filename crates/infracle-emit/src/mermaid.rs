@@ -163,6 +163,14 @@ pub(crate) fn render(d: &Diagram) -> String {
         )
         .unwrap();
     }
+    if !d.unmarked.is_empty() {
+        writeln!(
+            out,
+            "  %% single points of failure not decided: {}",
+            d.unmarked.join(", ")
+        )
+        .unwrap();
+    }
     write_items(&d.items, 1, &mut out);
     for e in &d.edges {
         writeln!(out, "  {}", edge_text(e)).unwrap();
@@ -232,6 +240,7 @@ mod tests {
         Diagram {
             view: View::Placement,
             spofs: Spofs::default(),
+            unmarked: Vec::new(),
             items,
             edges,
             marked_nodes: Vec::new(),
