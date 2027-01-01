@@ -2105,6 +2105,69 @@ fn the_zones_of_cache_nodes_that_the_state_does_not_hold_may_be_written() {
     ));
 }
 
+/// A node without a zone is in each zone of its subnet group, and in each that the state names where a part of the group
+/// is not there. Multi-AZ keeps the nodes of a group, and of each shard, out of one zone.
+#[test]
+fn a_cache_node_is_read_as_in_each_zone_it_may_be_in() {
+    let cache = |named: &[&str], held: &[(&str, &str)], more: Value| {
+        let mut values = json!({"id": "c", "replication_group_id": "c", "region": "ap-northeast-1",
+                                "engine": "redis", "subnet_group_name": "g", "security_group_ids": [],
+                                "automatic_failover_enabled": true, "multi_az_enabled": true});
+        let given = more.as_object().unwrap().clone();
+        values.as_object_mut().unwrap().extend(given);
+        let mut all = vec![
+            group_of("aws_elasticache_subnet_group", named),
+            resource("aws_elasticache_replication_group.c", values),
+        ];
+        all.extend(held.iter().map(|(name, zone)| subnet_in(name, zone)));
+        import(all)
+    };
+    let place = |found: &Imported, node: &str| {
+        let start = format!("const ElasticacheReplicationGroupC{node}:");
+        let line = found.text.lines().find(|l| l.starts_with(&start)).unwrap();
+        let place = line.split(" in: ").nth(1).unwrap();
+        place.split(", attaches").next().unwrap().to_string()
+    };
+    const A: (&str, &str) = ("a", "ap-northeast-1a");
+    const C: (&str, &str) = ("c", "ap-northeast-1c");
+    const D: (&str, &str) = ("d", "ap-northeast-1d");
+    const LOCAL: (&str, &str) = ("tpe", "ap-northeast-1-tpe-1a");
+    let nodes =
+        |zones: &[&str]| json!({"num_cache_clusters": 3, "preferred_cache_cluster_azs": zones});
+
+    // The other two are in two zones, so the third may be in any.
+    let known = cache(
+        &["a", "c"],
+        &[A, C],
+        nodes(&["ap-northeast-1a", "ap-northeast-1c"]),
+    );
+    assert_eq!(place(&known, "Node3"), "[ApNortheast1a, ApNortheast1c]");
+    // A zone outside the group counts only where a part of the group is not there.
+    let whole = cache(&["a", "c"], &[A, C, D], nodes(&[]));
+    assert_eq!(place(&whole, "Node1"), "[ApNortheast1a, ApNortheast1c]");
+    let part = cache(&["a", "x"], &[A, D, LOCAL], nodes(&[]));
+    assert_eq!(
+        place(&part, "Node1"),
+        "[ApNortheast1Tpe1a, ApNortheast1a, ApNortheast1d]"
+    );
+
+    let shards = |multi_az: bool| {
+        cache(
+            &["a", "c"],
+            &[A, C],
+            json!({"num_node_groups": 2, "replicas_per_node_group": 1, "num_cache_clusters": 4,
+                   "multi_az_enabled": multi_az}),
+        )
+    };
+    for shard in ["0001", "0002"] {
+        let (first, last) = (format!("Shard{shard}Node1"), format!("Shard{shard}Node2"));
+        let (apart, free) = (shards(true), shards(false));
+        assert_eq!(place(&apart, &first), "[ApNortheast1a, ApNortheast1c]");
+        assert_eq!(place(&apart, &last), "ApNortheast1");
+        assert_eq!(place(&free, &last), "[ApNortheast1a, ApNortheast1c]");
+    }
+}
+
 #[test]
 fn the_zone_of_a_google_part_that_the_state_does_not_hold_may_be_written() {
     let sql = |kind: &str| {

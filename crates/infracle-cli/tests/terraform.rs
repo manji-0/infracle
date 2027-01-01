@@ -3047,26 +3047,106 @@ fn a_standby_with_no_zone_is_in_the_region_and_goes_down_with_it() {
     );
 }
 
-/// A regional Cloud SQL instance whose state names no zones: both parts are in the region (F12).
+/// A Cloud SQL instance whose state names no zone is in each zone that the state names in its region. Google keeps the
+/// standby out of the zone of the primary, so the loss of one zone leaves one of the two (F12).
 #[test]
-fn cloud_sql_parts_with_no_zone_are_in_the_region() {
-    let mut state = gshop_state();
-    gshop_values(&mut state, "google_sql_database_instance.orders")["settings"][0]
-        ["location_preference"] = json!([]);
-    let text = import_of(&state);
-    for part in [
-        "SqlDatabaseInstanceOrdersPrimary",
-        "SqlDatabaseInstanceOrdersStandby",
-    ] {
-        assert!(
-            decl_line(&text, part).contains("in: AsiaNortheast1,"),
-            "{}",
-            decl_line(&text, part)
+fn a_cloud_sql_part_with_no_zone_is_in_each_zone_it_may_be_in() {
+    const EACH: &str = "in: [AsiaNortheast1A, AsiaNortheast1B, AsiaNortheast1C],";
+    let import = |location: Value, kind: &str| {
+        let mut state = gshop_state();
+        let own = gshop_values(&mut state, "google_sql_database_instance.orders");
+        own["settings"][0]["location_preference"] = location;
+        own["settings"][0]["availability_type"] = json!(kind);
+        own["settings"][0]["effective_availability_type"] = json!(kind);
+        // A zone that no part of the model is in, one of another region, and one that only looks like a zone.
+        own["settings"][0]["user_labels"] = json!({
+            "near": "https://www.googleapis.com/compute/v1/projects/p/zones/asia-northeast1-c/instanceGroups/g", "far": "asia-northeast2-a", "other": "asia-northeast1-cd"
+        });
+        state
+    };
+    let part = |state: &Value, part: &str| {
+        decl_line(
+            &import_of(state),
+            &format!("SqlDatabaseInstanceOrders{part}"),
+        )
+        .to_string()
+    };
+    // The objective of five seconds is under the 60 seconds of a failover, so it is met where the primary stays up.
+    let verdicts = |state: &Value, lost: &str| {
+        let text = import_of(state);
+        let mut lines = "const Batch: Component = { label: \"b\", type: \"vm\", fulfils: [RegionBackendServiceBatch] }\n".to_string();
+        for zone in ["A", "B", "C"] {
+            assert!(text.contains(&format!("const AsiaNortheast1{zone}: Zone")));
+            lines += &format!("override AsiaNortheast1{zone} {{ maxRepair: 1h }}\n");
+        }
+        let lost: Vec<String> = lost.chars().map(|z| format!("AsiaNortheast1{z}")).collect();
+        let run = verify_beside(
+            state,
+            &format!(
+                "{lines}const Db: Service = {{ label: \"db\", requires: [SqlDatabaseInstanceOrders], rto: 5s }}\n\
+                 const Lost: Scenario = {{ label: \"lost\", fails: [{}] }}\n\
+                 survives(Db, Lost)\nmeetsRto(Db, Lost)\n",
+                lost.join(", ")
+            ),
         );
+        let met = |check: &str| {
+            let found = run.stdout.contains(&format!("{check}(Db, Lost): "));
+            assert!(found, "{}", run.stdout);
+            run.stdout.contains(&format!("{check}(Db, Lost): met"))
+        };
+        (met("survives"), met("meetsRto"))
+    };
+
+    let none = import(json!([]), "REGIONAL");
+    assert!(part(&none, "Primary").contains(EACH));
+    assert!(part(&none, "Standby").contains("in: AsiaNortheast1,"));
+    for zone in ["A", "B", "C"] {
+        assert_eq!(verdicts(&none, zone), (true, false), "{zone}");
     }
-    assert!(text.contains(
-        "the state has no secondary_zone, so the standby is in the region asia-northeast1"
-    ));
+    let text = import_of(&none);
+    for note in [
+        "the state has no zone, so the primary is read as in each of asia-northeast1-a, asia-northeast1-b, asia-northeast1-c",
+        "the state has no secondary_zone, so the standby is in the region asia-northeast1: it is not in the zone of every",
+    ] {
+        assert!(text.contains(note), "{text}");
+    }
+
+    // One of the two is known.
+    let primary = import(
+        json!([{ "zone": "asia-northeast1-a", "secondary_zone": "" }]),
+        "REGIONAL",
+    );
+    assert!(part(&primary, "Standby").contains("in: [AsiaNortheast1B, AsiaNortheast1C],"));
+    assert_eq!(verdicts(&primary, "A"), (true, false));
+    assert_eq!(verdicts(&primary, "BC"), (true, true));
+    assert_eq!(verdicts(&primary, "AC"), (false, false));
+    let standby = import(
+        json!([{ "zone": "", "secondary_zone": "asia-northeast1-b" }]),
+        "REGIONAL",
+    );
+    assert!(part(&standby, "Primary").contains("in: [AsiaNortheast1A, AsiaNortheast1C],"));
+    assert_eq!(verdicts(&standby, "B"), (true, true));
+    assert_eq!(verdicts(&standby, "C"), (true, false));
+
+    // An instance without a standby.
+    assert!(part(&import(json!([]), "ZONAL"), "").contains(EACH));
+}
+
+/// Where the state names no zone of the region, the parts are in the region, whose loss stops them.
+#[test]
+fn a_cloud_sql_instance_with_no_zone_to_be_in_is_in_the_region() {
+    let mut state = gshop_state();
+    for name in ["orders", "cache"] {
+        let own = gshop_values(&mut state, &format!("google_sql_database_instance.{name}"));
+        own["region"] = json!("europe-west1");
+        own["settings"][0]["location_preference"] = json!([]);
+    }
+    let text = import_of(&state);
+    for name in ["OrdersPrimary", "OrdersStandby", "Cache"] {
+        let line = decl_line(&text, &format!("SqlDatabaseInstance{name}"));
+        assert!(line.contains("in: EuropeWest1,"), "{line}");
+    }
+    assert!(text.contains("the state has no zone, so the instance is in the region europe-west1"));
 }
 
 /// A subnet group's name is unique only in its region: a group of the same name in another

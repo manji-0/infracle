@@ -1343,17 +1343,6 @@ fn load_balancer(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     Ok(())
 }
 
-/// The zones of the region of `r` that some resource of the state is in.
-fn zones_of_region<'a>(r: &Resource, ids: &Ids<'a>) -> BTreeSet<&'a str> {
-    let Some(region) = r.attrs.text("region") else {
-        return BTreeSet::new();
-    };
-    let all = ids.resources().iter();
-    all.filter_map(|o| o.attrs.text("availability_zone"))
-        .filter(|zone| zone.starts_with(region))
-        .collect()
-}
-
 fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let primary_zone = require(r, "availability_zone")?;
     let group = datastores::subnet_group(
@@ -1412,7 +1401,7 @@ fn db_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     // A subnet of the group that is not there may be in any zone of the region: in each that the state names somewhere.
     let elsewhere = match is_whole {
         true => BTreeSet::new(),
-        false => zones_of_region(r, p.ids),
+        false => datastores::zones_of_region(r, p.ids),
     };
     let others: BTreeSet<&str> = zones
         .iter()

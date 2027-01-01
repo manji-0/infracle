@@ -12,6 +12,7 @@
 //! rules share (the default route of each network, the instances of each backend service).
 
 use super::build::{path, require, BuildError, Ids, Pass};
+use super::datastores::{self, Seat};
 use super::failover;
 use super::pubsub::{callees::Callee, groups};
 use super::skeleton::{
@@ -892,14 +893,11 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
         match zone_of("zone") {
             Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
             None => {
-                p.note(format!(
-                    "{}: the state has no zone; no `in` is written",
-                    r.address
-                ));
-                fields.push(Field::ZoneUnread(UnreadZone {
-                    region: r.attrs.text("region").map(str::to_string),
-                    ..UnreadZone::default()
-                }));
+                let open = datastores::seats(&[None], false)[0];
+                let zones = datastores::zones_of_region(r, p.ids);
+                let about = ("instance", "the state has no zone");
+                let known = UnreadZone::default();
+                fields.extend(datastores::unplaced(p, r, about, open, &zones, known)?);
             }
         }
         if !attaches.is_empty() {
@@ -927,22 +925,22 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
          meetsRto reads it as one, so replace it with a bound you can stand behind",
         r.address
     ));
-    for (suffix, key, primary) in [
+    let parts = [
         ("Primary", "zone", true),
         ("Standby", "secondary_zone", false),
-    ] {
+    ];
+    let seats = datastores::seats(&parts.map(|(_, key, _)| zone_of(key)), true);
+    let zones = datastores::zones_of_region(r, p.ids);
+    for ((suffix, key, primary), seat) in parts.into_iter().zip(seats) {
         let mut fields = vec![Field::Type("rdbms")];
-        match zone_of(key) {
-            Some(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
-            None => {
+        match seat {
+            Seat::In(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
+            open => {
                 let why = format!("the state has no {key}");
                 let part = suffix.to_lowercase();
-                let other = if primary { "secondary_zone" } else { "zone" };
-                let known = UnreadZone {
-                    apart_from: zone_of(other).map(str::to_string),
-                    ..UnreadZone::default()
-                };
-                fields.extend(p.zone_unknown(r, &part, &why, known));
+                let about = (part.as_str(), why.as_str());
+                let known = UnreadZone::default();
+                fields.extend(datastores::unplaced(p, r, about, open, &zones, known)?);
             }
         }
         if !attaches.is_empty() {
