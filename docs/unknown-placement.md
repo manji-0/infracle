@@ -5,6 +5,15 @@
 
 Status: stage 1 of the three [stages](#stages) is implemented: the language, and the checks on failures. No figure is given yet, and the import writes neither `oneOf` nor `apart`. The user took the recommended option of each of the six [Decisions](#decisions) on 2027-01-02.
 
+The user confirmed on the same day what stage 1 added to the design:
+
+- Where the placements agree on the verdict and differ in a time or a loss, the worst value is shown for `met`, and the best for `unmet`.
+- A zone that the model does not declare can fail too, so `tolerates(App, 1).over("zone")` is `unmet` for a service on one part in `oneOf(Tokyo)`.
+- Over 4,096 placements the answer is `not decided` (`TooManyPlacements`). A check that splits by role seldom gets there. `tolerates(App, 1)` without `.over`, and `--basis sla`, do not split.
+- Of a role with `spreadOver`, only the placements that are spread over as many zones as its copies can be in count.
+- `can(...).during(S)` takes the place of each part as not known, without regard to `apart`, so it may be `not decided` where the placements would settle it.
+- A diagram does not mark a single point of failure for a service that needs a part with a `oneOf`, and says so.
+
 This document describes a way to write "this part is in one of these zones, and not in that of the other", and says what a check answers when it depends on which zone that is.
 
 ## The problem
