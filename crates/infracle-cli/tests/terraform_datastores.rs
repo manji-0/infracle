@@ -905,6 +905,65 @@ fn a_basic_tier_instance_is_a_plain_role_of_its_primary_and_loses_the_zone() {
     assert_eq!(verdict(&run, "survives(Api, LoseZoneC)"), "met  [up]");
 }
 
+/// `location_id` and `alternative_location_id` stay as they were at a failover. `current_location_id` is where the primary
+/// is now.
+#[test]
+fn the_primary_of_a_memorystore_instance_is_where_it_serves_from_now() {
+    let import = |now: Value, first: Value, second: Value| {
+        let mut s = state(GCP);
+        values(&mut s, REDIS)["current_location_id"] = now;
+        values(&mut s, REDIS)["location_id"] = first;
+        values(&mut s, REDIS)["alternative_location_id"] = second;
+        Generated::new(GCP_SAMPLE, &s)
+    };
+    let zone = |letter: &str| json!(format!("asia-northeast1-{letter}"));
+    let places = |g: &Generated| {
+        ["Primary", "Replica"].map(|part| {
+            let decl = g.decl(&format!("RedisInstanceCache{part}"));
+            let place = decl.split(" in: ").nth(1).unwrap();
+            place.split(", attaches").next().unwrap().to_string()
+        })
+    };
+    const ONE: &str = "AsiaNortheast1A";
+    const OTHER: &str = "AsiaNortheast1C";
+    for now in [json!(null), json!(""), zone("a")] {
+        assert_eq!(places(&import(now, zone("a"), zone("c"))), [ONE, OTHER]);
+    }
+    let moved = import(zone("c"), zone("a"), zone("c"));
+    assert_eq!(places(&moved), [OTHER, ONE]);
+    // With read replicas the primary may be in a third zone, and a node stays in each of the other two.
+    let third = import(zone("b"), zone("a"), zone("c"));
+    assert_eq!(places(&third), ["AsiaNortheast1B", ONE]);
+    // Only the zone of the primary is there.
+    let alone = import(zone("c"), json!(null), json!(null));
+    assert_eq!(places(&alone)[0], OTHER);
+    assert!(!places(&alone)[1].contains(OTHER), "{}", places(&alone)[1]);
+    assert!(alone.text.contains("the state has no zone for the replica"));
+
+    // The loss of the zone that the primary moved to takes the time of a failover.
+    let recovers = |g: &Generated, lost: &str| {
+        edit_intent(g, |t| {
+            t + &format!(
+                "\noverride {lost} {{ maxRepair: 1h }}\nconst Now: Service = {{ label: \"now\", requires: [RedisInstanceCache], rto: 5s }}\nconst Lost: Scenario = {{ label: \"lost\", fails: [{lost}] }}\nmeetsRto(Now, Lost)\n"
+            )
+        });
+        let run = g.verify();
+        verdict(&run, "meetsRto(Now, Lost)").starts_with("met")
+    };
+    let first = import(zone("a"), zone("a"), zone("c"));
+    assert!(recovers(&first, OTHER));
+    assert!(!recovers(&moved, OTHER));
+
+    // A basic instance has one node, and its zone may be in either attribute.
+    let mut s = gcp_variants().remove(1).1;
+    values(&mut s, REDIS)["location_id"] = json!(null);
+    values(&mut s, REDIS)["current_location_id"] = zone("c");
+    let basic = Generated::new(GCP_SAMPLE, &s);
+    assert!(basic
+        .decl("RedisInstanceCachePrimary")
+        .contains("in: AsiaNortheast1C,"));
+}
+
 #[test]
 fn read_replicas_beyond_the_first_are_left_in_a_note() {
     let (_, replicas) = gcp_variants().remove(2);

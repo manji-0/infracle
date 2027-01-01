@@ -2008,13 +2008,13 @@ fn gshop_state() -> Value {
 
 #[test]
 fn import_of_the_gcp_state_makes_the_declarations_the_prototype_makes() {
-    // Three notes: the tagged route, the typical switchover, the managed group's instances.
+    // Four notes: the tagged route, the typical switchover, the zones asked for (P77), the managed group's instances.
     // Then S2b's additions (docs/compromise.md, S2b, Existing output), which the S2b prototype adds to
     // the T3 prototype's output: the two forwarding rules' `forwardsTo`, and a note for each
     // instance, whose network has no firewall rule in the state. Then P21's (docs/terraform.md,
     // Entry and forwarding targets), which its prototype adds to that: each forwarding rule's `requires` and its
     // entry, a role of its own.
-    assert_matches_prototype(gshop_state_path(), "gshop.entry_import.txt", 21, 6, &[]);
+    assert_matches_prototype(gshop_state_path(), "gshop.entry_import.txt", 21, 7, &[]);
 }
 
 /// Regenerate it with
@@ -3111,12 +3111,17 @@ fn a_cloud_sql_part_with_no_zone_is_in_each_zone_it_may_be_in() {
         assert!(text.contains(note), "{text}");
     }
 
+    const AFTER_A_FAILOVER: &str = "after a failover the primary is in the other one";
+    let blank = import(json!([{ "zone": "", "secondary_zone": "" }]), "REGIONAL");
+    assert!(!text.contains(AFTER_A_FAILOVER) && !import_of(&blank).contains(AFTER_A_FAILOVER));
+
     // One of the two is known.
     let primary = import(
         json!([{ "zone": "asia-northeast1-a", "secondary_zone": "" }]),
         "REGIONAL",
     );
     assert!(part(&primary, "Standby").contains("in: [AsiaNortheast1B, AsiaNortheast1C],"));
+    assert!(import_of(&primary).contains(AFTER_A_FAILOVER));
     assert_eq!(verdicts(&primary, "A"), (true, false));
     assert_eq!(verdicts(&primary, "BC"), (true, true));
     assert_eq!(verdicts(&primary, "AC"), (false, false));
@@ -3130,6 +3135,44 @@ fn a_cloud_sql_part_with_no_zone_is_in_each_zone_it_may_be_in() {
 
     // An instance without a standby.
     assert!(part(&import(json!([]), "ZONAL"), "").contains(EACH));
+}
+
+/// The state of a Cloud SQL instance does not show a failover. Whoever knows of it writes where both parts are.
+#[test]
+fn the_parts_of_a_cloud_sql_instance_may_be_written_as_after_a_failover() {
+    let state = gshop_state();
+    let moved = "override SqlDatabaseInstanceOrdersPrimary { in: AsiaNortheast1B }\n\
+                 override SqlDatabaseInstanceOrdersStandby { in: AsiaNortheast1A }\n";
+    let met = |written: &str| {
+        let run = verify_beside(
+            &state,
+            &format!(
+                "{written}override AsiaNortheast1B {{ maxRepair: 1h }}\n\
+                 const Batch: Component = {{ label: \"b\", type: \"vm\", fulfils: [RegionBackendServiceBatch] }}\n\
+                 const Db: Service = {{ label: \"db\", requires: [SqlDatabaseInstanceOrders], rto: 5s }}\n\
+                 const Lost: Scenario = {{ label: \"lost\", fails: [AsiaNortheast1B] }}\n\
+                 meetsRto(Db, Lost)\n"
+            ),
+        );
+        assert!(
+            run.stdout.contains("meetsRto(Db, Lost): "),
+            "{}",
+            run.stdout
+        );
+        run.stdout.contains("meetsRto(Db, Lost): met")
+    };
+    assert!(met(""));
+    assert!(!met(moved));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("state.json"), state.to_string()).unwrap();
+    std::fs::write(
+        dir.path().join("model.infra"),
+        format!("{}\n{moved}", import_of(&state)),
+    )
+    .unwrap();
+    let path = |name: &str| dir.path().join(name).display().to_string();
+    let run = infracle(&["drift", &path("model.infra"), &path("state.json")]);
+    assert!(!run.stdout.contains("[Drift"), "{}", run.stdout);
 }
 
 /// Where the state names no zone of the region, the parts are in the region, whose loss stops them.

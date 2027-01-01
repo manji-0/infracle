@@ -25,6 +25,7 @@ const ServiceAccountApi: PermissionSet = { label: "google_service_account.api", 
 const UnreadGuardrails: Guardrail = { label: "deny policies and access boundaries of patterns-synthetic and what is above it, not in the state", deny: [any("*").uncertain()], bounds: ["*"], over: [GcpProjectPatternsSynthetic], unseenIn: [GcpProjectPatternsSynthetic], marked: true }
 
 // note: google_sql_database_instance.main: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
+// note: google_sql_database_instance.main: location_preference is the zones that were asked for; after a failover the primary is in the other one, and the state does not show it; an override of the `in` of both parts settles it
 // note: google_redis_instance.cache: switchover 30s is Google's average unavailability during an automated repair, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
 // note: google_redis_instance.cache: replication is async and the state bounds no lag, so no maxLag is written; meetsRpo is not decided where a failover to a replica sets the loss
 // note: google_compute_global_forwarding_rule.api: it lets nobody in to google_compute_backend_service.api: IAM asks who calls behind a load balancer as well, and no service there is open to anyone

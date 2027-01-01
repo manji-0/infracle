@@ -730,7 +730,7 @@ A cache node `attaches` the subnets of the group in the zones it may be in, as `
 - **The loss of two zones with no zone known is a false `met`** where the parts are apart. A model has no way to write "in one of these zones, and not in that of the other", and to put every part in every zone would make the loss of any one zone a false `unmet` for each highly available store.
 - **The loss of a zone that the part is not in is a false `unmet`,** and the figures count it.
 - **A zone that the state does not name is not seen.** With none, the part is `in` the region, as before.
-- **A zone that the state names may be out of date after a failover.** `location_preference` of Cloud SQL is what was asked for, and the instance [may serve from its secondary zone](https://docs.cloud.google.com/sql/docs/mysql/admin-api/rest/v1/instances). The state does not show it.
+- **The primary may be out of date after a failover:** [The primary after a failover](#the-primary-after-a-failover).
 
 **Measured** on 600 random stores of eight kinds, in one to three zones, each zone in the state with a chance of 35%. Each is asked about the loss of each zone and of each pair, against the placement it was made from, in which the parts are apart where the table above says so. Only losses of zones that the state names are counted as a false `met` here; with one that it does not name there are 70 more for `survives` of one zone, as before. The columns "Every part in every zone" are for another reading, which puts each part in every zone, also where the parts are apart.
 
@@ -744,6 +744,34 @@ A cache node `attaches` the subnets of the group in the zones it may be in, as `
 | `meetsRpo` | Two zones | 146 | 0 | 0 | 0 | 87 | 97 |
 
 Each of the 58 is a store, or a shard, whose parts are apart and have no zone in the state. With an `override` of the true zones every verdict agrees with the placement, and `drift` finds nothing. A file generated before P76 is `DriftMismatch` where a part has no zone in the state, and has to be imported again.
+
+### The primary after a failover
+
+<!-- constrained-by #t5-managed-data-stores -->
+
+`meetsRto`, `meetsRpo` and the time of a `switchover` in the figures ask whether the loss takes the primary. A failover moves it, so a primary read from what was asked for at the creation is a false `met` for the zone it has moved to. What the import reads (P77, 2027-01-02):
+
+| Store | The primary | After a failover |
+|---|---|---|
+| Aurora | The instance with `writer: true` | Right once the state is refreshed |
+| `aws_db_instance`, Multi-AZ | `availability_zone` | The same: [RDS updates it](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.Failover.html) some minutes after the failover |
+| `google_redis_instance`, `STANDARD_HA` | In `current_location_id`, else in `location_id`. The replica is in the other of `location_id` and `alternative_location_id` | The same. Google changes [neither of those two](https://docs.cloud.google.com/memorystore/docs/redis/manual-failover-overview), and until P77 they were all that was read |
+| `google_sql_database_instance`, `REGIONAL` | In `location_preference.zone` | Not seen. The instance then [serves from its secondary zone](https://docs.cloud.google.com/sql/docs/mysql/admin-api/rest/v1/instances) until a failback, and the provider has no attribute for it. A `// note:` says so. No model can say that either part may be the primary: a failover role has exactly one (`PrimaryMissing`, `PrimaryAmbiguous`) |
+| ElastiCache | The first node | Not seen: the API does not say it reliably ([T5](#t5-managed-data-stores)) |
+
+Whoever knows of a failover of Cloud SQL writes `in` of both parts in an `override`, which `drift` takes:
+
+```
+override SqlDatabaseInstanceOrdersPrimary { in: AsiaNortheast1B }
+override SqlDatabaseInstanceOrdersStandby { in: AsiaNortheast1A }
+```
+
+**Limits:**
+
+- **`drift` does not compare which member is the primary.** It compares the zones of the members as a set, so a file from before a failover stands, and its `meetsRto` and `meetsRpo` are those of the old primary until it is imported again.
+- **With read replicas** the primary of a Memorystore instance may be in a third zone. The replica of the model is then the one in `location_id`. The others are left out, so the loss of its zone and that of the primary together is a false `unmet`.
+
+**Measured** on 400 random Memorystore instances, half of them after a failover, each of their two zones in the state with a chance of 35%. For the loss of one zone that the state names, `meetsRto` was a false `met` 100 times and `meetsRpo` 100 times, and neither is now. On 300 random Cloud SQL instances, all after a failover, `meetsRto` of the loss of one zone is a false `met` 145 times, as before. On 300 that have not failed over it never is.
 
 ### A zone that the state does not hold
 
@@ -935,7 +963,7 @@ const Shop: Service = { label: "shop", slo: 99.95, requires: [UserIn, GlobalForw
 | `aws_elasticache_replication_group`, `num_node_groups` 2 or more (cluster mode) | `Role`, `mode: "shards"`, `quorum: "majority"`. Its members are its shards, one role each by `node_group_id`: `mode: "failover"`, `needs: 1`, `replication: "async"` with a replica, else `needs: 1`, `replication: "none"`; `share(<group>, <slots>)` when the slots are uneven. No `switchover` ([cluster-mode.md](./cluster-mode.md)) | One per node of each shard, `type: "cache"`, the primary first | `num_node_groups`, `replicas_per_node_group`, `node_group_configuration` (`node_group_id`, `slots`, `primary_availability_zone`, `replica_availability_zones`, `replica_count`), `parameter_group_name`, `aws_elasticache_parameter_group` (`cluster-require-full-coverage`), `subnet_group_name`, `security_group_ids` |
 | `aws_elasticache_replication_group`, one node or no automatic failover | `Role`, `needs: 1` | The primary node, `ElastiCacheSingleAz` with one node, else `Component` `type: "cache"`. Replicas without automatic failover do not take writes and are left in a `// note:` | Same |
 | `aws_elasticache_subnet_group` | Folded into the members' `attaches` | | `name`, `subnet_ids` |
-| `google_redis_instance`, `tier` `STANDARD_HA` | `MemorystoreRedisStandardHa` (a new `Role` preset, `mode: "failover"`), `needs: 1`, `replication: "async"`, `switchover: 30s` | `Primary` in `location_id`, `Replica` in `alternative_location_id`, `type: "cache"`, `attaches` the `authorized_network` | `tier`, `location_id`, `alternative_location_id`, `replica_count`, `authorized_network` |
+| `google_redis_instance`, `tier` `STANDARD_HA` | `MemorystoreRedisStandardHa` (a new `Role` preset, `mode: "failover"`), `needs: 1`, `replication: "async"`, `switchover: 30s` | `Primary` in `current_location_id`, `Replica` in the other of `location_id` and `alternative_location_id` (since P77), `type: "cache"`, `attaches` the `authorized_network` | `tier`, `current_location_id`, `location_id`, `alternative_location_id`, `replica_count`, `authorized_network` |
 | `google_redis_instance`, `tier` `BASIC` | `Role`, `needs: 1` | `Primary` in `location_id`, `Component` `type: "cache"` (Basic Tier has no SLA, so no type), `attaches` the `authorized_network` | Same |
 
 - **Names:** an Aurora member is named from its own address. An ElastiCache member is the role's name plus `Node1`, `Node2`, in the order of `node_group_configuration` or of `preferred_cache_cluster_azs`; `Node1` is the primary. A Memorystore member is the role's name plus `Primary` or `Replica`.

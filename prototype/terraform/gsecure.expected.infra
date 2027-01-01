@@ -49,6 +49,7 @@ const UnreadGuardrails: Guardrail = { label: "deny policies and access boundarie
 
 // note: google_compute_route.proxy: route 0.0.0.0/0 applies only to instances tagged proxy; not modeled
 // note: google_sql_database_instance.orders: switchover 60s is Google's typical failover time, not an upper bound; meetsRto reads it as one, so replace it with a bound you can stand behind
+// note: google_sql_database_instance.orders: location_preference is the zones that were asked for; after a failover the primary is in the other one, and the state does not show it; an override of the `in` of both parts settles it
 // note: google_compute_region_backend_service.batch: the instances of google_compute_region_instance_group_manager.batch are not in the state; the role has no member
 // note: google_compute_firewall.allow_iap: 35.235.240.0/20 is the range of Identity-Aware Proxy TCP forwarding; the path through IAP is not modeled and nothing is allowed
 // note: google_compute_firewall.allow_metrics: the rule is disabled and not enforced; it is not read

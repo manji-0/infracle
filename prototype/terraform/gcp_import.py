@@ -380,6 +380,10 @@ class Gen:
         self.notes.append(f"{r['address']}: switchover 60s is Google's typical failover time, "
                           "not an upper bound; meetsRto reads it as one, so replace it with a "
                           "bound you can stand behind")
+        if loc.get("zone") or loc.get("secondary_zone"):
+            self.notes.append(f"{r['address']}: location_preference is the zones that were asked for; after a "
+                              "failover the primary is in the other one, and the state does not show it; an "
+                              "override of the `in` of both parts settles it")
         for part, zone_key, ful in [("primary", "zone", f"primary({role})"),
                                     ("standby", "secondary_zone", role)]:
             f = [("type", '"rdbms"')]

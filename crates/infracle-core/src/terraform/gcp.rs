@@ -925,6 +925,13 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
          meetsRto reads it as one, so replace it with a bound you can stand behind",
         r.address
     ));
+    if location.is_some_and(|l| l.text("zone").or(l.text("secondary_zone")).is_some()) {
+        p.note(format!(
+            "{}: location_preference is the zones that were asked for; after a failover the primary is in the other one, \
+             and the state does not show it; an override of the `in` of both parts settles it",
+            r.address
+        ));
+    }
     let parts = [
         ("Primary", "zone", true),
         ("Standby", "secondary_zone", false),

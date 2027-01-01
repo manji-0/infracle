@@ -567,8 +567,9 @@ fn the_notes_come_in_the_order_of_the_document() {
         json!(format!("{URL}global/networks/default"));
     let out = import_of(&state);
     let all = notes(&out);
-    // T3's six: the route, the bastion's network and its external IP, the target, the switchover, the managed group.
-    let s2b = &all[6..];
+    // T3's seven: the route, the bastion's network and its external IP, the target, the switchover and the zones of the
+    // database, the managed group.
+    let s2b = &all[7..];
     let starts: Vec<&str> = s2b
         .iter()
         .map(|n| n.split(':').nth(1).unwrap().trim())

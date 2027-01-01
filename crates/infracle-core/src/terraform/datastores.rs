@@ -842,23 +842,28 @@ pub(super) fn memorystore(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErr
             vec![Field::Needs(1), Field::Replication("none")],
         )
     };
-    let parts: &[(&str, &str, bool)] = if standard {
-        &[
-            ("Primary", "location_id", true),
-            ("Replica", "alternative_location_id", false),
-        ]
-    } else {
-        &[("Primary", "location_id", false)]
+    // A failover moves the primary and changes neither `location_id` nor `alternative_location_id`, in which a node stays.
+    let placed = ["location_id", "alternative_location_id"].map(|key| r.attrs.text(key));
+    let (primary, replica) = match r.attrs.text("current_location_id") {
+        Some(now) => {
+            let other = placed.into_iter().flatten().find(|zone| *zone != now);
+            (Some(now), other)
+        }
+        None => (placed[0], placed[1]),
     };
-    let zones: Vec<Option<&str>> = parts.iter().map(|(_, key, _)| r.attrs.text(key)).collect();
+    let parts: &[(&str, bool)] = if standard {
+        &[("Primary", true), ("Replica", false)]
+    } else {
+        &[("Primary", false)]
+    };
     let may_be_in = zones_of_region(r, p.ids);
-    for (&(suffix, key, primary), seat) in parts.iter().zip(seats(&zones, true)) {
+    for (&(suffix, primary), seat) in parts.iter().zip(seats(&[primary, replica], true)) {
         let mut fields = vec![Field::Type("cache")];
         match seat {
             Seat::In(zone) => fields.push(Field::In(vec![p.zone_named(r, zone)?])),
             open => {
-                let why = format!("the state has no {key}");
                 let part = suffix.to_lowercase();
+                let why = format!("the state has no zone for the {part}");
                 let about = (part.as_str(), why.as_str());
                 let known = UnreadZone::default();
                 fields.extend(unplaced(p, r, about, open, &may_be_in, known)?);
