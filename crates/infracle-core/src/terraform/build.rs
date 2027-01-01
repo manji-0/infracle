@@ -25,6 +25,7 @@ use super::skeleton::{
     Preset, RouteEntry, RouteKey, Skeleton, Stand, Target, Ty, UnreadZone, Wrap,
 };
 use super::state::{is_google_limit, Address, Resource, State};
+use super::tgw::OnGateway;
 use infracle_syntax::escape;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -262,6 +263,8 @@ pub struct Pass<'a> {
     cidr_keys: Vec<(Address, String)>,
     /// The ids of the VPCs outside the state that a peering names.
     foreign: BTreeSet<String>,
+    /// The VPCs on each Transit Gateway that the state does not hold, by its id, once asked for.
+    pub(super) on_gateways: HashMap<String, Rc<[OnGateway]>>,
     locations: BTreeSet<String>,
     regions: BTreeSet<String>,
     /// The region of each availability zone a resource names.
@@ -349,6 +352,7 @@ impl<'a> Pass<'a> {
             named: HashMap::new(),
             cidr_keys: Vec::new(),
             foreign: BTreeSet::new(),
+            on_gateways: HashMap::new(),
             locations: BTreeSet::new(),
             regions: BTreeSet::new(),
             zones: BTreeMap::new(),

@@ -41,6 +41,11 @@ impl V4 {
         })
     }
 
+    /// Whether it is `0.0.0.0/0`.
+    pub(super) fn is_everything(self) -> bool {
+        self.len == 0
+    }
+
     /// Every address of `other` is in `self`.
     pub(super) fn covers(self, other: V4) -> bool {
         self.len <= other.len && other.addr & mask(self.len) == self.addr
@@ -714,6 +719,92 @@ fn descends(keyable: &[Keyable], d: usize, k: usize) -> bool {
     false
 }
 
+/// A VPC on a Transit Gateway, with what a route can name in it.
+#[derive(Debug)]
+pub(super) struct OnGateway {
+    pub id: String,
+    /// Its address and its addresses, where the state holds it.
+    held: Option<(Address, Option<V4>)>,
+    subnets: Vec<(Address, V4)>,
+}
+
+impl OnGateway {
+    /// Those of the VPCs `vpcs` that the state holds, or of which it holds a subnet, once each.
+    pub(super) fn each<'i>(ids: &Ids<'_>, vpcs: impl Iterator<Item = &'i str>) -> Vec<OnGateway> {
+        let net = |r: &Resource| r.attrs.text("cidr_block").and_then(V4::parse);
+        let mut out: Vec<OnGateway> = Vec::new();
+        for id in vpcs {
+            if out.iter().any(|v| v.id == id) {
+                continue;
+            }
+            let held = ids.by_id(id).filter(|v| v.tf_type == "aws_vpc");
+            let inside = ids.of_type("aws_subnet").iter();
+            let mut inside = inside
+                .filter(|s| s.attrs.text("vpc_id") == Some(id))
+                .peekable();
+            if held.is_none() && inside.peek().is_none() {
+                continue;
+            }
+            out.push(OnGateway {
+                id: id.to_string(),
+                held: held.map(|v| (v.address.clone(), net(v))),
+                subnets: inside
+                    .filter_map(|s| Some((s.address.clone(), net(s)?)))
+                    .collect(),
+            });
+        }
+        out
+    }
+}
+
+/// What the route to `net`, one of `routes` of a table in the VPC `own`, decides by longest prefix: `default` for
+/// `0.0.0.0/0`, and each of `vpcs` and their subnets that no broader key of the same gateway says. And whether it decides
+/// for any network, even where a broader key already says the same. `routes` has whether each goes to that gateway.
+pub(super) fn keys_of(
+    own: Option<&str>,
+    net: V4,
+    routes: &[(V4, bool)],
+    vpcs: &[OnGateway],
+) -> (Vec<RouteKey>, bool) {
+    // Whether the longest prefix of `n` goes to the gateway, and is this route.
+    let via = |n: V4| -> (bool, bool) {
+        let covering = routes.iter().filter(|(r, _)| r.covers(n));
+        match covering.max_by_key(|(r, _)| r.len) {
+            Some((r, to_gateway)) => (*to_gateway, *to_gateway && *r == net),
+            None => (false, false),
+        }
+    };
+    let mut keys: Vec<RouteKey> = Vec::new();
+    if net.len == 0 {
+        keys.push(RouteKey::Default);
+    }
+    let default_via = routes.iter().any(|(r, g)| r.len == 0 && *g);
+    let mut decides = net.len == 0;
+    for vpc in vpcs.iter().filter(|v| Some(v.id.as_str()) != own) {
+        let vpc_via = match &vpc.held {
+            Some((address, net)) => {
+                let Some((vpc_via, vpc_mine)) = net.map(via) else {
+                    continue;
+                };
+                decides |= vpc_mine;
+                if vpc_mine && !default_via {
+                    keys.push(RouteKey::Network(address.clone()));
+                }
+                vpc_via
+            }
+            None => default_via,
+        };
+        for (address, net) in &vpc.subnets {
+            let (_, mine) = via(*net);
+            decides |= mine;
+            if mine && !vpc_via {
+                keys.push(RouteKey::Network(address.clone()));
+            }
+        }
+    }
+    (keys, decides)
+}
+
 /// The entries of the route table of `subnet` for its route `cidr -> gateway` when the gateway
 /// is in the network form: by longest prefix among the table's routes `table` (the local route
 /// of the subnet's VPC included), a key for each network of another attached VPC the route is the
@@ -753,55 +844,8 @@ pub(super) fn subnet_routes(
     {
         routes.push((local, false));
     }
-    // Whether the longest prefix of `n` goes to the gateway, and is this route.
-    let via = |n: V4| -> (bool, bool) {
-        let best = routes
-            .iter()
-            .filter(|(r, _)| r.covers(n))
-            .max_by_key(|(r, _)| r.len);
-        match best {
-            Some((r, to_gateway)) => (*to_gateway, *to_gateway && *r == net),
-            None => (false, false),
-        }
-    };
-    let mut keys: Vec<RouteKey> = Vec::new();
-    if net.len == 0 {
-        keys.push(RouteKey::Default);
-    }
-    let default_via = routes.iter().any(|(r, g)| r.len == 0 && *g);
-    // The route decides for some network, even where a broader key already says the same.
-    let mut decides = net.len == 0;
-    let mut vpcs: Vec<&Resource> = Vec::new();
-    for a in &t.atts {
-        if Some(a.vpc.id().unwrap_or_default()) != own
-            && !vpcs.iter().any(|v| std::ptr::eq(*v, a.vpc))
-        {
-            vpcs.push(a.vpc);
-        }
-    }
-    for vpc in vpcs {
-        let Some(vnet) = vpc.attrs.text("cidr_block").and_then(V4::parse) else {
-            continue;
-        };
-        let (vpc_via, vpc_mine) = via(vnet);
-        decides |= vpc_mine;
-        if vpc_mine && !default_via {
-            keys.push(RouteKey::Network(vpc.address.clone()));
-        }
-        for s in ids.of_type("aws_subnet") {
-            if s.attrs.text("vpc_id").is_none() || s.attrs.text("vpc_id") != vpc.id() {
-                continue;
-            }
-            let Some(snet) = s.attrs.text("cidr_block").and_then(V4::parse) else {
-                continue;
-            };
-            let (_, mine) = via(snet);
-            decides |= mine;
-            if mine && !vpc_via {
-                keys.push(RouteKey::Network(s.address.clone()));
-            }
-        }
-    }
+    let vpcs = OnGateway::each(ids, t.atts.iter().filter_map(|a| a.vpc.id()));
+    let (keys, decides) = keys_of(own, net, &routes, &vpcs);
     if keys.is_empty() {
         if decides {
             return Vec::new();
