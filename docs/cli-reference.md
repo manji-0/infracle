@@ -137,6 +137,7 @@ service Checkout "注文確定"
 - `avail. (mtbf/mttr)` is an availability consistent with the outage frequency. It comes from `mtbf / (mtbf + mttr)` of each event and does not use `estimate`. It appears only when it differs from `availability (exact)`.
 - `outages` shows the outage count per year `F + F_sw`, the mean length of one outage, and a breakdown. `structure` is the structural outage `F = Σ I(e) × w_e` and its mean per outage `(1 - A) / F`. `switchover` is the switchover outage `F_sw` and its mean `U_sw / F_sw`. One year is 8760 hours. The mean length is in minutes with 1 decimal place. The count has 2 decimal places. A part with an outage count of 0 shows no mean. If an event in the service's support lacks `mtbf` or `mttr`, the line is `not decided (RateMissing: A, B)`. Under `--basis sla` it is `not decided (NoRatesUnderSla)`.
 - `outage objective N/y` appears only for a service with `maxOutages`. It is `met` if `F + F_sw` is at most `N`, `unmet` if it is greater, and `not decided` if `outages` is `not decided`, for the same reason. Without `maxOutages`, a `not decided` on the `outages` line alone does not count toward the exit code.
+- `ranges over: every place of P` appears where the service needs a component P with `in: oneOf(...)`. Every figure of the section is then the lowest and the highest over the placements, as `99.90000% to 99.95000%`, and a list `more, by where P is` follows the minimal cut sets with those that stop the service in some placements only. A figure that leaves out a zone that the model does not declare counts as not decided for the exit code ([unknown-placement.md](./unknown-placement.md#figures)).
 - `minimal cut sets` are sorted by size ascending, then by name within a size. A cut set of size 1 is a single point of failure.
 
 In a model where every event has `mtbf` and `mttr`, `outages` shows numbers. This is `Checkout` in `samples/checkout/checkout-outage.infra`.
@@ -532,6 +533,10 @@ When the tool cannot decide a verdict, the verdict word is `not decided (reason)
 |---|---|
 | `no figure for A, B` | A basic event in the service's support lacks a figure the basis needs. It is not treated as 1.0 |
 | `FailoverRateMissing: R: E has no mtbf` | The basic event E that stops the primary of role R has no `mtbf`, so no fault rate can be computed. The verdict is not decided from a partial sum |
+| `PlacementsDisagree: depends on where P is; unmet with P in Z` | The verdict is not the same in every place that the `oneOf` of P allows. The example is a placement where it is unmet, or not decided ([unknown-placement.md](./unknown-placement.md#the-checks)) |
+| `ZoneNotDeclared: P may be in a zone that the model does not declare, which has no figure` | The `oneOf` of P names a region, so P may be in a zone without a figure. A verdict that needs a figure of every placement is not decided |
+| `TooManyPlacements: ...` | The components with `oneOf` can be in over 4,096 places together, and the check or the figure has to try each |
+| `PlacementOpen: ...` | A property reaches a component with `oneOf` |
 | `BDD node cap N exceeded` | The BDD node count exceeded the limit |
 | `RateMissing: A, B` | The outage frequency needs `mtbf` and `mttr` of the basic events A and B in the service's support, and one of them is missing. `estimate` is no substitute |
 | `NoRatesUnderSla` | `--basis sla` has no fault rates, so the outage frequency cannot be computed |

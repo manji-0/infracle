@@ -12,7 +12,7 @@ use crate::ids::*;
 use crate::loss::{service_loss, stopped_events, Loss, ServiceLoss};
 use crate::model::{Assertion, Model, Node};
 use crate::num::Ratio;
-use crate::placements::{self, Disagreement, Extreme, Seat};
+use crate::placements::{self, Cuts, Disagreement, Extreme, Fall, Placed, Range, Seat, Worths};
 use crate::recovery::{judge_at, Judgement, Recovery};
 use crate::stop::{Stop, Stopped};
 use crate::twins::{self, Orbit};
@@ -73,6 +73,9 @@ pub enum NotDecided {
     PlacementsDisagree(Disagreement),
     /// A figure or a property depends on components whose `oneOf` leaves open where they are.
     PlacementOpen(Vec<ComponentId>),
+    /// A figure or a verdict on one depends on a zone that the model does not declare, where one of
+    /// these components may be: it has no figure.
+    ZoneNotDeclared(Vec<ComponentId>),
     /// These components can be in more places together than [`placements::MAX_PLACEMENTS`].
     TooManyPlacements(Vec<ComponentId>),
     /// A price is missing: a component or link without `monthlyCost`, or a service without
@@ -153,8 +156,8 @@ pub enum Verdict {
 pub struct SloReport {
     pub target: Ratio,
     pub window_hours: Ratio,
-    /// `(1 - availability) + failover term`, when both are known.
-    pub unavailability: Option<Ratio>,
+    /// `(1 - availability) + failover term`.
+    pub unavailability: Result<Ratio, NotDecided>,
     pub verdict: Verdict,
 }
 
@@ -194,14 +197,25 @@ pub fn unavailability(
     }
 }
 
+/// The window of a service's `slo`, 30 days unless it writes one.
+fn window_hours(svc: &crate::model::Service) -> Ratio {
+    svc.window_hours
+        .clone()
+        .unwrap_or_else(|| Ratio::from_integer(720.into()))
+}
+
 /// The monthly cost of downtime of one service.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Downtime {
-    pub unavailability: Ratio,
+    pub unavailability: Range,
     /// `downtimeCost`, per hour down.
     pub per_hour: Ratio,
     /// `unavailability * HOURS_PER_MONTH * per_hour`.
-    pub per_month: Ratio,
+    pub per_month: Range,
+    /// The components whose place is open.
+    pub open: Vec<ComponentId>,
+    /// Those of `open` that the ranges leave out a place of: a zone that the model does not declare.
+    pub left_out: Vec<ComponentId>,
 }
 
 #[derive(Debug)]
@@ -212,7 +226,9 @@ pub struct CostReport {
     pub parts: Vec<(String, Ratio)>,
     /// One entry per service, in model order.
     pub services: Vec<(ServiceId, Result<Downtime, NotDecided>)>,
-    pub total: Result<Ratio, NotDecided>,
+    /// What the downtime of every service costs, each placement taken for all of them at once.
+    pub downtime: Result<Range, NotDecided>,
+    pub total: Result<Range, NotDecided>,
 }
 
 /// How often and how long the service stops, from the failure rates of its events. All
@@ -371,7 +387,7 @@ pub struct BlastRadius {
 #[derive(Debug)]
 pub struct BlastRow {
     pub event: Basic,
-    pub services: Vec<(ServiceId, Result<Level, NotDecided>)>,
+    pub services: Vec<(ServiceId, Result<Fall, NotDecided>)>,
 }
 
 type CutSets = Vec<Vec<Basic>>;
@@ -636,7 +652,7 @@ impl<'m> Analysis<'m> {
     /// contract hides its effect on the covered node, so the circuit under-reports it.
     /// Empty under `--basis estimate`. `mode` picks the reading: cut sets read `Core`, the
     /// `survives` level reads `Full`.
-    fn absorbed(&self, node: Node, mode: Mode) -> Vec<Absorbed> {
+    pub(crate) fn absorbed(&self, node: Node, mode: Mode) -> Vec<Absorbed> {
         let Some(est) = &self.uncollapsed else {
             return Vec::new();
         };
@@ -831,10 +847,15 @@ impl<'m> Analysis<'m> {
         }
     }
 
-    fn sorted_by_name(&self, circuit: &Circuit, events: &[EventId]) -> Vec<Basic> {
+    pub(crate) fn sorted_by_name(&self, circuit: &Circuit, events: &[EventId]) -> Vec<Basic> {
         let mut out: Vec<Basic> = events.iter().map(|&e| circuit.event_node(e)).collect();
         out.sort_by(|a, b| self.model.basic_name(*a).cmp(self.model.basic_name(*b)));
         out
+    }
+
+    /// An empty diagram with the bound and the deadline of this analysis.
+    pub(crate) fn bdd(&self) -> Bdd {
+        Bdd::new(self.bounds.bdd_nodes).with_stop(self.stop.clone())
     }
 
     /// The function of `node` (a service, or a flow or link) in `mode`, as a BDD.
@@ -842,7 +863,7 @@ impl<'m> Analysis<'m> {
         self.stop.check()?;
         self.placed(node)?;
         let circuit = &self.circuit;
-        let mut bdd = Bdd::new(self.bounds.bdd_nodes).with_stop(self.stop.clone());
+        let mut bdd = self.bdd();
         let root = bdd.from_gate(circuit, mode, circuit.root(node))?;
         Ok((bdd, root))
     }
@@ -1420,7 +1441,44 @@ impl<'m> Analysis<'m> {
         Ok(out)
     }
 
-    pub fn avail(&self, s: ServiceId) -> AvailReport {
+    /// The figures of a service, in every placement where the model leaves one open.
+    pub fn avail(&self, s: ServiceId) -> Placed<AvailReport> {
+        placements::avail(self, s)
+    }
+
+    /// The report of a service whose placements are too many to try.
+    pub(crate) fn undecided_avail(&self, s: ServiceId, why: &NotDecided) -> AvailReport {
+        let svc = self.model.service(s);
+        let verdict = || Verdict::NotDecided {
+            reason: why.clone(),
+        };
+        let c = &self.circuit;
+        AvailReport {
+            support: self.sorted_by_name(c, &c.support(c.root(Node::Service(s)), Mode::Core)),
+            availability: Err(why.clone()),
+            failover_term: Err(why.clone()),
+            full: Err(why.clone()),
+            everyone: self
+                .reaches_shards(Node::Service(s))
+                .then(|| Err(why.clone())),
+            slo: svc.slo.clone().map(|target| SloReport {
+                target,
+                window_hours: window_hours(svc),
+                unavailability: Err(why.clone()),
+                verdict: verdict(),
+            }),
+            outages: OutageReport {
+                figures: Err(why.clone()),
+                objective: svc.max_outages.clone().map(|max_per_year| ObjectiveReport {
+                    max_per_year,
+                    verdict: verdict(),
+                }),
+            },
+        }
+    }
+
+    /// [`Analysis::avail`] of a model that says where everything is.
+    pub(crate) fn settled_avail(&self, s: ServiceId) -> AvailReport {
         let svc = self.model.service(s);
         let availability = self.exact(Node::Service(s), Mode::Core);
         self.read_both_switchovers(s);
@@ -1430,27 +1488,19 @@ impl<'m> Analysis<'m> {
             .reaches_shards(Node::Service(s))
             .then(|| self.exact_all(Node::Service(s), Mode::Core));
         let slo = svc.slo.clone().map(|target| {
-            let window_hours = svc
-                .window_hours
-                .clone()
-                .unwrap_or_else(|| Ratio::from_integer(720.into()));
             let unavailability = unavailability(&availability, &failover_term);
-            let (unavailability, verdict) = match unavailability {
-                Err(reason) => (None, Verdict::NotDecided { reason }),
-                Ok(u) => {
-                    let verdict = if u <= Ratio::one() - &target {
-                        Verdict::Met
-                    } else {
-                        Verdict::Unmet {
-                            counterexample: Counterexample::ExceedsBudget,
-                        }
-                    };
-                    (Some(u), verdict)
-                }
+            let verdict = match &unavailability {
+                Err(reason) => Verdict::NotDecided {
+                    reason: reason.clone(),
+                },
+                Ok(u) if *u <= Ratio::one() - &target => Verdict::Met,
+                Ok(_) => Verdict::Unmet {
+                    counterexample: Counterexample::ExceedsBudget,
+                },
             };
             SloReport {
                 target,
-                window_hours,
+                window_hours: window_hours(svc),
                 unavailability,
                 verdict,
             }
@@ -1506,36 +1556,61 @@ impl<'m> Analysis<'m> {
                         Err(NotDecided::CostMissing(vec![m.service(s).name.clone()])),
                     );
                 };
-                let unavailability = unavailability(
-                    &self.exact(Node::Service(s), Mode::Core),
-                    &self.failover_term(s),
-                );
-                let downtime = unavailability.map(|unavailability| Downtime {
-                    per_month: &unavailability
-                        * Ratio::from_integer(HOURS_PER_MONTH.into())
-                        * &per_hour,
-                    unavailability,
-                    per_hour,
+                let figure = |a: &Analysis| a.settled_unavailability(s);
+                let month = Ratio::from_integer(HOURS_PER_MONTH.into()) * &per_hour;
+                let downtime = placements::over(self, &[Node::Service(s)], figure).and_then(|u| {
+                    let unavailability = u.range(Clone::clone)?;
+                    Ok(Downtime {
+                        per_month: Range {
+                            low: &unavailability.low * &month,
+                            high: &unavailability.high * &month,
+                        },
+                        unavailability,
+                        per_hour,
+                        left_out: u.leaves_out(Clone::clone).to_vec(),
+                        open: u.open,
+                    })
                 });
                 (s, downtime)
             })
             .collect();
-        let total = if !missing.is_empty() {
-            Err(NotDecided::CostMissing(missing))
+        // The first service without a figure says why; the placements of all of them at once may be
+        // too many though those of each are not.
+        let alone: Result<Vec<(ServiceId, Range)>, NotDecided> = services
+            .iter()
+            .map(|(s, d)| Ok((*s, d.as_ref().map_err(Clone::clone)?.per_month.clone())))
+            .collect();
+        let downtime = alone.and_then(|alone| {
+            placements::sum_over(self, &alone, |a, s| {
+                let per_hour = a.model.service(s).downtime_cost.as_ref();
+                let per_hour = per_hour.expect("a service without it has no figure");
+                Ok(a.settled_unavailability(s)?
+                    * Ratio::from_integer(HOURS_PER_MONTH.into())
+                    * per_hour)
+            })
+        });
+        let total = if missing.is_empty() {
+            downtime.clone().map(|d| Range {
+                low: &priced_sum + d.low,
+                high: &priced_sum + d.high,
+            })
         } else {
-            services
-                .iter()
-                .try_fold(priced_sum, |total, (_, d)| match d {
-                    Ok(d) => Ok(total + &d.per_month),
-                    Err(e) => Err(e.clone()),
-                })
+            Err(NotDecided::CostMissing(missing))
         };
         CostReport {
             infrastructure,
             parts,
             services,
+            downtime,
             total,
         }
+    }
+
+    fn settled_unavailability(&self, s: ServiceId) -> Result<Ratio, NotDecided> {
+        unavailability(
+            &self.exact(Node::Service(s), Mode::Core),
+            &self.failover_term(s),
+        )
     }
 
     /// `mtbf / (mtbf + mttr)`: the probability the outage figures use, whatever `estimate` says.
@@ -1656,6 +1731,18 @@ impl<'m> Analysis<'m> {
         let events = c.support(c.root(node), mode);
         let names = self.sorted_by_name(c, &events);
         let candidates: Vec<Basic> = names.into_iter().filter(|&b| only(b)).collect();
+        self.minimal_sets(&bdd, c, root, &candidates, max_size)
+    }
+
+    /// The minimal sets of `candidates`, in name order, whose failure makes `root` false.
+    pub(crate) fn minimal_sets(
+        &self,
+        bdd: &Bdd,
+        c: &Circuit,
+        root: Ref,
+        candidates: &[Basic],
+        max_size: usize,
+    ) -> Result<CutSets, NotDecided> {
         let position: HashMap<EventId, usize> = candidates
             .iter()
             .enumerate()
@@ -1695,24 +1782,34 @@ impl<'m> Analysis<'m> {
     }
 
     /// Minimal cut sets up to `bounds.max_cut`. A set of size 1 is a single point of failure.
-    pub fn cuts(&self, s: ServiceId) -> Result<CutSets, NotDecided> {
-        self.cut_sets(Node::Service(s), Mode::Core, self.bounds.max_cut, &|_| true)
+    pub fn cuts(&self, s: ServiceId) -> Result<Cuts, NotDecided> {
+        placements::cuts(self, Node::Service(s))
+    }
+
+    /// [`Analysis::cuts`] of a model that says where everything is.
+    pub(crate) fn settled_cuts(&self, node: Node) -> Result<CutSets, NotDecided> {
+        self.cut_sets(node, Mode::Core, self.bounds.max_cut, &|_| true)
     }
 
     /// The availability of a flow, end to end: up when some path is. Read from the same hard
     /// circuit as the services, so a zone or a circuit that two paths share is counted once.
-    pub fn flow_avail(&self, f: FlowId) -> Result<Ratio, NotDecided> {
-        self.exact(Node::Flow(f), Mode::Core)
+    pub fn flow_avail(&self, f: FlowId) -> Placed<Result<Ratio, NotDecided>> {
+        self.node_avail(Node::Flow(f))
     }
 
     /// The availability of a link alone: its own event and the domains it is in.
-    pub fn link_avail(&self, l: LinkId) -> Result<Ratio, NotDecided> {
-        self.exact(Node::Link(l), Mode::Core)
+    pub fn link_avail(&self, l: LinkId) -> Placed<Result<Ratio, NotDecided>> {
+        self.node_avail(Node::Link(l))
+    }
+
+    fn node_avail(&self, node: Node) -> Placed<Result<Ratio, NotDecided>> {
+        placements::over(self, &[node], |a| a.exact(node, Mode::Core))
+            .unwrap_or_else(|why| Placed::settled(Err(why)))
     }
 
     /// Minimal cut sets of a flow up to `bounds.max_cut`.
-    pub fn flow_cuts(&self, f: FlowId) -> Result<CutSets, NotDecided> {
-        self.cut_sets(Node::Flow(f), Mode::Core, self.bounds.max_cut, &|_| true)
+    pub fn flow_cuts(&self, f: FlowId) -> Result<Cuts, NotDecided> {
+        placements::cuts(self, Node::Flow(f))
     }
 
     /// How `node` ends up when `fails` fail: for the worst user when a shards role splits them.
@@ -1733,12 +1830,18 @@ impl<'m> Analysis<'m> {
         c.level(c.root(node), &down)
     }
 
+    /// What every basic event is worth to a service, over the placements where the model leaves one
+    /// open.
+    pub fn importance(&self, s: ServiceId) -> Worths {
+        placements::importance(self, s)
+    }
+
     /// Birnbaum importance of every basic event in the service's support, from the BDD of the
     /// hard circuit. `I(e) = A(e up) - A(e down)`; both are the same BDD with `p_e` set to 1
     /// or 0, so `A = A(e down) + p_e * I(e)` holds exactly.
     /// With a shards role, each figure is the mean over users; an event a user does not reach
     /// counts for that user as an importance of 0 (docs/shares.md).
-    pub fn importance(&self, s: ServiceId) -> ImportanceReport {
+    pub(crate) fn settled_importance(&self, s: ServiceId) -> ImportanceReport {
         let users = match self.users() {
             None => return self.importance_one(s),
             Some(Ok(users)) => users,
@@ -1988,28 +2091,68 @@ impl<'m> Analysis<'m> {
             .service_ids()
             .map(|s| (s, self.absorbed(Node::Service(s), Mode::Full)))
             .collect();
-        let rows = self
-            .failure_events()
+        let mut events = self.failure_events();
+        for role in placements::folded_somewhere(self) {
+            let role = Basic::Role(role);
+            if !events.contains(&role) {
+                events.push(role);
+            }
+        }
+        events.sort_by_key(|&b| self.model.basic_name(b));
+        let open: Vec<(ServiceId, Basic)> = self
+            .model
+            .service_ids()
+            .flat_map(|s| {
+                let open = placements::open_below(self.model, Node::Service(s));
+                // Under `--basis sla` where the members are decides whether a role folds, so any
+                // event may matter in one placement and not in another.
+                let matters = move |e: &Basic| match self.basis {
+                    Basis::Sla => !open.is_empty(),
+                    Basis::Estimate => open
+                        .iter()
+                        .any(|&c| placements::tells_apart(self.model, c, &[*e])),
+                };
+                events.iter().copied().filter(matters).map(move |e| (s, e))
+            })
+            .collect();
+        let falls = placements::falls(self, &open);
+        let rows = events
             .into_iter()
             .map(|event| BlastRow {
                 event,
                 services: absorbed
                     .iter()
                     .map(|(s, hidden)| {
-                        let hit = hidden.iter().find(|h| h.event == event);
-                        let mut open = placements::open_below(self.model, Node::Service(*s));
-                        open.retain(|&c| placements::tells_apart(self.model, c, &[event]));
-                        let level = match hit {
-                            _ if !open.is_empty() => Err(NotDecided::PlacementOpen(open)),
-                            Some(hit) => Err(NotDecided::VacuousUnderSla(vec![hit.clone()])),
-                            None => Ok(self.level_failing(Node::Service(*s), &[event])),
+                        let fall = match falls.get(&(*s, event)) {
+                            Some(fall) => fall.clone(),
+                            None => self.settled_fall(*s, event, hidden),
                         };
-                        (*s, level)
+                        (*s, fall)
                     })
                     .collect(),
             })
             .collect();
         BlastRadius { rows }
+    }
+
+    /// How service `s` ends up when `event` fails, in a model that says where everything is. `hidden`
+    /// is what contracts hide from it.
+    pub(crate) fn settled_fall(
+        &self,
+        s: ServiceId,
+        event: Basic,
+        hidden: &[Absorbed],
+    ) -> Result<Fall, NotDecided> {
+        if let Some(hit) = hidden.iter().find(|h| h.event == event) {
+            return Err(NotDecided::VacuousUnderSla(vec![hit.clone()]));
+        }
+        let level = self.level_failing(Node::Service(s), &[event]);
+        let users = self.users_down(Node::Service(s), &[event]);
+        Ok(Fall {
+            worst: level,
+            best: level,
+            users: users.and_then(|share| Range::of([share])),
+        })
     }
 
     /// The verdict of check `index`, over every placement where the model leaves one open
@@ -2546,13 +2689,13 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
                 let every = Analysis::new(&checked, basis, Bounds::default()).without_twins();
                 assert_eq!(every.orbits.len(), n * m, "seed {seed}");
                 assert_eq!(
-                    format!("{:?}", twins.avail(s)),
-                    format!("{:?}", every.avail(s)),
+                    format!("{:?}", twins.settled_avail(s)),
+                    format!("{:?}", every.settled_avail(s)),
                     "seed {seed}\n{text}"
                 );
                 assert_eq!(
-                    format!("{:?}", twins.importance(s)),
-                    format!("{:?}", every.importance(s)),
+                    format!("{:?}", twins.settled_importance(s)),
+                    format!("{:?}", every.settled_importance(s)),
                     "seed {seed}\n{text}"
                 );
             }
@@ -2659,8 +2802,8 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
                 let checked = Checked::new(&model, Vec::new()).unwrap();
                 let a = Analysis::new(&checked, basis, Bounds::default());
                 for s in model.service_ids() {
-                    let report = a.importance(s);
-                    let avail = a.avail(s);
+                    let report = a.settled_importance(s);
+                    let avail = a.settled_avail(s);
                     let ctx = format!("{name} {basis:?} {}", model.service(s).name);
                     assert_eq!(report.availability, avail.availability, "{ctx}");
                     let Ok(whole) = &report.availability else {
@@ -2733,8 +2876,9 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
             let checked = Checked::new(&model, Vec::new()).unwrap();
             let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
             for s in model.service_ids() {
-                let report = a.importance(s);
-                let (Ok(term), Ok(_)) = (a.avail(s).failover_term, &report.availability) else {
+                let report = a.settled_importance(s);
+                let (Ok(term), Ok(_)) = (a.settled_avail(s).failover_term, &report.availability)
+                else {
                     continue;
                 };
                 let sum = report
@@ -2783,19 +2927,21 @@ const R{i}: Component = {{ label: "r", in: {r}, mtbf: {m}h, mttr: 1h, sla: 99.9,
             let report = a.cost();
             let mut sum = Ratio::zero();
             for (s, downtime) in &report.services {
-                let avail = a.avail(*s);
+                let avail = a.settled_avail(*s);
                 let u = (Ratio::one() - avail.availability.unwrap()) + avail.failover_term.unwrap();
                 if let Some(slo) = avail.slo {
-                    assert_eq!(slo.unavailability, Some(u.clone()));
+                    assert_eq!(slo.unavailability, Ok(u.clone()));
                 }
                 let d = downtime.as_ref().expect("priced and decided");
-                assert_eq!(d.unavailability, u);
+                let one = |x: Ratio| Range::of([x]).unwrap();
+                assert_eq!(d.unavailability, one(u.clone()));
                 let per_hour = model.service(*s).downtime_cost.clone().unwrap();
-                assert_eq!(d.per_month, &u * Ratio::from_integer(730.into()) * per_hour);
-                sum += &d.per_month;
+                let per_month = &u * Ratio::from_integer(730.into()) * per_hour;
+                assert_eq!(d.per_month, one(per_month.clone()));
+                sum += per_month;
             }
             let infra = report.infrastructure.clone().unwrap();
-            assert_eq!(report.total.unwrap(), infra + sum);
+            assert_eq!(report.total.unwrap(), Range::of([infra + sum]).unwrap());
         }
     }
 }

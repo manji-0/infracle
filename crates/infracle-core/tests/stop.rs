@@ -28,9 +28,12 @@ fn a_raised_stop_leaves_the_availability_and_the_properties_not_decided() {
     let checked = Checked::new(&model, Vec::new()).unwrap();
     let s = model.service_ids().next().unwrap();
     let free = Analysis::new(&checked, Basis::Estimate, Bounds::default());
-    assert!(free.avail(s).availability.is_ok());
+    assert!(free.avail(s).only().availability.is_ok());
     let stopped = Analysis::new(&checked, Basis::Estimate, Bounds::default()).stopping(raised());
-    assert_eq!(stopped.avail(s).availability, Err(NotDecided::Stopped));
+    assert_eq!(
+        stopped.avail(s).only().availability,
+        Err(NotDecided::Stopped)
+    );
 
     assert!(!model.properties.is_empty());
     let temporal = Temporal::new(&checked).stopping(raised());

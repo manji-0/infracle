@@ -478,7 +478,7 @@ fn the_outage_frequencies_are_the_transition_frequencies_on_random_models() {
             .unwrap_or_else(|d| panic!("seed {seed} does not check: {d:?}\n{text}"));
         let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
         let s = ServiceId(0);
-        let report = a.avail(s);
+        let report = a.avail(s).only();
         let figures = report
             .outages
             .figures
@@ -553,7 +553,7 @@ fn a_switchover_is_a_primary_failure_while_the_standby_is_up() {
     let (model, diags) = load(vec![("m.infra".into(), FAILOVER.into())]);
     let checked = Checked::new(&model, diags).unwrap();
     let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
-    let report = a.avail(ServiceId(0));
+    let report = a.avail(ServiceId(0)).only();
     let f = report.outages.figures.unwrap();
     assert_eq!(fixed(&OutageFigures::per_year(&f.switchover), 2), "21.90");
     let minute = Ratio::new(1.into(), 60.into());
@@ -570,7 +570,9 @@ fn avail_weighs_switchovers_with_the_basis_and_outages_with_the_rates() {
     );
     let (model, diags) = load(vec![("m.infra".into(), text)]);
     let checked = Checked::new(&model, diags).unwrap();
-    let report = Analysis::new(&checked, Basis::Estimate, Bounds::default()).avail(ServiceId(0));
+    let report = Analysis::new(&checked, Basis::Estimate, Bounds::default())
+        .avail(ServiceId(0))
+        .only();
     let term = report.failover_term.unwrap();
     // Reg and Z are up with probability 10^6 / (10^6 + 1) each
     let zones = Ratio::new(1_000_000.into(), 1_000_001.into());
@@ -633,7 +635,7 @@ fn the_prototype_number_of_the_design_is_reproduced() {
     let (model, diags) = load(vec![("m.infra".into(), checkout_with_rates())]);
     let checked = Checked::new(&model, diags).unwrap();
     let a = Analysis::new(&checked, Basis::Estimate, Bounds::default());
-    let f = a.avail(ServiceId(0)).outages.figures.unwrap();
+    let f = a.avail(ServiceId(0)).only().outages.figures.unwrap();
     // switchover excluded: the structure part alone
     assert_eq!(fixed(&OutageFigures::per_year(&f.structure), 4), "6.8262");
     let mean_minutes = f.structure_down() / &f.structure * Ratio::from_integer(60.into());
@@ -648,6 +650,7 @@ fn outages_of(text: &str, basis: Basis) -> infracle_core::OutageReport {
     let checked = Checked::new(&model, diags).unwrap_or_else(|d| panic!("{d:?}"));
     Analysis::new(&checked, basis, Bounds::default())
         .avail(ServiceId(0))
+        .only()
         .outages
 }
 

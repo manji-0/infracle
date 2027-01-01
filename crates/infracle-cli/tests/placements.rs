@@ -100,23 +100,231 @@ fn a_region_stands_for_a_zone_that_may_not_be_declared() {
     assert_eq!(verdict(&named, "survives(Solo, LoseBoth)"), "unmet  [down]");
 }
 
+/// Two zones of one region, each down for its own share of the time, and a part that never fails by
+/// itself: the figures of a service on it are those of the zone it is in.
+const ZONES: &str = r#"const Osaka: Region = { label: "o", estimate: 100 }
+const Good: Zone = { label: "g", in: Osaka, estimate: 99.9 }
+const Poor: Zone = { label: "p", in: Osaka, estimate: 99 }
+const Only: Role = { label: "o", needs: 1 }
+const Part: Component = { label: "p", type: "vm", in: oneOf(Good, Poor), estimate: 100, monthlyCost: 1, fulfils: [Only] }
+"#;
+
+/// The lines of `service` in what `command` prints for `text`, without what `BASE` declares.
+fn section(command: &str, text: &str, service: &str) -> (String, i32) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.infra");
+    std::fs::write(&path, text).unwrap();
+    let out = infracle(&[command, path.to_str().unwrap()]);
+    let of = out.stdout.split("\n\n");
+    let found = of
+        .filter(|s| s.starts_with(&format!("service {service} ")))
+        .collect();
+    (found, out.code)
+}
+
+fn has(text: &str, line: &str) {
+    let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let found = text.lines().any(|l| plain(l) == line);
+    assert!(found, "no `{line}` in:\n{text}");
+}
+
+/// A figure is the range over the placements, and a verdict on it is the one that each gives.
 #[test]
-fn a_figure_of_what_has_an_open_place_is_not_decided() {
-    let other = "const Two: Role = { label: \"t\", needs: 1 }\nconst Fixed: Component = { label: \"x\", type: \"vm\", in: ZoneA, estimate: 99.9, fulfils: [Two] }\nconst Other: Service = { label: \"o\", requires: [Two] }\n";
-    let out = run(&["avail"], &format!("{PAIR}{other}"));
-    let open = "not decided (PlacementOpen: `oneOf` leaves open where Primary and Standby are)";
-    assert!(out
-        .stdout
-        .contains(&format!("availability (exact):    {open}")));
-    assert!(out.stdout.contains(&format!("slo 99% / 30d: {open}")));
-    // A service that does not need them has its figures.
-    let (_, rest) = out.stdout.split_once("service Other").unwrap();
-    assert!(!rest.contains("PlacementOpen"), "{rest}");
-    assert!(run(&["cuts"], PAIR).stdout.contains(open));
-    let impact = run(&["impact"], PAIR).stdout;
-    assert!(impact.contains("Tokyo: down Fast, Slow"), "{impact}");
-    assert!(impact.contains("ZoneB: down -"), "{impact}");
-    assert!(impact.contains(&format!("    Fast: {open}")), "{impact}");
+fn a_figure_is_a_range_over_the_placements() {
+    let slo = |slo: &str| {
+        let service = format!(
+            "{ZONES}const App: Service = {{ label: \"a\", requires: [Only], slo: {slo} }}\n"
+        );
+        section("avail", &service, "App")
+    };
+    let (out, _) = slo("98");
+    has(&out, "ranges over: every place of Part");
+    has(&out, "availability (exact): 99.00000% to 99.90000%");
+    has(&out, "fully up: 99.00000% to 99.90000%");
+    has(&out, "switchover term: 0.00000%");
+    has(
+        &out,
+        "slo 98% / 30d: met (expected downtime 43.2 to 432.0 min, budget 864.0 min)",
+    );
+    let (out, code) = slo("99.5");
+    assert_eq!(code, 2);
+    has(&out, "slo 99.5% / 30d: not decided (PlacementsDisagree: depends on where Part is; unmet with Part in Poor) (expected downtime 43.2 to 432.0 min, budget 216.0 min)");
+    let (out, code) = slo("99.95");
+    assert_eq!(code, 1);
+    assert!(out.contains("slo 99.95% / 30d: unmet"), "{out}");
+}
+
+/// The availability is lowest with `P` in the poor zone, and the most switchovers come with `X` in the
+/// busy one. `Mate` keeps them from being there together, so the downtime of no placement is that of
+/// both ends.
+#[test]
+fn a_verdict_does_not_add_up_the_ends_of_two_ranges() {
+    let zone = |n: &str, figures: &str| {
+        format!("const {n}: Zone = {{ label: \"z\", in: Osaka, {figures} }}\n")
+    };
+    let part = |n: &str, places: &str, roles: &str| {
+        format!("const {n}: Component = {{ label: \"c\", type: \"vm\", in: {places}, mtbf: 1000000h, mttr: 0h, fulfils: [{roles}] }}\n")
+    };
+    let text = [
+        "const Osaka: Region = { label: \"o\", mtbf: 1000000h, mttr: 0h }\n".to_string(),
+        zone("Poor", "mtbf: 990h, mttr: 10h"),
+        zone("Busy", "mtbf: 10h, mttr: 36s"),
+        zone("Calm", "mtbf: 1000000h, mttr: 0h"),
+        zone("Still", "mtbf: 1000000h, mttr: 0h"),
+        "const Only: Role = { label: \"o\", needs: 1 }\nconst Pair: Role = { label: \"p\", mode: \"failover\", failback: 0s, needs: 1, switchover: 6m, replication: \"sync\" }\n".to_string(),
+        "const Keep: Role = { label: \"k\", needs: 1, apart: \"zone\" }\nconst Hold: Role = { label: \"h\", needs: 1, apart: \"zone\" }\n".to_string(),
+        part("P", "oneOf(Poor, Calm)", "Only, Keep"),
+        part("Mate", "oneOf(Poor, Busy)", "Keep, Hold"),
+        part("X", "oneOf(Busy, Still)", "primary(Pair), Hold"),
+        part("Spare", "Still", "Pair"),
+        "const App: Service = { label: \"a\", requires: [Only, Pair], slo: 98.5 }\n".to_string(),
+    ]
+    .concat();
+    let (out, _) = section("avail", &text, "App");
+    has(&out, "availability (exact): 99.00000% to 100.00000%");
+    has(&out, "switchover term: 0.00001% to 0.99901%");
+    assert!(out.contains("slo 98.5% / 30d: met"), "{out}");
+}
+
+/// Whether two parts share a zone that the model does not declare decides whether the contract holds.
+#[test]
+fn two_zones_that_are_not_declared_are_told_apart() {
+    let text = "const T: Region = { label: \"t\", estimate: 99.9 }\nconst R: Role = { label: \"r\", needs: 1, sla: 99.9, slaAcross: \"zone\" }\nconst P: Component = { label: \"p\", type: \"vm\", in: oneOf(T), sla: 99, fulfils: [R] }\nconst Q: Component = { label: \"q\", type: \"vm\", in: oneOf(T), sla: 99, fulfils: [R] }\nconst App: Service = { label: \"a\", requires: [R], slo: 99.95 }\n";
+    let out = run(&["avail", "--basis", "sla"], text).stdout;
+    has(&out, "availability (exact): 99.90000% to 99.99000%");
+    assert!(out.contains("slo 99.95% / 30d: not decided (PlacementsDisagree: depends on where Q is; unmet with Q in another zone of T (2))"), "{out}");
+}
+
+/// A zone that the model does not declare has no figure. The range leaves it out and says so, and
+/// no verdict is given on what it leaves out.
+#[test]
+fn a_range_leaves_out_a_zone_that_is_not_declared() {
+    let text = format!(
+        "{}const App: Service = {{ label: \"a\", requires: [Only], slo: 98 }}\n",
+        ZONES.replace("oneOf(Good, Poor)", "oneOf(Osaka)")
+    );
+    let (out, code) = section("avail", &text, "App");
+    has(&out, "ranges over: every place of Part, but for Part in a zone that the model does not declare, which has no figure");
+    has(&out, "availability (exact): 99.00000% to 99.90000%");
+    assert!(out.contains("slo 98% / 30d: not decided (ZoneNotDeclared: Part may be in a zone that the model does not declare, which has no figure)  (expected downtime 43.2 to 432.0 min"), "{out}");
+    assert_eq!(code, 2);
+    // Without a verdict too: the figure is not that of every placement.
+    let bare = text.replace(", slo: 98", ", downtimeCost: 1");
+    assert_eq!(section("avail", &bare, "App").1, 2);
+    assert_eq!(section("cost", &bare, "App").1, 2);
+    // Beside one part in the only zone that is declared, the other is in one that is not.
+    let pair = "const T: Region = { label: \"t\", estimate: 99.9 }\nconst Z: Zone = { label: \"z\", in: T, estimate: 99.9 }\nconst R: Role = { label: \"r\", needs: 1, apart: \"zone\" }\nconst P: Component = { label: \"p\", type: \"vm\", in: Z, estimate: 99, fulfils: [R] }\nconst Q: Component = { label: \"q\", type: \"vm\", in: oneOf(T), estimate: 99, fulfils: [R] }\nconst App: Service = { label: \"a\", requires: [R], slo: 90 }\n";
+    let (out, _) = section("verify", pair, "App");
+    has(&out, "basic events: 4: P, Q, T, Z");
+    has(&out, "availability (exact): not decided (ZoneNotDeclared: Q may be in a zone that the model does not declare, which has no figure)");
+    has(&out, "minimal cut sets (size <= 3): 3");
+    has(&out, "{Q, Z}");
+    has(
+        &out,
+        "more, by where Q is, without the zones that the model does not declare (size <= 3): 0",
+    );
+}
+
+/// A declared zone without a figure leaves a figure not decided, as everywhere else.
+#[test]
+fn a_declared_zone_without_a_figure_is_named() {
+    let text = format!(
+        "{}const App: Service = {{ label: \"a\", requires: [Only] }}\n",
+        ZONES
+            .replace(", estimate: 99 }", " }")
+            .replace(", estimate: 99.9 }", " }")
+    );
+    let (out, _) = section("avail", &text, "App");
+    has(
+        &out,
+        "availability (exact): not decided (no figure for Good, Poor)",
+    );
+}
+
+/// Both zones together stop the part wherever it is, though neither alone is sure to: that set is in
+/// no placement's own list.
+#[test]
+fn a_cut_set_stops_in_every_placement_or_in_some() {
+    let text = format!("{ZONES}const App: Service = {{ label: \"a\", requires: [Only] }}\n");
+    let (out, code) = section("cuts", &text, "App");
+    assert_eq!(
+        out.trim_end(),
+        "service App \"a\"\n  minimal cut sets (size <= 3): 3\n    {Osaka}\n    {Part}\n    {Good, Poor}\n  more, by where Part is (size <= 3): 2\n    {Good}\n    {Poor}"
+    );
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn what_an_event_is_worth_is_a_range_too() {
+    let text = format!("{ZONES}const App: Service = {{ label: \"a\", requires: [Only] }}\nconst Lax: Service = {{ label: \"l\", requires: [soft(Only)] }}\n");
+    let (out, code) = section("impact", &text, "App");
+    assert_eq!(code, 0);
+    has(&out, "ranges over: every place of Part");
+    has(&out, "importance (Birnbaum), by highest I(e) descending:");
+    has(
+        &out,
+        "Poor I(e) 0.00000% to 100.00000% gain 0.00000% to 1.00000% switchover share 0.00000%",
+    );
+    has(
+        &out,
+        "Part I(e) 99.00000% to 99.90000% gain 0.00000% switchover share 0.00000%",
+    );
+    let out = run(&["impact"], &text).stdout;
+    let (_, blast) = out.split_once("  Poor: down -; degraded -\n").unwrap();
+    assert!(
+        blast.starts_with("    App: down in the worst placement, up in the best\n    Lax: degraded in the worst placement, up in the best\n"),
+        "{blast}"
+    );
+}
+
+/// One of the two parts is in the poor zone in every placement, so what both services lose together
+/// does not depend on which.
+#[test]
+fn the_cost_of_all_services_is_summed_in_each_placement() {
+    let text = ZONES.replace("const Part", "const Other: Role = { label: \"o\", needs: 1 }\nconst Keep: Role = { label: \"k\", needs: 1, apart: \"zone\" }\nconst Mate: Component = { label: \"m\", type: \"vm\", in: oneOf(Good, Poor), estimate: 100, monthlyCost: 1, fulfils: [Other, Keep] }\nconst Part").replace("fulfils: [Only]", "fulfils: [Only, Keep]")
+        + "const One: Service = { label: \"1\", requires: [Only], downtimeCost: 10 }\nconst Two: Service = { label: \"2\", requires: [Other], downtimeCost: 10 }\n";
+    let out = run(&["cost"], &text).stdout;
+    has(&out, "infrastructure: 2.00 per month");
+    for (s, part) in [("One", "Part"), ("Two", "Mate")] {
+        has(&out, &format!("downtime {s}: 7.30 to 73.00 per month (unavailability 0.10000% to 1.00000%, 10.00 per hour; over every place of {part})"));
+    }
+    has(&out, "total: 82.30 per month");
+}
+
+/// A ring that is spread over two zones folds into its contract wherever its members are, which the
+/// model with the places left open does not show.
+#[test]
+fn a_contract_of_open_members_is_an_event() {
+    let member = |n: &str| {
+        format!("const {n}: Component = {{ label: \"m\", type: \"vm\", in: oneOf(Good, Poor), fulfils: [Ring] }}\n")
+    };
+    let text = [
+        ZONES,
+        "const Ring: Role = { label: \"r\", replicas: 2, needs: 1, spreadOver: \"zone\", sla: 99.9, slaAcross: \"zone\" }\n",
+        &member("M1"),
+        &member("M2"),
+        &member("M3"),
+        "const App: Service = { label: \"a\", requires: [Ring] }\n",
+    ]
+    .concat();
+    let out = run(&["impact", "--basis", "sla"], &text).stdout;
+    has(&out, "Ring: down App; degraded -");
+}
+
+/// Under `--basis sla` a role folds into its contract where its members are in two zones, and it is an
+/// event of its own only there.
+#[test]
+fn a_contract_that_holds_in_some_placement_is_an_event_there() {
+    let text = ZONES
+        .replace("needs: 1 }", "needs: 1, sla: 99.9, slaAcross: \"zone\" }")
+        + "const Mate: Component = { label: \"m\", type: \"vm\", in: Good, fulfils: [Only] }\nconst App: Service = { label: \"a\", requires: [Only] }\n";
+    let out = run(&["impact", "--basis", "sla"], &text).stdout;
+    assert!(
+        out.contains(
+            "  Only: down -; degraded -\n    App: down in the worst placement, up in the best\n"
+        ),
+        "{out}"
+    );
 }
 
 /// A property explores failures in an order of its own, which no placement is fixed for.
@@ -250,7 +458,7 @@ fn a_region_in_one_of_is_a_zone_to_the_type() {
 /// Stores that only their role shows do not multiply: each is read at its worst and its best.
 #[test]
 fn many_stores_are_decided_one_by_one() {
-    let stores: String = (0..12)
+    let stores: String = (0..13)
         .map(|i| {
             ["Orders", "Primary", "Standby"]
                 .iter()
@@ -261,7 +469,7 @@ fn many_stores_are_decided_one_by_one() {
                 .collect::<String>()
         })
         .collect();
-    let all: Vec<String> = (0..12).map(|i| format!("Orders{i}")).collect();
+    let all: Vec<String> = (0..13).map(|i| format!("Orders{i}")).collect();
     let text = format!(
         "{stores}const App: Service = {{ label: \"a\", requires: [{}], rto: 2m, rpo: 10s }}\n",
         all.join(", ")
@@ -338,6 +546,9 @@ fn a_flow_through_hops_with_open_places() {
     assert_eq!(verdict(&apart, "survives(Way, LoseBoth)"), "unmet  [down]");
     assert_eq!(verdict(&apart, "tolerates(Way, 1).over(\"zone\")"), "met");
     assert!(verdict(&hops(""), "survives(Way, LoseA)").starts_with("not decided"));
+    let one = format!("{ZONES}const Near: Network = {{ label: \"n\", routes: {{ Far: [Fw] }} }}\nconst Far: Network = {{ label: \"f\", routes: {{ Near: [Fw] }} }}\nconst Fw: Component = {{ label: \"1\", type: \"fw\", in: oneOf(Osaka), estimate: 100, attaches: [Near, Far] }}\nconst Way: Flow = {{ label: \"w\", from: Near, to: Far }}\n");
+    let out = run(&["avail"], &one).stdout;
+    has(&out, "Way w 99.00000% to 99.90000% (but for Fw in a zone that the model does not declare, which has no figure)");
 }
 
 /// A flow by one member of a role sees more of the places than the role does: the role serves in each,

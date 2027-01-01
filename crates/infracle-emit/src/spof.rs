@@ -3,7 +3,7 @@
 use crate::View;
 use infracle_core::ids::{ComponentId, FlowId, RoleId};
 use infracle_core::model::{Dep, Node, Target};
-use infracle_core::placements::open_below;
+use infracle_core::placements::{open_below, Cut as CutSet};
 use infracle_core::{Analysis, Basis, Bounds, Checked, Model, NotDecided};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,11 +33,11 @@ impl Spofs {
         let analysis = Analysis::new(checked, Basis::Estimate, bounds);
         let model = checked.model;
         let mut found = Spofs::default();
-        let mut add = |cuts: Vec<Vec<infracle_core::ids::Basic>>, subject: &str| {
-            for cut in cuts.into_iter().filter(|c| c.len() == 1) {
+        let mut add = |cuts: Vec<CutSet>, subject: &str| {
+            for cut in cuts.into_iter().filter(|c| c.events.len() == 1) {
                 found
                     .0
-                    .entry(model.basic_name(cut[0]).to_string())
+                    .entry(model.basic_name(cut.events[0]).to_string())
                     .or_default()
                     .insert(subject.to_string());
             }
@@ -48,7 +48,7 @@ impl Spofs {
                     if !open_below(model, Node::Service(s)).is_empty() {
                         continue;
                     }
-                    add(analysis.cuts(s)?, &model.service(s).name);
+                    add(analysis.cuts(s)?.sure, &model.service(s).name);
                 }
             }
             Cut::Flows => {
@@ -56,7 +56,7 @@ impl Spofs {
                     if !open_below(model, Node::Flow(f)).is_empty() {
                         continue;
                     }
-                    add(analysis.flow_cuts(f)?, &model.flow(f).name);
+                    add(analysis.flow_cuts(f)?.sure, &model.flow(f).name);
                 }
             }
         }

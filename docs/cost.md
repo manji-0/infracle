@@ -109,6 +109,7 @@ samples/cost/shop-single-az.infra          780.00   3964.64  4744.64
 - The first line is the `bounds:` line, printed once.
 - Each model starts with `model <path>`, with the path as given. Its diagnostics follow, in the same form as `check`. A model with an error prints its diagnostics and nothing else, and its row in `compare` reads `error`.
 - The parts are listed by price, highest first, then by name. Networks without a price are left out.
+- Where a service needs a component with `in: oneOf(...)`, its downtime and the total are ranges, as `6.08 to 31.91`. The total is summed in each placement, so its range may be smaller than the sum of the ranges ([unknown-placement.md](./unknown-placement.md#figures)).
 - The `compare` table appears only with two or more paths. Its rows follow the order of the paths.
 - Exit code: 1 if any model has an error, else 2 if any figure is `not decided`, else 0. `cost` has no verdict.
 

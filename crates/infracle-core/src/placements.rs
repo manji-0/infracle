@@ -13,6 +13,11 @@
 //!   ([`Judge::extremes`]).
 //! - `tolerates(...).over(L)` is asked failure set by failure set.
 
+mod figures;
+
+pub(crate) use figures::{avail, cuts, falls, folded_somewhere, importance, over, sum_over};
+pub use figures::{Cut, Cuts, Fall, Placed, Range, Seated, Worth, Worths};
+
 use crate::analysis::{
     meets_rpo, meets_rto, Analysis, AssertionReport, Counterexample, Level, NotDecided, Precision,
     Verdict,
@@ -24,7 +29,7 @@ use crate::ids::*;
 use crate::loss::{role_outcome, stopped_events};
 use crate::model::{Assertion, Domain, Figures, Hold, Model, Node, Spot};
 use crate::recovery::{node_bounds, recover_node, Time};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The most placements one check tries. Past it the check is not decided.
 pub const MAX_PLACEMENTS: usize = 4096;
@@ -210,6 +215,22 @@ enum Unnamed {
     Shared,
 }
 
+/// What the checks on failures read of a model, and nothing else.
+fn bare(of: &Model) -> Model {
+    Model {
+        domains: of.domains.clone(),
+        components: of.components.clone(),
+        roles: of.roles.clone(),
+        services: of.services.clone(),
+        scenarios: of.scenarios.clone(),
+        networks: of.networks.clone(),
+        links: of.links.clone(),
+        flows: of.flows.clone(),
+        assertions: of.assertions.clone(),
+        ..Model::default()
+    }
+}
+
 /// A model in which each component is in one place, with zones that stand for the ones the model
 /// does not declare. It holds what the checks on failures read and nothing else.
 struct World {
@@ -223,18 +244,7 @@ struct World {
 
 impl World {
     fn new(of: &Model, failing: usize) -> World {
-        let mut model = Model {
-            domains: of.domains.clone(),
-            components: of.components.clone(),
-            roles: of.roles.clone(),
-            services: of.services.clone(),
-            scenarios: of.scenarios.clone(),
-            networks: of.networks.clone(),
-            links: of.links.clone(),
-            flows: of.flows.clone(),
-            assertions: of.assertions.clone(),
-            ..Model::default()
-        };
+        let mut model = bare(of);
         let mut spots = BTreeMap::new();
         for (i, c) in model.components.iter_mut().enumerate() {
             if let Some(one_of) = c.one_of.take() {
@@ -346,6 +356,27 @@ impl World {
         .map(|_| ())
     }
 
+    /// Every placement of `groups`, or `None` past the limit. They are listed first, since the world is
+    /// read as a whole for each.
+    fn every(&mut self, groups: &[Group], unnamed: Unnamed) -> Option<Vec<Assignment>> {
+        let group = Group {
+            parts: groups.iter().flat_map(|g| g.parts.clone()).collect(),
+            rules: groups.iter().flat_map(|g| g.rules.clone()).collect(),
+        };
+        let mut all = Vec::new();
+        let listed = self.assignments(
+            &group,
+            unnamed,
+            MAX_LISTED,
+            &|_, _, _| None,
+            &mut |_, at| {
+                all.push(at.clone());
+                all.len() <= MAX_PLACEMENTS
+            },
+        );
+        (listed.is_ok() && all.len() <= MAX_PLACEMENTS).then_some(all)
+    }
+
     /// One more component of [`World::assignments`]. `Ok(false)`: `each` said to stop.
     #[allow(clippy::too_many_arguments)]
     fn extend(
@@ -358,11 +389,27 @@ impl World {
         at: &mut Assignment,
         each: &mut dyn FnMut(&mut World, &Assignment) -> bool,
     ) -> Result<bool, ()> {
+        // A rule is read as soon as the last of its parts has a place, and no placement beyond one
+        // that it refuses is listed.
+        if let Some(&last) = at.last() {
+            let open = &group.parts[at.len()..];
+            let settled = |r: &RoleId| {
+                let members = &self.model.role(*r).members;
+                members.contains(&last.0) && !open.iter().any(|c| members.contains(c))
+            };
+            let rules: Vec<RoleId> = group.rules.iter().copied().filter(settled).collect();
+            if !rules.is_empty() {
+                self.put(at);
+                if !rules.into_iter().all(|r| keeps(&self.model, r)) {
+                    *left = left.checked_sub(1).ok_or(())?;
+                    return Ok(true);
+                }
+            }
+        }
         let Some(&c) = group.parts.get(at.len()) else {
             *left = left.checked_sub(1).ok_or(())?;
             self.put(at);
-            let allowed = group.rules.iter().all(|&r| keeps(&self.model, r));
-            return Ok(!allowed || each(self, at));
+            return Ok(each(self, at));
         };
         let mut used: BTreeMap<DomainId, usize> = BTreeMap::new();
         for (r, pool) in &self.pool {
@@ -798,25 +845,9 @@ impl Judge<'_, '_> {
         &mut self,
         mut f: impl FnMut(&Self, &Assignment) -> bool,
     ) -> Result<(), NotDecided> {
-        let group = Group {
-            parts: self.groups.iter().flat_map(|g| g.parts.clone()).collect(),
-            rules: self.groups.iter().flat_map(|g| g.rules.clone()).collect(),
-        };
-        // Listed first: the world is read as a whole for each.
-        let mut all = Vec::new();
-        let listed = self.world.assignments(
-            &group,
-            Unnamed::Shared,
-            MAX_LISTED,
-            &|_, _, _| None,
-            &mut |_, at| {
-                all.push(at.clone());
-                all.len() <= MAX_PLACEMENTS
-            },
-        );
-        if listed.is_err() || all.len() > MAX_PLACEMENTS {
+        let Some(all) = self.world.every(&self.groups, Unnamed::Shared) else {
             return Err(self.too_many());
-        }
+        };
         for at in &all {
             self.a.stop().check()?;
             self.world.put(at);

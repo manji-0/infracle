@@ -604,6 +604,51 @@ impl Arena {
     }
 }
 
+/// One circuit of several models that share their ids: the placements of one model. Equal gates
+/// and events are one.
+pub(crate) struct Circuits {
+    basis: Basis,
+    arena: Arena,
+}
+
+impl Circuits {
+    pub fn new(basis: Basis) -> Circuits {
+        Circuits {
+            basis,
+            arena: Arena::default(),
+        }
+    }
+
+    /// The gate of `node` in `model`, as every user at once sees it.
+    pub fn add(&mut self, model: &Model, node: Node) -> GateId {
+        let mut b = Builder {
+            model,
+            basis: self.basis,
+            user: &HashMap::new(),
+            during: &During::default(),
+            arena: std::mem::take(&mut self.arena),
+            roots: HashMap::new(),
+            later: HashMap::new(),
+        };
+        let root = b.up(node);
+        self.arena = b.arena;
+        root
+    }
+
+    /// The circuit, which names no root.
+    pub fn finish(self) -> Circuit {
+        Circuit {
+            basis: self.basis,
+            gates: self.arena.gates,
+            events: self.arena.events,
+            event_ids: self.arena.event_ids,
+            roots: HashMap::new(),
+            unseen: self.arena.unseen,
+            scattered: self.arena.scattered,
+        }
+    }
+}
+
 struct Builder<'m> {
     model: &'m Model,
     basis: Basis,

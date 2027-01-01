@@ -5,17 +5,15 @@ use crate::analysis::unavailability;
 use crate::compromise::{Attack, CompromiseReport, CompromiseVerdict};
 use crate::ids::{Basic, ComponentId, FlowId, ServiceId};
 use crate::loss::{data_members, Loss, Rule};
-use crate::model::{
-    Assertion, Asset, Attackers, Form, Holder, Hop, Node, Property, Replication, Step,
-};
+use crate::model::{Assertion, Asset, Attackers, Form, Holder, Hop, Property, Replication, Step};
 use crate::num::{duration, exact, fixed, percent, Ratio};
-use crate::placements::{Extreme, Seat};
+use crate::placements::{Cut, Cuts, Extreme, Fall, Placed, Range, Seat, Worths};
 use crate::recovery::{End, Time};
 use crate::temporal::{Config, PropertyReport, PropertyVerdict, Temporal, Trace};
 use crate::{
     Analysis, AssertionReport, AvailReport, Basis, BlastRadius, Bounds, Counterexample, Diagnostic,
-    ImportanceReport, Level, LossReport, Model, NotDecided, ObjectiveReport, OutageFigures,
-    Precision, RecoveryReport, Severity, SloReport, Verdict,
+    Level, LossReport, Model, NotDecided, ObjectiveReport, OutageFigures, Precision,
+    RecoveryReport, Severity, SloReport, Verdict,
 };
 use infracle_syntax::Span;
 use num_traits::{One, Zero};
@@ -156,8 +154,9 @@ impl Outcome {
         }
     }
 
-    fn figure<T>(&mut self, r: &Result<T, NotDecided>) {
-        self.undecided |= r.is_err();
+    /// A figure that leaves out some placement is not decided either.
+    fn ranged<T, U>(&mut self, placed: &Placed<T>, f: impl Fn(&T) -> Result<U, NotDecided>) {
+        self.undecided |= !placed.leaves_out(&f).is_empty() || placed.values(f).is_err();
     }
 
     fn code(&self) -> u8 {
@@ -225,15 +224,15 @@ pub fn verdicts(
             continue;
         }
         let r = a.avail(s);
-        if let Some(slo) = &r.slo {
+        if svc.slo.is_some() {
             let mut text = String::new();
-            slo_line(model, slo, &mut Outcome::default(), &mut text);
-            push(svc.span, Judged::of(&slo.verdict), text);
+            let verdict = slo_line(model, &r, &mut text);
+            push(svc.span, Judged::of(&verdict), text);
         }
-        if let Some(objective) = &r.outages.objective {
+        if svc.max_outages.is_some() {
             let mut text = String::new();
-            objective_line(model, objective, &mut text);
-            push(svc.span, Judged::of(&objective.verdict), text);
+            let verdict = objective_line(model, &r, &mut text);
+            push(svc.span, Judged::of(&verdict), text);
         }
     }
     for i in 0..model.assertions.len() {
@@ -317,7 +316,7 @@ pub fn analysis(
             cuts_section(a, s, &mut outcome, out);
         }
         if matches!(mode, Mode::Impact | Mode::Verify) {
-            importance_section(a, &a.importance(s), &mut outcome, out);
+            importance_section(a, &a.importance(s), mode, &mut outcome, out);
         }
     }
     if matches!(mode, Mode::Avail | Mode::Verify) {
@@ -405,6 +404,10 @@ pub fn reason(model: &Model, r: &NotDecided) -> String {
             )
         }
         NotDecided::PlacementOpen(open) => placement_open(model, open),
+        NotDecided::ZoneNotDeclared(open) => format!(
+            "ZoneNotDeclared: {} may be in a zone that the model does not declare, which has no figure",
+            part_names(model, open)
+        ),
         NotDecided::TooManyPlacements(parts) => format!(
             "TooManyPlacements: `oneOf` leaves open {}, in over {} combinations",
             where_are(model, parts),
@@ -700,129 +703,232 @@ fn figure(model: &Model, r: &Result<Ratio, NotDecided>, f: impl Fn(&Ratio) -> St
     }
 }
 
-fn avail_section(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut String) {
+/// A range as `low to high`, or as one value where both read the same.
+fn span(range: &Range, f: impl Fn(&Ratio) -> String) -> String {
+    let (low, high) = (f(&range.low), f(&range.high));
+    match low == high {
+        true => low,
+        false => format!("{low} to {high}"),
+    }
+}
+
+/// The figure `of` of every placement.
+fn ranged<T>(
+    model: &Model,
+    placed: &Placed<T>,
+    of: impl Fn(&T) -> Result<Ratio, NotDecided>,
+    f: impl Fn(&Ratio) -> String,
+) -> String {
+    match placed.range(of) {
+        Ok(range) => span(&range, f),
+        Err(why) => format!("not decided ({})", reason(model, &why)),
+    }
+}
+
+/// `Primary and Standby`.
+fn part_names(model: &Model, parts: &[ComponentId]) -> String {
+    let names: Vec<&str> = parts
+        .iter()
+        .map(|&c| model.component(c).name.as_str())
+        .collect();
+    match names.as_slice() {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        names => names.join(""),
+    }
+}
+
+fn level_word(level: Level) -> &'static str {
+    match level {
+        Level::Down => "down",
+        Level::Degraded => "degraded",
+        Level::Up => "up",
+    }
+}
+
+/// What a range leaves out.
+fn left_out_text(model: &Model, left_out: &[ComponentId]) -> String {
+    format!(
+        "but for {} in a zone that the model does not declare, which has no figure",
+        part_names(model, left_out)
+    )
+}
+
+/// What the figures of a service are a range over, when the model leaves a place open.
+fn places_text(model: &Model, open: &[ComponentId], left_out: &[ComponentId]) -> Option<String> {
+    (!open.is_empty()).then(|| {
+        let over = format!("every place of {}", part_names(model, open));
+        match left_out {
+            [] => over,
+            _ => format!("{over}, {}", left_out_text(model, left_out)),
+        }
+    })
+}
+
+fn avail_section(a: &Analysis, r: &Placed<AvailReport>, outcome: &mut Outcome, out: &mut String) {
     let model = a.model;
-    let pct = |x: &Ratio| percent(x);
-    outcome.figure(&r.availability);
-    outcome.figure(&r.failover_term);
-    outcome.figure(&r.full);
-    let with_switchover =
-        unavailability(&r.availability, &r.failover_term).map(|u| Ratio::one() - u);
-    let capped = match (&r.availability, &r.failover_term) {
-        (Ok(av), Ok(fo)) => (Ratio::one() - av) + fo > Ratio::one(),
-        _ => false,
+    let figure =
+        |of: &dyn Fn(&AvailReport) -> Result<Ratio, NotDecided>| ranged(model, r, of, percent);
+    let availability = |r: &AvailReport| r.availability.clone();
+    let failover_term = |r: &AvailReport| r.failover_term.clone();
+    let full = |r: &AvailReport| r.full.clone();
+    outcome.ranged(r, availability);
+    outcome.ranged(r, failover_term);
+    outcome.ranged(r, full);
+    let with_switchover = |r: &AvailReport| {
+        unavailability(&r.availability, &r.failover_term).map(|u| Ratio::one() - u)
     };
-    let with_switchover_text = figure(model, &with_switchover, pct)
+    let capped = r.each.iter().any(|one| {
+        matches!((&one.of.availability, &one.of.failover_term),
+            (Ok(av), Ok(fo)) if (Ratio::one() - av) + fo > Ratio::one())
+    });
+    let with_switchover_text = figure(&with_switchover)
         + if capped {
             "  (the first-order switchover term passes 100%: switchovers overlap, see formal.md)"
         } else {
             ""
         };
-    let mut lines = vec![
-        (
-            "basic events:",
-            format!("{}: {}", r.support.len(), names(model, &r.support)),
-        ),
-        ("availability (exact):", figure(model, &r.availability, pct)),
-        ("switchover term:", figure(model, &r.failover_term, pct)),
+    let mut support: Vec<Basic> = r
+        .each
+        .iter()
+        .flat_map(|one| one.of.support.iter().copied())
+        .filter(|&b| r.declares(b))
+        .collect();
+    support.sort_by_key(|&b| (model.basic_name(b), b));
+    support.dedup();
+    let mut lines = vec![(
+        "basic events:",
+        format!("{}: {}", support.len(), names(model, &support)),
+    )];
+    if let Some(over) = places_text(model, &r.open, r.leaves_out(full)) {
+        lines.push(("ranges over:", over));
+    }
+    lines.extend([
+        ("availability (exact):", figure(&availability)),
+        ("switchover term:", figure(&failover_term)),
         ("avail. with switchover:", with_switchover_text),
-        ("fully up:", figure(model, &r.full, pct)),
-    ];
+        ("fully up:", figure(&full)),
+    ]);
     // Above, the means over users; here, every user at once (docs/shares.md).
-    if let Some(everyone) = &r.everyone {
-        outcome.figure(everyone);
-        lines.push(("everyone served:", figure(model, everyone, pct)));
+    if r.each[0].of.everyone.is_some() {
+        let everyone = |r: &AvailReport| r.everyone.clone().expect("it is of the service");
+        outcome.ranged(r, everyone);
+        lines.push(("everyone served:", figure(&everyone)));
     }
     for (label, value) in lines {
         writeln!(out, "  {label:<24} {value}").unwrap();
     }
-    if let Some(slo) = &r.slo {
-        slo_line(model, slo, outcome, out);
+    if r.each[0].of.slo.is_some() {
+        outcome.verdict(&slo_line(model, r, out));
     }
     outage_lines(a, r, outcome, out);
 }
 
-fn slo_line(model: &Model, slo: &SloReport, outcome: &mut Outcome, out: &mut String) {
-    outcome.verdict(&slo.verdict);
-    let minutes = |x: &Ratio| fixed(&(x * &slo.window_hours * Ratio::from_integer(60.into())), 1);
-    let budget = minutes(&(Ratio::one() - &slo.target));
-    let detail = match &slo.unavailability {
-        Some(u) => format!("expected downtime {} min, budget {budget} min", minutes(u)),
-        None => format!("budget {budget} min"),
+fn slo_line(model: &Model, r: &Placed<AvailReport>, out: &mut String) -> Verdict {
+    fn slo(r: &AvailReport) -> &SloReport {
+        r.slo.as_ref().expect("the service has an slo")
+    }
+    let SloReport {
+        target,
+        window_hours,
+        ..
+    } = slo(&r.each[0].of);
+    let verdict = r.verdict(|r| slo(r).verdict.clone());
+    let minutes = |x: &Ratio| fixed(&(x * window_hours * Ratio::from_integer(60.into())), 1);
+    let budget = minutes(&(Ratio::one() - target));
+    let detail = match r.range(|r| slo(r).unavailability.clone()) {
+        Ok(u) => format!(
+            "expected downtime {} min, budget {budget} min",
+            span(&u, minutes)
+        ),
+        Err(_) => format!("budget {budget} min"),
     };
     writeln!(
         out,
         "  slo {}% / {}: {}  ({detail})",
-        exact(&(&slo.target * Ratio::from_integer(100.into()))),
-        window_text(&slo.window_hours),
-        verdict_word(model, &slo.verdict),
+        exact(&(target * Ratio::from_integer(100.into()))),
+        window_text(window_hours),
+        verdict_word(model, &verdict),
     )
     .unwrap();
+    verdict
 }
 
 /// `outages:` and the objective, after the SLO line. A model without `maxOutages` is not
 /// held to a verdict, so a frequency that is not decided leaves its exit code alone.
-fn outage_lines(a: &Analysis, r: &AvailReport, outcome: &mut Outcome, out: &mut String) {
+fn outage_lines(a: &Analysis, r: &Placed<AvailReport>, outcome: &mut Outcome, out: &mut String) {
     let model = a.model;
     let line = |out: &mut String, label: &str, value: String| {
         writeln!(out, "  {label:<24} {value}").unwrap();
     };
-    let o = &r.outages;
-    match &o.figures {
+    match r.values(|r| {
+        r.outages
+            .figures
+            .clone()
+            .map(|f| (f, r.availability.clone()))
+    }) {
         Err(why) => line(
             out,
             "outages:",
-            format!("not decided ({})", reason(model, why)),
+            format!("not decided ({})", reason(model, &why)),
         ),
-        Ok(f) => {
-            if r.availability.as_ref() != Ok(&f.availability) {
-                line(out, "avail. (mtbf/mttr):", percent(&f.availability));
+        Ok(each) => {
+            // The range of what `of` gives, over the placements where it gives something.
+            let over = |of: &dyn Fn(&OutageFigures) -> Option<Ratio>| {
+                Range::of(each.iter().filter_map(|(f, _)| of(f)))
+            };
+            if each
+                .iter()
+                .any(|(f, avail)| avail.as_ref() != Ok(&f.availability))
+            {
+                let rates = over(&|f| Some(f.availability.clone())).expect("a placement");
+                line(out, "avail. (mtbf/mttr):", span(&rates, percent));
             }
-            let year = OutageFigures::per_year;
-            let minutes = |hours: &Ratio| {
-                format!(
-                    "{} min",
-                    fixed(&(hours * Ratio::from_integer(60.into())), 1)
-                )
+            let minutes = |hours: &Range| {
+                let text = |x: &Ratio| fixed(&(x * Ratio::from_integer(60.into())), 1);
+                format!("{} min", span(hours, text))
             };
-            let part = |count: &Ratio, down: &Ratio| {
-                let each = if count.is_zero() {
-                    String::new()
-                } else {
-                    format!(" x {}", minutes(&(down / count)))
-                };
-                format!("{}/y{each}", fixed(&year(count), 2))
+            let year = |rate: &Range| span(rate, |x| fixed(&OutageFigures::per_year(x), 2));
+            let part = |count: fn(&OutageFigures) -> Ratio, down: fn(&OutageFigures) -> Ratio| {
+                let each = over(&|f| {
+                    let count = count(f);
+                    (!count.is_zero()).then(|| down(f) / count)
+                });
+                let each = each.map_or(String::new(), |each| format!(" x {}", minutes(&each)));
+                let count = over(&|f| Some(count(f))).expect("a placement");
+                format!("{}/y{each}", year(&count))
             };
-            let total = match f.mean() {
+            let total = match over(&|f| f.mean()) {
                 Some(mean) => format!(", mean {}", minutes(&mean)),
                 None => String::new(),
             };
+            let frequency = over(&|f| Some(f.frequency())).expect("a placement");
             line(
                 out,
                 "outages:",
                 format!(
                     "{} per year{total}  (structure {}; switchover {})",
-                    fixed(&year(&f.frequency()), 2),
-                    part(&f.structure, &f.structure_down()),
-                    part(&f.switchover, &f.switchover_term),
+                    year(&frequency),
+                    part(|f| f.structure.clone(), |f| f.structure_down()),
+                    part(|f| f.switchover.clone(), |f| f.switchover_term.clone()),
                 ),
             );
         }
     }
-    if let Some(objective) = &o.objective {
-        outcome.verdict(&objective.verdict);
-        objective_line(model, objective, out);
+    if r.each[0].of.outages.objective.is_some() {
+        outcome.verdict(&objective_line(model, r, out));
     }
 }
 
-fn objective_line(model: &Model, objective: &ObjectiveReport, out: &mut String) {
-    let label = format!("outage objective {}/y:", exact(&objective.max_per_year));
-    writeln!(
-        out,
-        "  {label:<24} {}",
-        verdict_word(model, &objective.verdict)
-    )
-    .unwrap();
+fn objective_line(model: &Model, r: &Placed<AvailReport>, out: &mut String) -> Verdict {
+    fn objective(r: &AvailReport) -> &ObjectiveReport {
+        let objective = r.outages.objective.as_ref();
+        objective.expect("the service has a maxOutages")
+    }
+    let verdict = r.verdict(|r| objective(r).verdict.clone());
+    let max = &objective(&r.each[0].of).max_per_year;
+    let label = format!("outage objective {}/y:", exact(max));
+    writeln!(out, "  {label:<24} {}", verdict_word(model, &verdict)).unwrap();
+    verdict
 }
 
 fn window_text(hours: &Ratio) -> String {
@@ -869,7 +975,7 @@ fn pad(text: &str, width: usize) -> String {
 /// the figures line up even where labels are in wide characters.
 fn flow_and_link_avail(a: &Analysis, outcome: &mut Outcome, out: &mut String) {
     let model = a.model;
-    type Row<'m> = (&'m str, &'m str, Result<Ratio, NotDecided>);
+    type Row<'m> = (&'m str, &'m str, Placed<Result<Ratio, NotDecided>>);
     let flows: Vec<Row> = model
         .flow_ids()
         .map(|f| {
@@ -897,13 +1003,17 @@ fn flow_and_link_avail(a: &Analysis, outcome: &mut Outcome, out: &mut String) {
         }
         writeln!(out, "{heading}").unwrap();
         for (name, label, avail) in rows {
-            outcome.figure(&avail);
+            outcome.ranged(&avail, Clone::clone);
+            let left_out = match (avail.leaves_out(Clone::clone), avail.range(Clone::clone)) {
+                ([], _) | (_, Err(_)) => String::new(),
+                (parts, Ok(_)) => format!("  ({})", left_out_text(model, parts)),
+            };
             writeln!(
                 out,
-                "  {}{}{}",
+                "  {}{}{}{left_out}",
                 pad(name, name_width),
                 pad(label, label_width),
-                figure(model, &avail, percent)
+                ranged(model, &avail, Clone::clone, percent)
             )
             .unwrap();
         }
@@ -913,7 +1023,7 @@ fn flow_and_link_avail(a: &Analysis, outcome: &mut Outcome, out: &mut String) {
 fn flow_cuts_section(a: &Analysis, f: FlowId, outcome: &mut Outcome, out: &mut String) {
     let flow = a.model.flow(f);
     write!(out, "\nflow {} \"{}\"\n", flow.name, flow.label).unwrap();
-    cut_lines(a, Node::Flow(f), a.flow_cuts(f), outcome, out);
+    cut_lines(a, a.flow_cuts(f), outcome, out);
 }
 
 /// One path per line: the networks it crosses, each pair joined by the hop between them, or by
@@ -954,30 +1064,40 @@ pub fn paths(model: &Model, out: &mut String) {
 }
 
 fn cuts_section(a: &Analysis, s: ServiceId, outcome: &mut Outcome, out: &mut String) {
-    cut_lines(a, Node::Service(s), a.cuts(s), outcome, out);
+    cut_lines(a, a.cuts(s), outcome, out);
 }
 
 /// A cut stops some user; one that stops only some carries the share it stops
 /// (docs/shares.md).
 fn cut_lines(
     a: &Analysis,
-    node: Node,
-    cuts: Result<Vec<Vec<Basic>>, NotDecided>,
+    cuts: Result<Cuts, NotDecided>,
     outcome: &mut Outcome,
     out: &mut String,
 ) {
     let max = a.bounds.max_cut;
     match cuts {
         Ok(cuts) => {
-            writeln!(out, "  minimal cut sets (size <= {max}): {}", cuts.len()).unwrap();
-            for c in cuts {
-                let share = match a.users_down(node, &c) {
-                    Some(share) if !share.is_one() => {
-                        format!("  ({} of users)", share_text(&share))
-                    }
-                    _ => String::new(),
+            let mut list = |heading: &str, cuts: &[Cut]| {
+                writeln!(out, "  {heading} (size <= {max}): {}", cuts.len()).unwrap();
+                for c in cuts {
+                    let share = match &c.users {
+                        Some(share) if !share.low.is_one() => {
+                            format!("  ({} of users)", span(share, share_text))
+                        }
+                        _ => String::new(),
+                    };
+                    writeln!(out, "    {{{}}}{share}", names(a.model, &c.events)).unwrap();
+                }
+            };
+            list("minimal cut sets", &cuts.sure);
+            if !cuts.open.is_empty() {
+                let more = match cuts.nowhere.as_slice() {
+                    [] => "",
+                    _ => ", without the zones that the model does not declare",
                 };
-                writeln!(out, "    {{{}}}{share}", names(a.model, &c)).unwrap();
+                let more = format!("more, by {}{more}", where_are(a.model, &cuts.open));
+                list(&more, &cuts.possible);
             }
         }
         Err(why) => {
@@ -992,22 +1112,48 @@ fn cut_lines(
     }
 }
 
-fn importance_section(a: &Analysis, r: &ImportanceReport, outcome: &mut Outcome, out: &mut String) {
+fn importance_section(
+    a: &Analysis,
+    r: &Worths,
+    mode: Mode,
+    outcome: &mut Outcome,
+    out: &mut String,
+) {
     let model = a.model;
-    outcome.figure(&r.availability);
-    if let Err(why) = &r.availability {
-        let why = reason(model, why);
-        writeln!(out, "  importance: not decided ({why})").unwrap();
-        return;
+    outcome.undecided |= !r.left_out.is_empty();
+    let rows = match &r.rows {
+        Ok(rows) => rows,
+        Err(why) => {
+            outcome.undecided = true;
+            let why = reason(model, why);
+            writeln!(out, "  importance: not decided ({why})").unwrap();
+            return;
+        }
+    };
+    // `verify` says it above the availability.
+    if let (Some(over), Mode::Impact) = (places_text(model, &r.open, &r.left_out), mode) {
+        writeln!(out, "  {:<24} {over}", "ranges over:").unwrap();
     }
-    writeln!(out, "  importance (Birnbaum), by I(e) descending:").unwrap();
-    let width = r
-        .rows
+    let by = match r.open.as_slice() {
+        [] => "I(e)",
+        _ => "highest I(e)",
+    };
+    writeln!(out, "  importance (Birnbaum), by {by} descending:").unwrap();
+    let width = rows
         .iter()
         .map(|row| model.basic_name(row.event).len())
         .max()
         .unwrap_or(0);
-    for row in &r.rows {
+    // Two values beside each other take more than the ten columns of one.
+    let mut widths = [10; 2];
+    if !r.open.is_empty() {
+        for (i, g) in rows.iter().filter_map(|row| row.importance.as_ref().ok()) {
+            widths[0] = widths[0].max(span(i, percent).len());
+            widths[1] = widths[1].max(span(g, percent).len());
+        }
+    }
+    let [wide_i, wide_g] = widths;
+    for row in rows {
         let name = model.basic_name(row.event);
         match &row.importance {
             Err(why) => {
@@ -1015,9 +1161,9 @@ fn importance_section(a: &Analysis, r: &ImportanceReport, outcome: &mut Outcome,
                 let why = reason(model, why);
                 writeln!(out, "    {name:<width$}  not decided ({why})").unwrap();
             }
-            Ok(i) => {
+            Ok((birnbaum, gain)) => {
                 let share = match &row.switchover_share {
-                    Ok(x) => format!("{:>10}", percent(x)),
+                    Ok(x) => format!("{:>10}", span(x, percent)),
                     Err(why) => {
                         outcome.undecided = true;
                         format!("not decided ({})", reason(model, why))
@@ -1025,9 +1171,9 @@ fn importance_section(a: &Analysis, r: &ImportanceReport, outcome: &mut Outcome,
                 };
                 writeln!(
                     out,
-                    "    {name:<width$}  I(e) {:>10}  gain {:>10}  switchover share {share}",
-                    percent(&i.birnbaum),
-                    percent(&i.gain),
+                    "    {name:<width$}  I(e) {:>wide_i$}  gain {:>wide_g$}  switchover share {share}",
+                    span(birnbaum, percent),
+                    span(gain, percent),
                 )
                 .unwrap();
             }
@@ -1041,19 +1187,32 @@ fn blast_section(a: &Analysis, r: &BlastRadius, outcome: &mut Outcome, out: &mut
     for row in &r.rows {
         let mut down = Vec::new();
         let mut degraded = Vec::new();
-        let mut undecided = Vec::new();
-        for (s, level) in &row.services {
+        let mut other = Vec::new();
+        for (s, fall) in &row.services {
             let name = model.service(*s).name.clone();
-            match level {
-                Ok(Level::Down) => down.push(match a.users_down(Node::Service(*s), &[row.event]) {
-                    Some(share) if !share.is_one() => {
-                        format!("{name} ({})", share_text(&share))
-                    }
-                    _ => name,
-                }),
-                Ok(Level::Degraded) => degraded.push(name),
-                Ok(Level::Up) => {}
-                Err(why) => undecided.push((name, why)),
+            let users = |fall: &Fall| match &fall.users {
+                Some(share) if !share.low.is_one() => format!(" ({})", span(share, share_text)),
+                _ => String::new(),
+            };
+            match fall {
+                Ok(f) if f.worst != f.best => other.push((
+                    name,
+                    format!(
+                        "{}{} in the worst placement, {} in the best",
+                        level_word(f.worst),
+                        users(f),
+                        level_word(f.best)
+                    ),
+                )),
+                Ok(f) => match f.worst {
+                    Level::Down => down.push(format!("{name}{}", users(f))),
+                    Level::Degraded => degraded.push(name),
+                    Level::Up => {}
+                },
+                Err(why) => {
+                    outcome.undecided = true;
+                    other.push((name, format!("not decided ({})", reason(model, why))));
+                }
             }
         }
         let list = |mut names: Vec<String>| {
@@ -1072,10 +1231,9 @@ fn blast_section(a: &Analysis, r: &BlastRadius, outcome: &mut Outcome, out: &mut
             list(degraded)
         )
         .unwrap();
-        undecided.sort_by(|x, y| x.0.cmp(&y.0));
-        for (name, why) in undecided {
-            outcome.undecided = true;
-            writeln!(out, "    {name}: not decided ({})", reason(model, why)).unwrap();
+        other.sort();
+        for (name, text) in other {
+            writeln!(out, "    {name}: {text}").unwrap();
         }
     }
 }
@@ -1595,26 +1753,29 @@ pub fn cost(a: &Analysis, out: &mut String) -> CostSummary {
     for (name, price) in &r.parts {
         rows.push((2, name.clone(), Ok(money(price)), String::new()));
     }
-    let mut downtime = Ok(Ratio::zero());
+    let ranged = |x: &Result<Range, NotDecided>| match x {
+        Ok(x) => Ok(span(x, money)),
+        Err(why) => Err(money_or_reason(model, &Err(why.clone()))),
+    };
+    let mut left_out = false;
     for (s, d) in &r.services {
         let label = format!("downtime {}:", model.service(*s).name);
         match d {
             Ok(d) => {
+                let over = places_text(model, &d.open, &d.left_out)
+                    .map_or(String::new(), |over| format!("; over {over}"));
                 let detail = format!(
-                    " per month  (unavailability {}, {} per hour)",
-                    percent(&d.unavailability),
+                    " per month  (unavailability {}, {} per hour{over})",
+                    span(&d.unavailability, percent),
                     money(&d.per_hour)
                 );
-                rows.push((0, label, Ok(money(&d.per_month)), detail));
-                downtime = downtime.map(|t| t + &d.per_month);
+                left_out |= !d.left_out.is_empty();
+                rows.push((0, label, Ok(span(&d.per_month, money)), detail));
             }
-            Err(why) => {
-                rows.push((0, label, amount(&Err(why.clone())), String::new()));
-                downtime = Err(why.clone());
-            }
+            Err(why) => rows.push((0, label, amount(&Err(why.clone())), String::new())),
         }
     }
-    rows.push((0, "total:".into(), amount(&r.total), " per month".into()));
+    rows.push((0, "total:".into(), ranged(&r.total), " per month".into()));
     let label_width = rows
         .iter()
         .map(|(i, l, ..)| i + display_width(l))
@@ -1633,16 +1794,16 @@ pub fn cost(a: &Analysis, out: &mut String) -> CostSummary {
         }
     }
     CostSummary {
-        undecided: r.infrastructure.is_err() || downtime.is_err() || r.total.is_err(),
-        infrastructure: money_or_reason_short(&r.infrastructure),
-        downtime: money_or_reason_short(&downtime),
-        total: money_or_reason_short(&r.total),
+        undecided: left_out || r.infrastructure.is_err() || r.downtime.is_err() || r.total.is_err(),
+        infrastructure: short(&r.infrastructure, money),
+        downtime: short(&r.downtime, |x| span(x, money)),
+        total: short(&r.total, |x| span(x, money)),
     }
 }
 
 /// A figure for the `compare` table: the amount, or `not decided` without the reason.
-fn money_or_reason_short(r: &Result<Ratio, NotDecided>) -> String {
-    r.as_ref().map_or("not decided".to_string(), money)
+fn short<T>(r: &Result<T, NotDecided>, f: impl Fn(&T) -> String) -> String {
+    r.as_ref().map_or("not decided".to_string(), f)
 }
 
 impl CostSummary {

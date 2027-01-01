@@ -3,7 +3,7 @@
 <!-- derived-from ./terraform.md#a-part-whose-zone-the-state-does-not-hold -->
 <!-- derived-from ./terraform.md#the-primary-after-a-failover -->
 
-Status: stage 1 of the three [stages](#stages) is implemented: the language, and the checks on failures. No figure is given yet, and the import writes neither `oneOf` nor `apart`. The user took the recommended option of each of the six [Decisions](#decisions) on 2027-01-02.
+Status: stages 1 and 2 of the three [stages](#stages) are implemented: the language, the checks on failures, and the [figures](#figures). The import writes neither `oneOf` nor `apart` yet. The user took the recommended option of each of the six [Decisions](#decisions) on 2027-01-02.
 
 The user confirmed on the same day what stage 1 added to the design:
 
@@ -109,7 +109,38 @@ Parts are tried together, up to 4,096 placements, where this does not hold: part
 
 [`prototype/placement/oracle.py`](../prototype/placement/oracle.py) writes out every placement of random models, asks the binary about each, and compares the fold with the one answer. Its models have failover, plain, ring, consensus and shards roles, `apart` and `spreadOver`, parts in two roles, backups, stores below stores, graces, scenarios with `after`, `destroys` and `corrupts`, and both bases. No verdict, outage length or loss differed on 2,445 models with 55,351 placements. Flows are not among them: the tests have two by hand.
 
-**Figures** (`avail`, `cuts`, `impact`, `cost`) do not split like that, because stores in one zone fail together. A decision diagram that takes the worst branch at each choice gives a lower bound, and the best branch an upper one. How tight they are is not measured.
+The [figures](#figures) do not split like that, because stores in one zone fail together.
+
+## Figures
+
+`avail`, `cuts`, `impact` and `cost` read a service in every placement, and show the lowest and the highest value:
+
+```text
+  ranges over:             every place of OrdersPrimary and OrdersStandby
+  availability (exact):    99.99376% to 99.99428%
+  switchover term:         0.00081% to 0.00108%
+  slo 99.9% / 30d: met  (expected downtime 2.8 to 3.2 min, budget 43.2 min)
+```
+
+Both ends are exact: each is the figure of some placement. Two figures may have their ends in different placements, so the ends of two lines do not add up to those of a third. Where both ends read the same, one value is shown.
+
+- **A verdict (`slo`, `maxOutages`)** is given in each placement, and is `met` or `unmet` when they all agree. Otherwise it is `not decided` (`PlacementsDisagree`), as for any check.
+- **A zone that the model does not declare has no figure.** Such a placement is left out of the range, and the line `ranges over` says so. A verdict on the figure is then `not decided` (`ZoneNotDeclared`), since it says nothing about that placement, and the exit code is 2. To settle it, write the zones in the `oneOf` in place of the region.
+- **Cut sets** are of two kinds. `minimal cut sets` are those that stop the service in every placement. `more, by where P is` are those that stop it in some. For one part in `oneOf(ZoneA, ZoneB)`, `{ZoneA, ZoneB}` is of the first kind, and `{ZoneA}` and `{ZoneB}` are of the second. No set names a zone that the model does not declare.
+- **`impact`** gives the range of each column. An event that does not matter in a placement is worth 0 there. The rows are in the order of the highest importance. In the blast radius a service may be `down in the worst placement, up in the best`.
+- **`cost`** sums the services in each placement and takes the range of the sum. Two services that need the same store, or stores kept apart from each other, can have a total with a smaller range than the sum of theirs.
+
+Placements are tried one by one, up to 4,096 for each service, or for the services that share a store in the total of `cost`. Past that the figure is `not decided` (`TooManyPlacements`). A pair apart in two zones has 2 placements and a pair apart in three zones has 6, so 12 pairs of the first kind are within the limit, and 4 of the second. A pair of which only the region is known has 13 in three declared zones, since each part may also be in one that is not declared: 3 such pairs are within the limit. The time grows with the number of placements, on one machine:
+
+| One service on | Placements | `verify` | `avail` |
+|---|---|---|---|
+| 5 pairs in two zones | 32 | 0.2 s | |
+| 8 pairs in two zones | 256 | 1.6 s | 1.0 s |
+| 4 pairs in three zones | 1,296 | 4.2 s | 2.3 s |
+| 3 pairs somewhere in a region of three zones | 2,197 | 0.8 s | 0.4 s |
+| 11 pairs in two zones | 2,048 | | 11 s |
+
+[`prototype/placement/figures.py`](../prototype/placement/figures.py) gives the models of `oracle.py` figures, prices, a second service and a flow through a hop, writes out every placement, and compares each line of `verify` and `cost`. No line differed on 1,530 models with 24,935 placements, under both bases. What a range leaves out, and what a verdict is then, is written in that script as it is written here, so it does not test those rules themselves.
 
 ## The other readers of `in`
 
@@ -121,7 +152,7 @@ Each placement is a model with one place for each part, and every rule reads it 
 | `spreadOver` | Each placement puts the member in one zone, and the members are in enough zones to hold the copies. A region in the `oneOf` is `SpreadUnplaced` |
 | Temporal properties | `not decided` (`PlacementOpen`) where what the property names needs a part with a `oneOf` |
 | `can(...).during(S)` | Where the part is counts as not known, if the scenario stops some of its places and not the others. Each part by itself, so `apart` decides nothing here |
-| Figures, `cuts`, `impact` | `not decided` (`PlacementOpen`) for a service that needs such a part, until stage 2. The blast radius only for a failure that stops some of the places and not the others |
+| Figures, `cuts`, `impact`, `cost` | A range over the placements ([Figures](#figures)) |
 | `resistsCompromise`, `cannot` | No change: they do not read `in` |
 | The diagrams | The part is drawn once, in the domain that holds all its places, with its zones in the label. No single point of failure is marked for a service that needs it, and the diagram says which those are |
 | `drift` | Compares every zone that the part may be in, as if it were in all of them. It is a difference unless the state gives the same zones, until stage 3 |
@@ -156,7 +187,7 @@ The state gives the zone of each node, and takes the first for the primary, beca
 
 ### Decision 5: figures in the first version
 
-- **(a) Recommended: a range,** `availability: 99.90% to 99.95%`, from the two bounds. A check that compares a figure uses the bound that is safe for it. A zone that the model does not declare has no figure, so that placement is left out of the range, and the output says so. Until stage 2 a service that needs a part with a `oneOf` has no figure.
+- **(a) Recommended: a range,** `availability: 99.90% to 99.95%`, from the two bounds. A check that compares a figure uses the bound that is safe for it. A zone that the model does not declare has no figure, so that placement is left out of the range, and the output says so.
 - (b) The figure of the worst case alone.
 
 ### Decision 6: the subnets of a part
@@ -169,10 +200,10 @@ A cache node in zone A is on the subnets of zone A. The import writes each subne
 ## Stages
 
 1. **The language, and the checks on failures,** with an oracle that tries every placement. Done. Written by hand only: the import does not change, so no verdict of an existing model does.
-2. **The figures,** by the same oracle on small models.
+2. **The figures,** with an oracle of the same kind. Done.
 3. **The import** writes `oneOf` and `apart` in place of what P71, P72 and P76 write. `drift` takes a zone that is one of them. Each file with such a part is drift, and has to be imported again.
 
-The import comes last because a model with a `oneOf` would lose its figures until stage 2.
+The import comes last because a model with a `oneOf` would have lost its figures until stage 2.
 
 ## Not covered
 

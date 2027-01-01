@@ -69,7 +69,9 @@ fn with_analysis<R>(text: &str, basis: Basis, f: impl FnOnce(&Model, &Analysis) 
 
 fn flow_availability(text: &str, flow: &str) -> Ratio {
     with_analysis(text, Basis::Estimate, |m, a| {
-        a.flow_avail(flow_id(m, flow)).expect("a decided figure")
+        a.flow_avail(flow_id(m, flow))
+            .only()
+            .expect("a decided figure")
     })
 }
 
@@ -79,7 +81,7 @@ fn link_availability(text: &str, link: &str) -> Ratio {
             .link_ids()
             .find(|&l| m.link(l).name == link)
             .unwrap_or_else(|| panic!("no link {link}"));
-        a.link_avail(l).expect("a decided figure")
+        a.link_avail(l).only().expect("a decided figure")
     })
 }
 
@@ -88,9 +90,11 @@ fn flow_cut_sets(text: &str, flow: &str, basis: Basis) -> Vec<String> {
     with_analysis(text, basis, |m, a| {
         a.flow_cuts(flow_id(m, flow))
             .expect("decided cut sets")
+            .sure
             .into_iter()
             .map(|set| {
-                set.iter()
+                set.events
+                    .iter()
                     .map(|&b| m.basic_name(b))
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -975,7 +979,9 @@ survives(F, LoseAz)
 
 fn flow_figure(text: &str, flow: &str, basis: Basis) -> Ratio {
     with_analysis(text, basis, |m, a| {
-        a.flow_avail(flow_id(m, flow)).expect("a decided figure")
+        a.flow_avail(flow_id(m, flow))
+            .only()
+            .expect("a decided figure")
     })
 }
 
@@ -1273,9 +1279,11 @@ fn checkout_cut_sets(text: &str) -> Vec<String> {
         let mut sets: Vec<String> = a
             .cuts(s)
             .expect("decided cut sets")
+            .sure
             .into_iter()
             .map(|set| {
-                set.iter()
+                set.events
+                    .iter()
                     .map(|&b| m.basic_name(b))
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -1293,7 +1301,7 @@ fn checkout_availability(text: &str) -> (Ratio, Ratio) {
             .service_ids()
             .find(|&s| m.service(s).name == "Checkout")
             .unwrap();
-        let report = a.avail(s);
+        let report = a.avail(s).only();
         (report.availability.unwrap(), report.full.unwrap())
     })
 }
