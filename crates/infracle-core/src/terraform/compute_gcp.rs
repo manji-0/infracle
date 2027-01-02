@@ -10,6 +10,7 @@
 pub(super) mod gke;
 mod network;
 
+use super::alloydb;
 use super::build::{path, BuildError, Ids, Pass};
 use super::gcp::Gcp;
 use super::gcp_names::{self, Same, INSTANCE, INSTANCE_TEMPLATES, JOB};
@@ -152,13 +153,37 @@ fn service_network(r: &Resource) -> Option<&str> {
     first(settings, "ip_configuration")?.text("private_network")
 }
 
-/// The networks that such an instance attaches to.
+/// Where such an instance, or one of AlloyDB, is by its private address.
+fn place_of_service<'a>(nets: &Nets<'a, '_>, r: &'a Resource) -> At<'a> {
+    if r.tf_type == alloydb::INSTANCE {
+        let mut at = At::default();
+        match alloydb::networks(nets.ids, r) {
+            Ok(found) => {
+                for (network, by) in found {
+                    at.add(nets.service(network, by));
+                }
+            }
+            Err(lack) => {
+                at.add(nets.service_somewhere());
+                at.say(format!(
+                    "{lack}; it is written as uncertain(...) in each network that the state has, which \
+                     an attacker uses and no flow does"
+                ));
+            }
+        }
+        return at;
+    }
+    service_network(r).map_or_else(At::default, |n| nets.service(n, r))
+}
+
+/// The networks that it attaches to.
 pub(super) fn attaches_of_service(r: &Resource, p: &mut Pass<'_>) -> Vec<Target> {
-    let Some(text) = service_network(r) else {
-        return Vec::new();
-    };
     let (ids, gcp) = (p.ids, p.gcp);
-    Nets { ids, gcp }.service(text, r).targets(r, p)
+    let at = place_of_service(&Nets { ids, gcp }, r);
+    for note in &at.notes {
+        p.note(format!("{}: {note}", r.address));
+    }
+    at.targets(r, p)
 }
 
 /// Where a network interface of an instance, or an internal forwarding rule, is whose subnetwork the state does not hold.
@@ -318,9 +343,8 @@ impl<'a> Computes<'a> {
                 ats.push(nets.interface(&r.attrs, r));
             }
         }
-        for r in ids.of_types(&[SQL, REDIS]) {
-            let on = service_network(r).map(|n| nets.service(n, r));
-            let outside = on.into_iter().flat_map(|at| at.outside);
+        for r in ids.of_types(&[SQL, REDIS, alloydb::INSTANCE]) {
+            let outside = place_of_service(&nets, r).outside.into_iter();
             out.services.extend(outside.map(|(id, _)| id));
         }
         let placed = out.list.iter().filter_map(|c| c.position.at());

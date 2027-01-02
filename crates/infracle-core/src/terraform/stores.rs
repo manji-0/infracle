@@ -5,6 +5,7 @@
 //! no storage class of the objects and no replica, and nothing of the file requires it. Its
 //! `account` is written with the permission sets, where the state names it.
 
+use super::alloydb;
 use super::build::{BuildError, Ids, Pass};
 use super::gcp_names::{self, Same};
 use super::messaging::{Dropped, Notes};
@@ -459,6 +460,12 @@ fn google_keys<'a>(r: &'a Resource, ids: &Ids<'a>) -> Vec<&'a str> {
                 .collect()
         }
         "google_redis_instance" => r.attrs.text("customer_managed_key").into_iter().collect(),
+        alloydb::INSTANCE => {
+            let cluster = alloydb::cluster_of(ids, r).into_iter();
+            cluster
+                .flat_map(|c| of(c, "encryption_config", "kms_key_name"))
+                .collect()
+        }
         "google_cloud_run_v2_service" => of(r, "template", "encryption_key"),
         "google_compute_instance" => {
             let mut keys = of(r, "instance_encryption_key", "kms_key_self_link");

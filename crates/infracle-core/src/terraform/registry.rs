@@ -2,6 +2,7 @@
 //! is the one place that says what the generator does with a type. A type that is not in it is
 //! not modeled. Adding a type is adding an entry and its rule.
 
+use super::alloydb;
 use super::build::{base_name, camel, require, BuildError, Ids, Pass};
 use super::cloudflare;
 use super::compute_aws::{self, may_hold};
@@ -177,6 +178,9 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("aws_elasticache_replication_group", datastores::elasticache),
     folded("aws_elasticache_subnet_group"),
     declares("google_redis_instance", datastores::memorystore),
+    declares("google_alloydb_instance", alloydb::instance),
+    // Its cluster gives the network, the region and the key.
+    folded("google_alloydb_cluster"),
     // ---- the compute that runs as a role (docs/compute-roles.md, Decision 1) ----
     declares("aws_ecs_service", compute_aws::component),
     declares("aws_ecs_express_gateway_service", compute_aws::component),

@@ -151,6 +151,23 @@ impl<'a> Nets<'a, '_> {
         at
     }
 
+    /// The same where the state does not say the network: it may be in each, also in one of another project, as that of a
+    /// Shared VPC.
+    pub(super) fn service_somewhere(&self) -> At<'a> {
+        let mut at = At::default();
+        for n in self.ids.of_type(NETWORK) {
+            at.on(&n.address, false);
+        }
+        for s in self.ids.of_type(SUBNETWORK).iter().copied() {
+            let lacking = s.attrs.text("network");
+            let lacking = lacking.filter(|n| self.named(NETWORK, n, s).0.is_empty());
+            if let Some(n) = lacking {
+                at.on_outside(self.outside_id(n, s), false);
+            }
+        }
+        at
+    }
+
     /// Where a network interface of an instance, or an internal forwarding rule, is whose subnetwork the state does not
     /// hold.
     pub(super) fn interface(&self, nic: &'a Attrs, by: &'a Resource) -> At<'a> {

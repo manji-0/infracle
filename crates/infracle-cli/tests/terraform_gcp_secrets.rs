@@ -875,6 +875,23 @@ fn encrypted(k: &str) -> Vec<(&'static str, Vec<Value>)> {
             )],
         ),
         (
+            // The key is that of its cluster.
+            "AlloydbInstanceDbPrimary",
+            vec![
+                res(
+                    "google_alloydb_cluster.c",
+                    json!({"id": "projects/shop-prod/locations/asia-northeast1/clusters/c", "project": P,
+                           "location": "asia-northeast1", "encryption_config": [{"kms_key_name": k}]}),
+                ),
+                res(
+                    "google_alloydb_instance.db",
+                    json!({"id": "projects/shop-prod/locations/asia-northeast1/clusters/c/instances/db",
+                           "cluster": "projects/shop-prod/locations/asia-northeast1/clusters/c",
+                           "instance_type": "PRIMARY", "availability_type": "ZONAL"}),
+                ),
+            ],
+        ),
+        (
             "InstanceApp",
             vec![instance(json!({"boot_disk": [{"kms_key_self_link": k}]}))],
         ),

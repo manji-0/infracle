@@ -10,6 +10,7 @@
 // make a right that may be denied look proven (docs/permission-questions.md, Decision 2).
 #![deny(unused_must_use, clippy::let_underscore_must_use)]
 
+mod alloydb;
 mod bucket_names;
 mod build;
 mod channels;

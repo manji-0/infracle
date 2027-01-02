@@ -11,6 +11,7 @@ def camel(s): return ''.join(w.capitalize() for w in re.split(r'[-_]',s))
 def run(*a): q=subprocess.run([sys.argv[1],*a],capture_output=True,text=True,timeout=60); return q.returncode,q.stdout+q.stderr
 def truth(kind,true,l):
     live=[any(z not in l for z in t) for t in true]; p=all(t[0] not in l for t in true)
+    if 'pool' in kind: p=all(live) # any node serves
     return all(live), p and all(live), p
 def one(seed):
     kind,multi,whole,R,zn,rs,true,shown,named,name=gen(seed,PZ); shown=[[z and z[-1] for z in t] for t in shown]; r=random.Random(seed*7+1)

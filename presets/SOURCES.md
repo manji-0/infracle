@@ -6,7 +6,7 @@ The 11 network presets (stage N2, docs/network.md) were fetched on 2026-12-04 an
 
 The 3 Cloudflare presets (stage C1, docs/cloudflare.md) were read on 2026-12-04. Their quotes are copied from docs/cloudflare.md, which recorded them from the pages on that date. No script checks them, and they were not re-fetched for this table.
 
-Counts: 36 AWS + 38 GCP + 3 Cloudflare = 77 profiles (48 component, 21 role, 4 link, 4 network). Stage 2 gave 62 (29 AWS + 33 GCP; 42 component, 20 role). Stage N2 added 7 AWS and 4 GCP (3 component, 4 link, 4 network). Stage C1 added 3 Cloudflare components. P28 added 1 GCP role, `MemorystoreRedisStandardHa`, on the row of `MemorystoreRedisStandard` (section 3).
+Counts: 36 AWS + 40 GCP + 3 Cloudflare = 79 profiles (48 component, 23 role, 4 link, 4 network). Stage 2 gave 62 (29 AWS + 33 GCP; 42 component, 20 role). Stage N2 added 7 AWS and 4 GCP (3 component, 4 link, 4 network). Stage C1 added 3 Cloudflare components. P28 added 1 GCP role, `MemorystoreRedisStandardHa`, on the row of `MemorystoreRedisStandard` (section 3). P85 added 2 GCP roles, `AlloyDbHa` and `AlloyDbReadPool`, whose quotes were fetched and checked on 2027-01-02.
 
 Conventions:
 
@@ -57,6 +57,8 @@ Conventions:
 | gcp.CloudDns | component | Cloud DNS | 100 | dns | https://cloud.google.com/dns/sla | “the Covered Service will provide a Monthly Uptime Percentage of Serving DNS queries from at least one of the Google managed Authoritative Name Servers to Customer of 100%” | Response to domain queries from at least one of the authoritative name servers |
 | gcp.CloudSqlEnterprisePlusHa | role | Cloud SQL Enterprise Plus (HA または 2 ノード以上の読み取りプール) | 99.99 | — | https://cloud.google.com/sql/sla | “Cloud SQL Enterprise Plus edition with high availability (HA) or read pool with at least 2 nodes >=99.99%” … “per Instance” | per Instance |
 | gcp.CloudSqlEnterpriseHa | role | Cloud SQL Enterprise (HA) | 99.95 | — | https://cloud.google.com/sql/sla | “Cloud SQL Enterprise edition with high availability (HA) >=99.95%” … “per Instance” | per Instance |
+| gcp.AlloyDbHa | role | AlloyDB for PostgreSQL (HA のプライマリ) | 99.99 | — | https://cloud.google.com/alloydb/sla | “AlloyDB for PostgreSQL with high availability (HA) enabled 99.99%” … “per Project per Region” | per Project per Region |
+| gcp.AlloyDbReadPool | role | AlloyDB for PostgreSQL (2 ノード以上の読み取りプール) | 99.99 | — | https://cloud.google.com/alloydb/sla | “AlloyDB for PostgreSQL with high availability (HA) enabled 99.99%” … “per Project per Region” | per Project per Region |
 | gcp.SpannerRegional | component | Spanner リージョン インスタンス | 99.99 | rdbms | https://cloud.google.com/spanner/sla | “Cloud Spanner - Regional Instance >= 99.99%” … “per Project per Region” | per Project per Region |
 | gcp.SpannerDualRegion | role | Spanner デュアルリージョン インスタンス | 99.999 | — | https://cloud.google.com/spanner/sla | “Cloud Spanner - Dual-Regional Instance >= 99.999%” … “per Project per Region” | per Project per Region |
 | gcp.SpannerMultiRegion | role | Spanner マルチリージョン インスタンス | 99.999 | — | https://cloud.google.com/spanner/sla | “Cloud Spanner - Multi-Regional Instance >= 99.999%” … “per Project per Region” | per Project per Region |
@@ -205,6 +207,7 @@ Added 2026-12-09 (P28):
 | Constraint | Presets | Basis |
 |---|---|---|
 | `mode: "failover"` | gcp.MemorystoreRedisStandardHa | quote: “If the primary instance fails, then the instance fails over automatically to a replica.” (https://docs.cloud.google.com/memorystore/docs/redis/high-availability-for-memorystore-for-redis) |
+| `mode: "failover"` | gcp.AlloyDbHa | quote: “If the active node becomes unavailable, AlloyDB automatically fails over to the standby node, typically within 60 seconds.” (https://docs.cloud.google.com/alloydb/docs/overview) |
 
 Added 2026-12-10 (P30). `slaAcross = "zone"`: the role's `sla` holds only for members in two or more zones and `needs` 1 ([presets.md](../docs/presets.md#conditions-of-a-role-sla)). The second quote of each row is the page's definition of downtime:
 
@@ -218,6 +221,7 @@ Added 2026-12-10 (P30). `slaAcross = "zone"`: the role's `sla` holds only for me
 | `slaAcross = "zone"` | aws.ElastiCacheCrossAz | quote: “is deployed in at least two separate Availability Zones (AZs) within the same AWS region”; “the cluster has no external connectivity.” (https://aws.amazon.com/elasticache/sla/) |
 | `slaAcross = "zone"` | gcp.GceMultiZone, gcp.GceMultiZoneStandardTier | quote: “instances are placed across two or more Zones in the same Region”; “with respect to Instances in Multiple Zones, all applicable running instances.” (https://cloud.google.com/compute/sla) |
 | `slaAcross = "zone"` | gcp.CloudSqlEnterpriseHa, gcp.CloudSqlEnterprisePlusHa | quote: “Shared-core Instances, single-zone Instances, and read pools with 1 node are excluded from the Covered Service.”; “all Valid Requests to a Cloud SQL Instance with high availability fail” (https://cloud.google.com/sql/sla) |
+| `slaAcross = "zone"` | gcp.AlloyDbHa, gcp.AlloyDbReadPool | quote: “"Multi-zone Instance" means an AlloyDB for PostgreSQL primary instance with high availability or an AlloyDB for PostgreSQL read pool instance with at least two nodes.”; “all connection requests to an AlloyDB for PostgreSQL Instance with high availability fail” (https://cloud.google.com/alloydb/sla) |
 | `slaAcross = "zone"` | gcp.GkeAutopilotPodsMultiZone | quote: “where pods are scheduled across two or more Zones in the same Region”; “loss of Autopilot Cluster (control plane) connectivity to all applicable running pod instances.” (https://cloud.google.com/kubernetes-engine/sla) |
 | `slaAcross = "zone"` | gcp.MemorystoreMemcached | quote: “all requests fail on all the nodes in an instance, when nodes are distributed across two or more zones.” (https://cloud.google.com/memorystore/sla) |
 | `slaAcross = "zone"` | gcp.MemorystoreClusterMultiZone | name: “Multi-Zone Memorystore for Redis Cluster with High Availability (HA)”; the page does not define Multi-Zone (https://cloud.google.com/memorystore/sla) |
@@ -228,13 +232,14 @@ No condition, with the reason: aws.ElbMultiAz (“enabled in two or more AZs” 
 
 <!-- constrained-by ../docs/terraform.md#t5-managed-data-stores -->
 
-`infracle import terraform` writes a `switchover` that the state does not hold for some failover roles (docs/terraform.md, interpretations in T1 and T5). The figure is the vendor's typical failover time, not an upper bound, and the generated file says so in a `// note:`. These are the pages it comes from. All four were fetched on 2026-12-09, and each quote was checked as a verbatim substring of the page text (tags stripped, whitespace collapsed).
+`infracle import terraform` writes a `switchover` that the state does not hold for some failover roles (docs/terraform.md, interpretations in T1 and T5). The figure is the vendor's typical failover time, not an upper bound, and the generated file says so in a `// note:`. These are the pages it comes from. The first four were fetched on 2026-12-09 and that of AlloyDB on 2027-01-02, and each quote was checked as a verbatim substring of the page text (tags stripped, whitespace collapsed).
 
 | Generated role | `switchover` | source | verbatim (page text) |
 |---|---|---|---|
 | aws.RdsMultiAz (`aws_db_instance`, `multi_az`) | 120s | https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.Failover.html | “Failover times are typically 60–120 seconds.” |
 | aws.AuroraMultiAz, or a plain failover `Role` (`aws_rds_cluster`) | 60s | https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.AuroraHighAvailability.html | “However, service is typically restored in less than 60 seconds, and often less than 30 seconds.” |
 | gcp.MemorystoreRedisStandardHa (`google_redis_instance`, `STANDARD_HA`) | 30s | https://docs.cloud.google.com/memorystore/docs/redis/high-availability-for-memorystore-for-redis | “The instance is unavailable for an average of 30 seconds during automated repairs, and 15 seconds for maintenance events.” |
+| gcp.AlloyDbHa, or a plain failover `Role` (`google_alloydb_instance`, `REGIONAL`) | 60s | https://docs.cloud.google.com/alloydb/docs/overview | “If the active node becomes unavailable, AlloyDB automatically fails over to the standby node, typically within 60 seconds.” |
 | aws.ElastiCacheMultiAz, or a plain failover `Role` (`aws_elasticache_replication_group`) | none written | https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/AutoFailover.html | “Writes can resume as soon as the promotion process is complete, typically just a few seconds.” “A few seconds” is not a figure, so no `switchover` is written and `check` stops with `SwitchoverMissing` until the model writes one |
 
-The replication mode the generator writes rests on the same pages. Aurora: “When data is written to the primary DB instance, Aurora synchronously replicates the data across Availability Zones to six storage nodes associated with your cluster volume.” (so `"sync"`, although “Aurora Replicas use asynchronous replication”: a promoted replica reads the shared volume). Memorystore: “Because of the asynchronous nature of the Redis replication protocol, acknowledged writes might be lost during a failover.” (so `"async"`).
+The replication mode the generator writes rests on the same pages. Aurora: “When data is written to the primary DB instance, Aurora synchronously replicates the data across Availability Zones to six storage nodes associated with your cluster volume.” (so `"sync"`, although “Aurora Replicas use asynchronous replication”: a promoted replica reads the shared volume). Memorystore: “Because of the asynchronous nature of the Redis replication protocol, acknowledged writes might be lost during a failover.” (so `"async"`). AlloyDB: “No data loss occurs during failover due to synchronous WAL writes to the regional log persistor.” (so `"sync"`; https://docs.cloud.google.com/alloydb/docs/high-availability).

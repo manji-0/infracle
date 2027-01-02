@@ -90,7 +90,7 @@ A placement or parent constraint (`in:`, `partOf:`) also requires the field. A d
 | `type: "..."` | All component and link presets. `Network` has no `type` | Mixing up kinds, such as writing `type: "rdbms"` on `Ec2Instance` |
 | `in: Zone` | Components that run in one zone: `Ec2Instance`, `ElbSingleAz`, `RdsSingleAz`, `AuroraSingleAz`, `ElastiCacheSingleAz`, `S3ExpressOneZone`, `S3OneZoneIa`, `EcsTask`, `GceInstance`, `GceMemoryOptimizedInstance`, `GcsRapidZonal`, `GkeZonalControlPlane`, `MemorystoreClusterSingleZone`. Network: aws `Subnet` | Placing a zone-level component in a region and missing the zone outage |
 | `in: Region` | Components that are regional: `DynamoDb`, `ElastiCacheServerless`, `S3Standard`, `S3StandardIa`, `Lambda`, `ApiGateway`, `Sqs`, `Sns`, `EksControlPlane`, `EksProvisionedControlPlane`, `SpannerRegional`, `GcsStandardRegional`, `GcsColdRegional`, `CloudRun`, `CloudRunGpuZonalRedundancy`, `CloudFunctions`, `FirestoreRegional`, `CloudNat`. Network: aws `Vpc`, `InternetGateway`, `TransitGateway`, `TransitGatewayMultiAz`, `TransitGatewayNetwork`, `TransitGatewayMultiAzNetwork`, `SiteToSiteVpn`; gcp `Subnetwork`, `HaVpn`, `ClassicVpn` | Placing a regional component in a zone and wrongly judging that one zone outage stops it |
-| `mode: "failover"` | Roles with one write target that switch to a standby: `RdsMultiAz`, `AuroraMultiAz`, `CloudSqlEnterpriseHa`, `MemorystoreRedisStandardHa` | Calculating a failover configuration as redundancy where everyone runs at once. A declaration that omits `mode` gets `"failover"` |
+| `mode: "failover"` | Roles with one write target that switch to a standby: `RdsMultiAz`, `AuroraMultiAz`, `CloudSqlEnterpriseHa`, `MemorystoreRedisStandardHa`, `AlloyDbHa` | Calculating a failover configuration as redundancy where everyone runs at once. A declaration that omits `mode` gets `"failover"` |
 | `partOf: <type>` | aws `Subnet` (`Vpc`), gcp `Subnetwork` (`VpcNetwork`) | Giving a subnet a parent of another kind of network. A `Network` meant as a VPC is stopped by the name difference |
 
 These presets carry no placement constraint.
@@ -124,6 +124,7 @@ Otherwise `check` warns `SlaConditionUnmet` and the members count with their own
 |---|---|
 | `Ec2MultiAz`, `EcsMultiAz`, `GceMultiZone`, `GceMultiZoneStandardTier`, `GkeAutopilotPodsMultiZone` | All instances (tasks, pods) across two or more zones; down when all of them are |
 | `AuroraMultiAz`, `ElastiCacheMultiAz`, `ElastiCacheCrossAz`, `MemorystoreMemcached` | Nodes in two or more zones |
+| `AlloyDbHa`, `AlloyDbReadPool` | A primary with its standby in another zone, or a read pool of two nodes or more. The page calls both "Multi-zone Instance" |
 | `RdsMultiAz`, `CloudSqlEnterpriseHa`, `CloudSqlEnterprisePlusHa` | The Multi-AZ option or HA: a standby in another zone. Cloud SQL excludes "single-zone Instances" |
 | `MemorystoreClusterMultiZone` | The product name ("Multi-Zone"); the page does not define it |
 

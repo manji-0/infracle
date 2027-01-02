@@ -605,7 +605,7 @@ By [Decision 16](./guardrail-import.md#decision-16-which-deeds-a-guardrails-deny
 
 **Where a grant attaches.** The `_iam_member`, `_iam_binding` and `_iam_policy` of a secret, a regional secret, a key and a key ring are read, with those of the project, the folder and the organization. A grant on a ring reaches every key of it, and a grant on a key does not reach the ring. A name may hold the project's ID or its number.
 
-**Data under a key.** `encryptedWith` holds the customer key of a bucket and its objects, a Cloud SQL instance, a topic, a secret, a Memorystore instance, a machine and its disks, a Cloud Run service and a function. It is always `[K]`, never `[caller(K)]`: a service agent uses the key. Who deletes the key deletes the data. A key that is no resource of the state leaves a note.
+**Data under a key.** `encryptedWith` holds the customer key of a bucket and its objects, a Cloud SQL instance, a topic, a secret, a Memorystore instance, an AlloyDB instance (the key of its cluster), a machine and its disks, a Cloud Run service and a function. It is always `[K]`, never `[caller(K)]`: a service agent uses the key. Who deletes the key deletes the data. A key that is no resource of the state leaves a note.
 
 **What a secret holds.** The [rules of P50d](#implemented-p50d) hold, with these differences.
 

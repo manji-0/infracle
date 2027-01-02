@@ -3,9 +3,11 @@ import itertools,os,random,json,re,subprocess
 Z='acd'
 SETS=[''.join(s) for k in(1,2) for s in itertools.combinations(Z,k)]
 def res(t,n,x): return {"address":f"{t}.{n}","mode":"managed","type":t,"name":n,"provider_name":"registry.terraform.io/hashicorp/"+t.split('_')[0].replace('aws','aws'),"values":x}
-def gen(seed,pz=.35):
+KINDS=['sql','sql1','redis','redis1','flat','single','nofail','shards']
+ALLOYDB=['alloy','alloy1','pool','pool1']
+def gen(seed,pz=.35,kinds=KINDS):
     # `pz` is the chance that the state holds a zone
-    r=random.Random(seed); kind=r.choice(['sql','sql1','redis','redis1','flat','single','nofail','shards']); aws=kind in('flat','single','nofail','shards')
+    r=random.Random(seed); kind=r.choice(kinds); aws=kind in('flat','single','nofail','shards')
     R='ap-northeast-1' if aws else 'asia-northeast1'; zn=(lambda z:R+z) if aws else (lambda z:R+'-'+z)
     rs=[]
     hide=lambda z: zn(z) if r.random()<pz else None
@@ -41,7 +43,19 @@ def gen(seed,pz=.35):
         elif kind=='sql1': true=[t[:1]]; shown=[[None]]
         elif kind=='redis': true=[t]; shown=[[hide(t[0]),hide(t[1])]]
         else: true=[t[:1]]; shown=[[None]]
-        if 'sql' in kind:
+        if kind in ALLOYDB:
+            # the nodes of a pool are in two zones or more, and the state has their number alone
+            n=r.randint(2,9) if kind=='pool' else 2 if kind=='alloy' else 1
+            while True:
+                t=[r.choice(Z) for _ in range(n)]
+                if n==1 or len(set(t))>1: break
+            true=[t]; asked=hide(t[0]) if kind=='alloy1' else None; shown=[[asked]+[None]*(min(n,2)-1)]
+            C=f"projects/p/locations/{R}/clusters/c"; pool='pool' in kind
+            rs.append(res("google_alloydb_cluster","c",{"id":C,"name":C,"location":R,"project":"p","network_config":[{"network":"projects/p/global/networks/n"}]}))
+            # the zone that a redundant instance was asked for says nothing of where it is
+            zone=asked or (zn(r.choice(Z)) if kind=='alloy' and r.random()<.5 else None)
+            rs.append(res("google_alloydb_instance","c",{"id":C+"/instances/c","name":C+"/instances/c","cluster":C,"instance_type":"READ_POOL" if pool else "PRIMARY","availability_type":None if pool else "REGIONAL" if kind=='alloy' else "ZONAL","gce_zone":zone,"read_pool_config":[{"node_count":n}] if pool else []})); name='AlloydbInstanceC'
+        elif 'sql' in kind:
             lp=[{"zone":shown[0][0] or "","secondary_zone":(shown[0]+[None])[1] or ""}] if r.random()<.5 or any(shown[0]) else []
             rs.append(res("google_sql_database_instance","c",{"id":"c","name":"c","region":R,"database_version":"MYSQL_8_0","settings":[{"availability_type":"REGIONAL" if kind=='sql' else "ZONAL","edition":"ENTERPRISE","location_preference":lp,"ip_configuration":[{"ipv4_enabled":True}]}]})); name='SqlDatabaseInstanceC'
         else:

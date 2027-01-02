@@ -37,6 +37,8 @@ pub enum Preset {
     CloudSqlEnterpriseHa,
     CloudSqlEnterprisePlusHa,
     MemorystoreRedisStandardHa,
+    AlloyDbHa,
+    AlloyDbReadPool,
     CloudRun,
     CloudFunctions,
     BusinessProxy,
@@ -48,7 +50,7 @@ pub enum Preset {
 pub const MODULES: [&str; 3] = ["aws", "gcp", "cloudflare"];
 
 impl Preset {
-    pub const ALL: [Preset; 33] = [
+    pub const ALL: [Preset; 35] = [
         Preset::Vpc,
         Preset::Subnet,
         Preset::InternetGateway,
@@ -77,6 +79,8 @@ impl Preset {
         Preset::CloudSqlEnterpriseHa,
         Preset::CloudSqlEnterprisePlusHa,
         Preset::MemorystoreRedisStandardHa,
+        Preset::AlloyDbHa,
+        Preset::AlloyDbReadPool,
         Preset::CloudRun,
         Preset::CloudFunctions,
         Preset::BusinessProxy,
@@ -96,6 +100,8 @@ impl Preset {
     pub const AURORA: &'static [Preset] = &[Preset::AuroraMultiAz];
     pub const ELASTICACHE: &'static [Preset] = &[Preset::ElastiCacheMultiAz];
     pub const MEMORYSTORE: &'static [Preset] = &[Preset::MemorystoreRedisStandardHa];
+    /// The same of an AlloyDB instance.
+    pub const ALLOYDB: &'static [Preset] = &[Preset::AlloyDbHa, Preset::AlloyDbReadPool];
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -127,6 +133,8 @@ impl Preset {
             Preset::CloudSqlEnterpriseHa => "CloudSqlEnterpriseHa",
             Preset::CloudSqlEnterprisePlusHa => "CloudSqlEnterprisePlusHa",
             Preset::MemorystoreRedisStandardHa => "MemorystoreRedisStandardHa",
+            Preset::AlloyDbHa => "AlloyDbHa",
+            Preset::AlloyDbReadPool => "AlloyDbReadPool",
             Preset::CloudRun => "CloudRun",
             Preset::CloudFunctions => "CloudFunctions",
             Preset::BusinessProxy => "BusinessProxy",
@@ -166,6 +174,8 @@ impl Preset {
             | Preset::CloudSqlEnterpriseHa
             | Preset::CloudSqlEnterprisePlusHa
             | Preset::MemorystoreRedisStandardHa
+            | Preset::AlloyDbHa
+            | Preset::AlloyDbReadPool
             | Preset::CloudRun
             | Preset::CloudFunctions => "gcp",
             Preset::BusinessProxy | Preset::EnterpriseProxy | Preset::R2 => "cloudflare",
@@ -240,7 +250,9 @@ impl Preset {
             | Preset::ElastiCacheMultiAz
             | Preset::CloudSqlEnterpriseHa
             | Preset::CloudSqlEnterprisePlusHa
-            | Preset::MemorystoreRedisStandardHa => Kind::Role,
+            | Preset::MemorystoreRedisStandardHa
+            | Preset::AlloyDbHa
+            | Preset::AlloyDbReadPool => Kind::Role,
         }
     }
 }

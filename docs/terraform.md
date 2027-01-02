@@ -1116,6 +1116,37 @@ The table above left these points open. The implementation reads them as below.
 - A generated half of a sample does not check alone, since the ElastiCache role waits for the `switchover` its intent writes. The test walkers of the language server and of the core skip a generated file outside a model directory, as `common::sample_models` already did.
 - In `samples/terraform-memorystore/`, `drift` reported the hand-written Cloud Run member of the backend service until P54d, which reads the serverless endpoint group. Now nothing differs.
 
+### AlloyDB
+
+<!-- constrained-by #t5-managed-data-stores -->
+<!-- constrained-by #what-a-state-only-names -->
+<!-- constrained-by ./unknown-placement.md -->
+
+Until P85 the import listed `google_alloydb_instance` and `google_alloydb_cluster` as not modeled. Each **instance** is now a role of its own, as each has an address of its own: a service that reads from a read pool requires the role of the pool. The cluster gives its instances their network, their region and their key.
+
+| `google_alloydb_instance` | Generated role | Members |
+|---|---|---|
+| `PRIMARY`, `availability_type` `REGIONAL` | `AlloyDbHa`, `needs: 1`, `switchover: 60s`, `replication: "sync"`, `apart: "zone"` | `Primary` and `Standby` |
+| `SECONDARY`, `REGIONAL` | `Role`, `mode: "failover"`, else the same. The SLA names the primary and the read pools | The same |
+| `PRIMARY` or `SECONDARY`, any other `availability_type`, or none | `Role`, `needs: 1`, `replication: "none"` | `Primary` |
+| `READ_POOL` with 2 nodes or more | `AlloyDbReadPool`, `needs: 1`, `apart: "zone"` | `Node1` and `Node2`, for any number of nodes |
+| `READ_POOL` with one node, or without a `node_count` | `Role`, `needs: 1` | `Node1` |
+
+- **One vCPU:** [Google leaves such an instance out of the SLA](https://docs.cloud.google.com/alloydb/docs/reference/operational-guidelines), so its role is a plain `Role`. It is read from `cpu_count`, or from a `machine_type` that ends in `-1`.
+- **Zones:** the state has none but `gce_zone`, which is what a basic instance asked for. With a standby it is not read: [the two nodes are in different zones](https://docs.cloud.google.com/alloydb/docs/high-availability) and swap at a failover. Every other node is `in: oneOf(<region>)` ([the rule](#a-part-whose-zone-the-state-does-not-hold)). Whoever knows the zones writes them in an `override`, which `drift` takes.
+- **A read pool of more than two nodes** is written as two nodes that are not in one zone. Google says no more of them than that they are in two zones at least, and a part for each would pass the [limit of placements](./unknown-placement.md). A loss of both parts, or of two zones, may then be survived where the model does not say so. A `// note:` gives the number.
+- **A read pool is not a standby.** It is in no failover of the primary, and nothing says that it needs the primary: Google writes that read pools "run independently of the primary instance" and stay online during its failover. What they do through a long outage of a basic primary is not documented.
+- **No loss at a failover:** the log is written synchronously to the whole region, hence `"sync"`. The 60 seconds are [typical](https://docs.cloud.google.com/alloydb/docs/overview), not a bound, and a `// note:` says so.
+- **A stopped instance** (`activation_policy` `NEVER`, or `state` `STOPPED` or `STOPPING`) has parts that do not fulfil it. `check` then says `RoleUnderfilled`, as for a target group without a member.
+- **Network:** that of `network_config` of the cluster, or its `network` from before 6.0 of the provider. An instance is behind a peering of its own, as Cloud SQL is, so no other peering gets to it. A network by the number of a project that the state does not hold is `uncertain(...)`.
+- **Private Service Connect:** it is in the network of each endpoint that the state shows: a `consumer_network` of `psc_auto_connections`, or a `google_compute_forwarding_rule` whose `target` is the `service_attachment_link`. Such an endpoint is [not reached across a peering](https://docs.cloud.google.com/alloydb/docs/configure-private-service-connect) either.
+- **Where the state does not say the network,** as without the cluster or an endpoint, it is `uncertain(...)` in every network of the state, also of another project, since a cluster may be in a Shared VPC. An attacker uses it and no flow does. A `// note:` says so.
+- **Public address:** `enable_public_ip` is `Internet` in `attaches`, as for Cloud SQL, whatever `authorized_external_networks` holds.
+- **Rights are not read:** what a role of AlloyDB or a basic role such as `roles/editor` lets an account do to an instance, nor its logins (`google_alloydb_user`, `initial_user`). `cannot(App, "delete", <a node>)` is then a false `met`. A `// note:` says so where the state has IAM. A Memorystore instance has the same gap, without the note.
+- **Not read either:** its backups, the replication from a primary cluster to a secondary one (a `// note:`), an outbound public address, and that an endpoint without global access serves one region.
+
+**Measured.** [`prototype/placement/imported.py`](../prototype/placement/imported.py) with `alloydb`: on 300 random instances of four kinds, no verdict on the loss of a zone or of two was false, and of 1,206 placements written by hand `drift` refused those, and only those, that the state does not allow. [`prototype/forwarding/gcp_peering.py`](../prototype/forwarding/gcp_peering.py): on 300 random configurations, whole and with a network, a subnetwork, a peering, a connector or a cluster missing, no `met` and no flow was false.
+
 ## Permission sets (P45)
 
 <!-- derived-from ./iam-import.md#design -->

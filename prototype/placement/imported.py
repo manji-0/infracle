@@ -1,7 +1,7 @@
 """What the import writes for the random stores of `stores.py` (docs/unknown-placement.md, stage 3), against the placement
 that each was made from, and against every placement that its state allows, each written out as a model of its own.
 
-usage: python3 prototype/placement/imported.py target/release/infracle 300 [chance that the state holds a zone, 0.35]
+usage: python3 prototype/placement/imported.py target/release/infracle 300 [chance that the state holds a zone, 0.35] [alloydb]
 
 - verdicts: of the generated file, against the truth. A false one may come only from a cache whose primary has moved (Decision 4).
 - drift: none for the file as it is written. For zones written in an `override`, a finding or an error of `check` if and
@@ -9,7 +9,7 @@ usage: python3 prototype/placement/imported.py target/release/infracle 300 [chan
 """
 import sys,re,json,os,itertools,collections,random,tempfile,concurrent.futures as c
 import cases
-from stores import gen,SETS,Z
+from stores import gen,SETS,Z,KINDS,ALLOYDB
 S=tempfile.mkdtemp()
 run=cases.run
 def allowed(kind,multi,whole,shown,G):
@@ -22,7 +22,7 @@ def allowed(kind,multi,whole,shown,G):
         out.append({tuple(sorted(p)) for p in opts})
     return out
 def one(seed):
-    kind,multi,whole,R,zn,rs,true,shown,named,name=gen(seed,PZ); r=random.Random(seed*7+1)
+    kind,multi,whole,R,zn,rs,true,shown,named,name=gen(seed,PZ,MIX); r=random.Random(seed*7+1)
     shown=[[z and z[-1] for z in t] for t in shown]
     asked=true
     if kind in('sql','flat','shards'): true=[[t[i]]+t[:i]+t[i+1:] for t in true for i in [r.randrange(len(t)) if r.random()<.5 else 0]]
@@ -34,7 +34,7 @@ def one(seed):
     zd={z:(re.search(r'const (\w+): Zone = \{ label: "'+zn(z)+'"',t) or [0,None])[1] for z in Z}; zone=lambda z:zd[z] or reg+z.upper()+'x'
     body={n:b for n,b in re.findall(r'const (\w+): \w+ = ([^\n]*)',t)}
     parts=[n for n,_ in re.findall(r'const (\w+): (Component|ElastiCacheSingleAz) = ',t) if n.startswith(nm)]
-    fos=[n for n,b in re.findall(r'const (\w+): (?:Role|ElastiCacheMultiAz|CloudSql\w+|Memorystore\w+) = ([^\n]*)',t) if 'mode: "failover"' in b or re.search(r'const '+n+r': (ElastiCacheMultiAz|CloudSql|Memorystore\w+Ha)',t)]
+    fos=[n for n,b in re.findall(r'const (\w+): (?:Role|ElastiCacheMultiAz|CloudSql\w+|Memorystore\w+|AlloyDb\w+) = ([^\n]*)',t) if 'mode: "failover"' in b or re.search(r'const '+n+r': (ElastiCacheMultiAz|CloudSql|Memorystore\w+Ha|AlloyDbHa)',t)]
     i='extends "./g.infra"\n'+''.join(f'override {zd[z]} {{ maxRepair: 1h }}\n' if zd[z] else f'const {zone(z)}: Zone = {{ label: "{zn(z)}", in: {reg}, maxRepair: 1h }}\n' for z in Z)
     i+=''.join(f'override {n} {{ switchover: 30s{", maxLag: 60s" if "async" in body[n] else ""}  }}\n' for n in fos); q=nm; asked=i
     if kind=='sql1': q='Solo'; asked+=f'const Solo: Role = {{ label: "s", needs: 1, replication: "none" }}\noverride {nm} {{ fulfils: [Solo] }}\n'
@@ -61,6 +61,7 @@ def one(seed):
     return seed,kind,true,shown,got,bad,n,moved
 if __name__=='__main__':
     PZ=float(sys.argv[3]) if len(sys.argv)>3 else .35
+    MIX=ALLOYDB if 'alloydb' in sys.argv else KINDS
     with c.ThreadPoolExecutor(8) as e: X=list(e.map(one,range(int(sys.argv[2]))))
     C=collections.Counter(); wrong=collections.Counter(); n=0
     for seed,kind,true,shown,got,bad,tried,moved in X:

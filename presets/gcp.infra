@@ -72,6 +72,21 @@ export interface CloudSqlEnterpriseHa extends Role {
   source = "https://cloud.google.com/sql/sla"
   asOf = "2026-12-03"
 }
+export interface AlloyDbHa extends Role {
+  label = "AlloyDB for PostgreSQL (HA のプライマリ)"
+  sla = 99.99
+  slaAcross = "zone"
+  mode: "failover"
+  source = "https://cloud.google.com/alloydb/sla"
+  asOf = "2027-01-02"
+}
+export interface AlloyDbReadPool extends Role {
+  label = "AlloyDB for PostgreSQL (2 ノード以上の読み取りプール)"
+  sla = 99.99
+  slaAcross = "zone"
+  source = "https://cloud.google.com/alloydb/sla"
+  asOf = "2027-01-02"
+}
 export interface SpannerRegional extends Component {
   label = "Spanner リージョン インスタンス"
   type: "rdbms"

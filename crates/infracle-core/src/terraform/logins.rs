@@ -2,6 +2,7 @@
 //! [`secrets`](super::secrets) found it: the `unlocks` of each secret, and the login of each database
 //! some secret opens. A secret of one cloud may open a database of the other, so this is done once.
 
+use super::alloydb;
 use super::build::{base_name, Pass};
 use super::iam_sets::{Draft, Item, Outside};
 use super::messaging::Notes;
@@ -52,6 +53,15 @@ pub(super) fn write(
     });
     for (address, text) in &unlocks.notes {
         notes.gave(address, text.clone());
+    }
+    for r in p.ids.of_type(alloydb::INSTANCE) {
+        if google_iam {
+            notes.less(
+                &r.address,
+                "what a role of AlloyDB or a basic role lets an account do to it is not read, nor its logins, so a check \
+                 that an account cannot read, write or delete it may be `met` where one can",
+            );
+        }
     }
     let identity = |l: &Login| match l {
         Login::Database(a) => Identity::Credential(login_label(a)),
