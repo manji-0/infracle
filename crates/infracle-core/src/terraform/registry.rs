@@ -880,7 +880,7 @@ fn outside_gateway(
 }
 
 /// The id of the route table that the state associates with `subnet`.
-fn table_of<'a>(ids: &Ids<'a>, subnet: &Resource) -> Option<&'a str> {
+pub(super) fn table_of<'a>(ids: &Ids<'a>, subnet: &Resource) -> Option<&'a str> {
     let links = ids.of_type("aws_route_table_association").iter();
     let mut own =
         links.filter(|l| subnet.id().is_some() && l.attrs.text("subnet_id") == subnet.id());
@@ -983,7 +983,8 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
             subnet.address
         ));
     }
-    let propagated = hybrid::propagation(p, subnet, table_id, table_resource);
+    let by_bgp = hybrid::propagation(p, subnet);
+    let propagated = hybrid::propagated(p, subnet);
     let table = table_resource.map(|t| t.attrs.blocks("route"));
     let separate = ids
         .of_type("aws_route")
@@ -998,6 +999,7 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
         .map(|r| route_of(r))
         .filter(|(cidr, _)| cidr.ipv4)
         .map(|(cidr, target)| (cidr.text, target))
+        .chain(propagated.iter().map(|(cidr, id)| (*cidr, Some(*id))))
         .collect();
 
     let mut entries: Vec<RouteEntry> = Vec::new();
@@ -1075,6 +1077,12 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
         });
         placed.push(at);
     }
+    for (i, (cidr, id)) in propagated.iter().enumerate() {
+        if let Some(gateway) = ids.by_id(id) {
+            entries.extend(hybrid::route(p, subnet, cidr, gateway, &ipv4));
+            placed.resize(entries.len(), ipv4.len() - propagated.len() + i);
+        }
+    }
     for (net, entry) in prefixes::decided(subnet, &entries, p) {
         let is_it = |(cidr, _): &(&str, _)| V4::parse(cidr) == Some(net);
         let at = ipv4.iter().position(is_it).unwrap_or(ipv4.len());
@@ -1109,7 +1117,7 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
             }
         ));
     }
-    entries.into_iter().chain(propagated).collect()
+    entries.into_iter().chain(by_bgp).collect()
 }
 
 /// The destination of a route as written in the state, and whether it is an IPv4 CIDR.

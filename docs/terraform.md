@@ -254,7 +254,7 @@ Listing a link as a path hop because it "can probably be used" would claim redun
 | `aws_ec2_transit_gateway_route_table` (network form) | One `Network` per zone, `partOf` the gateway, with `routes` | `transit_gateway_id` |
 | `aws_ec2_transit_gateway_vpc_attachment` (network form) | One `Link` per zone: `type: "attachment"`, `partOf` the gateway, `between: [Vpc, Gateway]`, `entersAt: [table copy, subnet in that zone]`. One `Link` with no zone in appliance mode | `subnet_ids`, `vpc_id`, `appliance_mode_support`, the two default-table flags |
 | `aws_ec2_transit_gateway_route`, `aws_ec2_transit_gateway_route_table_association`, `aws_ec2_transit_gateway_route_table_propagation` | Folded into the tables' `routes` and the attachments' `entersAt` | `destination_cidr_block`, `blackhole`, `transit_gateway_attachment_id`, `transit_gateway_route_table_id` |
-| `aws_vpn_gateway_route_propagation`, `propagating_vgws` of a route table | Creates nothing. Left in a `// note:` | |
+| `aws_vpn_gateway_route_propagation`, `propagating_vgws` of a route table | Folded into the subnet's `routes` ([below](#routes-that-a-vpn-gateway-propagates)) | `route_table_id`, `vpn_gateway_id` |
 
 ### Language additions
 
@@ -309,7 +309,7 @@ The key is chosen only from the networks on the side the target can deliver to. 
 | Transit Gateway (network form) | The subnet's VPC's attachment copy for the subnet's zone | Association |
 
 - **A BGP connection is not written as a path hop** (except the single-connection case above), because the state does not say which destinations it advertises. The link declaration is still written, so the user can add it to a route table. A `// note:` prompts for this.
-- **Propagated routes are not modeled.** The destinations of routes from `propagating_vgws` or `aws_vpn_gateway_route_propagation` are not in the state. A `// note:` remains for each subnet.
+- **Propagated routes** of static connections are read since P81, and those of BGP are `uncertain(...)` ([below](#routes-that-a-vpn-gateway-propagates)).
 - **Transit Gateway conditions:** (1) The default association and propagation of the Transit Gateway are `enable`. (2) Every attachment of the gateway has association and propagation to the default route table set to `true`. A missing value counts as unproven. (3) The state has no route table, route, association, or propagation resource of this gateway. Then the default route table makes all attachments reach each other, and the gateway is one component (the component form). Each gateway is decided on its own resources. If any condition fails, the gateway is written in the network form ([Transit Gateway route tables](#transit-gateway-route-tables-p41)).
 - **Source zone of a Transit Gateway:** If no subnet of an attachment in the same VPC is in the subnet's zone, the Transit Gateway is unreachable from that subnet. The route is not modeled and a `// note:` remains.
 
@@ -373,9 +373,26 @@ A VPN gateway hands on [only what a static route or BGP tells it](https://docs.a
 - **BGP** is as before: the gateway's only connection is assumed to carry the route, and beside others it is `uncertain(...)`, unless a static route carries the destination. Then it may be added by hand.
 - **`drift`:** a file from before P80 is drift where its table has such a route: import it again.
 
-Not seen, each of which may be a false `met`: a VPN connection that the state does not hold, a route that a VPN gateway propagates into a table, static ones included, and a connection on a Transit Gateway.
+Not seen, each of which may be a false `met`: a VPN connection that the state does not hold, and a connection on a Transit Gateway.
 
 **Measured** with `prototype/forwarding/prefixes.py` on 1,500 random networks with up to three connections, where BGP may not carry it: false `met` verdicts about an attacker to on-premises go from 287 to 0, and the destinations with other hops than the connections that carry them from 349 to 0. On 600 networks each with one resource missing (the seven kinds of [P79](#peerings-and-nat-gateways-by-longest-prefix), a VPN connection or a customer gateway), no pair that the import had before goes from a right `unmet` to a false `met`. Those to on-premises that are left, before and now: 91 and 7 without the table of a subnet, 104 and 6 without a NAT gateway, 79 and 2 without its subnet, 76 and 20 without a VPN connection, 40 and 16 without a customer gateway, and none without a VPC, a peering or an attachment. The checker takes the standing in of a shorter static route for granted, so it does not test that reading. The import of the 36 tracked states is the same, to the character.
+
+### Routes that a VPN gateway propagates
+
+<!-- constrained-by #static-routes-of-a-vpn -->
+
+A route table may take the routes of a VPN gateway by itself (`propagating_vgws`, or `aws_vpn_gateway_route_propagation`). The `route` attribute of the state leaves them out. Until P81 the import wrote a `// note:` alone, and an attacker on such a subnet did not get to on-premises: a false `met`.
+
+- **Static routes** of the gateway's connections are in the state, and [AWS propagates them](https://docs.aws.amazon.com/vpn/latest/s2svpn/SetUpVPNConnections.html). Each is read as a route of the table, by longest prefix with the others. [A route of the table with the same destination comes first](https://docs.aws.amazon.com/vpc/latest/userguide/route-tables-priority.html), and [the local route comes before all](https://docs.aws.amazon.com/vpn/latest/s2svpn/vpn-route-priority.html), "even if the propagated routes are more specific".
+- **BGP and dedicated lines:** which destinations they bring is not in the state. The whole [far side](#link-far-end) is a key with each such connection as `uncertain(...)`, as in `VpnGatewayVgw: uncertain(VpnConnectionBackup)`: an attacker may get to any destination behind it, and no flow does. The `// note:` stays. To settle it, write the key of a destination by hand, as before, or `routes` without the mark.
+- **Behind a NAT gateway** whose own subnet takes routes by BGP, the destination of a route to that NAT gateway gets a network of its own (`Cidr192_168_0_0_16: NatGatewayN`), as BGP may bring it or a part of it, also beside a default route. An attacker may get there, and no flow does.
+- **`drift`:** a file from before P81 is drift where a static route is propagated, or where a key for a destination by a NAT gateway is new: import it again. One without the `uncertain(...)` is not.
+- **A broader route that gets there for sure**, such as a default route to a NAT gateway whose subnet has a route to the VPN gateway, gets a key for the destination (`Cidr192_168_1_0_24: NatGatewayN`), so that the `uncertain(...)` does not hide it: the packets get there by either.
+- **A gateway attached to another VPC** propagates nothing, as the API refuses it.
+
+The key for the whole far side is too wide where the table sends a destination behind it elsewhere, and no other key says so: an attacker is still read as getting there. A static route `0.0.0.0/0` that is propagated is a destination behind the gateway, and not a way to the Internet through on-premises, which may be a false `met`. A connection that AWS reports as down propagates nothing, and is read as if it did.
+
+**Measured** with `prototype/forwarding/prefixes.py` on 1,500 random networks where half of the subnets beside a VPN gateway take its routes: false `met` verdicts about an attacker to on-premises go from 412 to 0, and the destinations with other hops than the connections that carry them from 434 to 0. On 1,000 more, where BGP brings routes that the state does not show, they go from 311 to 0. On 400 networks each with one of the nine kinds of resource missing, and on 200 each where BGP brings such routes too, no pair that the import had right becomes a false `met`, a flow without a way, or a way that is not there. Two pairs become too wide, both without the table of a subnet. Of the 36 tracked states one changes: `hybrid.tfstate.json` gets the key for its BGP connection and its dedicated line.
 
 ### Transit Gateway route tables (P41)
 

@@ -190,10 +190,14 @@ class Gen(Hybrid):
     def route_table(self, sn, rid, entries):
         if rid is not None:
             rt = next(r for r in self.s.of_type("aws_route_table") if r["values"]["id"] == rid)
+            unread = []  # a connection with BGP may carry anything behind the gateway
             for g in sorted(set(rt["values"].get("propagating_vgws") or []) | self.propagated.get(rid, set())):
                 gw = self.s.by_id.get(g)
                 self.notes.append(f"{tf(sn)}: routes propagated from {gw['address'] if gw else g} "
                                   "are not in the state; write their keys by hand")
+                hops = [f"uncertain({self.name(c)})" for c, static in self.conns.get(g, []) if static is None]
+                if hops:
+                    unread.append(f"{self.far[g]}: {hops[0] if len(hops) == 1 else '[' + ', '.join(hops) + ']'}")
         if rid is None:
             self.notes.append(f"{tf(sn)}: no route table association; the VPC main route table "
                               "is not in the state, so the subnet has no routes")
@@ -231,7 +235,7 @@ class Gen(Hybrid):
                 out.append(f"{name}: {hs[0]}")
             else:
                 self.notes.append(f"{tf(sn)}: routes to {name} go by different hops; neither is written")
-        keys = out
+        keys = out + unread
         return (f"routes: {{ {', '.join(keys)} }}" if keys else None), public
 
     def compute(self):

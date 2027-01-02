@@ -3,7 +3,7 @@
 //! made without an AWS account.
 
 mod common;
-use common::unmarked::{plain, unmarked};
+use common::unmarked::{unmarked, with_hops_marked};
 use common::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -244,7 +244,7 @@ fn assert_matches_prototype(
     );
     let run = infracle(&["import", "terraform", &state.display().to_string()]);
     assert_eq!(run.code, 0);
-    let (rust, rust_comments) = shared(&without_groups(&plain(&run.stdout)));
+    let (rust, rust_comments) = shared(&without_groups(&with_hops_marked(&run.stdout)));
     assert_eq!(prototype.len(), decls, "the declarations of the prototype");
     assert_eq!(
         rust.keys().collect::<Vec<_>>(),

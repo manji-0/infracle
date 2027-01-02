@@ -9,7 +9,8 @@
 //! same answer.
 
 use super::build::{require, BuildError, Ids, Pass, Piece};
-use super::registry::{route_of, routes_from};
+use super::prefixes;
+use super::registry::{route_of, routes_from, table_of};
 use super::skeleton::{Field, Identity, Preset, RouteEntry, RouteKey, Target, Ty};
 use super::state::{Address, Resource};
 use super::tgw::{self, Form, V4};
@@ -735,7 +736,7 @@ pub(super) fn vpc_of<'a>(p: &Pass<'a>, gateway: &Resource) -> Option<&'a str> {
 
 /// The destinations behind the VPN gateway `gateway` that have a network of their own, in the order found: each that a
 /// table of a subnet sends to a gateway on the same far side, and each static route that is a part of one that no
-/// connection carries whole.
+/// connection carries whole. And each that a table sends to a NAT gateway whose own table may take it from BGP.
 pub(super) fn destinations(p: &Pass<'_>, gateway: &Resource) -> Vec<(String, V4)> {
     let (ids, hy) = (p.ids, p.hybrid);
     let far = far_side(p, gateway);
@@ -746,9 +747,23 @@ pub(super) fn destinations(p: &Pass<'_>, gateway: &Resource) -> Vec<(String, V4)
         }
     };
     for subnet in ids.of_type("aws_subnet") {
-        for route in routes_from(ids, subnet) {
-            let (to, target) = route_of(route);
-            let target = target.and_then(|t| ids.by_id(t));
+        let routes = routes_from(ids, subnet).into_iter().map(route_of);
+        let routes = routes.filter_map(|(to, target)| Some((to.text, target?)));
+        for (to, target) in routes.chain(propagated(p, subnet)) {
+            let target = ids.by_id(target);
+            let nat = target.filter(|t| t.tf_type == "aws_nat_gateway");
+            if let Some((nat, net)) = nat.zip(V4::parse(to)).filter(|_| far.is_some()) {
+                let brings = |on: &Resource| {
+                    let may = |id: &&str| {
+                        ids.by_id(id).is_some_and(|g| far_side(p, g) == far)
+                            && may_propagate(p, on, id, net)
+                    };
+                    propagating(p, on).iter().any(may)
+                };
+                if (prefixes::sent_through(p, nat, net).into_iter()).any(brings) {
+                    add(&mut out, to);
+                }
+            }
             let Some(g) = target.and_then(|t| hy.gateway_index(t)) else {
                 continue;
             };
@@ -756,12 +771,12 @@ pub(super) fn destinations(p: &Pass<'_>, gateway: &Resource) -> Vec<(String, V4)
             if !is_own || far.is_none() || far_side(p, hy.gateways[g].resource) != far {
                 continue;
             }
-            add(&mut out, to.text);
+            add(&mut out, to);
             let conns = hy.conns_of(g);
-            let Some(whole) = V4::parse(to.text) else {
+            let Some(whole) = V4::parse(to) else {
                 continue;
             };
-            if conns.iter().any(|c| c.carries_statically(to.text)) {
+            if conns.iter().any(|c| c.carries_statically(to)) {
                 continue;
             }
             for part in conns.iter().flat_map(|c| c.statics()) {
@@ -975,54 +990,109 @@ fn via_transit_gateway(
     keys.into_iter().map(entry).collect()
 }
 
-/// Notes that routes propagated from VPN gateways are not in the state, and returns, for each
-/// such gateway with a far side, the hops a hand-written key behind that side may have: the
-/// gateway's connections. The entries have no hops, so they are never written.
-pub(super) fn propagation(
-    p: &mut Pass<'_>,
-    subnet: &Resource,
-    table: &str,
-    table_resource: Option<&Resource>,
-) -> Vec<RouteEntry> {
-    let ids = p.ids;
-    let mut gateways: BTreeSet<&str> = table_resource
-        .map(|t| t.attrs.texts("propagating_vgws"))
-        .unwrap_or_default()
-        .into_iter()
+/// The ids of the VPN gateways that propagate their routes into the table of `subnet`. One that is attached to another
+/// VPC does not: AWS refuses it.
+fn propagating<'a>(p: &Pass<'a>, subnet: &Resource) -> BTreeSet<&'a str> {
+    let (ids, hy) = (p.ids, p.hybrid);
+    let Some(table) = table_of(ids, subnet) else {
+        return BTreeSet::new();
+    };
+    let held = ids.by_id(table);
+    let held = held.filter(|t| t.tf_type == "aws_route_table");
+    let inside = held.map(|t| t.attrs.texts("propagating_vgws"));
+    let beside = ids.of_type("aws_vpn_gateway_route_propagation").iter();
+    let beside = beside.filter(|r| r.attrs.text("route_table_id") == Some(table));
+    let beside = beside.filter_map(|r| r.attrs.text("vpn_gateway_id"));
+    let is_elsewhere = |id: &&str| {
+        let gateway = ids.by_id(id).and_then(|r| hy.gateway_index(r));
+        gateway.is_some_and(|g| hy.gateways[g].vpc.id() != subnet.attrs.text("vpc_id"))
+    };
+    let all = inside.into_iter().flatten().chain(beside);
+    all.filter(|id| !is_elsewhere(id)).collect()
+}
+
+/// The routes that a VPN gateway propagates into the table of `subnet` for the static routes of its connections, each
+/// with the id of the gateway. "If the destination of a propagated route is identical to the destination of a static
+/// route, the static route takes priority", and "the local route is most preferred even if the propagated routes are
+/// more specific". What BGP propagates is not in the state ([`propagation`]).
+pub(super) fn propagated<'a>(p: &Pass<'a>, subnet: &Resource) -> Vec<(&'a str, &'a str)> {
+    let (ids, hy) = (p.ids, p.hybrid);
+    let local = local_of(p, subnet);
+    let mut taken: Vec<V4> = (routes_from(ids, subnet).into_iter())
+        .filter_map(|r| V4::parse(route_of(r).0.text))
         .collect();
-    for prop in ids.of_type("aws_vpn_gateway_route_propagation") {
-        if prop.attrs.text("route_table_id") == Some(table) {
-            gateways.extend(prop.attrs.text("vpn_gateway_id"));
+    let mut out = Vec::new();
+    for id in propagating(p, subnet) {
+        let Some(g) = ids.by_id(id).and_then(|r| hy.gateway_index(r)) else {
+            continue;
+        };
+        for cidr in hy.conns_of(g).into_iter().flat_map(|c| c.statics()) {
+            let Some(net) = V4::parse(cidr) else {
+                continue;
+            };
+            if !local.is_some_and(|l| l.covers(net)) && !taken.contains(&net) {
+                taken.push(net);
+                out.push((*cidr, id));
+            }
         }
     }
+    out
+}
+
+/// The range of the VPC of `subnet`, whose route comes before any that is propagated.
+fn local_of(p: &Pass<'_>, subnet: &Resource) -> Option<V4> {
+    let own = p.ids.by_id(subnet.attrs.text("vpc_id")?)?;
+    V4::parse(own.attrs.text("cidr_block")?)
+}
+
+/// Whether the VPN gateway `id` may propagate a route for `net`, or a part of it, into the table of `subnet` that the
+/// state does not show.
+pub(super) fn may_propagate(p: &Pass<'_>, subnet: &Resource, id: &str, net: V4) -> bool {
     let hy = p.hybrid;
+    let gateway = p.ids.by_id(id).and_then(|r| hy.gateway_index(r));
+    !local_of(p, subnet).is_some_and(|l| l.covers(net))
+        && propagating(p, subnet).contains(id)
+        && gateway.is_some_and(|g| hy.conns_of(g).iter().any(|c| c.is_dynamic()))
+}
+
+/// For each VPN gateway that propagates into the table of `subnet`, what the state does not show: a connection with BGP,
+/// or a dedicated line, may carry any destination behind the gateway, so the whole far side has each as `uncertain(...)`.
+/// Notes that, and returns too the hops that a hand-written key behind that side may have: the gateway's connections.
+/// Those entries have no hops, so they are never written.
+pub(super) fn propagation(p: &mut Pass<'_>, subnet: &Resource) -> Vec<RouteEntry> {
+    let (ids, hy) = (p.ids, p.hybrid);
     let mut entries = Vec::new();
-    for g in gateways {
+    for g in propagating(p, subnet) {
         let resource = ids.by_id(g);
-        let name = resource.map_or_else(|| g.to_string(), |r| r.address.to_string());
-        p.note(format!(
-            "{}: routes propagated from {name} are not in the state; write their keys by hand",
-            subnet.address
-        ));
-        let Some(i) = resource.and_then(|r| hy.gateway_index(r)) else {
+        let gateway = resource.and_then(|r| hy.gateway_index(r));
+        let conns = gateway.map(|i| hy.conns_of(i)).unwrap_or_default();
+        let address = |c: &&Conn| c.resource.address.clone();
+        let dynamic: Vec<Address> =
+            (conns.iter().filter(|c| c.is_dynamic()).map(address)).collect();
+        if conns.is_empty() || !dynamic.is_empty() {
+            let name = resource.map_or_else(|| g.to_string(), |r| r.address.to_string());
+            p.note(format!(
+                "{}: routes propagated from {name} are not in the state; write their keys by hand",
+                subnet.address
+            ));
+        }
+        let Some(far) = gateway.and_then(|i| hy.far_of(i)) else {
             continue;
         };
-        let Some(far) = hy.far_of(i) else {
-            continue;
-        };
-        entries.push(RouteEntry {
-            key: RouteKey::Propagated {
-                far: far.resource.address.clone(),
-            },
-            hops: Vec::new(),
+        let far = far.resource.address.clone();
+        let entry = |key, hops: Vec<Identity>, may_add| RouteEntry {
+            key,
+            unread: !hops.is_empty(),
+            hops,
             drop: false,
-            may_add: hy
-                .conns_of(i)
-                .iter()
-                .map(|c| c.resource.address.clone())
-                .collect(),
-            unread: false,
-        });
+            may_add,
+        };
+        if !dynamic.is_empty() {
+            let hops = dynamic.into_iter().map(Identity::Resource).collect();
+            entries.push(entry(RouteKey::Network(far.clone()), hops, Vec::new()));
+        }
+        let all = conns.iter().map(address).collect();
+        entries.push(entry(RouteKey::Propagated { far }, Vec::new(), all));
     }
     entries
 }

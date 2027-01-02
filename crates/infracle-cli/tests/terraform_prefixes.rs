@@ -82,6 +82,14 @@ impl World {
         self
     }
 
+    /// The VPN gateway `gateway` propagates into the table of `subnet`.
+    fn propagate(mut self, subnet: &str, gateway: &str) -> World {
+        let address = format!("aws_route_table.{subnet}");
+        let table = self.resources.iter_mut().find(|r| r["address"] == *address);
+        table.unwrap()["values"]["propagating_vgws"] = json!([gateway]);
+        self
+    }
+
     /// The import passes `check`, and nothing drifts from the state.
     fn import(self) -> Imported {
         let state = json!({"format_version": "1.0", "terraform_version": "1.9.0",
@@ -759,4 +767,174 @@ fn a_destination_is_shared_by_the_gateways_of_one_far_side() {
             .import();
         assert_eq!(found.routes("SubnetAp"), expected, "{customer}");
     }
+}
+
+#[test]
+fn a_vpn_gateway_propagates_the_static_routes_of_its_connections() {
+    type Routes<'r> = &'r [(&'r str, &'r str)];
+    let whole = "Cidr192_168_0_0_16: VpnConnectionV";
+    let world = |routes: Routes<'_>| World::new("private", &[("ap", routes)]);
+    for (routes, expected) in [
+        (&[][..], whole.to_string()),
+        // "the static route takes priority", and a longer prefix before it.
+        (&[("192.168.0.0/16", "pcx-ab")], String::new()),
+        (&[("192.0.0.0/8", "pcx-ab")], whole.to_string()),
+        (
+            &[("10.0.0.0/8", "pcx-ab")],
+            format!("VpcB: VpcPeeringConnectionAb, {whole}"),
+        ),
+    ] {
+        let found = world(routes).propagate("ap", "vgw-a").import();
+        assert_eq!(found.routes("SubnetAp"), expected, "{routes:?}");
+        assert!(
+            !found.text.contains("routes propagated from"),
+            "{}",
+            found.text
+        );
+        let there = ["Cidr192_168_0_0_16"];
+        if expected.contains(whole) {
+            assert_eq!(
+                found.reached("SubnetAp", &there),
+                (there.to_vec(), there.to_vec())
+            );
+            let said = found.drift("override SubnetAp { routes: {} }");
+            assert!(said.contains("[DriftMismatch]: `SubnetAp`"), "{said}");
+        }
+    }
+    // As a resource of its own, and not into the table of another VPC.
+    let beside = json!({"id": "p", "route_table_id": "rtb-ap", "vpn_gateway_id": "vgw-a"});
+    let found = world(&[])
+        .with("aws_vpn_gateway_route_propagation.p", beside)
+        .import();
+    assert_eq!(found.routes("SubnetAp"), whole);
+    let found = world(&[]).propagate("bp", "vgw-a").import();
+    assert_eq!(found.routes("SubnetBp"), "");
+    // "the local route is most preferred even if the propagated routes are more specific"
+    let inside = vpn("vpn-2", "cgw-1", "vgw-a", Some(&["10.1.5.0/24"]));
+    let found = world(&[])
+        .with("aws_vpn_connection.w", inside)
+        .propagate("ap", "vgw-a")
+        .import();
+    assert_eq!(found.routes("SubnetAp"), whole);
+    // A NAT gateway sends on by them.
+    let found = world(&[("192.0.0.0/8", "nat-1")])
+        .propagate("an", "vgw-a")
+        .import();
+    assert_eq!(found.routes("SubnetAp"), "Cidr192_168_0_0_16: NatGatewayN");
+}
+
+#[test]
+fn what_bgp_propagates_may_be_any_destination_behind_the_gateway() {
+    let bgp = |tables: &[(&str, &[(&str, &str)])]| {
+        let world = World::new("private", tables).without("aws_vpn_connection.v");
+        world.with("aws_vpn_connection.w", vpn("vpn-2", "cgw-1", "vgw-a", None))
+    };
+    let may = "VpnGatewayG: uncertain(VpnConnectionW)";
+    let there = ["Cidr192_168_1_0_24"];
+    let found = bgp(&[("an", &[("192.168.1.0/24", "vgw-a")])])
+        .propagate("ap", "vgw-a")
+        .import();
+    assert_eq!(found.routes("SubnetAp"), may);
+    found.notes("aws_subnet.ap: routes propagated from aws_vpn_gateway.g are not in the state");
+    assert_eq!(found.reached("SubnetAp", &there), (there.to_vec(), vec![]));
+    // The user knows the destination, or that there is none.
+    for (written, drifts) in [
+        ("Cidr192_168_1_0_24: VpnConnectionW", false),
+        ("VpnGatewayG: VpnConnectionW", false),
+        ("VpnGatewayG: InternetGatewayA", true),
+    ] {
+        let said = found.drift(&format!("override SubnetAp {{ routes: {{ {written} }} }}"));
+        assert_eq!(
+            said.contains("[DriftMismatch]: `SubnetAp`"),
+            drifts,
+            "{written}: {said}"
+        );
+    }
+    assert!(!found
+        .drift("override SubnetAp { routes: {} }")
+        .contains("DriftMismatch"));
+    // Behind a NAT gateway: the packets go there, and may get on.
+    let far = json!({"id": "subnet-az", "vpc_id": "vpc-a", "availability_zone": "ap-northeast-1a", "cidr_block": "10.1.250.0/24"});
+    let table = json!({"id": "rtb-az", "vpc_id": "vpc-a", "route": [{"cidr_block": "192.168.1.0/24", "gateway_id": "vgw-a"}]});
+    let link = json!({"id": "as-az", "subnet_id": "subnet-az", "route_table_id": "rtb-az"});
+    let found = bgp(&[("ap", &[("192.168.0.0/16", "nat-1")])])
+        .with("aws_subnet.az", far)
+        .with("aws_route_table.az", table)
+        .with("aws_route_table_association.az", link)
+        .propagate("an", "vgw-a")
+        .import();
+    assert_eq!(
+        found.routes("SubnetAp"),
+        "Cidr192_168_0_0_16: NatGatewayN, Cidr192_168_1_0_24: NatGatewayN"
+    );
+    assert_eq!(found.reached("SubnetAp", &there), (there.to_vec(), vec![]));
+    // Also where no table names the destination, and beside a default route, which BGP comes before.
+    let there = ["Cidr192_168_0_0_16"];
+    let out: &[(&str, &str)] = &[("0.0.0.0/0", "igw-a")];
+    for own in [&[][..], out] {
+        let found = bgp(&[("ap", &[("192.168.0.0/16", "nat-1")]), ("an", own)])
+            .propagate("an", "vgw-a")
+            .import();
+        assert_eq!(
+            found.routes("SubnetAp"),
+            "Cidr192_168_0_0_16: NatGatewayN",
+            "{own:?}"
+        );
+        assert_eq!(
+            found.reached("SubnetAp", &there),
+            (there.to_vec(), vec![]),
+            "{own:?}"
+        );
+    }
+    // By two NAT gateways.
+    let far = json!({"id": "subnet-az", "vpc_id": "vpc-a", "availability_zone": "ap-northeast-1a", "cidr_block": "10.1.250.0/24"});
+    let table =
+        json!({"id": "rtb-az", "vpc_id": "vpc-a", "route": [], "propagating_vgws": ["vgw-a"]});
+    let link = json!({"id": "as-az", "subnet_id": "subnet-az", "route_table_id": "rtb-az"});
+    let second = json!({"id": "nat-2", "subnet_id": "subnet-az", "connectivity_type": "private"});
+    let found = bgp(&[
+        ("ap", &[("192.168.0.0/16", "nat-1")]),
+        ("an", &[("192.0.0.0/8", "nat-2")]),
+    ])
+    .with("aws_subnet.az", far)
+    .with("aws_route_table.az", table)
+    .with("aws_route_table_association.az", link)
+    .with("aws_nat_gateway.second", second)
+    .import();
+    assert_eq!(found.reached("SubnetAp", &there), (there.to_vec(), vec![]));
+    // A broader route that gets there for sure is not hidden by what BGP may bring.
+    let there = ["Cidr192_168_1_0_24"];
+    let found = bgp(&[
+        ("ap", &[("0.0.0.0/0", "nat-1")]),
+        ("an", &[("192.168.1.0/24", "vgw-a")]),
+    ])
+    .propagate("ap", "vgw-a")
+    .import();
+    assert_eq!(
+        found.reached("SubnetAp", &there),
+        (there.to_vec(), there.to_vec())
+    );
+    assert!(
+        found
+            .routes("SubnetAp")
+            .contains("Cidr192_168_1_0_24: NatGatewayN, VpnGatewayG: uncertain(VpnConnectionW)"),
+        "{}",
+        found.text
+    );
+    // The local route comes before BGP, and a gateway of another VPC brings nothing.
+    let found = bgp(&[
+        ("ap", &[("10.1.5.0/24", "nat-1")]),
+        ("an", &[("10.0.0.0/8", "vgw-a")]),
+    ])
+    .propagate("an", "vgw-a")
+    .import();
+    assert!(!found.text.contains("Cidr10_1_5_0_24"), "{}", found.text);
+    found.notes("10.1.5.0/24 is the longest prefix of no network in the state that it leads to");
+    // Nor is the default route a destination behind it.
+    let found = bgp(&[("ap", &[("0.0.0.0/0", "nat-1")])])
+        .propagate("an", "vgw-a")
+        .import();
+    assert!(!found.text.contains("Cidr0_0_0_0_0"), "{}", found.text);
+    let found = bgp(&[]).propagate("bp", "vgw-a").import();
+    assert_eq!(found.routes("SubnetBp"), "");
 }

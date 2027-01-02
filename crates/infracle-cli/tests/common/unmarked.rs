@@ -54,6 +54,11 @@ pub fn plain(text: &str) -> String {
             .any(|l| l.contains("uncertain(") && !is_unread(l)),
         "{text}"
     );
+    with_hops_marked(text)
+}
+
+/// The same of a text that may have `uncertain(...)`, which stays.
+pub fn with_hops_marked(text: &str) -> String {
     let lines = text.split_inclusive('\n').filter(|l| !is_unread(l));
     lines.map(|l| l.replace(", marked: true", "")).collect()
 }

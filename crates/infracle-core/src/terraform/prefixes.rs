@@ -48,7 +48,7 @@ pub(super) fn decided(
     p: &mut Pass<'_>,
 ) -> Vec<(V4, RouteEntry)> {
     let ids = p.ids;
-    let table = table_of(subnet, ids);
+    let table = table_of(subnet, p);
     let kind = |to: Option<&str>| to.and_then(|id| ids.by_id(id)).map(|r| r.tf_type.as_str());
     let is_here = |(net, to): &(V4, Option<&str>)| match kind(*to) {
         Some("aws_vpc_peering_connection") => true,
@@ -66,7 +66,7 @@ pub(super) fn decided(
     }
     let default_to = table.iter().find(|(n, _)| n.is_everything());
     let default_to = default_to.and_then(|(_, to)| *to);
-    let gateway_drops = gateway_drops(default_to, ids);
+    let gateway_drops = gateway_drops(default_to, p);
     if gateway_drops {
         p.use_internet();
         p.note(format!(
@@ -138,7 +138,10 @@ pub(super) fn decided(
                 continue;
             };
             let says_so = |e: &RouteEntry| !e.drop && !e.unread && e.hops == [by.clone()];
-            if !broader.iter().any(|(e, _)| says_so(e)) && !own.iter().any(says_so) {
+            // What BGP may bring hides the broader route, and the packets get there by either.
+            let is_hidden = matches!(&dest.at, At::Behind(id) if hybrid::may_propagate(p, subnet, id, dest.net));
+            let is_said = !is_hidden && broader.iter().any(|(e, _)| says_so(e));
+            if !is_said && !own.iter().any(says_so) {
                 out.push((net, entry(dest.key, Some(by))));
             }
             continue;
@@ -236,7 +239,8 @@ fn entry(key: RouteKey, hop: Option<Identity>) -> RouteEntry {
     }
 }
 
-fn table_of<'a>(subnet: &Resource, ids: &Ids<'a>) -> Table<'a> {
+fn table_of<'a>(subnet: &Resource, p: &Pass<'a>) -> Table<'a> {
+    let ids = p.ids;
     let own = subnet.attrs.text("vpc_id").and_then(|v| ids.by_id(v));
     let local = own
         .and_then(|v| v.attrs.text("cidr_block"))
@@ -245,7 +249,10 @@ fn table_of<'a>(subnet: &Resource, ids: &Ids<'a>) -> Table<'a> {
         let (to, target) = route_of(r);
         Some((V4::parse(to.text)?, target))
     });
-    routes.chain(local.map(|net| (net, None))).collect()
+    let propagated = hybrid::propagated(p, subnet).into_iter();
+    let propagated = propagated.filter_map(|(to, id)| Some((V4::parse(to)?, Some(id))));
+    let local = local.map(|net| (net, None));
+    routes.chain(propagated).chain(local).collect()
 }
 
 fn longest<'a>(table: &[(V4, Option<&'a str>)], net: V4) -> Option<(V4, Option<&'a str>)> {
@@ -408,7 +415,7 @@ fn carries(
             if on.id() == subnet.id() {
                 return Leads::No;
             }
-            match longest(&table_of(on, ids), dest.net) {
+            let leads = match longest(&table_of(on, p), dest.net) {
                 Some((_, Some(to))) => carries(on, to, dest, seen, p),
                 // Its own VPC, or a route without a target.
                 Some((_, None)) => Leads::No,
@@ -416,6 +423,15 @@ fn carries(
                     DefaultRoute::Unread => Leads::Unknown,
                     _ => Leads::No,
                 },
+            };
+            // BGP may bring a longer prefix than that of the route there.
+            match &dest.at {
+                At::Behind(id)
+                    if leads == Leads::No && hybrid::may_propagate(p, on, id, dest.net) =>
+                {
+                    Leads::Unknown
+                }
+                _ => leads,
             }
         }
         _ => Leads::Unknown,
@@ -434,6 +450,19 @@ fn behind<'a>(nat: &Resource, seen: &mut Vec<String>, ids: &Ids<'a>) -> Option<&
     Some(on)
 }
 
+/// The subnets that a packet for `net` passes from the NAT gateway `nat` on, each that of a NAT gateway.
+pub(super) fn sent_through<'a>(p: &Pass<'a>, nat: &Resource, net: V4) -> Vec<&'a Resource> {
+    let (mut seen, mut out) = (Vec::new(), Vec::new());
+    let mut next = behind(nat, &mut seen, p.ids);
+    while let Some(on) = next {
+        out.push(on);
+        let to = longest(&table_of(on, p), net).and_then(|(_, to)| p.ids.by_id(to?));
+        let nat = to.filter(|t| t.tf_type == "aws_nat_gateway");
+        next = nat.and_then(|nat| behind(nat, &mut seen, p.ids));
+    }
+    out
+}
+
 fn is_private(nat: Option<&str>, ids: &Ids<'_>) -> bool {
     let nat = nat.and_then(|id| ids.by_id(id));
     nat.is_some_and(|n| n.attrs.text("connectivity_type") == Some("private"))
@@ -441,7 +470,8 @@ fn is_private(nat: Option<&str>, ids: &Ids<'_>) -> bool {
 
 /// Whether the default route `to` goes to a private NAT gateway that sends on to an internet gateway. "If you route
 /// traffic from the private NAT gateway to the internet gateway, the internet gateway drops the traffic" (audit C9).
-fn gateway_drops(to: Option<&str>, ids: &Ids<'_>) -> bool {
+fn gateway_drops(to: Option<&str>, p: &Pass<'_>) -> bool {
+    let ids = p.ids;
     let nat = to
         .filter(|_| is_private(to, ids))
         .and_then(|id| ids.by_id(id));
@@ -450,7 +480,7 @@ fn gateway_drops(to: Option<&str>, ids: &Ids<'_>) -> bool {
     };
     match default_route(ids, on) {
         DefaultRoute::Gateway(_) => true,
-        DefaultRoute::Shown => is_gateway(longest(&table_of(on, ids), V4::EVERYTHING), ids),
+        DefaultRoute::Shown => is_gateway(longest(&table_of(on, p), V4::EVERYTHING), ids),
         _ => false,
     }
 }
@@ -487,7 +517,7 @@ fn gets_out(
             if on.id() == subnet.id() {
                 return false;
             }
-            match longest(&table_of(on, p.ids), V4::EVERYTHING) {
+            match longest(&table_of(on, p), V4::EVERYTHING) {
                 Some((_, Some(to))) => gets_out(on, to, private, seen, p),
                 _ => matches!(default_route(p.ids, on), DefaultRoute::Unread),
             }
