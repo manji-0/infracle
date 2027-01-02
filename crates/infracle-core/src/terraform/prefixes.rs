@@ -185,6 +185,11 @@ pub(super) fn decided(
         };
         out.push((net, found));
     }
+    for (_, e) in &out {
+        if let RouteKey::Cidr { far, cidr } = &e.key {
+            p.use_cidr(far, cidr);
+        }
+    }
     for (net, to) in table.iter().filter(|r| is_here(r)) {
         let to = to.and_then(|id| ids.by_id(id));
         let Some(to) = to.filter(|_| !decided.contains(net)) else {
@@ -289,18 +294,28 @@ fn dests(subnet: &Resource, p: &Pass<'_>) -> Vec<Dest> {
     let beside = subnets
         .iter()
         .filter(|s| own.is_some() && s.attrs.text("vpc_id") == own);
+    let gateways = ids.of_type("aws_vpn_gateway").iter();
+    for gateway in gateways.filter(|g| own.is_some() && hybrid::vpc_of(p, g) == own) {
+        let Some((far, id)) = hybrid::far_side(p, gateway).zip(gateway.id()) else {
+            continue;
+        };
+        for (cidr, net) in hybrid::destinations(p, gateway) {
+            let far = far.clone();
+            out.push(Dest {
+                key: RouteKey::Cidr { far, cidr },
+                net,
+                at: At::Behind(id.to_string()),
+                above: None,
+                is_public: false,
+            });
+        }
+    }
     for route in beside.flat_map(|s| routes_from(ids, s)) {
         let (to, target) = route_of(route);
         let Some((net, target)) = V4::parse(to.text).zip(target.and_then(|t| ids.by_id(t))) else {
             continue;
         };
         let found = match target.tf_type.as_str() {
-            "aws_vpn_gateway" => hybrid::far_side(p, target)
-                .zip(target.id())
-                .map(|(far, id)| {
-                    let cidr = to.text.to_string();
-                    (RouteKey::Cidr { far, cidr }, At::Behind(id.to_string()))
-                }),
             "aws_vpc_peering_connection" => {
                 hybrid::sides(ids, target).and_then(|s| match s.accepter {
                     Peer::Outside(id) if s.requester.id() == own => {

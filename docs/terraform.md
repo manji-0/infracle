@@ -289,7 +289,7 @@ The key is chosen only from the networks on the side the target can deliver to. 
 
 | Target | Key |
 |---|---|
-| VPN gateway | The destination CIDR network. One is made per pair of far-side network and CIDR. The name has the form `Cidr192_168_0_0_16`, and a clash gets a number (from 2). It is made even for a route with no provable hop, so the user can add a BGP link to that key |
+| VPN gateway | The destination CIDR network. One is made per pair of far-side network and CIDR. The name has the form `Cidr192_168_0_0_16`, and a clash gets a number (from 2). It is made even for a route with no provable hop, so the user can add a BGP link to that key. Since P80 a route is a key for each destination behind the gateway that it is the longest prefix for ([below](#static-routes-of-a-vpn)) |
 | Peering (peer VPC is in the state) | The peer VPC, or each subnet of it, that the route is the longest prefix for in the subnet's table ([below](#peerings-and-nat-gateways-by-longest-prefix)). A route for a part of a subnet stays in a `// note:` and is not modeled. Until P79 the destination had to equal one `cidr_block` exactly |
 | Peering (peer VPC is not in the state) | The network of the peer VPC. Peering delivers only inside the peer VPC, so any destination is in the peer VPC |
 | NAT gateway, for another destination than `0.0.0.0/0` | Each network that the route is the longest prefix for and that the NAT gateway leads to ([below](#peerings-and-nat-gateways-by-longest-prefix)) |
@@ -302,7 +302,7 @@ The key is chosen only from the networks on the side the target can deliver to. 
 
 | Target | Hop | Proof |
 |---|---|---|
-| VPN gateway | All VPN connections whose static routes contain exactly that CIDR | `routes` |
+| VPN gateway | All VPN connections with a static route that has every address of the destination ([below](#static-routes-of-a-vpn)) | `routes` |
 | VPN gateway (not settled by static routes) | If the gateway's connections are one BGP connection only, that one | No other exit exists. Advertising is an assumption, so a `// note:` says so |
 | Peering | That peering | ID |
 | Transit Gateway (component form) | The Transit Gateway, only when all the conditions below hold | Default route table |
@@ -335,7 +335,6 @@ Not seen, each of which may be a false `met`:
 - A route to a peering or a NAT gateway that the state does not hold, where no broader route leads there.
 - What a NAT gateway does whose subnet, or whose table, the state does not hold.
 - A subnet whose own table the state does not show may send to a private NAT gateway, as to a peering or a Transit Gateway. Its [`uncertain(...)` hops](#routes-that-the-state-does-not-settle) are the public NAT gateways and the internet gateway alone.
-- A route to a VPN gateway for a part of what a static route of the VPN carries, such as `192.168.1.0/24` where the VPN has `192.168.0.0/16`: the hop is not proven ([Hops](#route-rules)). This was so before P79.
 
 A peering whose `accept_status` is not `active` is read as active: the state of the requester keeps `pending-acceptance` after the other account has accepted. AWS [drops that traffic](https://docs.aws.amazon.com/vpc/latest/peering/vpc-peering-routing.html) until then.
 
@@ -344,7 +343,7 @@ A peering whose `accept_status` is not `active` is read as active: the state of 
 | | Before P79 | Now |
 |---|---|---|
 | False `met` about an attacker, to a VPC | 8,987 | 0 |
-| The same, to on-premises | 181 | 159, all of the VPN route above |
+| The same, to on-premises | 181 | 159, all of a VPN route that [P80](#static-routes-of-a-vpn) has mended since |
 | A flow with a way that it does not have | 307 | 11, all to a subnet on the Internet |
 
 With one resource missing from the state, on 600 networks each (about 54,000 pairs; the truth is the whole state):
@@ -361,6 +360,22 @@ With one resource missing from the state, on 600 networks each (about 54,000 pai
 No pair on these networks, nor on 900 others of each kind, goes from a right `unmet` to a false `met`. With a VPC missing, 24 flows get a false way that they did not have: a route to a peering with a VPC outside the state is read as leading to all of it, as before, and a NAT gateway now leads to that route.
 
 The random networks have no security group, so the source address that a NAT gateway shows is not measured here. The import of the 36 tracked states is the same as before, to the character.
+
+### Static routes of a VPN
+
+<!-- constrained-by #route-rules -->
+
+A VPN gateway hands on [only what a static route or BGP tells it](https://docs.aws.amazon.com/vpn/latest/s2svpn/vpn-route-priority.html): "Only IP prefixes that are known to the virtual private gateway, whether through BGP advertisements or a static route entry, can receive traffic from your VPC." Until P80 a connection carried a destination only where a static route was the very same CIDR, so a table with `192.168.1.0/24` and a VPN with `192.168.0.0/16` gave a false `met` about an attacker and no way for a flow.
+
+- **The hops** are all connections with a static route that has every address of the destination. The same page says "Longest prefix match applies, if all endpoints are healthy. The health of a tunnel endpoint takes precedence over other routing attributes." So a connection with `192.168.0.0/16` stands in for one with `192.168.1.0/24` whose tunnels are down, and the two are redundant for the `/24`. That it does so between two static routes is read from that sentence; no page gives the example.
+- **A destination wider than each static route,** such as `0.0.0.0/0` or `192.0.0.0/8`: each static route that is a part of it is a network of its own, with a key. The rest has no hop, and a `// note:` names what is carried.
+- **A route is a key for each destination** that it is the longest prefix for, among those that the tables of any subnet name behind the same [far side](#link-far-end) and those of the line above. So a subnet with `192.168.0.0/16` gets to the `192.168.1.0/24` that only another subnet's table names. A NAT gateway leads to them too.
+- **BGP** is as before: the gateway's only connection is assumed to carry the route, and beside others it is `uncertain(...)`, unless a static route carries the destination. Then it may be added by hand.
+- **`drift`:** a file from before P80 is drift where its table has such a route: import it again.
+
+Not seen, each of which may be a false `met`: a VPN connection that the state does not hold, a route that a VPN gateway propagates into a table, static ones included, and a connection on a Transit Gateway.
+
+**Measured** with `prototype/forwarding/prefixes.py` on 1,500 random networks with up to three connections, where BGP may not carry it: false `met` verdicts about an attacker to on-premises go from 287 to 0, and the destinations with other hops than the connections that carry them from 349 to 0. On 600 networks each with one resource missing (the seven kinds of [P79](#peerings-and-nat-gateways-by-longest-prefix), a VPN connection or a customer gateway), no pair that the import had before goes from a right `unmet` to a false `met`. Those to on-premises that are left, before and now: 91 and 7 without the table of a subnet, 104 and 6 without a NAT gateway, 79 and 2 without its subnet, 76 and 20 without a VPN connection, 40 and 16 without a customer gateway, and none without a VPC, a peering or an attachment. The checker takes the standing in of a shorter static route for granted, so it does not test that reading. The import of the 36 tracked states is the same, to the character.
 
 ### Transit Gateway route tables (P41)
 

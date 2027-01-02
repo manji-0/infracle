@@ -599,3 +599,164 @@ fn a_transit_gateway_that_does_not_take_the_traffic_drops_it() {
     assert_eq!(found.routes("SubnetAz"), "default: NatGatewayN, VpcB: drop");
     found.reaches("SubnetAz", &[]);
 }
+
+fn vpn(id: &str, customer: &str, gateway: &str, statics: Option<&[&str]>) -> Value {
+    let routes: Vec<Value> = (statics.unwrap_or_default().iter())
+        .map(|c| json!({"destination_cidr_block": c, "source": "Static", "state": "available"}))
+        .collect();
+    json!({"id": id, "customer_gateway_id": customer, "vpn_gateway_id": gateway, "type": "ipsec.1",
+           "static_routes_only": statics.is_some(), "routes": routes})
+}
+
+/// The VPN of the world, `v`, has the static route 192.168.0.0/16.
+#[test]
+fn a_vpn_connection_carries_each_destination_that_a_static_route_of_it_has() {
+    let world = |tables: &[(&str, &[(&str, &str)])]| World::new("private", tables);
+    // A part of the static route.
+    let found = world(&[("ap", &[("192.168.1.0/24", "vgw-a")])]).import();
+    assert_eq!(
+        found.routes("SubnetAp"),
+        "Cidr192_168_1_0_24: VpnConnectionV"
+    );
+    let part = ["Cidr192_168_1_0_24"];
+    assert_eq!(
+        found.reached("SubnetAp", &part),
+        (part.to_vec(), part.to_vec())
+    );
+    // More than it: what it carries is a network of its own, and the rest goes nowhere.
+    let found = world(&[("ap", &[("192.0.0.0/8", "vgw-a")])]).import();
+    assert_eq!(
+        found.routes("SubnetAp"),
+        "Cidr192_168_0_0_16: VpnConnectionV"
+    );
+    found.notes("no connection is proven to carry all of it; static routes carry 192.168.0.0/16");
+    let both = ["Cidr192_0_0_0_8", "Cidr192_168_0_0_16"];
+    assert_eq!(
+        found.reached("SubnetAp", &both),
+        (vec![both[1]], vec![both[1]])
+    );
+    // Nothing of it.
+    let found = world(&[("ap", &[("172.16.0.0/12", "vgw-a")])]).import();
+    assert_eq!(found.routes("SubnetAp"), "");
+    found.notes("no connection is proven to carry it");
+}
+
+#[test]
+fn a_shorter_static_route_stands_in_for_a_longer_one() {
+    let second = vpn("vpn-2", "cgw-1", "vgw-a", Some(&["192.168.1.0/24"]));
+    let tables: &[(&str, &[(&str, &str)])] = &[
+        ("ap", &[("192.168.0.0/16", "vgw-a")]),
+        ("an", &[("192.168.1.0/24", "vgw-a")]),
+    ];
+    let found = World::new("private", tables)
+        .with("aws_vpn_connection.w", second)
+        .import();
+    let part = "Cidr192_168_1_0_24: [VpnConnectionV, VpnConnectionW]";
+    assert_eq!(found.routes("SubnetAn"), part);
+    // The other table names the part, and this route is the longest prefix for it too.
+    assert_eq!(
+        found.routes("SubnetAp"),
+        format!("Cidr192_168_0_0_16: VpnConnectionV, {part}")
+    );
+    for (lost, whole, part) in [
+        ("VpnConnectionV", "unmet", "met"),
+        ("VpnConnectionW", "met", "met"),
+    ] {
+        let text = format!(
+            "const TWhole: Component = {{ label: \"w\", scope: \"external\", attaches: [Cidr192_168_0_0_16] }}\n\
+             const TPart: Component = {{ label: \"p\", scope: \"external\", attaches: [Cidr192_168_1_0_24] }}\n\
+             const ToWhole: Flow = {{ label: \"tw\", from: SubnetAp, to: TWhole }}\n\
+             const ToPart: Flow = {{ label: \"tp\", from: SubnetAp, to: TPart }}\n\
+             const Whole: Service = {{ label: \"sw\", requires: [ToWhole] }}\n\
+             const Part: Service = {{ label: \"sp\", requires: [ToPart] }}\n\
+             const Lost: Scenario = {{ label: \"l\", fails: [{lost}] }}\nsurvives(Whole, Lost)\nsurvives(Part, Lost)\n"
+        );
+        let said = infracle(&["verify", &found.intent(&text)]).stdout;
+        for (service, expected) in [("Whole", whole), ("Part", part)] {
+            let line = said
+                .lines()
+                .find(|l| l.starts_with(&format!("survives({service}, Lost)")));
+            let line = line.unwrap_or_else(|| panic!("{said}"));
+            assert!(line.contains(&format!(": {expected}")), "{lost}: {line}");
+        }
+    }
+    // No table names the part, and a connection carries the whole: it is no network of its own.
+    let second = vpn("vpn-2", "cgw-1", "vgw-a", Some(&["192.168.1.0/24"]));
+    let found = World::new("private", &tables[..1])
+        .with("aws_vpn_connection.w", second)
+        .import();
+    assert_eq!(
+        found.routes("SubnetAp"),
+        "Cidr192_168_0_0_16: VpnConnectionV"
+    );
+}
+
+#[test]
+fn a_destination_behind_a_gateway_goes_by_the_longest_prefix_of_the_table() {
+    // To a peer, which hands nothing on.
+    let tables: &[(&str, &[(&str, &str)])] = &[
+        (
+            "ap",
+            &[("192.168.0.0/16", "vgw-a"), ("192.168.1.0/24", "pcx-ab")],
+        ),
+        ("an", &[("192.168.1.0/24", "vgw-a")]),
+    ];
+    let found = World::new("private", tables).import();
+    assert_eq!(
+        found.routes("SubnetAp"),
+        "Cidr192_168_0_0_16: VpnConnectionV"
+    );
+    // By a NAT gateway, as far as the table and the static route behind it go.
+    let tables: &[(&str, &[(&str, &str)])] = &[
+        ("ap", &[("192.168.0.0/16", "nat-1")]),
+        ("an", &[("192.0.0.0/8", "vgw-a")]),
+    ];
+    let found = World::new("private", tables).import();
+    assert_eq!(found.routes("SubnetAp"), "Cidr192_168_0_0_16: NatGatewayN");
+    let there = ["Cidr192_168_0_0_16"];
+    assert_eq!(
+        found.reached("SubnetAp", &there),
+        (there.to_vec(), there.to_vec())
+    );
+    // What BGP may carry beside a static route.
+    let tables: &[(&str, &[(&str, &str)])] = &[(
+        "ap",
+        &[("192.168.0.0/16", "vgw-a"), ("172.16.0.0/12", "vgw-a")],
+    )];
+    let found = World::new("private", tables)
+        .with("aws_vpn_connection.w", vpn("vpn-2", "cgw-1", "vgw-a", None))
+        .import();
+    let expected =
+        "Cidr192_168_0_0_16: VpnConnectionV, Cidr172_16_0_0_12: uncertain(VpnConnectionW)";
+    assert_eq!(found.routes("SubnetAp"), expected);
+}
+
+/// What another VPC's table names is the same place only behind the same customer gateway.
+#[test]
+fn a_destination_is_shared_by_the_gateways_of_one_far_side() {
+    for (customer, expected) in [
+        (
+            "cgw-1",
+            "Cidr192_168_0_0_16: VpnConnectionV, Cidr192_168_1_0_24: VpnConnectionV",
+        ),
+        ("cgw-2", "Cidr192_168_0_0_16: VpnConnectionV"),
+    ] {
+        let tables: &[(&str, &[(&str, &str)])] = &[
+            ("ap", &[("192.168.0.0/16", "vgw-a")]),
+            ("bp", &[("192.168.1.0/24", "vgw-b")]),
+        ];
+        let other = json!({"id": "cgw-2", "ip_address": "198.51.100.21", "type": "ipsec.1"});
+        let found = World::new("private", tables)
+            .with("aws_customer_gateway.d", other)
+            .with(
+                "aws_vpn_gateway.h",
+                json!({"id": "vgw-b", "vpc_id": "vpc-b"}),
+            )
+            .with(
+                "aws_vpn_connection.w",
+                vpn("vpn-2", customer, "vgw-b", Some(&["192.168.1.0/24"])),
+            )
+            .import();
+        assert_eq!(found.routes("SubnetAp"), expected, "{customer}");
+    }
+}

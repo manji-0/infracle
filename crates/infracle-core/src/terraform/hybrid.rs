@@ -9,9 +9,10 @@
 //! same answer.
 
 use super::build::{require, BuildError, Ids, Pass, Piece};
+use super::registry::{route_of, routes_from};
 use super::skeleton::{Field, Identity, Preset, RouteEntry, RouteKey, Target, Ty};
 use super::state::{Address, Resource};
-use super::tgw::{self, Form};
+use super::tgw::{self, Form, V4};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A VPN gateway attached to a VPC of the state.
@@ -50,8 +51,23 @@ impl Conn<'_> {
         )
     }
 
+    /// Whether a static route of it has every address of `cidr`.
     fn carries_statically(&self, cidr: &str) -> bool {
-        matches!(&self.via, Via::Vpn { static_cidrs: Some(c), .. } if c.contains(&cidr))
+        let net = V4::parse(cidr);
+        self.statics().iter().any(|c| {
+            let covers = V4::parse(c).zip(net).is_some_and(|(c, net)| c.covers(net));
+            *c == cidr || covers
+        })
+    }
+
+    fn statics(&self) -> &[&str] {
+        match &self.via {
+            Via::Vpn {
+                static_cidrs: Some(c),
+                ..
+            } => c,
+            _ => &[],
+        }
     }
 }
 
@@ -644,7 +660,7 @@ pub(super) fn route(
     table: &[(&str, Option<&str>)],
 ) -> Vec<RouteEntry> {
     match target.tf_type.as_str() {
-        "aws_vpn_gateway" => via_gateway(p, subnet, cidr, target).into_iter().collect(),
+        "aws_vpn_gateway" => via_gateway(p, subnet, cidr, target, table),
         "aws_vpc_peering_connection" => via_peering(p, subnet, cidr, target).into_iter().collect(),
         _ => {
             let hy = p.hybrid;
@@ -711,16 +727,68 @@ pub(super) fn far_side(p: &Pass<'_>, gateway: &Resource) -> Option<Address> {
     Some(far.resource.address.clone())
 }
 
+/// The id of the VPC that the VPN gateway `gateway` is attached to.
+pub(super) fn vpc_of<'a>(p: &Pass<'a>, gateway: &Resource) -> Option<&'a str> {
+    let hy = p.hybrid;
+    hy.gateways[hy.gateway_index(gateway)?].vpc.id()
+}
+
+/// The destinations behind the VPN gateway `gateway` that have a network of their own, in the order found: each that a
+/// table of a subnet sends to a gateway on the same far side, and each static route that is a part of one that no
+/// connection carries whole.
+pub(super) fn destinations(p: &Pass<'_>, gateway: &Resource) -> Vec<(String, V4)> {
+    let (ids, hy) = (p.ids, p.hybrid);
+    let far = far_side(p, gateway);
+    let mut out: Vec<(String, V4)> = Vec::new();
+    let add = |out: &mut Vec<(String, V4)>, cidr: &str| {
+        if let Some(net) = V4::parse(cidr).filter(|_| !out.iter().any(|(c, _)| c == cidr)) {
+            out.push((cidr.to_string(), net));
+        }
+    };
+    for subnet in ids.of_type("aws_subnet") {
+        for route in routes_from(ids, subnet) {
+            let (to, target) = route_of(route);
+            let target = target.and_then(|t| ids.by_id(t));
+            let Some(g) = target.and_then(|t| hy.gateway_index(t)) else {
+                continue;
+            };
+            let is_own = hy.gateways[g].vpc.id() == subnet.attrs.text("vpc_id");
+            if !is_own || far.is_none() || far_side(p, hy.gateways[g].resource) != far {
+                continue;
+            }
+            add(&mut out, to.text);
+            let conns = hy.conns_of(g);
+            let Some(whole) = V4::parse(to.text) else {
+                continue;
+            };
+            if conns.iter().any(|c| c.carries_statically(to.text)) {
+                continue;
+            }
+            for part in conns.iter().flat_map(|c| c.statics()) {
+                if V4::parse(part).is_some_and(|part| whole.covers(part)) {
+                    add(&mut out, part);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A key for the destination of the route, and one for each other destination that the route is the longest prefix for
+/// and that a connection carries. Its hops are all that do: "The health of a tunnel endpoint takes precedence over other
+/// routing attributes", so a shorter static route stands in for a longer one whose connection is down.
 fn via_gateway(
     p: &mut Pass<'_>,
     subnet: &Resource,
     cidr: &str,
     target: &Resource,
-) -> Option<RouteEntry> {
+    table: &[(&str, Option<&str>)],
+) -> Vec<RouteEntry> {
     let hy = p.hybrid;
     // A gateway with no connection, or none attached: the note is the gateway's.
-    let g = hy.gateway_index(target)?;
-    let far = hy.far_of(g)?;
+    let Some((g, far)) = hy.gateway_index(target).zip(far_side(p, target)) else {
+        return Vec::new();
+    };
     if hy.gateways[g].vpc.id() != subnet.attrs.text("vpc_id") {
         skipped(
             p,
@@ -729,74 +797,80 @@ fn via_gateway(
             target,
             "the gateway is attached to another VPC".into(),
         );
-        return None;
+        return Vec::new();
     }
-    let far = far.resource.address.clone();
-    // The destination is written even when no hop is proven, so that a BGP connection can be
-    // added to its key by hand.
-    p.use_cidr(&far, cidr);
     let conns = hy.conns_of(g);
-    let mut hops: Vec<&Conn> = conns
+    // The gateway's only connection, and a BGP one: traffic for the route can leave the gateway by no other way. That it
+    // is advertised is assumed, and noted.
+    let only = match conns.as_slice() {
+        [only] if only.is_dynamic() && matches!(only.via, Via::Vpn { .. }) => Some(*only),
+        _ => None,
+    };
+    let entry = |to: &str| {
+        let carry = conns.iter().copied().filter(|c| c.carries_statically(to));
+        let mut hops: Vec<&Conn> = only.into_iter().chain(carry).collect();
+        let dynamic = conns.iter().copied().filter(|c| c.is_dynamic());
+        let mut may_add: Vec<&Conn> = dynamic.filter(|_| only.is_none()).collect();
+        // An attacker goes by each that may carry it.
+        let unread = hops.is_empty() && !may_add.is_empty();
+        if unread {
+            hops = std::mem::take(&mut may_add);
+        }
+        let address = |c: &&Conn| c.resource.address.clone();
+        RouteEntry {
+            key: RouteKey::Cidr {
+                far: far.clone(),
+                cidr: to.to_string(),
+            },
+            hops: hops.iter().map(address).map(Identity::Resource).collect(),
+            drop: false,
+            may_add: may_add.iter().map(address).collect(),
+            unread,
+        }
+    };
+    let whole = entry(cidr);
+    let proven = |e: &RouteEntry| !e.hops.is_empty() && !e.unread;
+    let routes = tgw::routes_by(p.ids, subnet, target, table);
+    let net = V4::parse(cidr);
+    let is_by_this = |to: V4| {
+        let by = V4::longest(routes.iter().copied(), to);
+        by.is_some_and(|(by, _)| Some(by) == net)
+    };
+    let others = destinations(p, target).into_iter();
+    let others = others.filter(|(to, n)| to != cidr && is_by_this(*n));
+    let others = others.map(|(to, _)| entry(&to));
+    let others: Vec<RouteEntry> = others.filter(|e| !e.hops.is_empty()).collect();
+    let parts: Vec<&str> = others
         .iter()
-        .copied()
-        .filter(|c| c.carries_statically(cidr))
+        .filter(|e| proven(e))
+        .filter_map(|e| match &e.key {
+            RouteKey::Cidr { cidr, .. } => Some(cidr.as_str()),
+            _ => None,
+        })
         .collect();
-    let mut may_add: Vec<&Conn> = conns.iter().copied().filter(|c| c.is_dynamic()).collect();
-    let mut unread = false;
-    if hops.is_empty() {
-        match conns.as_slice() {
-            // The gateway's only connection, and a BGP one: traffic for the route can leave the
-            // gateway by no other way. That it is advertised is assumed, and noted.
-            [only]
-                if matches!(
-                    only.via,
-                    Via::Vpn {
-                        static_cidrs: None,
-                        ..
-                    }
-                ) =>
-            {
-                hops = vec![*only];
-                may_add.clear();
-                skipped(
-                    p,
-                    subnet,
-                    cidr,
-                    target,
-                    format!(
-                        "{} is the gateway's only connection; that it carries the route is assumed",
-                        only.resource.address
-                    ),
-                );
-            }
-            _ => {
-                skipped(
-                    p,
-                    subnet,
-                    cidr,
-                    target,
-                    "no connection is proven to carry it".into(),
-                );
-                // An attacker goes by each that may.
-                hops = std::mem::take(&mut may_add);
-                unread = !hops.is_empty();
-            }
+    let why = match only {
+        Some(only) => Some(format!(
+            "{} is the gateway's only connection; that it carries the route is assumed",
+            only.resource.address
+        )),
+        None if proven(&whole) => None,
+        None if parts.is_empty() => Some("no connection is proven to carry it".into()),
+        None => Some(format!(
+            "no connection is proven to carry all of it; static routes carry {}",
+            parts.join(", ")
+        )),
+    };
+    if let Some(why) = why {
+        skipped(p, subnet, cidr, target, why);
+    }
+    // The destination is written even when no hop is proven, so that a BGP connection can be added to its key by hand.
+    let all: Vec<RouteEntry> = [whole].into_iter().chain(others).collect();
+    for e in &all {
+        if let RouteKey::Cidr { far, cidr } = &e.key {
+            p.use_cidr(far, cidr);
         }
     }
-    let addresses = |cs: &[&Conn]| cs.iter().map(|c| c.resource.address.clone()).collect();
-    Some(RouteEntry {
-        key: RouteKey::Cidr {
-            far,
-            cidr: cidr.to_string(),
-        },
-        hops: hops
-            .iter()
-            .map(|c| Identity::Resource(c.resource.address.clone()))
-            .collect(),
-        drop: false,
-        may_add: addresses(&may_add),
-        unread,
-    })
+    all
 }
 
 fn via_peering(
