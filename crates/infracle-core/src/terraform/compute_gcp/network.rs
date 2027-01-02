@@ -76,6 +76,33 @@ impl<'a> Nets<'a, '_> {
         .collect()
     }
 
+    /// The name of a network that `text` of `by` gives.
+    fn network_name(text: &'a str, by: &'a Resource) -> [gcp_names::Name<'a>; 1] {
+        [gcp_names::Name::given(
+            gcp_names::Thing::Network,
+            text,
+            None,
+            Some(by),
+        )]
+    }
+
+    /// The id of the network `text` that the state does not hold, as the subnetworks of it write it.
+    fn outside_id(&self, text: &'a str, by: &'a Resource) -> String {
+        let own = Self::network_name(text, by);
+        let subnets = self.ids.of_type(SUBNETWORK).iter().copied();
+        let mut theirs = subnets.filter_map(|s| Some((s.attrs.text("network")?, s)));
+        let same = theirs
+            .find(|(t, s)| gcp_names::same(self.ids, &own, &Self::network_name(t, s)) == Same::Yes);
+        if let Some((theirs, _)) = same {
+            return path(theirs).to_string();
+        }
+        let (bare, project) = (path(text), gcp_names::project_of(self.ids, by));
+        match project.filter(|_| !bare.contains('/')) {
+            Some(project) => format!("projects/{project}/global/networks/{bare}"),
+            None => bare.to_string(),
+        }
+    }
+
     /// Beside the networks of the state: the one that `network` names, where `is_unheld`, and the subnetworks of each that
     /// it may mean.
     fn beyond(
@@ -86,51 +113,46 @@ impl<'a> Nets<'a, '_> {
         by: &'a Resource,
         is_unheld: bool,
     ) {
-        let name = |text: &'a str, by: &'a Resource| {
-            [gcp_names::Name::given(
-                gcp_names::Thing::Network,
-                text,
-                None,
-                Some(by),
-            )]
-        };
         let project = subnetwork
             .map(|s| gcp_names::Name::read(gcp_names::Thing::Subnetwork, s))
             .and_then(|s| s.project())
             .or_else(|| gcp_names::project_of(self.ids, by));
-        let mut id = None;
         for s in self.ids.of_type(SUBNETWORK).iter().copied() {
             let Some(text) = s.attrs.text("network") else {
                 continue;
             };
-            let theirs = name(text, s);
+            let theirs = Self::network_name(text, s);
             let same = match network {
-                Some(n) => gcp_names::same(self.ids, &name(n, by), &theirs),
+                Some(n) => gcp_names::same(self.ids, &Self::network_name(n, by), &theirs),
                 None => {
                     let of: Vec<&str> = theirs[0].project().into_iter().collect();
                     gcp_names::same_project(self.ids, project, &of).min(Same::Maybe)
                 }
             };
-            match same {
-                Same::Yes => id = Some(path(text).to_string()),
-                Same::Maybe => at.on(&s.address, false),
-                Same::No => {}
+            if same == Same::Maybe {
+                at.on(&s.address, false);
             }
         }
-        let Some(n) = network.filter(|_| is_unheld) else {
-            return;
-        };
-        let id = id.unwrap_or_else(|| {
-            let (bare, project) = (path(n), gcp_names::project_of(self.ids, by));
-            match project.filter(|_| !bare.contains('/')) {
-                Some(project) => format!("projects/{project}/global/networks/{bare}"),
-                None => bare.to_string(),
-            }
-        });
-        at.on_outside(id, true);
+        if let Some(n) = network.filter(|_| is_unheld) {
+            at.on_outside(self.outside_id(n, by), true);
+        }
     }
 
-    /// Where a network interface of an instance is whose subnetwork the state does not hold.
+    /// Where a service is that is in the network `text` by a peering of its own, as Cloud SQL by a private address.
+    pub(super) fn service(&self, text: &'a str, by: &'a Resource) -> At<'a> {
+        let mut at = At::default();
+        let (found, sure) = self.named(NETWORK, text, by);
+        for n in &found {
+            at.on(&n.address, sure);
+        }
+        if found.is_empty() {
+            at.on_outside(self.outside_id(text, by), true);
+        }
+        at
+    }
+
+    /// Where a network interface of an instance, or an internal forwarding rule, is whose subnetwork the state does not
+    /// hold.
     pub(super) fn interface(&self, nic: &'a Attrs, by: &'a Resource) -> At<'a> {
         let (network, subnetwork) = (nic.text("network"), nic.text("subnetwork"));
         self.card(network, subnetwork, Some(false), by).at

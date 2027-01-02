@@ -18,7 +18,7 @@ use super::iam_names::joined;
 use super::messaging::Notes;
 use super::position::{through_a_balancer, At, Position};
 use super::pubsub::first;
-use super::skeleton::{Field, Ty};
+use super::skeleton::{Field, Target, Ty};
 use super::state::{Address, Attrs, Resource};
 use network::Nets;
 use std::collections::{BTreeMap, HashSet};
@@ -110,6 +110,8 @@ pub(super) struct Computes<'a> {
     /// The networks, by address or by the id of one that the state only names, in which something may be that no
     /// subnetwork of the state shows.
     pub loose: HashSet<String>,
+    /// Those that the state only names in which a service is that no peering gets to, as a Cloud SQL instance.
+    pub services: HashSet<String>,
     /// What each is given.
     pub given: BTreeMap<&'a Address, Sources<'a>>,
     /// The templates a group of the state uses, which are read into it.
@@ -123,7 +125,43 @@ fn lacks_subnetwork(ids: &Ids<'_>, nic: &Attrs) -> bool {
     named.is_none_or(|r| r.tf_type != "google_compute_subnetwork")
 }
 
-/// Where a network interface of an instance is whose subnetwork the state does not hold.
+const SQL: &str = "google_sql_database_instance";
+const REDIS: &str = "google_redis_instance";
+const FORWARDING_RULES: [&str; 2] = [
+    "google_compute_global_forwarding_rule",
+    "google_compute_forwarding_rule",
+];
+
+/// Whether a forwarding rule is for what is in a network, and not for the Internet.
+pub(super) fn is_internal(rule: &Resource) -> bool {
+    let scheme = rule.attrs.text("load_balancing_scheme");
+    !matches!(scheme, None | Some("EXTERNAL" | "EXTERNAL_MANAGED"))
+}
+
+/// Whether an internal forwarding rule is an address of a network. One of Cloud Service Mesh is read by its proxies alone.
+pub(super) fn is_addressed(rule: &Resource) -> bool {
+    is_internal(rule) && rule.attrs.text("load_balancing_scheme") != Some("INTERNAL_SELF_MANAGED")
+}
+
+/// The network that a Cloud SQL or a Memorystore instance names, in which it has a private address.
+fn service_network(r: &Resource) -> Option<&str> {
+    if r.tf_type == REDIS {
+        return r.attrs.text("authorized_network");
+    }
+    let settings = first(&r.attrs, "settings")?;
+    first(settings, "ip_configuration")?.text("private_network")
+}
+
+/// The networks that such an instance attaches to.
+pub(super) fn attaches_of_service(r: &Resource, p: &mut Pass<'_>) -> Vec<Target> {
+    let Some(text) = service_network(r) else {
+        return Vec::new();
+    };
+    let (ids, gcp) = (p.ids, p.gcp);
+    Nets { ids, gcp }.service(text, r).targets(r, p)
+}
+
+/// Where a network interface of an instance, or an internal forwarding rule, is whose subnetwork the state does not hold.
 pub(super) fn place_of<'a>(
     ids: &'a Ids<'a>,
     gcp: &Gcp<'a>,
@@ -274,6 +312,16 @@ impl<'a> Computes<'a> {
             let cards = r.attrs.blocks("network_interface").into_iter();
             let lacking = cards.filter(|nic| lacks_subnetwork(ids, nic));
             ats.extend(lacking.map(|nic| nets.interface(nic, r)));
+        }
+        for r in ids.of_types(&FORWARDING_RULES) {
+            if is_addressed(r) && lacks_subnetwork(ids, &r.attrs) {
+                ats.push(nets.interface(&r.attrs, r));
+            }
+        }
+        for r in ids.of_types(&[SQL, REDIS]) {
+            let on = service_network(r).map(|n| nets.service(n, r));
+            let outside = on.into_iter().flat_map(|at| at.outside);
+            out.services.extend(outside.map(|(id, _)| id));
         }
         let placed = out.list.iter().filter_map(|c| c.position.at());
         for at in placed.chain(&ats).filter(|at| at.adrift) {

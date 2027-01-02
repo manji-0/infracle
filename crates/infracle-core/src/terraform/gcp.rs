@@ -64,8 +64,6 @@ const URL_MAPS: [&str; 2] = ["google_compute_url_map", "google_compute_region_ur
 
 /// The machine families Google calls memory-optimized (`GceMemoryOptimizedInstance`).
 const MEMORY_OPTIMIZED: [&str; 5] = ["m1-", "m2-", "m3-", "m4-", "x4-"];
-/// The schemes of a forwarding rule that faces the Internet.
-const EXTERNAL: [&str; 2] = ["EXTERNAL", "EXTERNAL_MANAGED"];
 /// The priority the system route to the default internet gateway has, and the one the provider
 /// gives a route that does not set its own.
 const DEFAULT_PRIORITY: i64 = 1000;
@@ -826,33 +824,41 @@ fn services_behind<'a>(r: &Resource, p: &mut Pass<'a>) -> Vec<&'a Resource> {
 /// behind them. It does not `requires` their role, as in T1.
 pub(super) fn forwarding_rule(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let global = r.tf_type == "google_compute_global_forwarding_rule";
-    let scheme = r.attrs.text("load_balancing_scheme").unwrap_or("EXTERNAL");
-    let mut attaches = Vec::new();
-    if EXTERNAL.contains(&scheme) {
-        attaches.push(Target::Internet(Proof::Proven));
+    let mut at = At::default();
+    if !compute_gcp::is_internal(r) {
         p.use_internet();
-    } else if r.attrs.text("subnetwork").is_some() {
-        if let Some(s) = resolve(p, r, &r.attrs, "subnetwork", &[SUBNETWORK]) {
-            attaches.push(Target::Resource(s.address.clone()));
-        }
     } else {
-        p.note(format!(
-            "{}: an internal forwarding rule that names no subnetwork",
-            r.address
-        ));
+        if r.attrs.text("subnetwork").is_none() {
+            p.note(format!(
+                "{}: an internal forwarding rule that names no subnetwork",
+                r.address
+            ));
+        }
+        match resolve(p, r, &r.attrs, "subnetwork", &[SUBNETWORK]) {
+            Some(s) => at.on(&s.address, true),
+            None if compute_gcp::is_addressed(r) => {
+                at.add(compute_gcp::place_of(p.ids, p.gcp, &r.attrs, r));
+            }
+            None => {}
+        }
+    }
+    for note in &at.notes {
+        p.note(format!("{}: {note}", r.address));
     }
     for service in services_behind(r, p) {
         for instance in p.gcp.members(service) {
             for nic in instance.attrs.blocks("network_interface") {
-                if let Some(s) = quiet(p.ids, nic.text("subnetwork"), &[SUBNETWORK]) {
-                    let target = Target::Resource(s.address.clone());
-                    if !attaches.contains(&target) {
-                        attaches.push(target);
-                    }
+                // Each instance has the notes on where it is.
+                match quiet(p.ids, nic.text("subnetwork"), &[SUBNETWORK]) {
+                    Some(s) => at.on(&s.address, true),
+                    None => at.add(compute_gcp::place_of(p.ids, p.gcp, nic, instance)),
                 }
             }
         }
     }
+    let internet = (!compute_gcp::is_internal(r)).then_some(Target::Internet(Proof::Proven));
+    let mut attaches: Vec<Target> = internet.into_iter().collect();
+    attaches.extend(at.targets(r, p));
     p.compare_internet(r);
     let mut fields = Vec::new();
     let preset = if global {
@@ -901,9 +907,8 @@ pub(super) fn sql_instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildEr
     let zone_of = |key: &str| location.and_then(|l| l.text(key));
     let mut attaches = Vec::new();
     if let Some(ip) = first("ip_configuration") {
-        if let Some(net) = resolve(p, r, ip, "private_network", &[NETWORK]) {
-            attaches.push(Target::Resource(net.address.clone()));
-        }
+        resolve(p, r, ip, "private_network", &[NETWORK]);
+        attaches = compute_gcp::attaches_of_service(r, p);
         if ip.flag("ipv4_enabled") == Some(true) {
             attaches.push(Target::Internet(Proof::Proven));
             p.use_internet();

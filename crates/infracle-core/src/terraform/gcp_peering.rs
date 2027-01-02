@@ -164,12 +164,20 @@ fn has_loose(p: &Pass<'_>, net: &Resource) -> bool {
 }
 
 /// The `partOf` of what is in the network `id` that the state only names, which is declared once. Where something runs in
-/// it, the network has the routes of its peerings. Nothing else is known to be there, so they are as sure as those of a
-/// subnetwork.
+/// it, the network has the routes of its peerings: as sure as those of a subnetwork, but where a service is there too,
+/// which has no such way.
 pub(super) fn outside(p: &mut Pass<'_>, id: &str) -> Field {
     let id = path(id);
     let routes = match p.compute_gcp.loose.contains(id) {
-        true => routes_from(p, Net::Outside(id)),
+        true => {
+            let has_service = p.compute_gcp.services.contains(id);
+            let may = |e: RouteEntry| RouteEntry {
+                unread: e.unread || (has_service && !e.drop),
+                ..e
+            };
+            let all = routes_from(p, Net::Outside(id)).into_iter();
+            all.map(may).collect()
+        }
         false => Vec::new(),
     };
     let fields = match routes.is_empty() {
@@ -201,7 +209,10 @@ fn routes_from(p: &Pass<'_>, net: Net<'_>) -> Vec<RouteEntry> {
         let whole = match peer.0 {
             // The range of a machine whose subnetwork the state does not hold may be one that is not exchanged.
             Net::Outside(id) => {
-                let is_sure = peering.is_sure && !p.compute_gcp.loose.contains(id);
+                let compute = p.compute_gcp;
+                // Nor does a peering get to a service there.
+                let may_not = compute.loose.contains(id) || compute.services.contains(id);
+                let is_sure = peering.is_sure && !may_not;
                 Some(lead(RouteKey::Foreign(id.to_string()), is_sure))
             }
             // Also what no peering gets to is there, so no flow goes by it.

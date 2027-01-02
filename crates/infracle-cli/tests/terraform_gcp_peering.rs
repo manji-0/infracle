@@ -582,3 +582,152 @@ fn a_machine_in_a_network_that_the_state_only_names_goes_by_its_peerings() {
         "OutsideNetworkA: NetworkPeeringBa"
     );
 }
+
+/// A Cloud SQL instance with a private address in the network `net`, and with a public one where `open`.
+fn sql(net: &str, open: bool) -> Value {
+    res(
+        "google_sql_database_instance.sql",
+        json!({"id": "sql", "name": "sql", "project": "p", "region": REGION, "settings": [{"availability_type": "ZONAL",
+            "location_preference": [{"zone": format!("{REGION}-a")}],
+            "ip_configuration": [{"ipv4_enabled": open, "private_network": net}]}]}),
+    )
+}
+
+fn redis(net: &str) -> Value {
+    let zone = format!("{REGION}-a");
+    res(
+        "google_redis_instance.redis",
+        json!({"id": "redis", "name": "redis", "project": "p", "region": REGION, "tier": "BASIC", "location_id": zone,
+               "current_location_id": zone, "authorized_network": net}),
+    )
+}
+
+#[test]
+fn a_store_is_on_the_network_that_it_names_and_no_peering_gets_to_it() {
+    let here = [subnetwork("a1", "a", "10.1.1.0/24")];
+    let peered = [
+        network("b"),
+        subnetwork("b1", "b", "10.2.1.0/24"),
+        side("b", "a", "ACTIVE", json!({})),
+    ];
+    let full = format!("{URL}{}", net_id("a"));
+    for (store, name, expected) in [
+        (
+            sql(&full, false),
+            "SqlDatabaseInstanceSql",
+            "OutsideNetworkA",
+        ),
+        (
+            sql(&full, true),
+            "SqlDatabaseInstanceSql",
+            "OutsideNetworkA, Internet",
+        ),
+        (
+            redis(&net_id("a")),
+            "RedisInstanceRedisPrimary",
+            "OutsideNetworkA",
+        ),
+        (redis("a"), "RedisInstanceRedisPrimary", "OutsideNetworkA"),
+    ] {
+        let found = import(&[&here, &peered, std::slice::from_ref(&store)]);
+        assert_eq!(attaches(&found, name), expected);
+        assert_eq!(found.reached("SubnetworkA1", name, ""), SURE, "{name}");
+        // It is behind a peering of its own, and the key of the whole network would take it.
+        assert!(!found.reached("SubnetworkB1", name, "").1, "{name}");
+        assert_eq!(
+            found.routes("SubnetworkB1"),
+            "OutsideNetworkA: uncertain(NetworkPeeringBa), SubnetworkA1: NetworkPeeringBa"
+        );
+        assert_eq!(found.routes("OutsideNetworkA"), "");
+        // Nor does it go by one where a machine there does.
+        let card = json!({"network": net_id("a"), "subnetwork": gone("p"), "access_config": []});
+        let found = import(&[&here, &peered, &[store, machine("m", card)]]);
+        assert_eq!(
+            found.routes("OutsideNetworkA"),
+            "SubnetworkB1: uncertain(NetworkPeeringBa)"
+        );
+    }
+    // Of a network that may be the one of the state.
+    let found = import(&[
+        &[network("a")],
+        &here,
+        &[redis("projects/123/global/networks/a")],
+    ]);
+    assert_eq!(
+        attaches(&found, "RedisInstanceRedisPrimary"),
+        "uncertain(NetworkA)"
+    );
+}
+
+/// A forwarding rule to the instance `m`, by a backend service and an unmanaged group.
+fn balancer(rule: Value) -> Vec<Value> {
+    let of = |kind: &str| format!("projects/p/regions/{REGION}/{kind}/lb");
+    let group = format!("projects/p/zones/{REGION}-a/instanceGroups/g");
+    let mut values = json!({"id": of("forwardingRules"), "name": "lb", "project": "p", "region": REGION,
+        "backend_service": of("backendServices")});
+    for (k, v) in rule.as_object().unwrap() {
+        values[k] = v.clone();
+    }
+    vec![
+        res("google_compute_forwarding_rule.lb", values),
+        res(
+            "google_compute_region_backend_service.lb",
+            json!({"id": of("backendServices"), "name": "lb", "project": "p",
+            "region": REGION, "load_balancing_scheme": "EXTERNAL", "backend": [{"group": group}]}),
+        ),
+        res(
+            "google_compute_instance_group.g",
+            json!({"id": group, "name": "g", "project": "p", "zone": format!("{REGION}-a"),
+            "instances": [format!("projects/p/zones/{REGION}-a/instances/m")]}),
+        ),
+    ]
+}
+
+#[test]
+fn a_load_balancer_is_on_the_networks_that_it_and_its_instances_name() {
+    let card = json!({"network": net_id("a"), "subnetwork": gone("p"), "access_config": []});
+    let behind = machine("m", card);
+    let found = import(&[
+        &balancer(json!({"load_balancing_scheme": "EXTERNAL"})),
+        std::slice::from_ref(&behind),
+    ]);
+    assert_eq!(
+        attaches(&found, "ForwardingRuleLb"),
+        "Internet, OutsideNetworkA"
+    );
+    let said = found.run(
+        "compromise",
+        "resistsCompromise(InstanceM, 1).from(Internet)\n",
+    );
+    assert!(
+        said.contains("resistsCompromise(InstanceM, 1) from Internet: unmet"),
+        "{said}"
+    );
+    // An internal one, which the peer of its network gets to, as the range of it may be exchanged.
+    let here = [subnetwork("a1", "a", "10.1.1.0/24")];
+    let peered = [
+        network("b"),
+        subnetwork("b1", "b", "10.2.1.0/24"),
+        side("b", "a", "ACTIVE", json!({})),
+    ];
+    let named = json!({"load_balancing_scheme": "INTERNAL", "network": net_id("a"), "subnetwork": gone("p")});
+    let found = import(&[&here, &peered, &balancer(named)[..1]]);
+    assert_eq!(attaches(&found, "ForwardingRuleLb"), "OutsideNetworkA");
+    assert_eq!(found.reached("SubnetworkA1", "ForwardingRuleLb", ""), SURE);
+    assert_eq!(found.reached("SubnetworkB1", "ForwardingRuleLb", ""), MAY);
+    assert_eq!(
+        found.routes("OutsideNetworkA"),
+        "SubnetworkB1: NetworkPeeringBa"
+    );
+    // The network alone, and it is in the state.
+    let named = json!({"load_balancing_scheme": "INTERNAL", "network": net_id("a")});
+    let found = import(&[&[network("a")], &here, &balancer(named)[..1]]);
+    assert_eq!(
+        attaches(&found, "ForwardingRuleLb"),
+        "NetworkA, uncertain(SubnetworkA1)"
+    );
+    // One that only the proxies of a mesh read is at no address.
+    let mesh = json!({"load_balancing_scheme": "INTERNAL_SELF_MANAGED", "network": net_id("a")});
+    let found = import(&[&here, &balancer(mesh)[..1]]);
+    assert_eq!(attaches(&found, "ForwardingRuleLb"), "");
+}

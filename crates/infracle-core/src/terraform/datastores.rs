@@ -5,6 +5,7 @@
 //! any state of it; the configuration decides its type, its `mode` and its members.
 
 use super::build::{require, BuildError, Pass, Piece};
+use super::compute_gcp;
 use super::registry::{may_be_beside, on_the_internet};
 use super::skeleton::{
     DeclName, Field, Fulfil, Identity, Place, Preset, Proof, Target, Ty, UnreadZone, Wrap,
@@ -730,12 +731,10 @@ fn cluster_mode(r: &Resource, p: &mut Pass<'_>, count: usize) -> Result<(), Buil
 pub(super) fn memorystore(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     p.choose_among(r, Preset::MEMORYSTORE);
     let standard = r.attrs.text("tier") == Some("STANDARD_HA");
-    let mut attaches = Vec::new();
     if let Some(id) = r.attrs.text("authorized_network") {
-        if let Some(net) = p.resolve_id(r, "authorized_network", id, NETWORK) {
-            attaches.push(Target::Resource(net.address.clone()));
-        }
+        p.resolve_id(r, "authorized_network", id, NETWORK);
     }
+    let attaches = compute_gcp::attaches_of_service(r, p);
     // A failover moves the primary and changes neither `location_id` nor `alternative_location_id`, in which a node stays.
     let placed = ["location_id", "alternative_location_id"].map(|key| r.attrs.text(key));
     let (primary, replica) = match r.attrs.text("current_location_id") {
