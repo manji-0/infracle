@@ -25,6 +25,7 @@ mod drift;
 mod failover;
 mod gcp;
 mod gcp_names;
+mod gcp_peering;
 mod gcp_roles;
 mod gcp_security;
 mod given;

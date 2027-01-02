@@ -12,6 +12,7 @@
 use super::build::{Ids, Pass};
 use super::compute_gcp::{Runs, DEFAULT_ACCOUNT};
 use super::gcp::BACKEND_BUCKET;
+use super::gcp_peering;
 use super::position::{At, From, Guard};
 use super::pubsub::{self, callees::Callee, groups};
 use super::security::{whole, Admits, Block, Networks, Sources};
@@ -393,7 +394,12 @@ pub(super) fn gcp(
         .filter_map(|c| Some((&c.of.address, c.position.at()?)))
         .collect();
     // Who may have an address of `net`, a source of a rule on `networks`, that no subnetwork of the state shows.
+    // A network that theirs is peered with is as near.
+    let peerings = &p.gcp.peerings;
     let others = |net: Block, on: &[Option<&Address>]| -> Vec<Identity> {
+        let peers = on.iter().flatten();
+        let peers = peers.flat_map(|n| gcp_peering::peers(peerings, n).into_iter().map(Some));
+        let on: Vec<Option<&Address>> = on.iter().copied().chain(peers).collect();
         let mut subnets = ids.of_type(SUBNETWORK).iter();
         let theirs = |s: &Resource| {
             let of = network_of(ids, s.attrs.text("network"));

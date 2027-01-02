@@ -14,6 +14,7 @@
 use super::build::{path, require, BuildError, Ids, Pass};
 use super::datastores;
 use super::failover;
+use super::gcp_peering::{self, Peering};
 use super::pubsub::{callees::Callee, groups};
 use super::skeleton::{
     Field, Fulfil, Identity, Preset, Proof, RouteEntry, RouteKey, Target, Ty, UnreadZone, Wrap,
@@ -88,6 +89,7 @@ pub(super) struct Gcp<'a> {
     backends: Vec<(&'a Resource, Vec<&'a Resource>)>,
     /// The services and the functions that a backend service sends to by an endpoint group.
     serverless: HashMap<&'a Address, Serverless>,
+    pub(super) peerings: Vec<Peering<'a>>,
 }
 
 /// What the analysis cannot write into a declaration: the notes about routes whose network is
@@ -281,6 +283,7 @@ impl<'a> Gcp<'a> {
                 network_notes,
                 backends,
                 serverless,
+                peerings: gcp_peering::analyze(ids),
             },
             notes,
         )
@@ -421,7 +424,12 @@ pub(super) fn network(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> 
     for note in gcp.network_notes.get(&r.address).into_iter().flatten() {
         p.note(note.clone());
     }
-    p.declare(r, Ty::Preset(Preset::VpcNetwork), Vec::new());
+    let routes = gcp_peering::routes_of_network(p, r);
+    let fields = match routes.is_empty() {
+        true => Vec::new(),
+        false => vec![Field::Routes(routes)],
+    };
+    p.declare(r, Ty::Preset(Preset::VpcNetwork), fields);
     Ok(())
 }
 
@@ -434,10 +442,11 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
     } else if let Some(id) = r.attrs.text("network") {
         fields.push(p.part_of_foreign(id, "OutsideNetwork", Preset::VpcNetwork, Vec::new()));
     }
+    let mut routes = Vec::new();
     let nats = nats_serving(r, net, p);
     if let (Some(net), false) = (net, nats.is_empty()) {
         if p.gcp.reaches_internet(net) {
-            fields.push(Field::Routes(vec![RouteEntry {
+            routes.push(RouteEntry {
                 key: RouteKey::Default,
                 hops: nats
                     .iter()
@@ -446,7 +455,7 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
                 drop: false,
                 may_add: Vec::new(),
                 unread: false,
-            }]));
+            });
         } else {
             p.note(format!(
                 "{}: {} serves it, but the network has no default route to the internet gateway",
@@ -457,6 +466,10 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
                     .join(", ")
             ));
         }
+    }
+    routes.extend(gcp_peering::routes(p, r));
+    if !routes.is_empty() {
+        fields.push(Field::Routes(routes));
     }
     p.declare(r, Ty::Preset(Preset::Subnetwork), fields);
     Ok(())

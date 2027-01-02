@@ -567,6 +567,8 @@ GCP networking differs from AWS in three ways. Most T3 rules come from these dif
 | (the zone of instances and Cloud SQL) | `Zone`, with `in` the region, which is the zone name minus its trailing `-<letter>` | `zone`, `location_preference` |
 | `google_compute_network` | `VpcNetwork`. `in` is not written | `delete_default_routes_on_create` |
 | `google_compute_subnetwork` | `Subnetwork`, with `in` the region, `partOf` the network ([one that the state only names](#what-a-state-only-names) included), and `routes` per [T3 route rules](#t3-route-rules) | `region`, `network` |
+| `google_compute_network_peering` | `Link`, `type: "peering"`, `between` the two networks, and `routes` of their subnetworks ([below](#peerings-of-google-cloud)). One link for the resources of both networks | `network`, `peer_network`, `state`, the two flags on public IP subnet routes |
+| `google_compute_network_peering_routes_config` | Its flags replace those of the peering | `network`, `peering`, the same flags |
 | `google_compute_route` | Folded into the subnet's `routes` | `network`, `dest_range`, `priority`, `tags`, `next_hop_gateway` |
 | `google_compute_router_nat` | `CloudNat`, with `in` the router's region and `attaches` the router's network and `Internet`. A Private NAT (`type = "PRIVATE"`) does not attach `Internet` and serves no subnet's `default`, with a `// note:` | `router`, `region`, `type`, `source_subnetwork_ip_ranges_to_nat`, `subnetwork` |
 | `google_compute_router` | Folded into the NAT | `network`, `region` |
@@ -651,6 +653,25 @@ The path from an instance with an external IP to `Internet` is `Internet` alone,
 **`routes` of `Internet`.** Not written. GCP has no table of routes from the internet into subnets. Only things attached to `Internet` (instances with an external IP, external load balancers, Cloud SQL with a public IP) are reachable from the internet.
 
 **Routes not modeled.** Routes whose destination is not `0.0.0.0/0`, and routes with tags, stay in a `// note:`. A tagged route applies only to instances that have the tag, so it cannot be written as a subnet route.
+
+### Peerings of Google Cloud
+
+<!-- constrained-by ./forwarding.md#n7-a-peering-does-not-forward -->
+
+Until P82 the import did not read `google_compute_network_peering`, so an attacker in one network did not get to the other: a false `met`. The rules are those of [VPC Network Peering](https://docs.cloud.google.com/vpc/docs/vpc-peering).
+
+- **Which networks a subnetwork gets to:** each subnetwork of the peer is a key of its `routes`, as in `SubnetworkB1: NetworkPeeringAb`. Subnet routes "are always exchanged", and [no static or dynamic route takes precedence over them](https://docs.cloud.google.com/vpc/docs/routes), so nothing is compared by prefix as it is for AWS.
+- **No further:** a peering "does not provide transitive routing". A Cloud SQL instance with a private address is on the `VpcNetwork` itself in the model, behind a peering of its own, so it gets no key, and a subnetwork of the peer does not get to it.
+- **Both networks have to set it up.** With a resource for each in the state the way is sure, whatever their `state` says: the first one made keeps `INACTIVE` until the next refresh. With one resource alone it is sure where its `state` is `ACTIVE`. Otherwise the routes are `uncertain(...)` with a `// note:`: an attacker goes by them, and no flow does.
+- **A subnetwork with a range that is not a private one** ("privately used public IPv4 addresses") is exchanged where the peer exports it, which is the default, and the network imports it, which is not. It is `uncertain(...)` where the state lacks the resource that says so.
+- **A peer that the state only names** is one network, `OutsideNetworkDefault`. A network is matched with its project, since each project may have a `default`; one written without its project is `uncertain(...)`.
+- **What is in no subnetwork of the state** is on the network itself: a connector with a range of its own, or machines whose subnetwork the state does not give. Only where there is such a thing, the network has the same `routes`, and is a key of its peers', each as `uncertain(...)`. A Cloud SQL instance of that network is then read as reached by an attacker of the peer, which is too wide. A subnetwork that is not exchanged gets `drop` beside such a key.
+- **Firewall rules** are not exchanged. A source range may be that of the peer, and a source tag or a service account is one of the network of the rule alone.
+- **`drift`:** a file from before P82 is drift where a network is peered: import it again.
+
+Not seen, each of which may be a false `met`: custom routes that the two networks exchange, such as those to what is behind a VPN of the peer (a `// note:` stays), Network Connectivity Center, policy-based routes, IPv6, secondary ranges, and, where the state holds the network of the peer, subnetworks of it that the state does not hold.
+
+**Measured** with `prototype/forwarding/gcp_peering.py`, which shares no code with the import: on 300 random states of four networks, false `met` verdicts about an attacker go from 2,695 to 0, and no flow gets a way that it does not have. The flows between subnetworks are all right (1,814 had no way). The 881 flows of a connector, or to machines of which the state gives no subnetwork, still have none. Too wide are 2,421 pairs of networks that one side alone has set up, and 567 that concern a database or machines on the network itself. On 200 states each with a network, a subnetwork, a peering or a connector missing, no flow is false, and the only false `met` verdicts are 121 about machines in a network that the state does not hold, which were there before. The import of the 36 tracked states, none with a peering, is the same.
 
 ### Resolving references
 

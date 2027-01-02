@@ -8,6 +8,7 @@ use super::compute_aws::{self, may_hold};
 use super::compute_gcp;
 use super::datastores;
 use super::gcp;
+use super::gcp_peering;
 use super::hybrid::{self, Taken};
 use super::position::{Listed, Rest};
 use super::prefixes;
@@ -137,6 +138,9 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     // ---- Google Cloud (T3) ----
     declares("google_compute_network", gcp::network),
     declares("google_compute_subnetwork", gcp::subnetwork),
+    // Each network has one of its own; the link is that of the first.
+    declares("google_compute_network_peering", gcp_peering::peering),
+    folded("google_compute_network_peering_routes_config"),
     // The routes of a network decide whether its subnetworks and instances reach the Internet.
     folded("google_compute_route"),
     declares("google_compute_router_nat", gcp::router_nat),
