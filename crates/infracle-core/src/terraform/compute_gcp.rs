@@ -12,7 +12,7 @@ mod network;
 
 use super::build::{path, BuildError, Ids, Pass};
 use super::gcp::Gcp;
-use super::gcp_names::{self, Same, INSTANCE_TEMPLATES, JOB};
+use super::gcp_names::{self, Same, INSTANCE, INSTANCE_TEMPLATES, JOB};
 use super::given::{self, Sources};
 use super::iam_names::joined;
 use super::messaging::Notes;
@@ -107,11 +107,30 @@ pub(super) struct Compute<'a> {
 #[derive(Default)]
 pub(super) struct Computes<'a> {
     pub list: Vec<Compute<'a>>,
+    /// The networks, by address or by the id of one that the state only names, in which something may be that no
+    /// subnetwork of the state shows.
+    pub loose: HashSet<String>,
     /// What each is given.
     pub given: BTreeMap<&'a Address, Sources<'a>>,
     /// The templates a group of the state uses, which are read into it.
     folded: HashSet<&'a Address>,
     notes: Vec<(&'a Address, String)>,
+}
+
+/// Whether the state does not hold the subnetwork of a network interface.
+fn lacks_subnetwork(ids: &Ids<'_>, nic: &Attrs) -> bool {
+    let named = nic.text("subnetwork").and_then(|s| ids.by_id(s));
+    named.is_none_or(|r| r.tf_type != "google_compute_subnetwork")
+}
+
+/// Where a network interface of an instance is whose subnetwork the state does not hold.
+pub(super) fn place_of<'a>(
+    ids: &'a Ids<'a>,
+    gcp: &Gcp<'a>,
+    nic: &'a Attrs,
+    by: &'a Resource,
+) -> At<'a> {
+    Nets { ids, gcp }.interface(nic, by)
 }
 
 /// The email an attribute gives: alone, or at the end of the full name of the account. `default` is what the
@@ -250,6 +269,18 @@ impl<'a> Computes<'a> {
             });
         }
         out.gke(&nets);
+        let mut ats: Vec<At<'a>> = Vec::new();
+        for r in ids.of_type(INSTANCE) {
+            let cards = r.attrs.blocks("network_interface").into_iter();
+            let lacking = cards.filter(|nic| lacks_subnetwork(ids, nic));
+            ats.extend(lacking.map(|nic| nets.interface(nic, r)));
+        }
+        let placed = out.list.iter().filter_map(|c| c.position.at());
+        for at in placed.chain(&ats).filter(|at| at.adrift) {
+            let held = at.networks.iter().map(|(n, _)| n.to_string());
+            let outside = at.outside.iter().map(|(id, _)| id.clone());
+            out.loose.extend(held.chain(outside));
+        }
         out
     }
 

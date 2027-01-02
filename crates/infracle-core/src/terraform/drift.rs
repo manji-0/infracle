@@ -1537,7 +1537,7 @@ fn state_view(skeleton: &Skeleton, decl: &Decl) -> View {
             .into_iter()
             .filter_map(|t| match t {
                 Target::Resource(a) | Target::MayBeOn(a) => Some(a.clone()),
-                Target::Internet(_) | Target::Foreign(_) => None,
+                Target::Internet(_) | Target::Foreign(_) | Target::MayBeOnForeign(_) => None,
             })
             .collect()
     };

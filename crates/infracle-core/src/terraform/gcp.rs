@@ -12,9 +12,11 @@
 //! rules share (the default route of each network, the instances of each backend service).
 
 use super::build::{path, require, BuildError, Ids, Pass};
+use super::compute_gcp;
 use super::datastores;
 use super::failover;
 use super::gcp_peering::{self, Peering};
+use super::position::At;
 use super::pubsub::{callees::Callee, groups};
 use super::skeleton::{
     Field, Fulfil, Identity, Preset, Proof, RouteEntry, RouteKey, Target, Ty, UnreadZone, Wrap,
@@ -440,7 +442,7 @@ pub(super) fn subnetwork(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildErro
     if let Some(net) = net {
         fields.push(Field::PartOf(net.address.clone()));
     } else if let Some(id) = r.attrs.text("network") {
-        fields.push(p.part_of_foreign(id, "OutsideNetwork", Preset::VpcNetwork, Vec::new()));
+        fields.push(gcp_peering::outside(p, id));
     }
     let mut routes = Vec::new();
     let nats = nats_serving(r, net, p);
@@ -678,17 +680,20 @@ pub(super) fn backend_bucket(r: &Resource, p: &mut Pass<'_>) -> Result<(), Build
 
 pub(super) fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
     let zone = p.zone_named(r, require(r, "zone")?)?;
-    let mut attaches = Vec::new();
+    let mut at = At::default();
     let mut external: Option<Proof> = None;
     for nic in r.attrs.blocks("network_interface") {
         let subnet = resolve(p, r, nic, "subnetwork", &[SUBNETWORK]);
         match subnet {
-            Some(s) => attaches.push(Target::Resource(s.address.clone())),
+            Some(s) => at.on(&s.address, true),
             None if nic.text("subnetwork").is_none() => p.note(format!(
                 "{}: a network interface names no subnetwork",
                 r.address
             )),
             None => {}
+        }
+        if subnet.is_none() {
+            at.add(compute_gcp::place_of(p.ids, p.gcp, nic, r));
         }
         if nic.blocks("access_config").is_empty() {
             continue;
@@ -714,6 +719,10 @@ pub(super) fn instance(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError>
             }
         }
     }
+    for note in &at.notes {
+        p.note(format!("{}: {note}", r.address));
+    }
+    let mut attaches = at.targets(r, p);
     if let Some(proof) = external {
         attaches.push(Target::Internet(proof));
         p.use_internet();

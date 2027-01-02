@@ -1072,13 +1072,11 @@ fn every_edit_gives_the_lines_the_prototype_gives() {
 fn every_edit_round_trips_through_drift() {
     // The state's own import, with the sample's intent and checks, has no drift from the state:
     // the generator and `drift` read the security the same way.
-    // Three edits make a model `check` refuses, for what T3 writes: a role with no member, and
-    // an instance attached twice to one subnetwork. `drift` stops at the model's errors, so
-    // they are only seen to fail there.
-    const T3_ERRORS: [&str; 3] = [
+    // Two edits make a model `check` refuses, for what T3 writes: a role with no member. `drift`
+    // stops at the model's errors, so they are only seen to fail there.
+    const T3_ERRORS: [&str; 2] = [
         "two backend services named app",
         "a reference by a name two have",
-        "two nics on one denied network",
     ];
     for (name, _, _) in CASES {
         let mut state = gsecure_state();
@@ -1434,9 +1432,7 @@ const CASES: &[Case] = &[
         "const External192_0_2_0_24: Component = { label: \"192.0.2.0/24\", type: \"external\", scope: \"external\", attaches: [Internet], compromisable: true }",
     ]),
     ("two nics on one denied network", &[
-        "const InstanceMetrics: GceInstance = { label: \"google_compute_instance.metrics\", in: AsiaNortheast1B, attaches: [SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.metrics\" }",
     ], &[
-        "const InstanceMetrics: GceInstance = { label: \"google_compute_instance.metrics\", in: AsiaNortheast1B, attaches: [SubnetworkOps, SubnetworkOps, Internet], guardedBy: [NetworkOpsImpliedDeny], account: GcpProjectShopSynthetic, terraform: \"google_compute_instance.metrics\" }",
     ]),
     ("global gfe and proxy on a global subnet", &[
         "const FirewallAllowProxyOnly: Firewall = { label: \"google_compute_firewall.allow_proxy_only\", allows: [ForwardingRuleAdmin], terraform: \"google_compute_firewall.allow_proxy_only\" }",

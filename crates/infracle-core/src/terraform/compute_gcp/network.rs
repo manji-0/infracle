@@ -76,6 +76,66 @@ impl<'a> Nets<'a, '_> {
         .collect()
     }
 
+    /// Beside the networks of the state: the one that `network` names, where `is_unheld`, and the subnetworks of each that
+    /// it may mean.
+    fn beyond(
+        &self,
+        at: &mut At<'a>,
+        network: Option<&'a str>,
+        subnetwork: Option<&'a str>,
+        by: &'a Resource,
+        is_unheld: bool,
+    ) {
+        let name = |text: &'a str, by: &'a Resource| {
+            [gcp_names::Name::given(
+                gcp_names::Thing::Network,
+                text,
+                None,
+                Some(by),
+            )]
+        };
+        let project = subnetwork
+            .map(|s| gcp_names::Name::read(gcp_names::Thing::Subnetwork, s))
+            .and_then(|s| s.project())
+            .or_else(|| gcp_names::project_of(self.ids, by));
+        let mut id = None;
+        for s in self.ids.of_type(SUBNETWORK).iter().copied() {
+            let Some(text) = s.attrs.text("network") else {
+                continue;
+            };
+            let theirs = name(text, s);
+            let same = match network {
+                Some(n) => gcp_names::same(self.ids, &name(n, by), &theirs),
+                None => {
+                    let of: Vec<&str> = theirs[0].project().into_iter().collect();
+                    gcp_names::same_project(self.ids, project, &of).min(Same::Maybe)
+                }
+            };
+            match same {
+                Same::Yes => id = Some(path(text).to_string()),
+                Same::Maybe => at.on(&s.address, false),
+                Same::No => {}
+            }
+        }
+        let Some(n) = network.filter(|_| is_unheld) else {
+            return;
+        };
+        let id = id.unwrap_or_else(|| {
+            let (bare, project) = (path(n), gcp_names::project_of(self.ids, by));
+            match project.filter(|_| !bare.contains('/')) {
+                Some(project) => format!("projects/{project}/global/networks/{bare}"),
+                None => bare.to_string(),
+            }
+        });
+        at.on_outside(id, true);
+    }
+
+    /// Where a network interface of an instance is whose subnetwork the state does not hold.
+    pub(super) fn interface(&self, nic: &'a Attrs, by: &'a Resource) -> At<'a> {
+        let (network, subnetwork) = (nic.text("network"), nic.text("subnetwork"));
+        self.card(network, subnetwork, Some(false), by).at
+    }
+
     /// The interface with this network and this subnetwork. `address`: whether it has an external one.
     fn card(
         &self,
@@ -120,6 +180,7 @@ impl<'a> Nets<'a, '_> {
                     networks.extend(self.near(by).into_iter().map(|n| (n, false)));
                 }
             }
+            self.beyond(&mut out.at, network, subnetwork, by, networks.is_empty());
             for (n, sure) in &networks {
                 out.at.on(&n.address, *sure);
                 for s in self.ids.of_type(SUBNETWORK).iter().copied() {
@@ -141,10 +202,17 @@ impl<'a> Nets<'a, '_> {
                 (None, Some(n)) => format!("the state does not hold the network {}", path(n)),
                 (None, None) => "the state does not give its network".to_string(),
             };
-            out.at.say(format!(
+            let is_outside = out.at.outside.iter().any(|(_, sure)| *sure);
+            out.at.say(if is_outside {
+                format!(
+                    "{lack}; it is written as on that network alone, where it gets to all that is there, and all gets to \
+                     it; {NARROW}"
+                )
+            } else {
+                format!(
                 "{lack}; it is written as uncertain(...) in each network and subnetwork of the state that it may be in, which an \
                  attacker uses and no flow does; {NARROW}"
-            ));
+            )});
         }
         out.networks
             .extend(networks.iter().map(|(n, _)| Some(&n.address)));
@@ -359,6 +427,7 @@ impl<'a> Nets<'a, '_> {
             None => (self.near(c), false),
         };
         let mut at = At::default();
+        self.beyond(&mut at, c.attrs.text("network"), None, c, found.is_empty());
         for n in &found {
             at.on(&n.address, sure);
         }

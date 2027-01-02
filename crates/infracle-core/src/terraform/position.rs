@@ -8,6 +8,7 @@
 //! guard that admits every connection.
 
 use super::build::Pass;
+use super::gcp_peering;
 use super::gcp_security::Machine;
 use super::skeleton::{Field, Identity, Kind, Proof, Stand, Target, Ty};
 use super::state::{Address, Attrs, Resource};
@@ -26,6 +27,8 @@ pub(super) enum Position<'a> {
 #[derive(Clone, Default)]
 pub(super) struct At<'a> {
     pub networks: Vec<(&'a Address, bool)>,
+    /// Those that the state only names, by their ids.
+    pub outside: Vec<(String, bool)>,
     pub internet: Option<bool>,
     pub guards: Vec<(Guard<'a>, bool)>,
     /// It may be in a network that the state does not hold, whose addresses a rule may let in.
@@ -100,6 +103,13 @@ impl<'a> At<'a> {
         }
     }
 
+    pub(super) fn on_outside(&mut self, id: String, sure: bool) {
+        match self.outside.iter_mut().find(|(n, _)| *n == id) {
+            Some((_, proved)) => *proved |= sure,
+            None => self.outside.push((id, sure)),
+        }
+    }
+
     pub(super) fn on_internet(&mut self, sure: bool) {
         self.internet = Some(sure || self.internet == Some(true));
     }
@@ -134,6 +144,9 @@ impl<'a> At<'a> {
         for (network, sure) in other.networks {
             self.on(network, sure);
         }
+        for (id, sure) in other.outside {
+            self.on_outside(id, sure);
+        }
         if let Some(sure) = other.internet {
             self.on_internet(sure);
         }
@@ -162,10 +175,35 @@ impl<'a> At<'a> {
     /// The same place where it only may be that the thing is there. What it says is said of the other thing.
     pub(super) fn assumed(mut self) -> Self {
         self.networks.iter_mut().for_each(|(_, sure)| *sure = false);
+        self.outside.iter_mut().for_each(|(_, sure)| *sure = false);
         self.guards.iter_mut().for_each(|(_, sure)| *sure = false);
         self.internet = self.internet.map(|_| false);
         self.notes.clear();
         self
+    }
+
+    /// The networks of the component of `r`.
+    pub(super) fn targets(&self, r: &Resource, p: &mut Pass<'_>) -> Vec<Target> {
+        let mut targets = Vec::new();
+        let mut may_go = BTreeSet::new();
+        for (network, sure) in &self.networks {
+            targets.push(match sure {
+                true => Target::Resource((*network).clone()),
+                false => Target::MayBeOn((*network).clone()),
+            });
+            if !sure {
+                may_go.insert((*network).clone());
+            }
+        }
+        for (id, sure) in &self.outside {
+            gcp_peering::outside(p, id);
+            targets.push(match sure {
+                true => Target::Foreign(id.clone()),
+                false => Target::MayBeOnForeign(id.clone()),
+            });
+        }
+        p.may_leave_network(&r.address, may_go);
+        targets
     }
 
     pub(super) fn proved_if(self, sure: bool) -> Self {
@@ -191,7 +229,7 @@ impl<'a> Position<'a> {
 
     /// A position is never without a network; [`Pass::guard_compute`] gives it a guard.
     pub(super) fn new(mut at: At<'a>) -> Self {
-        if at.networks.is_empty() && at.internet.is_none() {
+        if at.networks.is_empty() && at.outside.is_empty() && at.internet.is_none() {
             at.on_internet(false);
             at.adrift = true;
             at.unseen = true;
@@ -203,17 +241,7 @@ impl<'a> Position<'a> {
     /// The `attaches` of the component of `r`.
     pub(super) fn attaches(&self, r: &Resource, p: &mut Pass<'_>) -> Option<Field> {
         let at = self.at()?;
-        let mut targets = Vec::new();
-        let mut may_go = BTreeSet::new();
-        for (network, sure) in &at.networks {
-            targets.push(match sure {
-                true => Target::Resource((*network).clone()),
-                false => Target::MayBeOn((*network).clone()),
-            });
-            if !sure {
-                may_go.insert((*network).clone());
-            }
-        }
+        let mut targets = at.targets(r, p);
         if let Some(sure) = at.internet {
             targets.push(Target::Internet(Proof::when(sure)));
             p.use_internet();
@@ -221,7 +249,6 @@ impl<'a> Position<'a> {
         if at.internet != Some(false) {
             p.compare_internet(r);
         }
-        p.may_leave_network(&r.address, may_go);
         Some(Field::Attaches(targets))
     }
 }

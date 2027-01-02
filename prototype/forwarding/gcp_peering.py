@@ -1,8 +1,9 @@
-"""P82 oracle: VPC Network Peering of Google Cloud (docs/terraform.md, Peerings of Google Cloud).
+"""P82 and P83 oracle: VPC Network Peering of Google Cloud, and machines in a network that the state does not hold
+(docs/terraform.md, Peerings of Google Cloud; What a state only names).
 
 It makes random states of four VPC networks with peerings that both networks or only one of them has set up, ranges that
 are private or privately used public ones, a Cloud SQL instance with a private address, a job behind a connector with a
-range of its own, and a group of machines of which the state names no subnetwork. It finds from the rules of Google Cloud
+range of its own, an instance, and a group of machines of which the state names no subnetwork. It finds from the rules of Google Cloud
 who gets where, and compares that with what an attacker and a flow get to by the import. It shares no code with the
 import. With CUT, one resource of that kind is missing from the state that the import reads, and the truth is still the
 whole one.
@@ -27,6 +28,7 @@ def world(r):
             if len(ends)==2:
                 for e in ends.values(): e['state']=r.choice(['ACTIVE','INACTIVE','ACTIVE'])
             w['peer'][x+y]=ends
+    w['vm']={s for s in w['sub'] if r.random()<.4}
     return w
 def state(w,r):
     o=[res('google_compute_network.'+n,{"id":net_id(n),"self_link":API+net_id(n),"name":net_id(n).split('/')[-1],"project":net_id(n).split('/')[1],"auto_create_subnetworks":False,"delete_default_routes_on_create":r.random()<.5}) for n in NETS]
@@ -41,6 +43,8 @@ def state(w,r):
         i=f"projects/p/locations/{R}/connectors/{n}"
         o+=[res('google_vpc_access_connector.'+n,{"id":i,"self_link":i,"name":n,"project":"p","region":R,"network":net_id(n),"ip_cidr_range":"10.99.0.0/28","subnet":[]}),
             res('google_cloud_run_v2_job.'+n,{"id":f"projects/p/locations/{R}/jobs/{n}","name":n,"project":"p","location":R,"template":[{"template":[{"service_account":"x@p.iam.gserviceaccount.com","vpc_access":[{"connector":i,"egress":"ALL_TRAFFIC","network_interfaces":[]}]}]}]})]
+    for s in sorted(w['vm']):
+        i=f"projects/p/zones/{R}-a/instances/{s}"; o.append(res('google_compute_instance.'+s,{"id":i,"self_link":API+i,"name":s,"project":"p","zone":R+"-a","machine_type":"e2-small","tags":[],"network_interface":[{"network":API+net_id(s[0]),"subnetwork":f"{API}projects/p/regions/{R}/subnetworks/{s}","access_config":[]}]}))
     for n in w['group']:
         t=f"projects/p/global/instanceTemplates/{n}"; g=f"projects/p/zones/{R}-a/instanceGroupManagers/{n}"
         o+=[res('google_compute_instance_template.'+n,{"id":t,"self_link":API+t,"name":n,"project":"p","tags":[],"service_account":[{"email":"x@p.iam.gserviceaccount.com","scopes":[]}],"network_interface":[{"network":API+net_id(n),"subnetwork":None,"access_config":[],"ipv6_access_config":[]}]}),
@@ -54,7 +58,7 @@ def exchanged(w,frm,to,cidr):
 def truth(w,frm,dst):
     'From a subnetwork or a connector of the network `frm`. A target is a subnetwork, or the database or a machine of a network.'
     kind,n=dst
-    if kind=='sub': return n[0]==frm or exchanged(w,frm,n[0],w['sub'][n])
+    if kind in('sub','vm'): return n[0]==frm or exchanged(w,frm,n[0],w['sub'][n])
     if n==frm: return True
     return kind=='group' and any(exchanged(w,frm,n,c) for s,c in w['sub'].items() if s[0]==n)
 CUT=sys.argv[4] if len(sys.argv)>4 else ''
@@ -71,11 +75,12 @@ def look(b,d,w,r):
     T=''.join(f'const T{s}: Component = {{ label: "t{s}", type: "vm", scope: "global", attaches: [Subnetwork{s.upper()}] }}\n' for s in w['sub'] if 'T'+s in dst)
     dst|={'SqlDatabaseInstance'+n.upper():('sql',n) for n in w['sql'] if re.search(rf'^const SqlDatabaseInstance{n.upper()}:.*attaches: ',g,re.M)}
     dst|={'InstanceGroupManager'+n.upper():('group',n) for n in w['group'] if has('InstanceGroupManager'+n.upper())}
+    dst|={'Instance'+s.upper():('vm',s) for s in w['vm'] if has('Instance'+s.upper())}
     src={'Subnetwork'+s.upper():s[0] for s in w['sub'] if has('Subnetwork'+s.upper())}
     # What is in the range of a connector is in the network itself.
     src|={'Network'+n.upper():n for n in w['job'] if has('Network'+n.upper())}
     # Nobody has to guess what guards the machines: this is about the ways.
-    opened='const Open: Firewall = { label: "o", allowsAll: true }\n'+''.join(f'override {n} {{ guardedBy: [Open] }}\n' for n,(k,_) in dst.items() if k=='group')
+    opened='const Open: Firewall = { label: "o", allowsAll: true }\n'+''.join(f'override {n} {{ guardedBy: [Open] }}\n' for n,(k,_) in dst.items() if k in('group','vm'))
     open(d+'/c.infra','w').write('extends "./g.infra"\n'+T+opened+''.join(f'resistsCompromise({n}, 0).from({s})\n' for n in dst for s in src))
     # A target that is on no network for sure stops the check of the other flows, so each but the subnetworks is asked alone.
     asks=[[n for n,(k,_) in dst.items() if k=='sub']]+[[n] for n,(k,_) in dst.items() if k!='sub']; f=''; off=set()

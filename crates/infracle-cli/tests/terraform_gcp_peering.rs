@@ -427,3 +427,158 @@ fn custom_routes_are_noted_and_the_way_out_stays() {
     }
     assert!(!import(&[&nets(), &both("a", "b")]).notes("custom routes"));
 }
+
+/// An instance on the network and the subnetwork that `card` names.
+fn machine(name: &str, card: Value) -> Value {
+    let id = format!("projects/p/zones/{REGION}-a/instances/{name}");
+    res(
+        &format!("google_compute_instance.{name}"),
+        json!({"id": id, "name": name, "project": "p", "zone": format!("{REGION}-a"), "machine_type": "e2-small",
+               "tags": [], "network_interface": [card]}),
+    )
+}
+
+/// A subnetwork that no state here holds.
+fn gone(project: &str) -> String {
+    format!("{URL}projects/{project}/regions/{REGION}/subnetworks/gone")
+}
+
+fn attaches<'i>(found: &'i Import, name: &str) -> &'i str {
+    let line = found.line(name);
+    line.split_once("attaches: [")
+        .map_or("", |(_, r)| r.split_once(']').unwrap().0)
+}
+
+#[test]
+fn a_machine_is_on_the_network_that_it_names_where_the_state_lacks_its_subnetwork() {
+    let subnets = [
+        subnetwork("a1", "a", "10.1.1.0/24"),
+        subnetwork("a2", "a", "10.1.2.0/24"),
+        subnetwork("b1", "b", "10.2.1.0/24"),
+    ];
+    let full = format!("{URL}{}", net_id("a"));
+    let held = "NetworkA, uncertain(SubnetworkA1), uncertain(SubnetworkA2)";
+    let each = "uncertain(SubnetworkA1), uncertain(SubnetworkA2), uncertain(SubnetworkB1)";
+    for (nets, network, expected, reached) in [
+        (&[network("a")][..], json!(full), held, SURE),
+        (&[], json!(full), "OutsideNetworkA", SURE),
+        // By its name in the project of the instance.
+        (&[], json!("a"), "OutsideNetworkA", SURE),
+        (&[], json!(null), each, MAY),
+    ] {
+        let card = json!({"network": network, "subnetwork": gone("p"), "access_config": []});
+        let found = import(&[nets, &subnets, &[machine("m", card)]]);
+        assert_eq!(attaches(&found, "InstanceM"), expected, "{network}");
+        assert_eq!(
+            found.reached("SubnetworkA1", "InstanceM", ""),
+            reached,
+            "{network}"
+        );
+        assert!(found.notes("google_compute_instance.m: the state does not hold the subnetwork"));
+    }
+    // One of a shared network, in the project that the subnetwork is in.
+    let id = format!("projects/q/regions/{REGION}/subnetworks/q1");
+    let shared = [
+        res(
+            "google_compute_network.q",
+            json!({"id": "projects/q/global/networks/q", "name": "q", "project": "q"}),
+        ),
+        res(
+            "google_compute_subnetwork.q1",
+            json!({"id": id, "name": "q1", "project": "q", "region": REGION,
+            "ip_cidr_range": "10.7.0.0/24", "network": "projects/q/global/networks/q"}),
+        ),
+    ];
+    let card = json!({"network": null, "subnetwork": gone("q"), "access_config": []});
+    let found = import(&[&subnets, &shared, &[machine("m", card)]]);
+    assert_eq!(attaches(&found, "InstanceM"), "uncertain(SubnetworkQ1)");
+    // A template that may be that of the group.
+    let card = json!({"network": net_id("a"), "subnetwork": null, "access_config": [], "ipv6_access_config": []});
+    let template = res(
+        "google_compute_instance_template.t",
+        json!({"id": "t", "name": "t", "tags": [], "network_interface": [card]}),
+    );
+    let group = res(
+        "google_compute_instance_group_manager.g",
+        json!({"id": "g", "name": "g", "project": "p",
+        "zone": format!("{REGION}-a"), "version": [{"instance_template": "t", "target_size": []}]}),
+    );
+    let found = import(&[&[template, group]]);
+    assert!(
+        attaches(&found, "InstanceGroupManagerG").contains("uncertain(OutsideNetworkA)"),
+        "{}",
+        found.text
+    );
+    // That of another project is not among those that it may mean.
+    let card = json!({"network": null, "subnetwork": gone("q"), "access_config": []});
+    let found = import(&[&subnets, &[machine("m", card)]]);
+    assert_eq!(attaches(&found, "InstanceM"), "");
+}
+
+#[test]
+fn machines_of_a_network_that_the_state_only_names_get_to_each_other() {
+    let card = |net: &str, open: bool| {
+        let address = if open { json!([{}]) } else { json!([]) };
+        json!({"network": net_id(net), "subnetwork": gone("p"), "access_config": address})
+    };
+    // The same network by its name alone.
+    let mut near = card("a", false);
+    near["network"] = json!("a");
+    let found = import(&[&[
+        machine("web", card("a", true)),
+        machine("near", near),
+        machine("far", card("b", false)),
+    ]]);
+    let asked = |to: &str| {
+        let text = format!("resistsCompromise({to}, 1).from(Internet)\n");
+        let said = found.run("compromise", &text);
+        let line = said.lines().find(|l| l.starts_with("resistsCompromise("));
+        line.unwrap_or_else(|| panic!("{said}"))
+            .ends_with(": unmet")
+    };
+    // By way of `web`, which is taken over from the Internet.
+    assert!(asked("InstanceNear"));
+    assert!(!asked("InstanceFar"));
+}
+
+#[test]
+fn a_machine_in_a_network_that_the_state_only_names_goes_by_its_peerings() {
+    let peered = [
+        network("b"),
+        subnetwork("b1", "b", "10.2.1.0/24"),
+        side("b", "a", "ACTIVE", json!({})),
+    ];
+    let card = json!({"network": net_id("a"), "subnetwork": gone("p"), "access_config": []});
+    let found = import(&[&peered, &[machine("m", card)]]);
+    assert_eq!(
+        found.routes("OutsideNetworkA"),
+        "SubnetworkB1: NetworkPeeringBa"
+    );
+    assert_eq!(
+        found.reached("OutsideNetworkA", "T", &on("SubnetworkB1")),
+        SURE
+    );
+    // Its range may be one that is not exchanged.
+    assert_eq!(
+        found.routes("SubnetworkB1"),
+        "OutsideNetworkA: uncertain(NetworkPeeringBa)"
+    );
+    assert_eq!(found.reached("SubnetworkB1", "InstanceM", ""), MAY);
+    // So does what goes by a connector.
+    let found = import(&[&peered, &job("a")]);
+    assert_eq!(
+        attaches(&found, "CloudRunV2JobJob"),
+        "OutsideNetworkA, uncertain(Internet)"
+    );
+    assert_eq!(
+        found.routes("OutsideNetworkA"),
+        "SubnetworkB1: NetworkPeeringBa"
+    );
+    // Without such a machine nothing is there to go.
+    let found = import(&[&peered]);
+    assert_eq!(found.routes("OutsideNetworkA"), "");
+    assert_eq!(
+        found.routes("SubnetworkB1"),
+        "OutsideNetworkA: NetworkPeeringBa"
+    );
+}

@@ -160,9 +160,23 @@ fn is_exchanged(
 /// Whether something that runs in the network `net` may be in a part of it that no subnetwork of the state shows, as the
 /// machines of a connector with a range of its own.
 fn has_loose(p: &Pass<'_>, net: &Resource) -> bool {
-    let mut all = p.compute_gcp.list.iter();
-    let mut ats = all.by_ref().filter_map(|c| c.position.at());
-    ats.any(|at| at.adrift && at.networks.iter().any(|(n, _)| **n == net.address))
+    p.compute_gcp.loose.contains(net.address.as_str())
+}
+
+/// The `partOf` of what is in the network `id` that the state only names, which is declared once. Where something runs in
+/// it, the network has the routes of its peerings. Nothing else is known to be there, so they are as sure as those of a
+/// subnetwork.
+pub(super) fn outside(p: &mut Pass<'_>, id: &str) -> Field {
+    let id = path(id);
+    let routes = match p.compute_gcp.loose.contains(id) {
+        true => routes_from(p, Net::Outside(id)),
+        false => Vec::new(),
+    };
+    let fields = match routes.is_empty() {
+        true => Vec::new(),
+        false => vec![Field::Routes(routes)],
+    };
+    p.part_of_foreign(id, "OutsideNetwork", Preset::VpcNetwork, fields)
 }
 
 /// The routes by peerings of what is in the network `net`.
@@ -185,7 +199,11 @@ fn routes_from(p: &Pass<'_>, net: Net<'_>) -> Vec<RouteEntry> {
             unread: !is_sure,
         };
         let whole = match peer.0 {
-            Net::Outside(id) => Some(lead(RouteKey::Foreign(id.to_string()), peering.is_sure)),
+            // The range of a machine whose subnetwork the state does not hold may be one that is not exchanged.
+            Net::Outside(id) => {
+                let is_sure = peering.is_sure && !p.compute_gcp.loose.contains(id);
+                Some(lead(RouteKey::Foreign(id.to_string()), is_sure))
+            }
             // Also what no peering gets to is there, so no flow goes by it.
             Net::Held(n) if has_loose(p, n) => {
                 Some(lead(RouteKey::Network(n.address.clone()), false))
@@ -282,7 +300,7 @@ pub(super) fn peering(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> 
         ends.push(match net {
             Net::Held(n) => Target::Resource(n.address.clone()),
             Net::Outside(id) => {
-                p.part_of_foreign(id, "OutsideNetwork", Preset::VpcNetwork, Vec::new());
+                outside(p, id);
                 Target::Foreign(id.to_string())
             }
         });

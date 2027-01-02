@@ -122,6 +122,13 @@ impl Names {
             }
             Target::MayBeOn(address) => self.resource(address).to_string(),
             Target::Foreign(id) => self.of_identity(Identity::Foreign(id.clone())).to_string(),
+            Target::MayBeOnForeign(id) => {
+                let name = self.target(&Target::Foreign(id.clone()));
+                match self.marked {
+                    true => format!("uncertain({name})"),
+                    false => name,
+                }
+            }
             Target::Internet(proof) => {
                 let name = self.internet.as_deref();
                 let name = name.expect("the Internet is referenced but not declared");

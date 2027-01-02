@@ -383,6 +383,8 @@ pub enum Target {
     Internet(Proof),
     /// The VPC of a peering that the state does not have, by its id.
     Foreign(String),
+    /// Such a network that the thing may be on.
+    MayBeOnForeign(String),
 }
 
 /// The destination a route table entry is for: every destination, or one network. Only

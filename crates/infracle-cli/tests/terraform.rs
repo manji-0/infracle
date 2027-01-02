@@ -2277,14 +2277,17 @@ fn every_reference_the_state_cannot_resolve_is_a_note() {
     ] {
         assert!(notes(&out).contains(&note.as_str()), "{note} in\n{out}");
     }
-    assert_eq!(notes(&out).len(), notes(&baseline).len() + 3, "{out}");
+    // The instance has one more, on where it is then.
+    assert_eq!(notes(&out).len(), notes(&baseline).len() + 4, "{out}");
     // Without its router, the NAT serves no subnetwork and attaches to the Internet only.
     assert!(
         !decl_line(&out, "SubnetworkApp").contains("routes"),
         "{out}"
     );
     assert!(decl_line(&out, "RouterNatNat").contains("in: AsiaNortheast1, attaches: [Internet]"));
-    assert!(decl_line(&out, "InstanceBastion").contains("attaches: [Internet]"));
+    let bastion = decl_line(&out, "InstanceBastion");
+    assert!(bastion.contains("attaches: [NetworkShop, "), "{bastion}");
+    assert!(bastion.contains(", Internet]"), "{bastion}");
 }
 
 #[test]
