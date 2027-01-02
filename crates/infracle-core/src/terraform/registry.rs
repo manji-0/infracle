@@ -181,6 +181,8 @@ pub(super) const MAPPINGS: &[Mapping] = &[
     declares("google_alloydb_instance", alloydb::instance),
     // Its cluster gives the network, the region and the key.
     folded("google_alloydb_cluster"),
+    // Read for who may log in (iam_gcp/alloydb.rs).
+    folded("google_alloydb_user"),
     // ---- the compute that runs as a role (docs/compute-roles.md, Decision 1) ----
     declares("aws_ecs_service", compute_aws::component),
     declares("aws_ecs_express_gateway_service", compute_aws::component),

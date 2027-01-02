@@ -423,20 +423,276 @@ fn a_public_address_is_on_the_internet() {
     }
 }
 
-#[test]
-fn that_the_rights_on_an_instance_are_not_read_has_a_note() {
-    let unread = "may be `met` where one can";
-    assert!(!usual(instance(json!({}))).notes(unread));
-    let mut all = network();
-    let email = "app@p.iam.gserviceaccount.com";
-    all.extend([
-        cluster(json!({})),
-        instance(json!({})),
+const EMAIL: &str = "app@p.iam.gserviceaccount.com";
+
+/// The service account `app`, with a role that holds these permissions on the project.
+fn holding(permissions: &[&str]) -> Vec<Value> {
+    let role = "projects/p/roles/some";
+    vec![
         res(
             "google_service_account.app",
-            json!({"id": format!("projects/p/serviceAccounts/{email}"), "email": email, "account_id": "app", "project": "p"}),
+            json!({"id": format!("projects/p/serviceAccounts/{EMAIL}"), "email": EMAIL, "account_id": "app",
+                   "project": "p"}),
         ),
-    ]);
+        res(
+            "google_project_iam_custom_role.some",
+            json!({"id": role, "name": role, "role_id": "some", "project": "p", "permissions": permissions,
+                   "stage": "GA", "deleted": false}),
+        ),
+        res(
+            "google_project_iam_member.some",
+            json!({"project": "p", "role": role, "member": format!("serviceAccount:{EMAIL}"), "condition": []}),
+        ),
+    ]
+}
+
+fn user(name: &str, more: Value) -> Value {
+    let own = json!({"cluster": CLUSTER, "user_id": name, "user_type": "ALLOYDB_IAM_USER"});
+    res(
+        &format!("google_alloydb_user.{}", name.split('@').next().unwrap()),
+        with(own, more),
+    )
+}
+
+impl Import {
+    /// Which of `read`, `write` and `delete` the service account gets on `role`.
+    fn deeds(&self, role: &str) -> Vec<&'static str> {
+        let all = ["read", "write", "delete"];
+        let ask = |d: &str| format!("cannot(ServiceAccountApp, \"{d}\", {role})");
+        let text: Vec<String> = all.iter().map(|d| ask(d)).collect();
+        let out = self.run("verify", &text.join("\n"));
+        let is = |d: &str, verdict: &str| out.contains(&format!("{}: {verdict}", ask(d)));
+        assert!(all.iter().all(|d| is(d, "met") || is(d, "unmet")), "{out}");
+        all.into_iter().filter(|d| is(d, "unmet")).collect()
+    }
+}
+
+/// What `app` gets on the instance of a whole state with `more` in it.
+fn deeds(permissions: &[&str], more: &[Value]) -> Vec<&'static str> {
+    let mut all = network();
+    all.extend([cluster(json!({})), instance(json!({}))]);
+    all.extend(holding(permissions));
+    all.extend(more.iter().cloned());
+    import(&all).deeds("AlloydbInstanceDb")
+}
+
+const LOGIN: &str = "alloydb.users.login";
+
+#[test]
+fn each_right_on_a_cluster_or_an_instance_gives_its_deeds() {
+    let none: &[&str] = &[];
+    for (permission, expected) in [
+        ("alloydb.clusters.export", &["read"] as &[&str]),
+        ("alloydb.clusters.import", &["write"]),
+        ("alloydb.users.create", &["read", "write"]),
+        ("alloydb.users.update", &["read", "write"]),
+        (LOGIN, &["read", "write"]),
+        ("alloydb.instances.executeSql", &["read", "write"]),
+        ("alloydb.instances.executeSqlReadOnly", &["read"]),
+        ("alloydb.instances.delete", &["delete"]),
+        ("alloydb.clusters.delete", &["delete"]),
+        // The login decides, and the network.
+        ("alloydb.instances.connect", none),
+        ("alloydb.clusters.get", none),
+    ] {
+        assert_eq!(deeds(&[permission], &[]), expected, "{permission}");
+    }
+}
+
+/// A right on the cluster is one on each of its instances, and none on those of another.
+#[test]
+fn a_viewer_reads_every_instance_by_an_export() {
+    let pool = || {
+        let id = format!("{CLUSTER}/instances/pool");
+        res(
+            "google_alloydb_instance.pool",
+            json!({"id": id, "name": id, "cluster": CLUSTER, "instance_type": "READ_POOL",
+                   "read_pool_config": [{"node_count": 2}]}),
+        )
+    };
+    let mut all = network();
+    all.extend([cluster(json!({})), instance(json!({})), pool()]);
+    all.extend(holding(&[]));
+    let member = |role: &str, project: &str| json!({"project": project, "role": role, "member": format!("serviceAccount:{EMAIL}"), "condition": []});
+    let with_role = |role: &str, project: &str| {
+        let mut all = all.clone();
+        all.push(res("google_project_iam_member.more", member(role, project)));
+        import(&all)
+    };
+    for (role, expected) in [
+        ("roles/viewer", &["read"] as &[&str]),
+        ("roles/alloydb.viewer", &["read"]),
+        ("roles/alloydb.client", &[]),
+        ("roles/alloydb.databaseUser", &["read", "write"]),
+        ("roles/editor", &["read", "write", "delete"]),
+    ] {
+        let found = with_role(role, "p");
+        for name in ["AlloydbInstanceDb", "AlloydbInstancePool"] {
+            assert_eq!(found.deeds(name), expected, "{role} {name}");
+        }
+    }
+    let elsewhere = with_role("roles/editor", "other");
+    assert!(elsewhere.deeds("AlloydbInstanceDb").is_empty());
+}
+
+#[test]
+fn who_logs_in_is_a_user_that_the_state_lists() {
+    let both = ["read", "write"];
+    let none: [&str; 0] = [];
+    let ops = || user("ops@example.com", json!({}));
+    assert_eq!(deeds(&[LOGIN], &[ops()]), none);
+    let sql = ["alloydb.instances.executeSql"];
+    assert_eq!(deeds(&sql, &[ops()]), none);
+    // The listed users say nothing of who gives a user a password.
+    assert_eq!(deeds(&["alloydb.users.update"], &[ops()]), both);
+    let own = user("app@p.iam", json!({}));
+    assert_eq!(deeds(&[LOGIN], &[ops(), own]), both);
+    let whole = user(&EMAIL.to_uppercase(), json!({}));
+    assert_eq!(deeds(&[LOGIN], &[ops(), whole]), both);
+    let group = user(
+        "team@example.com",
+        json!({"user_type": "ALLOYDB_IAM_GROUP"}),
+    );
+    assert_eq!(deeds(&[LOGIN], &[ops(), group]), both);
+    // One with a password is no IAM user, and one of another cluster none of this.
+    let postgres = || user("postgres", json!({"user_type": "ALLOYDB_BUILT_IN"}));
+    assert_eq!(deeds(&[LOGIN], &[postgres()]), both);
+    assert_eq!(deeds(&[LOGIN], &[ops(), postgres()]), none);
+    for (own, other) in [("clusters/c", "clusters/d"), (REGION, "us-east1")] {
+        let elsewhere = json!({"cluster": CLUSTER.replace(own, other)});
+        assert_eq!(
+            deeds(&[LOGIN], &[user("ops@example.com", elsewhere)]),
+            both,
+            "{other}"
+        );
+    }
+    // By the number of a project that the state does not hold it may be of this one.
+    let somewhere = json!({"cluster": CLUSTER.replace("projects/p", "projects/123")});
+    assert_eq!(
+        deeds(&[LOGIN], &[user("ops@example.com", somewhere.clone())]),
+        both
+    );
+    let own = user("app@p.iam", somewhere);
+    assert_eq!(deeds(&[LOGIN], &[ops(), own]), both);
+}
+
+/// An instance has its project in its names only, which may have the number.
+#[test]
+fn the_project_is_that_of_the_names_or_of_the_cluster() {
+    let numbered = CLUSTER.replace("projects/p", "projects/123");
+    let id = format!("{numbered}/instances/db");
+    let by_number = || instance(json!({"id": id, "name": id, "cluster": numbered}));
+    let delete = ["alloydb.instances.delete"];
+    let project = |id: &str, number: &str| {
+        res(
+            &format!("google_project.{id}"),
+            json!({"id": format!("projects/{id}"), "project_id": id, "number": number}),
+        )
+    };
+    let ask = |more: Vec<Value>| {
+        let mut all = network();
+        all.push(by_number());
+        all.extend(holding(&delete));
+        all.extend(more);
+        let found = import(&all);
+        let has_account = found.line(PRIMARY).contains("account: GcpProjectP");
+        (found.deeds("AlloydbInstanceDb"), has_account)
+    };
+    // The cluster has the id beside the number.
+    assert_eq!(
+        ask(vec![cluster(json!({"name": numbered}))]),
+        (vec!["delete"], true)
+    );
+    assert_eq!(ask(vec![project("p", "123")]), (vec!["delete"], true));
+    // Nothing says whose the number is, so it may be this project.
+    assert_eq!(ask(vec![]), (vec!["delete"], false));
+    let (found, _) = ask(vec![project("other", "123")]);
+    assert!(found.is_empty(), "{found:?}");
+    assert!(ask(vec![project("p", "456")]).0.is_empty());
+    // One that the state shows by nothing else may lie in any folder or organization.
+    for (on, place) in [
+        ("organization", json!({"org_id": "77"})),
+        ("folder", json!({"folder": "folders/5"})),
+    ] {
+        let own = json!({"role": "roles/alloydb.admin", "member": format!("serviceAccount:{EMAIL}"), "condition": []});
+        let above = res(&format!("google_{on}_iam_member.above"), with(own, place));
+        let (found, _) = ask(vec![project("p", "456"), above]);
+        assert_eq!(found, ["read", "write", "delete"], "{on}");
+    }
+}
+
+fn denying(permissions: &[&str]) -> Value {
+    let denied: Vec<String> = permissions
+        .iter()
+        .map(|d| format!("alloydb.googleapis.com/{d}"))
+        .collect();
+    let rule = json!({"denied_principals": ["principalSet://goog/public:all"], "denied_permissions": denied,
+                      "exception_principals": [], "exception_permissions": [], "denial_condition": []});
+    res(
+        "google_iam_deny_policy.guard",
+        json!({"name": "guard", "parent": "cloudresourcemanager.googleapis.com%2Fprojects%2Fp",
+               "rules": [{"deny_rule": [rule]}]}),
+    )
+}
+
+/// A deny closes `delete` where it names both ways to it. It closes neither `read` nor `write`: Google has no deny of
+/// `alloydb.users.login`.
+#[test]
+fn a_deny_policy_closes_the_deletion_alone() {
+    let every = ["alloydb.instances.delete", "alloydb.clusters.delete", LOGIN];
+    let both = ["instances.delete", "clusters.delete"];
+    assert_eq!(
+        deeds(&every, &[denying(&both[..1])]),
+        ["read", "write", "delete"]
+    );
+    assert_eq!(deeds(&every, &[denying(&both)]), ["read", "write"]);
+    let all = [
+        "instances.*",
+        "clusters.export",
+        "clusters.import",
+        "users.create",
+        "users.update",
+    ];
+    assert_eq!(deeds(&every, &[denying(&all)]), ["read", "write", "delete"]);
+    // One that only may be in the project may be out of reach of the policy.
+    let numbered = CLUSTER.replace("projects/p", "projects/123");
+    let id = format!("{numbered}/instances/db");
+    let mut all = network();
+    all.push(instance(json!({"id": id, "name": id, "cluster": numbered})));
+    all.extend(holding(&every));
+    all.push(denying(&both));
+    let found = import(&all);
+    assert!(found.deeds("AlloydbInstanceDb").contains(&"delete"));
+    assert!(found
+        .line("UnreadDenyGuard")
+        .contains("delete(AlloydbInstanceDb).uncertain()"));
+    assert!(!found.text.contains("const DenyGuard:"));
+}
+
+/// A primary goes after the read pools of its cluster, which the state may not show.
+#[test]
+fn only_the_deletion_of_a_read_pool_is_proven() {
+    let sure = |permission: &str, instance: Value| {
+        let mut all = network();
+        all.extend([cluster(json!({})), instance]);
+        all.extend(holding(&[permission]));
+        let found = import(&all);
+        !found
+            .line("ServiceAccountApp")
+            .contains("delete(AlloydbInstanceDb).uncertain()")
+    };
+    assert!(sure("alloydb.instances.delete", pool(2)));
+    assert!(!sure("alloydb.instances.delete", instance(json!({}))));
+    assert!(!sure("alloydb.clusters.delete", pool(2)));
+}
+
+#[test]
+fn that_the_passwords_are_not_read_has_a_note() {
+    let unread = "the passwords of its users are not read";
+    assert!(!usual(instance(json!({}))).notes(unread));
+    let mut all = network();
+    all.extend([cluster(json!({})), instance(json!({}))]);
+    all.extend(holding(&[]));
     assert!(import(&all).notes(unread));
 }
 

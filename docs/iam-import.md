@@ -201,8 +201,36 @@ Control-plane reads (`Describe*`, `List*`, `Get*Attributes`), tagging actions an
 | `cloudsql.instances.export` / `cloudsql.instances.import` / `cloudsql.users.create`, `.update` / `cloudsql.instances.delete` | `read` / `write` / `read` and `write` (a new database password) / `delete` | the Cloud SQL instance |
 | `cloudsql.instances.connect` | nothing: the database login decides, and the network check reads the connection | |
 | `cloudsql.instances.login` (P48) | `read` and `write`, unless the state lists the instance's IAM users and none is the member | the Cloud SQL instance |
+| the `alloydb.*` permissions that export, import, make or change a user, open a session or delete (P85, [the rows](#the-rows-of-alloydb)) | `read` / `write` / `delete` | the AlloyDB instance, each of the cluster |
 | `iam.roles.update` / `iam.roles.undelete` (P48) | `grant` of each member of a custom role (a deleted one, for undelete) | the project or organization of the role |
 | `cloudbuild.builds.create` / `deploymentmanager.deployments.create`, `.update` (P48) | `assume` of the legacy Cloud Build service account / the Google APIs Service Agent, each holding its default role | the project |
+
+### The rows of AlloyDB
+
+<!-- constrained-by ./managed-templates.md#decision-13-cloudsqlinstanceslogin -->
+<!-- constrained-by ./managed-templates.md#decision-14-the-new-rows-and-decision-16 -->
+
+Since P85. The roles are granted on a project, a folder or an organization, and not on a cluster or an instance, so each permission reaches the role of every instance there, read pools too. The instances of a cluster share one storage.
+
+| Permission | Deed | The page | Tag |
+|---|---|---|---|
+| `alloydb.clusters.export` | `read` | ["Exports data from the cluster."](https://docs.cloud.google.com/alloydb/docs/reference/rest/v1/projects.locations.clusters/export) It asks for no other permission, and [the service agent writes the file](https://docs.cloud.google.com/alloydb/docs/export-sql-file) | page |
+| `alloydb.clusters.import` | `write` | ["Imports data to the cluster."](https://docs.cloud.google.com/alloydb/docs/reference/rest/v1/projects.locations.clusters/import) | page |
+| `alloydb.users.create`, `.update` | `read`, `write` | [A user has a `password` and `databaseRoles`](https://docs.cloud.google.com/alloydb/docs/reference/rest/v1beta/projects.locations.clusters.users), which the caller sets | inference: a new password, then a login |
+| `alloydb.users.login` | `read`, `write` | [Listed for who authenticates as an IAM-based user](https://docs.cloud.google.com/alloydb/docs/reference/iam-roles-permissions) | inference: what the user may do is in the database |
+| `alloydb.instances.executeSql` / `.executeSqlReadOnly` | `read`, `write` / `read` | [Listed for who runs SQL in AlloyDB Studio](https://docs.cloud.google.com/alloydb/docs/reference/iam-roles-permissions), which [asks for a user of the database](https://docs.cloud.google.com/alloydb/docs/manage-data-using-studio), by a password or by IAM | inference, as for a login |
+| `alloydb.instances.delete` | `delete` | [The permission that `instances.delete` asks for](https://docs.cloud.google.com/alloydb/docs/reference/rest/v1beta/projects.locations.clusters.instances/delete) | page |
+| `alloydb.clusters.delete` | `delete` | [`force`: "Whether to cascade delete child instances for given cluster."](https://docs.cloud.google.com/alloydb/docs/reference/rest/v1/projects.locations.clusters/delete) | page |
+| `alloydb.instances.connect` | nothing | The login decides, and the network check reads the connection, as for Cloud SQL | |
+
+- **Who logs in** is read as by [Decision 13 of the templates](./managed-templates.md#decision-13-cloudsqlinstanceslogin). Where the state lists the IAM users of the cluster (`google_alloydb_user`) and the member is none of them, the three permissions of a session give nothing. A group may hold anybody.
+- **The flag is not read.** [`alloydb.iam_authentication` is off by default](https://docs.cloud.google.com/alloydb/docs/database-users/manage-iam-auth), and without it nobody logs in by IAM. The import reads the permission as if it were on, toward reachable, as it does for Cloud SQL.
+- **No deny closes `read` or `write`,** since the [permissions that a deny policy takes](https://docs.cloud.google.com/iam/docs/deny-permissions-support) do not have `alloydb.users.login`. One that names both permissions that delete closes `delete`.
+- **Deleting an instance leaves the storage:** ["it does not automatically delete the data in the storage layer"](https://docs.cloud.google.com/alloydb/docs/instance-delete). It is `delete` all the same, as the component is the instance, and nobody is served without it.
+- **What `can` takes:** the deletion of a read pool. ["You cannot delete the primary instance if the cluster contains any read pool instances"](https://docs.cloud.google.com/alloydb/docs/instance-delete), and the state does not show that there is none.
+- **Not read:** a copy of the data in a new cluster, by a backup or by [`clusters.restore`](https://docs.cloud.google.com/alloydb/docs/reference/rest/v1/projects.locations.clusters/restore), for which the page names `alloydb.clusters.create` only. Of the predefined roles that hold that one, two service agents and `roles/alloydb.backupDrAdmin` do not hold the export.
+
+**Measured** (2027-01-03) with [`gcp.py`](../prototype/permissions/datastores/gcp.py), which writes Google's rules a second time and now draws an AlloyDB instance, its cluster, its users and the number of its project. On 2,400 random states with 226,227 questions, no `met` was false and no `unmet` was without a reason, nor on 900 states where only a number that the state may not explain names the project (`LOST=1`). The build that read no rights on AlloyDB gave 89 false `met` on 300 states.
 
 ### Conditions
 

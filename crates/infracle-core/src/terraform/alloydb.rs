@@ -20,13 +20,36 @@ fn segment<'a>(name: &'a str, key: &str) -> Option<&'a str> {
     name.split('/').skip_while(|s| *s != key).nth(1)
 }
 
+/// The region and the id of the cluster that a name gives.
+fn parts(name: &str) -> Option<(&str, &str)> {
+    Some((segment(name, "locations")?, segment(name, "clusters")?))
+}
+
+/// Whether two names are of one cluster. Either may have the number of the project.
+pub(super) fn same_cluster<'a>(ids: &Ids<'a>, a: &'a str, b: &'a str) -> Same {
+    match (parts(a), parts(b)) {
+        (Some(x), Some(y)) if x != y => Same::No,
+        (Some(_), Some(_)) => {
+            let theirs: Vec<&str> = segment(b, "projects").into_iter().collect();
+            gcp_names::same_project(ids, segment(a, "projects"), &theirs)
+        }
+        _ => Same::Maybe,
+    }
+}
+
+/// The cluster whose name or id is, letter for letter, the one that an instance gives.
+pub(super) fn cluster_named<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a Resource> {
+    let name = r.attrs.text("cluster").filter(|_| r.tf_type == INSTANCE)?;
+    let mut all = ids.of_type(CLUSTER).iter().copied();
+    all.find(|c| [c.id(), c.attrs.text("name")].contains(&Some(name)))
+}
+
 /// The cluster that an instance names, where the state holds it. Either name may have the number of the project.
 pub(super) fn cluster_of<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a Resource> {
     let name = r.attrs.text("cluster")?;
-    if let Some(c) = ids.by_id(name).filter(|c| c.tf_type == CLUSTER) {
+    if let Some(c) = cluster_named(ids, r) {
         return Some(c);
     }
-    let parts = |n: &'a str| Some((segment(n, "locations")?, segment(n, "clusters")?));
     let own = parts(name)?;
     let mut all = ids.of_type(CLUSTER).iter().copied();
     all.find(|c| {

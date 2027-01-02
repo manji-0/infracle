@@ -53,6 +53,7 @@ gcp	run.services.delete	delete	Run	https://docs.cloud.google.com/run/docs/refere
 gcp	cloudfunctions.functions.delete	delete	Function	https://docs.cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions/delete	Deletes a function with the given name from the specified project.
 gcp	compute.instances.delete	delete	Instance	https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/delete	Deletes the specified Instance resource.
 gcp	cloudsql.instances.delete	delete	Sql	https://docs.cloud.google.com/sql/docs/mysql/delete-instance	You cannot delete an instance that has any replicas. You must delete all replicas first.
+gcp	alloydb.instances.delete	delete	AlloyDb	https://docs.cloud.google.com/alloydb/docs/reference/rest/v1beta/projects.locations.clusters.instances/delete	Deletes a single Instance.
 gcp	storage.objects.get	read	Bucket	https://docs.cloud.google.com/storage/docs/access-control/iam-permissions	Read object data and metadata, excluding ACLs.
 gcp	secretmanager.versions.access	read	Secret	https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets.versions/access	This call returns the secret data.
 gcp	secretmanager.versions.add	write	Secret	https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets/addVersion	Creates a new SecretVersion containing secret data and attaches it to an existing Secret.

@@ -451,7 +451,8 @@ pub(super) fn projects_written(r: &Resource) -> Vec<&str> {
     };
     let own = r.attrs.text("project");
     let own = own.map(|p| p.strip_prefix("projects/").unwrap_or(p));
-    let cluster = (r.tf_type == NODES).then(|| in_name("cluster")).flatten();
+    let has_cluster = [NODES, super::alloydb::INSTANCE].contains(&r.tf_type.as_str());
+    let cluster = has_cluster.then(|| in_name("cluster")).flatten();
     let all = [own, in_name("id"), in_name("self_link"), cluster];
     let mut out: Vec<&str> = all.into_iter().flatten().collect();
     out.dedup();

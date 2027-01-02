@@ -5,6 +5,7 @@
 //! declarations under the resource it is on. Projects, folders and organizations are `Account`
 //! declarations, nested by `partOf` (docs/grant-scope.md, Scope).
 
+use super::alloydb::{cluster_named, INSTANCE as ALLOYDB};
 use super::bucket_names::{self, Empties};
 use super::build::{camel, Ids, Pass};
 use super::compute_actions;
@@ -24,6 +25,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+mod alloydb;
 mod calls;
 mod deny;
 mod gke;
@@ -42,6 +44,8 @@ enum Kind {
     Function,
     Instance,
     Sql,
+    /// An instance of AlloyDB, by what acts on it or on its cluster.
+    AlloyDb,
     /// A Cloud Storage bucket with its objects (docs/data-policies.md, Decision 11).
     Bucket,
     /// A secret of Secret Manager with its versions, global or regional (Decision 12).
@@ -806,6 +810,7 @@ fn rows() -> impl Iterator<Item = RowOf> {
     let own = ROWS.iter().map(|(p, d, k, i, _, x)| (*p, *d, *k, *i, *x));
     let more = gke::rows().chain(reads::rows());
     let more = more.chain(repositories::rows()).chain(calls::rows());
+    let more = more.chain(alloydb::rows());
     own.chain(more).chain([
         ("cloudsql.users.create", Deed::Write, Kind::Sql, false, No),
         ("cloudsql.users.update", Deed::Read, Kind::Sql, false, No),
@@ -893,6 +898,7 @@ pub(super) fn reads(permission: &str, compute: &str) -> bool {
             | Kind::Topic
             | Kind::Calls
             | Kind::Sql
+            | Kind::AlloyDb
             | Kind::Bucket
             | Kind::Secret
             | Kind::Key
@@ -1344,6 +1350,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             (CLUSTER, Kind::Cluster),
             (NODES, Kind::NodePool),
             ("google_sql_database_instance", Kind::Sql),
+            (ALLOYDB, Kind::AlloyDb),
             ("google_storage_bucket", Kind::Bucket),
             (SECRETS[0], Kind::Secret),
             (SECRETS[1], Kind::Secret),
@@ -2528,6 +2535,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                         }
                     }
                 }
+                if let (Kind::AlloyDb, Identity::Resource(a)) = (kind, &target) {
+                    let r = self.ids.resources().iter().find(|r| &r.address == a);
+                    if r.is_some_and(|r| !alloydb::admits(self.ids, permission, r, &g.member)) {
+                        continue;
+                    }
+                }
                 let mut proof = self.proof(g, proves, &target);
                 if Self::is_on_function(&g.scope, permission) && kind == Kind::Calls {
                     proof = Proof::Assumed;
@@ -2699,8 +2712,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 return self.of_pools_in(&projects);
             }
-            // No policy is on a cluster.
-            Kind::Cluster | Kind::NodePool | Kind::Kubernetes | Kind::Nodes
+            // No policy is on a cluster, of GKE or of AlloyDB.
+            Kind::Cluster | Kind::NodePool | Kind::Kubernetes | Kind::Nodes | Kind::AlloyDb
                 if scope.is_on_resource() =>
             {
                 return Vec::new();
@@ -2714,6 +2727,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             | Kind::NodePool
             | Kind::Kubernetes
             | Kind::Nodes
+            | Kind::AlloyDb
                 if !scope.is_on_resource() =>
             {
                 let kind = match kind {
@@ -3460,7 +3474,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 sure: false,
             };
         }
-        if let Some(p) = gcp_names::project_of(self.ids, r) {
+        if let Some(p) = home_of(self.ids, r) {
             return Homes {
                 projects: Some(vec![p.to_string()]),
                 sure: true,
@@ -3501,7 +3515,9 @@ impl<'p, 'a> Reading<'p, 'a> {
     /// account that it runs as. A deny policy closes nothing on one that only may.
     fn is_surely_in(&self, target: &Identity, projects: &[String]) -> bool {
         match target {
-            Identity::Resource(a) if compute_gcp::KINDS.contains(&a.tf_type()) => {
+            Identity::Resource(a)
+                if compute_gcp::KINDS.contains(&a.tf_type()) || a.tf_type() == ALLOYDB =>
+            {
                 let mut resources = self.ids.resources().iter();
                 let r = resources.find(|r| r.address == *a);
                 r.is_some_and(|r| {
@@ -3679,6 +3695,13 @@ fn project_of_resource(r: &Resource) -> Option<&str> {
         .or_else(|| self_link_project(r))
 }
 
+/// The project that the names of a resource settle. An instance of AlloyDB has none but in its names, which may have the
+/// number of the project, and its cluster has the id.
+fn home_of<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
+    let of_cluster = || gcp_names::project_of(ids, cluster_named(ids, r)?);
+    gcp_names::project_of(ids, r).or_else(of_cluster)
+}
+
 /// The project of a resource by its id: that of a secret or a key by any of its names
 /// ([`gcp_names::home`]), of a topic, a service or a function by its full name where it has no `project`, and of any
 /// other as the state writes it.
@@ -3686,9 +3709,12 @@ fn project_in<'a>(ids: &Ids<'a>, r: &'a Resource) -> Option<&'a str> {
     let t = r.tf_type.as_str();
     if SECRETS.contains(&t) || [CRYPTO_KEY, images::DOCKER].contains(&t) {
         gcp_names::home(ids, r)
-    } else if compute_gcp::KINDS.contains(&t) || gcp_names::INSTANCE_TEMPLATES.contains(&t) {
+    } else if compute_gcp::KINDS.contains(&t)
+        || gcp_names::INSTANCE_TEMPLATES.contains(&t)
+        || t == ALLOYDB
+    {
         let written = gcp_names::projects_written(r);
-        gcp_names::project_of(ids, r).or(written.first().copied())
+        home_of(ids, r).or(written.first().copied())
     } else if ["google_pubsub_topic", SERVICE, FUNCTION].contains(&t) {
         project_of_resource(r).or_else(|| callees::project_in_id(r))
     } else {

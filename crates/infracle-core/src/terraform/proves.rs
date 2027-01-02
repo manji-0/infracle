@@ -64,6 +64,9 @@ pub(super) enum Fact {
     NoGlobalDatastore,
     /// No replica of the Cloud SQL instance, which would have to go first.
     NoSqlReplica,
+    /// A read pool of AlloyDB. A primary goes after every read pool of its cluster, and the state does not show that it
+    /// has none.
+    AlloyDbReadPool,
     /// Each subscription of the topic, of which there is one, hands every message to who pulls.
     Subscription,
     /// The ingress of a Cloud Run service or a function lets anybody get to it. One that the state does not give does
@@ -103,6 +106,7 @@ impl Fact {
                         of.is_some() && [r.attrs.text("name"), r.id()].contains(&of)
                     })
             }
+            Fact::AlloyDbReadPool => r.attrs.text("instance_type") == Some("READ_POOL"),
             Fact::Subscription => {
                 let topic = |name: Option<&str>, by: &Resource| {
                     let project = by.attrs.text("project");

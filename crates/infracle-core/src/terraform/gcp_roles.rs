@@ -107,6 +107,9 @@ mod tests {
         ));
         assert!(has("cloudsql.instances.delete", "roles/cloudsql.admin"));
         assert!(!has("cloudsql.instances.delete", "roles/cloudsql.editor"));
+        // Who views a project exports its clusters of AlloyDB.
+        assert!(has("alloydb.clusters.export", "roles/viewer"));
+        assert!(has("alloydb.clusters.export", "roles/alloydb.viewer"));
         assert!(has("pubsub.topics.publish", "roles/pubsub.publisher"));
         assert!(has(
             "iam.serviceAccounts.create",

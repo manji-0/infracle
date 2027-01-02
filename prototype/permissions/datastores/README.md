@@ -164,4 +164,6 @@ The evaluator did not change, so `oracle.py` and `perf.py` have no new figures.
 
 **Since P51c (2026-12-25)** the rules of `gcp.py` hold the Compute Engine default account of each project, an Editor that whoever may act as every account of the project reaches ([Decision 11](../../../docs/compute-roles.md#decision-11-googles-default-accounts)). Without it, about 3,400 `unmet` of each run of 4,000 states had no explanation. With it, `B 4000` with seeds 4242, 7, 99 and 61225 has none, and no false `met`.
 
+**Since P85 (2027-01-03)** `gcp.py` draws an AlloyDB instance too, perhaps without its cluster, with the number of its project or with a list of its IAM users. Its worlds differ from the earlier ones again. `B 400` with seeds 5, 99, 2026, 7, 4242 and 31337 has no false `met` and no `unmet` without an explanation. With `LOST=1` each instance has the number of its project and no cluster: `B 300` with seeds 5, 99 and 2026 has none either. The project may be one that the state holds nothing else of.
+
 `out/` holds the generated files and is not tracked.

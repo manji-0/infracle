@@ -5,7 +5,7 @@ Who reaches a secret, a key, what a key encrypts and what a secret opens (docs/d
 Implemented (P50e)). Each random world has an organization, two folders, perhaps one in the other, and two projects; three service
 accounts, a person and anyone; two secrets, one of them perhaps regional or of no resource of the state;
 three keys in two rings; two Cloud SQL instances and a bucket, each perhaps under a key; a service account
-key and a signing key. The world is drawn first, then what the state shows of it. Google's rules are
+key and a signing key; an AlloyDB instance. The world is drawn first, then what the state shows of it. Google's rules are
 written out here, from its pages and the whole role data of ../templates/data, without the import's table:
 
   - an allow policy of a resource, its ring, its project, its folder or its organization gives a member the
@@ -20,13 +20,17 @@ written out here, from its pages and the whole role data of ../templates/data, w
     its key, or its deeds on buckets by its signing key;
   - who destroys the versions of a key deletes what is under it. A service agent uses the key, so who reads
     the data needs no right on it;
+  - a permission of AlloyDB is on the project: who exports the cluster reads it, who imports or makes a user
+    writes it, and who deletes the cluster or the instance deletes it. Who logs in is a user of the database: one
+    that the state lists reads and writes, and where it lists some, no other does;
   - a backup of a secret takes `backups.create` and `secrets.backup`, a restore `backups.restore` and
     `secrets.restore`, perhaps in a project of the attacker's own.
 
 A check these rules reach and the binary calls `met` fails the run. The other way it fails unless `wide`
 reaches it too: the same rules with the state's silence read as "may". There a condition of a grant holds and
 one of a rule does not; a rule closes a deed only when it alone denies every permission that gives it; an
-unknown project may be any; a project or a folder that the state does not place may lie in any folder that is
+unknown project may be any, as that of an AlloyDB instance by a number, and so may the default account of
+one; a project or a folder that the state does not place may lie in any folder that is
 not below it; each half of a backup is enough; and a secret whose value shows a credential the
 state does not explain, or is not shown, may hold every one.
 Also there: a rule closes nothing in a project the state does not prove to lie under it; one with exceptions
@@ -54,10 +58,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 B = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "../../../target/release/infracle"))
 COUNT = int(sys.argv[2]) if len(sys.argv) > 2 else 300
 SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 5151
+# Each AlloyDB instance has the number of its project and no cluster.
+LOST = bool(os.environ.get("LOST"))
 ORG = "999"
 FOLDERS = {"folder": "77", "sub": "88"}
 P1, P2 = "shop-prod", "shop-dev"
-NUM = {P1: "111000111000", P2: "222000222000"}
+# A project that the state shows by nothing but an AlloyDB instance.
+P3 = "shop-far"
+NUM = {P1: "111000111000", P2: "222000222000", P3: "333000333000"}
 L = "asia-northeast1"
 ROLE_DATA = {}
 for _line in open(os.path.join(HERE, "../templates/data/gcp-predefined-roles.tsv")):
@@ -74,9 +82,9 @@ KEYS = {"k1": "r1", "k2": "r1", "k3": "r2"}
 DBS = {"orders": P1, "ledger": P2}
 TARGETS = {"s1": "SecretManagerSecretS1", "s2": None, "k1": "KmsCryptoKeyK1", "k2": "KmsCryptoKeyK2",
            "k3": "KmsCryptoKeyK3", "orders": "SqlDatabaseInstanceOrders", "ledger": "SqlDatabaseInstanceLedger",
-           "data": "StorageBucketData"}
+           "data": "StorageBucketData", "alloy": "AlloydbInstanceAlloy"}
 KIND = {"s1": "secret", "s2": "secret", "k1": "key", "k2": "key", "k3": "key", "orders": "sql", "ledger": "sql",
-        "data": "bucket"}
+        "data": "bucket", "alloy": "alloy"}
 PASSWORDS = {"orders": ["fake-word-app", "pw7"], "ledger": ["fake-word-ledger"]}
 IP = {"orders": "10.1.2.3", "ledger": "10.4.5.6"}
 PEM = "-----BEGIN PRIVATE KEY-----\nZmFrZS1rZXktb2YtYi1mb3ItdGVzdHM=\n-----END PRIVATE KEY-----\n"
@@ -95,7 +103,12 @@ SQL = {"read": {"cloudsql.instances.export", "cloudsql.users.create", "cloudsql.
        "delete": {"cloudsql.instances.delete"}}
 GCS = {"read": {"storage.objects.get"}, "write": {"storage.objects.create"},
        "delete": {"storage.objects.delete", "storage.buckets.update"}}
-TABLE = {"secret": SECRET, "key": KEY, "sql": SQL, "bucket": GCS}
+ALLOY = {"read": {"alloydb.clusters.export", "alloydb.users.create", "alloydb.users.update"},
+         "write": {"alloydb.clusters.import", "alloydb.users.create", "alloydb.users.update"},
+         "delete": {"alloydb.instances.delete", "alloydb.clusters.delete"}}
+SESSION = {"read": {"alloydb.users.login", "alloydb.instances.executeSql", "alloydb.instances.executeSqlReadOnly"},
+           "write": {"alloydb.users.login", "alloydb.instances.executeSql"}, "delete": set()}
+TABLE = {"secret": SECRET, "key": KEY, "sql": SQL, "bucket": GCS, "alloy": ALLOY}
 LOGIN = "cloudsql.instances.login"
 ACT = ["iam.serviceAccounts.getAccessToken", "iam.serviceAccounts.signBlob", "iam.serviceAccounts.signJwt",
        "iam.serviceAccounts.implicitDelegation", "iam.serviceAccountKeys.create", "iam.serviceAccounts.setIamPolicy"]
@@ -107,18 +120,21 @@ POOL = sorted(set().union(*SECRET.values(), *KEY.values()) | {
     BACKUP, RESTORE, "cloudkms.cryptoKeyVersions.useToDecapsulate", SETS["secret"], SETS["key"], SETS["ring"],
     "iam.serviceAccounts.getAccessToken", "secretmanager.versions.list", "cloudkms.cryptoKeyVersions.useToEncrypt",
     "secretmanager.versions.disable", "cloudkms.singleTenantHsmInstanceProposals.execute"})
+ALLOY_POOL = sorted(set().union(*ALLOY.values(), *SESSION.values()) | {"alloydb.instances.connect", "alloydb.clusters.get"})
 ROLES = (["secretmanager." + x for x in ("admin", "secretAccessor", "secretAccessor", "secretVersionAdder",
                                          "secretVersionManager", "viewer", "editor")]
          + ["cloudkms." + x for x in ("admin", "cryptoKeyDecrypter", "cryptoKeyEncrypter", "cryptoOperator",
                                       "cryptoKeyDecrypterViaDelegation")]
          + ["iam.serviceAccountTokenCreator", "iam.serviceAccountKeyAdmin", "iam.securityAdmin", "editor", "viewer",
-            "owner", "cloudsql.admin", "storage.objectViewer", "storage.hmacKeyAdmin", "storage.objectAdmin"])
+            "owner", "cloudsql.admin", "storage.objectViewer", "storage.hmacKeyAdmin", "storage.objectAdmin",
+            "alloydb.admin", "alloydb.viewer", "alloydb.databaseUser", "alloydb.databaseUser", "alloydb.client"])
 DENIABLE = ["secretmanager.googleapis.com/" + x for x in (
     "*.*", "versions.*", "secrets.*", "versions.access", "secrets.backup", "backups.restore", "secrets.delete",
     "versions.destroy", "secrets.update", "versions.add", "secrets.rotate", "secrets.enableManagedRotation",
     "secrets.setIamPolicy")] + ["cloudkms.googleapis.com/" + x for x in (
         "cryptoKeyVersions.useToDecrypt", "cryptoKeyVersions.destroy", "cryptoKeys.setIamPolicy",
-        "keyRings.setIamPolicy", "cryptoKeys.*", "singleTenantHsmInstanceProposals.*")]
+        "keyRings.setIamPolicy", "cryptoKeys.*", "singleTenantHsmInstanceProposals.*")] + [
+            "alloydb.googleapis.com/" + x for x in ("instances.*", "clusters.delete", "clusters.export")]
 SHUT = {  # deny lists that close a deed whole
     "read": ["versions.access", "secrets.backup", "backups.restore"],
     "write": ["versions.add", "secrets.update", "secrets.rotate", "secrets.enableManagedRotation"],
@@ -156,6 +172,8 @@ def up(w, x):
         return [P1, *up(w, w["in"])]
     if x == P2:
         return [P2, "org"]
+    if x == P3:
+        return [P3, *up(w, w["far in"])]
     if x in KEYS:
         return [x, KEYS[x], *up(w, RINGS[KEYS[x]])]
     if x in RINGS:
@@ -168,17 +186,36 @@ def up(w, x):
 def proven(w, x):
     """The part of `up` that the state shows."""
     out = []
+    if x == "alloy" and not placed(w):
+        return [x]
     for n in up(w, x):
         out.append(n)
-        if n in (P1, P2) and not w["project"][n]["there"] or n in FOLDERS and not w["folders"][n]:
+        if n == P3 or n in (P1, P2) and not w["project"][n]["there"] or n in FOLDERS and not w["folders"][n]:
             break
     return out
+
+
+def placed(w):
+    """The state gives the project of the AlloyDB instance: by its id, by a number that it knows, or by the
+    cluster, which has the id beside the same number."""
+    a = w["alloy"]
+    return not a["number"] or a["cluster"] or known(w, w["home"]["alloy"])
+
+
+def may_log_in(w, p, wide):
+    """Whether `p` may be a user of the database; an agent of Google may where the state does not give its email."""
+    users = w["alloy"]["users"]
+    if not users or "group" in users:
+        return wide
+    return p in users or (wide and (isinstance(p, tuple) or p == MALLORY))
 
 
 def may_hold(w, x):
     """What holds `x` or may, by what the state shows: beside `up`, each folder that it does not place below
     the one whose place it does not give."""
     out = up(w, x)
+    if x == "alloy" and not placed(w):
+        return [x, *up(w, P1), *up(w, P2), *up(w, P3), *FOLDERS]
     last = proven(w, x)[-1]
     if last == "org":
         return out
@@ -248,7 +285,9 @@ def make(rng):
     w["grants"] = grants
     w["rules"] = []
     for _ in range(rng.choice([0, 0, 1, 1, 2])):
-        if rng.random() < 0.5:
+        if rng.random() < 0.15:
+            permissions = ["alloydb.googleapis.com/" + x for x in ("instances.delete", "clusters.delete")]
+        elif rng.random() < 0.5:
             permissions = ["secretmanager.googleapis.com/" + x for x in SHUT[rng.choice(list(SHUT))]]
             permissions = permissions[:rng.choice([len(permissions)] * 3 + [1])]
         else:
@@ -278,6 +317,12 @@ def make(rng):
     w["given"] = {c: rng.random() < 0.85 for c in CREDENTIALS}
     w["project"] = {p: {"there": rng.random() < 0.8, "number": rng.random() < 0.8} for p in (P1, P2)}
     w["folders"] = {f: rng.random() < 0.6 for f in FOLDERS}
+    a = w["alloy"] = {"number": rng.random() < 0.5 or LOST, "cluster": rng.random() < 0.7 and not LOST,
+                      "users": rng.choice([None, None, [], ["a"], ["b", EVE], ["c"], ["group"]])}
+    w["home"]["alloy"] = rng.choice([P1, P1, P2, P3])
+    w["far in"] = rng.choice(["org", "folder", "sub"])
+    w["cmek"]["alloy"] = rng.choice([None, "k1", "k3"]) if a["cluster"] else None
+    w["custom"][f"projects/{P1}/roles/cr0"] += rng.sample(ALLOY_POOL, rng.choice([0, 1, 2]))
     w["by"] = {s: rng.randrange(4) for s in ("s1", "s2")}
     return w
 
@@ -307,7 +352,7 @@ def secret_path(w, s, project=None):
 
 def known(w, p):
     """The state says which project has the number."""
-    return w["project"][p]["there"] and w["project"][p]["number"]
+    return p != P3 and w["project"][p]["there"] and w["project"][p]["number"]
 
 
 def node(x):
@@ -375,6 +420,20 @@ def state(w):
         for i, pw in enumerate(PASSWORDS[d]):
             out.append(res(f"google_sql_user.{d}{i}", name=f"u{i}", instance=d, project=p,
                            password=pw if w["given"][("sql", d, i)] else None))
+    a, home = w["alloy"], w["home"]["alloy"]
+    name = f"projects/{NUM[home] if a['number'] else home}/locations/{L}/clusters/c"
+    if a["cluster"]:
+        k = w["cmek"]["alloy"]
+        out.append(res("google_alloydb_cluster.c", id=f"projects/{home}/locations/{L}/clusters/c", name=name, project=home,
+                       cluster_id="c", location=L, encryption_config=[{"kms_key_name": key_path(k)}] if k else []))
+    out.append(res("google_alloydb_instance.alloy", id=f"{name}/instances/i", name=f"{name}/instances/i", cluster=name,
+                   instance_type="PRIMARY", availability_type="ZONAL", gce_zone=f"{L}-a", state="READY"))
+    for i, u in enumerate(a["users"] or []):
+        kind = "ALLOYDB_IAM_GROUP" if u == "group" else "ALLOYDB_IAM_USER"
+        who = email(u).removesuffix(".gserviceaccount.com") if u in SAS else u.removeprefix("user:")
+        out.append(res(f"google_alloydb_user.u{i}", cluster=name, user_id=who, user_type=kind))
+    if a["users"] is not None:
+        out.append(res("google_alloydb_user.app", cluster=name, user_id="app", user_type="ALLOYDB_BUILT_IN"))
     k = w["cmek"]["data"]
     out.append(res("google_storage_bucket.data", id="data", name="data", project=P1, location=L.upper(),
                    uniform_bucket_level_access=True, public_access_prevention="enforced",
@@ -453,7 +512,7 @@ def grant(w, i, g):
 
 # ---- Google's rules ---------------------------------------------------------------------------------------
 
-AGENTS = {(a, p) for a in ("apis", "build", "compute") for p in (P1, P2)}
+AGENTS = {(a, p) for a in ("apis", "build", "compute") for p in (P1, P2, P3)}
 
 
 def v1(permission):
@@ -561,6 +620,8 @@ class Reach:
                 out.add("cloudkms.singleTenantHsmInstanceProposals.execute")
         if kind == "sql" and deed != "delete" and self.wide:
             out.add(LOGIN)
+        if kind == "alloy":
+            out |= SESSION[deed]
         if kind == "secret" and deed == "read" and self.wide:
             out |= {BACKUP, RESTORE}
         return out
@@ -570,7 +631,8 @@ class Reach:
         for x, kind in KIND.items():
             for deed in ("read", "write", "delete"):
                 rows = self.rows(x, deed)
-                if any(self.has(p, q, holder(w, x, q), rows) for q in rows):
+                if any(self.has(p, q, holder(w, x, q), rows) for q in rows
+                       if kind != "alloy" or q not in SESSION["read"] or may_log_in(w, p, self.wide)):
                     self.do(p, deed, x)
             if kind in SETS and self.has(p, SETS[kind], x, {SETS["key"], SETS["ring"]} if kind == "key" else ()):
                 self.set.add(x)
@@ -588,7 +650,7 @@ class Reach:
         for r in RINGS:
             if self.has(p, SETS["ring"], r, {SETS["key"], SETS["ring"]}):
                 self.set.add(r)
-        for x in (P1, P2):
+        for x in (P1, P2, P3):
             if self.has(p, SETS["project"], x):
                 self.set.add(x)
             if self.has(p, "iam.roles.update", x):
@@ -605,6 +667,13 @@ class Reach:
                     self.held.add((service, x))
             if any(self.has(p, q, x, ACT) for q in ACT):
                 self.held.add(("compute", x))
+        if self.wide and not placed(w) and any(self.has(p, q, "alloy", ACT) for q in ACT):
+            self.held.add(("compute", w["home"]["alloy"]))
+        if self.wide and not placed(w) and (("compute", w["home"]["alloy"]) in self.held or self.set & {
+                P1, P2, P3, "org", *FOLDERS}):
+            # The default account of a project that only a number names is read as in any project, so who sets its
+            # rights may give it those on everything.
+            self.set |= {P1, P2, P3, "org", *FOLDERS}
         for x in (*FOLDERS, "org"):
             if self.wide and x == "org" and self.has(p, SETS["project"], x):
                 self.set.add(x)             # O2: an owner of the organization is read as setting its policy

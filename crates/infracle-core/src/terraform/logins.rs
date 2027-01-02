@@ -58,8 +58,8 @@ pub(super) fn write(
         if google_iam {
             notes.less(
                 &r.address,
-                "what a role of AlloyDB or a basic role lets an account do to it is not read, nor its logins, so a check \
-                 that an account cannot read, write or delete it may be `met` where one can",
+                "the passwords of its users are not read, so a secret that holds one is not read as unlocking it, and a \
+                 check that an account cannot read or write it may be `met` where one can",
             );
         }
     }
