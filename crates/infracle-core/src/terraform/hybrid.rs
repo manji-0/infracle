@@ -704,6 +704,13 @@ pub(super) fn taken_by(p: &Pass<'_>, subnet: &Resource, id: &str) -> Taken {
     }
 }
 
+/// The network behind the VPN gateway `gateway`.
+pub(super) fn far_side(p: &Pass<'_>, gateway: &Resource) -> Option<Address> {
+    let hy = p.hybrid;
+    let far = hy.far_of(hy.gateway_index(gateway)?)?;
+    Some(far.resource.address.clone())
+}
+
 fn via_gateway(
     p: &mut Pass<'_>,
     subnet: &Resource,
@@ -825,27 +832,8 @@ fn via_peering(
             may_add: Vec::new(),
             unread: false,
         }),
-        Peer::Vpc(vpc) => match exact(ids, cidr, &[vpc.id()?]).as_slice() {
-            [found] => Some(RouteEntry {
-                key: RouteKey::Network(found.address.clone()),
-                hops: hop,
-                drop: false,
-                may_add: Vec::new(),
-                unread: false,
-            }),
-            _ => {
-                let note = vec![
-                    Piece::Text(format!(
-                        "{}: route {cidr} -> {}: {cidr} is not the CIDR of one network of ",
-                        subnet.address, target.address
-                    )),
-                    Piece::Name(vpc.address.clone()),
-                    Piece::Text(" in the state".into()),
-                ];
-                p.note_pieces(note);
-                None
-            }
-        },
+        // By longest prefix over the whole table ([`super::prefixes`]).
+        Peer::Vpc(_) => None,
     }
 }
 
@@ -911,18 +899,6 @@ fn via_transit_gateway(
         unread: false,
     };
     keys.into_iter().map(entry).collect()
-}
-
-/// The VPCs and the subnets of the VPCs `vpcs` whose CIDR is exactly `cidr`.
-fn exact<'a>(ids: &Ids<'a>, cidr: &str, vpcs: &[&str]) -> Vec<&'a Resource> {
-    let vpc_list = ids.of_type("aws_vpc").iter().filter(|v| {
-        v.attrs.text("cidr_block") == Some(cidr) && v.id().is_some_and(|i| vpcs.contains(&i))
-    });
-    let subnet_list = ids.of_type("aws_subnet").iter().filter(|s| {
-        s.attrs.text("cidr_block") == Some(cidr)
-            && s.attrs.text("vpc_id").is_some_and(|i| vpcs.contains(&i))
-    });
-    vpc_list.chain(subnet_list).copied().collect()
 }
 
 /// Notes that routes propagated from VPN gateways are not in the state, and returns, for each

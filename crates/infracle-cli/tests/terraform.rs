@@ -2327,7 +2327,7 @@ fn a_private_cloud_nat_is_no_way_to_the_internet() {
 }
 
 #[test]
-fn a_route_to_a_private_nat_gateway_is_no_default_route() {
+fn a_default_route_to_a_private_nat_gateway_leads_to_no_internet_gateway() {
     let mut state = fixture_state();
     set_attr(
         &mut state,
@@ -2337,17 +2337,12 @@ fn a_route_to_a_private_nat_gateway_is_no_default_route() {
     );
     let out = import_of(&state);
     assert!(
-        !decl_line(&out, "SubnetPrivateA").contains("default:"),
+        decl_line(&out, "SubnetPrivateA").contains("default: NatGatewayNatA, Internet: drop"),
         "{out}"
     );
+    let other = decl_line(&out, "SubnetPrivateC");
     assert!(
-        decl_line(&out, "SubnetPrivateC").contains("default: NatGatewayNatC"),
-        "{out}"
-    );
-    assert!(
-        notes(&out).iter().any(|n| n.contains(
-            "route 0.0.0.0/0 -> aws_nat_gateway.nat[\"a\"]: a private NAT gateway does not reach the internet"
-        )),
+        other.contains("default: NatGatewayNatC") && !other.contains("drop"),
         "{out}"
     );
 }

@@ -73,7 +73,7 @@ const SubnetPrivateA: Network = { label: "private (1a)", in: ApNortheast1a, part
 | `aws_route_table`, `aws_route`, `aws_route_table_association` | Folded into the subnet's `routes` | `route`, `destination_cidr_block`, the ID of each target |
 | `aws_internet_gateway` | `Component`, with `in` the region and `attaches` the VPC and `Internet` | `vpc_id` |
 | (a subnet that has a path to the internet gateway) | Added to the `routes` of `Internet`, keyed by that subnet | |
-| `aws_nat_gateway` | `Component`, with `in` the zone of the subnet it sits in and `attaches` that subnet. Where the state does not hold the subnet, see [What a state only names](#what-a-state-only-names). A route to a private NAT gateway (`connectivity_type = "private"`) is not modeled and leaves a `// note:`: AWS drops traffic sent from it to an internet gateway | `subnet_id`, `connectivity_type` |
+| `aws_nat_gateway` | `Component`, with `in` the zone of the subnet it sits in and `attaches` that subnet. Where the state does not hold the subnet, see [What a state only names](#what-a-state-only-names). A default route to a private one (`connectivity_type = "private"`) is a `default` too since P79, with `Internet: drop` where its own subnet sends on to an internet gateway, which drops that traffic ([rules](#peerings-and-nat-gateways-by-longest-prefix)) | `subnet_id`, `connectivity_type` |
 | `aws_eip`, `aws_lb_listener` | Creates nothing. A NAT address and a listener do not fail alone. In S2a, the `forward` action of a listener (and of `aws_lb_listener_rule`) becomes the `forwardsTo` of the load balancer ([compromise.md](./compromise.md#generation)) | `default_action`, `action` |
 | `aws_instance` | `Component`, with `in` the zone and `attaches` the subnet. `guardedBy` in S2a | `availability_zone`, `subnet_id`, `vpc_security_group_ids` |
 | `aws_ecs_service`, `aws_ecs_express_gateway_service`, `aws_ecs_task_definition` that no service names, `aws_autoscaling_group`, `aws_codebuild_project`, `aws_cloudformation_stack`, `aws_glue_job`, `aws_batch_job_definition`, `aws_sfn_state_machine` | Since P51b: a plain `Component` with its `type`, `in` its region, `runsAs` and `account`, and `compromisable: true` for a stack, a job and a workflow. No figure, no network yet, and never a member of a role: a member written by hand for availability stays beside it ([compute-roles.md](./compute-roles.md#implemented-p51b)) | `region`, `arn`; the roles, templates and capacity they name |
@@ -290,8 +290,9 @@ The key is chosen only from the networks on the side the target can deliver to. 
 | Target | Key |
 |---|---|
 | VPN gateway | The destination CIDR network. One is made per pair of far-side network and CIDR. The name has the form `Cidr192_168_0_0_16`, and a clash gets a number (from 2). It is made even for a route with no provable hop, so the user can add a BGP link to that key |
-| Peering (peer VPC is in the state) | The peer VPC or one of its subnets whose `cidr_block` equals the destination exactly. If there is not exactly one, the route stays in a `// note:` and is not modeled. A destination that points at only part of a VPC is not modeled either |
+| Peering (peer VPC is in the state) | The peer VPC, or each subnet of it, that the route is the longest prefix for in the subnet's table ([below](#peerings-and-nat-gateways-by-longest-prefix)). A route for a part of a subnet stays in a `// note:` and is not modeled. Until P79 the destination had to equal one `cidr_block` exactly |
 | Peering (peer VPC is not in the state) | The network of the peer VPC. Peering delivers only inside the peer VPC, so any destination is in the peer VPC |
+| NAT gateway, for another destination than `0.0.0.0/0` | Each network that the route is the longest prefix for and that the NAT gateway leads to ([below](#peerings-and-nat-gateways-by-longest-prefix)) |
 | Transit Gateway (component form) | Each VPC or subnet of another attachment that the route is the longest prefix for in the subnet's table. `0.0.0.0/0` is no `default`, because the default route table sends to the attached VPCs alone; a `// note:` says so. Until P75 the destination had to equal one `cidr_block` exactly |
 | Transit Gateway (network form) | `default` for `0.0.0.0/0`, and each VPC or subnet of another attachment that the route is the longest prefix for in the subnet's table ([Transit Gateway route tables](#transit-gateway-route-tables-p41)) |
 
@@ -311,6 +312,55 @@ The key is chosen only from the networks on the side the target can deliver to. 
 - **Propagated routes are not modeled.** The destinations of routes from `propagating_vgws` or `aws_vpn_gateway_route_propagation` are not in the state. A `// note:` remains for each subnet.
 - **Transit Gateway conditions:** (1) The default association and propagation of the Transit Gateway are `enable`. (2) Every attachment of the gateway has association and propagation to the default route table set to `true`. A missing value counts as unproven. (3) The state has no route table, route, association, or propagation resource of this gateway. Then the default route table makes all attachments reach each other, and the gateway is one component (the component form). Each gateway is decided on its own resources. If any condition fails, the gateway is written in the network form ([Transit Gateway route tables](#transit-gateway-route-tables-p41)).
 - **Source zone of a Transit Gateway:** If no subnet of an attachment in the same VPC is in the subnet's zone, the Transit Gateway is unreachable from that subnet. The route is not modeled and a `// note:` remains.
+
+### Peerings and NAT gateways by longest prefix
+
+<!-- constrained-by ./forwarding.md#n7-a-peering-does-not-forward -->
+
+Since P79 the whole table of a subnet decides where a packet for each network goes, as [AWS routes by the most specific match](https://docs.aws.amazon.com/vpc/latest/userguide/route-tables-priority.html). The networks are each other VPC of the state and its subnets, and what the tables of the subnet's own VPC name behind a VPN gateway or in a peer VPC outside the state. The code is `crates/infracle-core/src/terraform/prefixes.rs`.
+
+- **A peering** takes what is for the peer, however wide the route is: `10.0.0.0/8`, or `0.0.0.0/0`, gives `VpcB: Peering` and no `default`, because [a peering hands nothing on](./forwarding.md#n7-a-peering-does-not-forward). Before, such a route was not written, and an attacker did not get there: a false `met`.
+- **A NAT gateway**, private or public, [sends on through a Transit Gateway or a virtual private gateway](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html), and [through a peering](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-basics.html). It does so by the table of its own subnet. A route to it is a key for each network that this table leads to. Where the state does not hold that table and no broader route is there, the key is written all the same, since the packets go to the NAT gateway for certain; what they do after it is not seen.
+- **A private NAT gateway before an internet gateway:** `routes: { default: NatP, Internet: drop }`. The internet gateway drops what comes from it, and `default` is still the way to what else its subnet leads to. In a model written by hand the `drop` has to be written too: the language does not know that a NAT gateway is private.
+- **A longer prefix that the state shows to lead nowhere** is `drop` where a broader route of the table would get there, such as `10.3.0.0/16` to a peering with another VPC beside `10.0.0.0/8` to a Transit Gateway. Before, the packet was read as going by the broader route, and a flow had a way that it does not have. A `// note:` names both.
+- **A longer prefix of which the state does not show whether it leads there** is the broader route's hop as `uncertain(...)`: an attacker may get there, and no flow does. An `override` settles it. So it is for a NAT gateway, a peering or a network interface that the state does not hold, for a NAT gateway whose own table it does not hold, for a Transit Gateway on which neither a route nor an attachment shows the VPC, and for a VPN gateway, behind which another VPC may have a way of its own. A `drop` there would close the way for the attacker too, a false `met`.
+- **A subnet on the Internet** has two addresses, and a key is for both. No `drop` is written for it where the sender may get to the Internet, so the way to its private address may be too wide.
+
+Three things are read as likely and not as documented: that AWS takes a route to a peering wider than the peer and delivers what is for the peer, that a NAT gateway sends on by the table of its own subnet (the [example of overlapping networks](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-scenarios.html) shows it), and that one NAT gateway may send to another. Each was chosen so that an attacker gets further. A flow may get a way too many if one of them is wrong.
+
+**`drift`:** a file from before P79 is drift where its table has such a route: import it again. `Internet` is compared where the state has the `drop`, and where the model has one that the state no longer calls for; another entry for it is the user's own. On a subnet whose default route the state does not show, an `override` may now name a private NAT gateway of the VPC as the hop, with `Internet: drop` or without it. It was refused as a hop that the route cannot have.
+
+Not seen, each of which may be a false `met`:
+
+- A route to a peering or a NAT gateway that the state does not hold, where no broader route leads there.
+- What a NAT gateway does whose subnet, or whose table, the state does not hold.
+- A subnet whose own table the state does not show may send to a private NAT gateway, as to a peering or a Transit Gateway. Its [`uncertain(...)` hops](#routes-that-the-state-does-not-settle) are the public NAT gateways and the internet gateway alone.
+- A route to a VPN gateway for a part of what a static route of the VPN carries, such as `192.168.1.0/24` where the VPN has `192.168.0.0/16`: the hop is not proven ([Hops](#route-rules)). This was so before P79.
+
+A peering whose `accept_status` is not `active` is read as active: the state of the requester keeps `pending-acceptance` after the other account has accepted. AWS [drops that traffic](https://docs.aws.amazon.com/vpc/latest/peering/vpc-peering-routing.html) until then.
+
+**Measured** with `prototype/forwarding/prefixes.py`, which walks each packet by its address and shares no code with the import. On 1,500 random networks of three VPCs with peerings, NAT gateways, a Transit Gateway and a VPN (137,169 pairs of a subnet and a target):
+
+| | Before P79 | Now |
+|---|---|---|
+| False `met` about an attacker, to a VPC | 8,987 | 0 |
+| The same, to on-premises | 181 | 159, all of the VPN route above |
+| A flow with a way that it does not have | 307 | 11, all to a subnet on the Internet |
+
+With one resource missing from the state, on 600 networks each (about 54,000 pairs; the truth is the whole state):
+
+| Missing | False `met` before | Now | False ways of a flow, before and now |
+|---|---|---|---|
+| The table of a subnet, or its association | 4,144 | 837 | 99, 2 |
+| A NAT gateway | 3,843 | 458 | 112, 2 |
+| The subnet of a NAT gateway | 3,019 | 401 | 86, 2 |
+| A VPC | 3,709 | 1,421 | 406, 368 |
+| A peering | 4,255 | 2,481 | 106, 2 |
+| An attachment of the Transit Gateway | 4,059 | 320 | 55, 0 |
+
+No pair on these networks, nor on 900 others of each kind, goes from a right `unmet` to a false `met`. With a VPC missing, 24 flows get a false way that they did not have: a route to a peering with a VPC outside the state is read as leading to all of it, as before, and a NAT gateway now leads to that route.
+
+The random networks have no security group, so the source address that a NAT gateway shows is not measured here. The import of the 36 tracked states is the same as before, to the character.
 
 ### Transit Gateway route tables (P41)
 
@@ -634,7 +684,7 @@ A part in such a subnet has [`uncertain(Internet)`](./network.md#attachments-tha
   - A route for a part of a subnet, for a secondary CIDR of a VPC, for a prefix list, for an IPv6 destination, or for public addresses.
   - A VPC that is attached to the Transit Gateway where neither a route nor an attachment in the state shows it.
   - A route of a Transit Gateway that is in another state than its table. No attribute of the table or of the gateway lists the routes, so the state does not show that one is missing. The tables are taken as the state shows them, because otherwise no two VPCs would be read as apart.
-  - A default route to a private NAT gateway, whose subnet may send on to a Transit Gateway, and a route to a peering for more than the addresses of the peer.
+  - What a peering or a NAT gateway takes [where the state lacks a part of it](#peerings-and-nat-gateways-by-longest-prefix).
   - A part with a public address behind a network interface that inspects what comes in from the Internet.
 
 **Measured** (P68) on 300 random states that lack up to two resources of the network: among those with such a subnet, false `met` verdicts about an attacker go from 461 to 46, and no verdict turns to `met`. Those that are left are the same before and after: a single `aws_route` is missing from a table that is there, the subnet itself is missing, or the whole state is read too wide. An `unmet` that is too wide goes from 41 to 143 on all 300, because each gateway counts as a way.

@@ -22,6 +22,8 @@ pub(super) struct V4 {
 }
 
 impl V4 {
+    pub(super) const EVERYTHING: V4 = V4 { addr: 0, len: 0 };
+
     pub(super) fn parse(text: &str) -> Option<V4> {
         let (ip, len) = text.split_once('/')?;
         let len: u8 = len.parse().ok()?;
@@ -47,9 +49,22 @@ impl V4 {
         self.len == 0
     }
 
+    /// The longest of the prefixes `table` that has every address of `net`, with what is beside it.
+    pub(super) fn longest<T>(table: impl Iterator<Item = (V4, T)>, net: V4) -> Option<(V4, T)> {
+        table
+            .filter(|(r, _)| r.covers(net))
+            .max_by_key(|(r, _)| r.len)
+    }
+
     /// Every address of `other` is in `self`.
     pub(super) fn covers(self, other: V4) -> bool {
         self.len <= other.len && other.addr & mask(self.len) == self.addr
+    }
+}
+
+impl std::fmt::Display for V4 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", std::net::Ipv4Addr::from(self.addr), self.len)
     }
 }
 
@@ -804,6 +819,16 @@ pub(super) struct OnGateway {
 }
 
 impl OnGateway {
+    /// Its address and its addresses, where the state holds both.
+    pub(super) fn addresses(&self) -> Option<(Address, V4)> {
+        let (address, net) = self.held.as_ref()?;
+        Some((address.clone(), (*net)?))
+    }
+
+    pub(super) fn subnets(&self) -> &[(Address, V4)] {
+        &self.subnets
+    }
+
     /// Those of the VPCs `vpcs` that the state holds, or of which it holds a subnet, once each.
     pub(super) fn each<'i>(ids: &Ids<'_>, vpcs: impl Iterator<Item = &'i str>) -> Vec<OnGateway> {
         let net = |r: &Resource| r.attrs.text("cidr_block").and_then(V4::parse);

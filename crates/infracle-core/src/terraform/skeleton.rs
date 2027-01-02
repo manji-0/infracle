@@ -390,6 +390,8 @@ pub enum Target {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RouteKey {
     Default,
+    /// What is for the Internet alone, where `default` takes the rest.
+    Internet,
     Network(Address),
     /// A destination CIDR behind the far side `far` of a VPN gateway.
     Cidr {
@@ -411,6 +413,7 @@ impl RouteKey {
     pub fn identity(&self) -> Option<Identity> {
         match self {
             RouteKey::Default => None,
+            RouteKey::Internet => Some(Identity::Internet),
             RouteKey::Network(a) => Some(Identity::Resource(a.clone())),
             RouteKey::Cidr { far, cidr } => Some(Identity::Cidr {
                 far: far.clone(),

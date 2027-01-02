@@ -1189,11 +1189,12 @@ fn a_nat_gateway_whose_subnet_the_state_does_not_hold_is_on_that_subnet() {
     let found = behind_a_nat_gateway(json!({"subnet_id": "subnet-u"}), vec![second]).stands();
     assert_eq!(found.text.matches("const OutsideSubnet").count(), 1);
 
-    // One that reaches no Internet has no mark, and no route goes through it.
+    // A private one has no mark: it has no way to the Internet of its own.
     let private = json!({"subnet_id": "subnet-u", "connectivity_type": "private"});
     let found = behind_a_nat_gateway(private, vec![]).stands();
     found.has("attaches: [OutsideSubnetU]");
-    found.lacks("default: NatGatewayN");
+    found.has("default: NatGatewayN");
+    assert!(!gets_out(&found));
 
     // One that names neither a subnet nor a VPC is on none, and the check says so.
     let found = behind_a_nat_gateway(json!({"subnet_id": null}), vec![]);
@@ -1281,12 +1282,21 @@ fn an_attacker_leaves_a_subnet_whose_default_route_the_state_does_not_show() {
         let said = drift(&found, written, &found);
         assert!(!said.contains("[Drift"), "{written}: {said}");
     }
-    // A hop that the route cannot have is none of them, with the mark as without it.
-    let inner = import([public(), vec![nat("inner", "u", "private")]].concat()).stands();
-    for hop in ["NatGatewayInner", "uncertain(NatGatewayInner)"] {
-        let written = format!("override SubnetP {{ routes: {{ default: {hop} }} }}");
+    // A hop that the route cannot have is none of them, with the mark as without it. A private NAT gateway is not
+    // written, and may be the hop all the same.
+    let beside = vec![nat("inner", "u", "private"), nat("own", "p", "private")];
+    let inner = import([public(), beside].concat()).stands();
+    for (hop, drifts) in [
+        ("default: NatGatewayInner", false),
+        ("default: NatGatewayInner, Internet: drop", false),
+        ("default: uncertain(NatGatewayInner)", false),
+        ("default: NatGatewayOwn", true),
+        ("default: uncertain(NatGatewayOwn)", true),
+    ] {
+        let written = format!("override SubnetP {{ routes: {{ {hop} }} }}");
         let said = drift(&inner, &written, &inner);
-        assert!(said.contains("[DriftMismatch]: `SubnetP`"), "{hop}: {said}");
+        let found = said.contains("[DriftMismatch]: `SubnetP`");
+        assert_eq!(found, drifts, "{hop}: {said}");
     }
     // The state comes to show the route, or that there is none.
     for route in [to("nat_gateway_id", "nat-n"), json!([])] {

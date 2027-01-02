@@ -39,6 +39,7 @@ mod images;
 mod logins;
 mod messaging;
 mod position;
+mod prefixes;
 mod proves;
 mod pubsub;
 mod registry;

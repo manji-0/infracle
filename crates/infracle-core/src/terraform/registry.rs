@@ -10,6 +10,7 @@ use super::datastores;
 use super::gcp;
 use super::hybrid::{self, Taken};
 use super::position::{Listed, Rest};
+use super::prefixes;
 use super::skeleton::{
     Field, Fulfil, Identity, Place, Preset, Proof, RouteEntry, RouteKey, Target, Ty, UnreadZone,
     Wrap,
@@ -466,7 +467,7 @@ fn subnet(r: &Resource, p: &mut Pass<'_>) -> Result<(), BuildError> {
 
 /// What the state shows of the default route of a subnet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefaultRoute<'a> {
+pub(super) enum DefaultRoute<'a> {
     /// Where it goes, or that there is none.
     Shown,
     Unread,
@@ -603,6 +604,7 @@ fn unread_default(subnet: &Resource, p: &mut Pass<'_>) -> Option<RouteEntry> {
     let ids = p.ids;
     let vpc = subnet.attrs.text("vpc_id");
     let mut hops: Vec<Identity> = Vec::new();
+    let mut may_add: Vec<Address> = Vec::new();
     let named = match default_route(ids, subnet) {
         DefaultRoute::Shown => return None,
         DefaultRoute::Gateway(id) => Some(id),
@@ -618,14 +620,17 @@ fn unread_default(subnet: &Resource, p: &mut Pass<'_>) -> Option<RouteEntry> {
             let on = n.attrs.text("subnet_id");
             let place = on.and_then(|id| ids.by_id(id)).unwrap_or(n);
             let placed = on.is_some() || n.attrs.text("vpc_id").is_some();
-            n.attrs.text("connectivity_type") != Some("private")
-                && placed
+            placed
                 && (on.is_none() || on != subnet.id())
                 && n.attrs.text("region") == subnet.attrs.text("region")
                 && (place.attrs.text("vpc_id").is_none() || place.attrs.text("vpc_id") == vpc)
         };
         let nats = ids.of_type("aws_nat_gateway").iter().filter(may_carry);
-        hops.extend(nats.map(|n| Identity::Resource(n.address.clone())));
+        // A private one is no way to the Internet of its own. Who knows that the route goes there may write it.
+        let is_private = |n: &&&Resource| n.attrs.text("connectivity_type") == Some("private");
+        let (private, public): (Vec<&&Resource>, Vec<&&Resource>) = nats.partition(is_private);
+        may_add.extend(private.iter().map(|n| n.address.clone()));
+        hops.extend(public.iter().map(|n| Identity::Resource(n.address.clone())));
     }
     let own = |g: &&&Resource| vpc.is_some() && g.attrs.text("vpc_id") == vpc;
     let known = ids.of_type("aws_internet_gateway").iter().find(own);
@@ -642,7 +647,7 @@ fn unread_default(subnet: &Resource, p: &mut Pass<'_>) -> Option<RouteEntry> {
         key: RouteKey::Default,
         hops,
         drop: false,
-        may_add: Vec::new(),
+        may_add,
         unread: true,
     })
 }
@@ -883,7 +888,7 @@ fn table_of<'a>(ids: &Ids<'a>, subnet: &Resource) -> Option<&'a str> {
 }
 
 /// The routes that the state shows in the table of `subnet`, which it may not hold.
-fn routes_from<'a>(ids: &Ids<'a>, subnet: &Resource) -> Vec<&'a Attrs> {
+pub(super) fn routes_from<'a>(ids: &Ids<'a>, subnet: &Resource) -> Vec<&'a Attrs> {
     let Some(id) = table_of(ids, subnet) else {
         return Vec::new();
     };
@@ -896,7 +901,7 @@ fn routes_from<'a>(ids: &Ids<'a>, subnet: &Resource) -> Vec<&'a Attrs> {
 }
 
 /// A subnet without an association has the main table of its VPC, which is not read.
-fn default_route<'a>(ids: &Ids<'a>, subnet: &Resource) -> DefaultRoute<'a> {
+pub(super) fn default_route<'a>(ids: &Ids<'a>, subnet: &Resource) -> DefaultRoute<'a> {
     let Some(id) = table_of(ids, subnet) else {
         return DefaultRoute::Unread;
     };
@@ -996,8 +1001,14 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
         .collect();
 
     let mut entries: Vec<RouteEntry> = Vec::new();
+    // Of each entry, which of `ipv4` it is from.
+    let mut placed: Vec<usize> = Vec::new();
     for route in routes {
         let (cidr, target) = route_of(route);
+        let at = ipv4
+            .iter()
+            .position(|(c, t)| *c == cidr.text && *t == target);
+        let at = at.unwrap_or(ipv4.len());
         let Some(raw) = target else {
             p.note(format!(
                 "{}: route {cidr}: no target in the state",
@@ -1023,6 +1034,7 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
                 ));
             } else {
                 entries.extend(hybrid::route(p, subnet, cidr.text, target, &ipv4));
+                placed.resize(entries.len(), at);
             }
             continue;
         }
@@ -1035,19 +1047,12 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
             continue;
         }
         if cidr.text != "0.0.0.0/0" {
+            if !is_gateway && cidr.ipv4 {
+                continue; // By longest prefix over the whole table ([`prefixes`]).
+            }
             p.note(format!(
                 "{}: route {}: only 0.0.0.0/0 maps to a key",
                 subnet.address, cidr.text
-            ));
-            continue;
-        }
-        // "If you route traffic from the private NAT gateway to the internet gateway, the
-        // internet gateway drops the traffic" (audit C9).
-        if target.attrs.text("connectivity_type") == Some("private") {
-            p.note(format!(
-                "{}: route {} -> {}: a private NAT gateway does not reach the internet; the \
-                 route is not modeled",
-                subnet.address, cidr.text, target.address
             ));
             continue;
         }
@@ -1068,7 +1073,25 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
             may_add: Vec::new(),
             unread: false,
         });
+        placed.push(at);
     }
+    for (net, entry) in prefixes::decided(subnet, &entries, p) {
+        let is_it = |(cidr, _): &(&str, _)| V4::parse(cidr) == Some(net);
+        let at = ipv4.iter().position(is_it).unwrap_or(ipv4.len());
+        // It takes the place of a key that no hop is proven for.
+        let same = |e: &RouteEntry| e.key == entry.key && e.hops.is_empty() && !e.drop;
+        match entries.iter().position(same) {
+            Some(i) => entries[i] = entry,
+            None => {
+                placed.push(at);
+                entries.push(entry);
+            }
+        }
+    }
+    // In the order of the table.
+    let mut entries: Vec<(usize, RouteEntry)> = placed.into_iter().zip(entries).collect();
+    entries.sort_by_key(|(at, _)| *at);
+    let entries = entries.into_iter().map(|(_, e)| e).collect();
     // Two routes may name one key (two destinations in a VPC outside the state). The same hops
     // are written once; different hops cannot be told apart, so neither is.
     let (entries, conflicts) = hybrid::merge_keys(entries);
@@ -1081,6 +1104,7 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
                 RouteKey::Network(a) => a.to_string(),
                 RouteKey::Cidr { cidr, .. } => cidr.clone(),
                 RouteKey::Default => "default".to_string(),
+                RouteKey::Internet => "the Internet".to_string(),
                 RouteKey::Propagated { far } => format!("everything behind {far}"),
             }
         ));
@@ -1089,8 +1113,8 @@ fn routes_of(subnet: &Resource, p: &mut Pass<'_>) -> Vec<RouteEntry> {
 }
 
 /// The destination of a route as written in the state, and whether it is an IPv4 CIDR.
-struct Destination<'r> {
-    text: &'r str,
+pub(super) struct Destination<'r> {
+    pub text: &'r str,
     ipv4: bool,
 }
 
@@ -1101,7 +1125,7 @@ impl std::fmt::Display for Destination<'_> {
 }
 
 /// The destination of a route, and the id it sends to, from a `route` block or an `aws_route`.
-fn route_of(route: &Attrs) -> (Destination<'_>, Option<&str>) {
+pub(super) fn route_of(route: &Attrs) -> (Destination<'_>, Option<&str>) {
     const IPV4: [&str; 2] = ["cidr_block", "destination_cidr_block"];
     const IPV6: [&str; 2] = ["ipv6_cidr_block", "destination_ipv6_cidr_block"];
     const TARGETS: [&str; 10] = [

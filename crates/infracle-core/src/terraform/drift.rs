@@ -621,7 +621,7 @@ impl View {
         self.routes.retain(|key, _| match key {
             RouteKey::Network(a) => !apart.contains(a),
             RouteKey::Cidr { far, .. } | RouteKey::Propagated { far } => !apart.contains(far),
-            RouteKey::Default | RouteKey::Foreign(_) => true,
+            RouteKey::Default | RouteKey::Internet | RouteKey::Foreign(_) => true,
         });
         for hops in self.routes.values_mut() {
             hops.proven.retain(|a| !apart.contains(a));
@@ -644,6 +644,16 @@ impl View {
             .filter(|k| !matches!(k, RouteKey::Propagated { .. }))
             .collect();
         compared.insert(&RouteKey::Default);
+        // The state writes `Internet: drop` or nothing. Another entry of the model is its own, and so is a `drop` beside
+        // a default route that the state does not show.
+        let drops = self.routes.get(&RouteKey::Internet).is_some_and(|h| h.drop);
+        let is_open = state
+            .routes
+            .get(&RouteKey::Default)
+            .is_some_and(|h| h.unread);
+        if !state.routes.contains_key(&RouteKey::Internet) && (!drops || is_open) {
+            compared.remove(&RouteKey::Internet);
+        }
         let none = Hops::default();
         compared
             .into_iter()
@@ -1468,6 +1478,7 @@ fn route(routes: &BTreeMap<RouteKey, Hops>, keys: &[RouteKey]) -> String {
             .unwrap_or_default();
         let name = match key {
             RouteKey::Default => "default".to_string(),
+            RouteKey::Internet => "the Internet".to_string(),
             RouteKey::Network(a) => quoted(a.as_str()),
             RouteKey::Cidr { far, cidr } => format!("{cidr} behind {}", quoted(far.as_str())),
             RouteKey::Foreign(id) => quoted(id),
@@ -2056,6 +2067,7 @@ impl ModelView<'_> {
     fn route_key(&self, key: ModelRouteKey) -> Option<RouteKey> {
         match key {
             ModelRouteKey::Default => Some(RouteKey::Default),
+            ModelRouteKey::Network(id) if self.internet == Some(id) => Some(RouteKey::Internet),
             ModelRouteKey::Network(id) => {
                 if let Some(address) = self.address_of_network(id) {
                     return Some(RouteKey::Network(address));
